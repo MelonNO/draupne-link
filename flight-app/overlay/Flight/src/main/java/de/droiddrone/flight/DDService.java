@@ -863,7 +863,7 @@ public class DDService extends Service {
                     } else {
                         if (msp != null) fcInfo = msp.getFcInfo();
                     }
-                    fcApiCompatibilityLevel = FcCommon.getFcApiCompatibilityLevel(fcInfo);
+                    fcApiCompatibilityLevel = de.droiddrone.common.FcApi.compatibility(fcInfo); // DRAUPNE: Betaflight API 1.48 too
                 }
             }
         };

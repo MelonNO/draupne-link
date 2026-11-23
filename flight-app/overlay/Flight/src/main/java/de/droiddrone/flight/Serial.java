@@ -644,7 +644,7 @@ public class Serial {
     }
 
     private boolean isMspCompatible(){
-        int level = FcCommon.getFcApiCompatibilityLevel(msp.getFcInfo());
+        int level = de.droiddrone.common.FcApi.compatibility(msp.getFcInfo());
         return level == FcCommon.FC_API_COMPATIBILITY_OK || level == FcCommon.FC_API_COMPATIBILITY_WARNING;
     }
 

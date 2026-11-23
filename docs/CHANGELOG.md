@@ -6,6 +6,14 @@ Every DRAUPNE Link release (DroidDrone PC up to 1.0.15), newest first. The relea
 
 The test week (2026-11-21 evening - 2026-11-28), with the phone app **DRAUPNE Flight 2.3.0-pc.64** (versionCode 2030064: the week's last test build, pc.63-beta, under its release number), and 1.0.72's Drone setup fix (released from `main` on its own, merged in on 2026-11-28). Its steps: pc.56-beta (the first night's fixes), pc.57-beta (F-076, after the bench's first Android 8 run), pc.58-beta (Tailscale only, Q-006), pc.59-beta (F-083), pc.60-beta (F-094), pc.61-beta (F-109), pc.62-beta (F-111), pc.63-beta (F-113). What readers of the code, a reader of the bench's pictures, test runs and the bench's real drone found, fixed; the maintainer's answers, built; small improvements; a test rig for real hardware. The PC offers pc.64 (`ApkShare`). Tested with the fast tests, made-up boards and drones, Betaflight as a program, the phone app in the emulator on Android 8 to 15 and on one real phone; **not flown**; on the real flight controller only reads, the ESC row, short motor spins with the props off and runs with arming blocked. Each finding's paragraph and tests: [BENCH-FINDINGS.md](BENCH-FINDINGS.md).
 
+### Phone app: Betaflight 2026.6 in green (the pilot, 2026-11-23)
+
+- **Phone app: Betaflight's MSP API 1.48 (2025.12's later builds, 2026.6) shows green.** The FC line said "Betaflight
+  26.6.2" in yellow ("minor version differs") though the phone and the board talked fine: upstream's list of known
+  API versions ends at 1.47. `FcApi` (shared Common code) knows 1.48 too; every other version keeps upstream's rule,
+  and the sticks' gate (which already let a yellow one through) asks the same. Needs the next phone app build.
+  Tests: FcApiTest (3).
+
 ### Drone setup and the motor test (a reader of the PC's code, 2026-11-22)
 
 - **The motor test is for the board Drone setup read, and for no other.** It opened the first Betaflight board that answered: with two flight controllers on USB the props came off one and the other's motors turned, or its motor order or a direction was saved. CHECK NOW hands the window the USB port and board id of the last read; another board found there is sent nothing ("COM7: not the board Drone setup read. Nothing sent. Plug that one in, or Back and Read again."). With nothing read, a board alone on USB is taken, never one of two ("2 flight controllers on USB. Unplug all but one."). Motors and props says "Checked." only when a motor was turned in the window ("No motor turned. Check now.") (`MotorTestBoardTest`, `DroneSetupMotorsCheckTest`; F-060).
