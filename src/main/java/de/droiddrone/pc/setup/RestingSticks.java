@@ -25,16 +25,20 @@ import java.util.function.Consumer;
  * opening of a flight controller's USB asks it to let go first ({@link #opening}, from {@link BetaflightUsb#open}),
  * and it takes the port again {@link #RESUME_MS} after the last one closed. A tool that keeps the port for a while -
  * the motor test, the orientation check, FIND GPS - is fed on its own connection once it is known to be the held
- * board ({@link #verified}, from SetupBoard.mustBe). Never while the CLI is open (Betaflight takes no MSP
- * there) or the ESCs have the port.
+ * board ({@link #verified}, from SetupBoard.mustBe), and so is Drone setup's own reading round ({@link #feedRound}).
+ * Never while the CLI is open (Betaflight takes no MSP there) or the ESCs have the port: those seconds, and a restart
+ * until the holder has the board again, are the receiver's only gaps.
  */
 public final class RestingSticks {
     /** As the phone's idle sticks (Udp.IDLE_EVERY_MS): Betaflight takes an MSP receiver as lost after 200 ms or so. */
     static final long EVERY_MS = 50;
     /** After the last other connection closed: room for the next step's opening (a round, then a tool). */
     static final long RESUME_MS = 400;
-    /** Between tries to open the held board (it restarts after a save, or is unplugged). */
-    static final long RETRY_MS = 500;
+    /**
+     * Between tries to open the held board (it restarts after every round's "exit" and after a save, or is unplugged):
+     * 1.0.73 200 ms, was 500 - the receiver is lost from the restart until the sticks are back.
+     */
+    static final long RETRY_MS = 200;
     /** After a board that can't be fed (not MSP, the frame could arm, armed): asked again this much later. */
     static final long NOT_NOW_MS = 10_000;
     static final long STATUS_EVERY_MS = 1000;
@@ -93,8 +97,13 @@ public final class RestingSticks {
     private static Thread thread;
     /** The holder's own connection, null: none open now. */
     private static BetaflightUsb held;
-    /** Other connections open now (Drone setup's rounds and tools): the holder lets them have the port. */
-    private static int others;
+    /** Other connections being opened now: the holder lets them have the port. */
+    private static int opening;
+    /**
+     * Other connections open now (Drone setup's rounds and tools): the holder lets them have the port while they are
+     * live. 1.0.73: was a count - one never closed (a tool that died, its board cut off) kept the holder away for good.
+     */
+    private static final java.util.Set<BetaflightUsb> others = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private static long resumeAt, nextTryAt, statusAt;
     /** Said once per board: fed, or why not. */
     private static String said;
@@ -152,18 +161,35 @@ public final class RestingSticks {
     /** From {@link BetaflightUsb#open}, before another connection opens a port: the holder lets go of its own. */
     static void opening() {
         synchronized (lock) {
-            others++;
+            opening++;
             closeHeld();
         }
     }
 
-    /** That connection is closed (or did not open). */
-    static void closed() {
+    /** That opening is over: fc is open now, or null when it did not open. */
+    static void opened(BetaflightUsb fc) {
         synchronized (lock) {
-            if (others > 0) others--;
+            if (opening > 0) opening--;
+            if (fc != null) others.add(fc);
+            else resumeAt = System.currentTimeMillis() + RESUME_MS;
+            lock.notifyAll();
+        }
+    }
+
+    /** That connection is closed. */
+    static void closed(BetaflightUsb fc) {
+        synchronized (lock) {
+            others.remove(fc);
             resumeAt = System.currentTimeMillis() + RESUME_MS;
             lock.notifyAll();
         }
+    }
+
+    /** Another connection has the port, or is about to. Under the lock. */
+    private static boolean othersHaveIt() {
+        if (opening > 0) return true;
+        others.removeIf(fc -> !fc.live());
+        return !others.isEmpty();
     }
 
     /**
@@ -175,11 +201,26 @@ public final class RestingSticks {
         synchronized (lock) {
             if (board == null || !board.equals(boardId)) return;
         }
+        feedIfSafe(fc);
+    }
+
+    /**
+     * Drone setup's own round (1.0.73): the connection that reads the board - and writes it after CONFIRM - is fed from
+     * the moment it is known to be Betaflight until its CLI opens. Every choice on the page starts such a round, and
+     * the first one comes before any board is held: unfed, the receiver was lost for the round's MSP part (up to 12 s
+     * waiting for a GPS) and the motors beeped. Any board Drone setup reads, the same checks as the holder's
+     * ({@link #check}). Never throws: the round works the same without it.
+     */
+    public static void feedRound(BetaflightUsb fc) {
+        feedIfSafe(fc);
+    }
+
+    private static void feedIfSafe(BetaflightUsb fc) {
         try {
             byte[][] what = new byte[1][];
             if (check(fc, what) == null) fc.feedRestingSticks(what[0]);
         } catch (IOException e) {
-            // the tool will find out itself
+            // the round or tool will find out itself
         }
     }
 
@@ -201,8 +242,9 @@ public final class RestingSticks {
             try {
                 while (board != null) {
                     long now = System.currentTimeMillis();
-                    if (others > 0 || now < resumeAt) {
-                        lock.wait(others > 0 ? 200 : Math.max(1, resumeAt - now));
+                    boolean others = othersHaveIt();
+                    if (others || now < resumeAt) {
+                        lock.wait(others ? 200 : Math.max(1, resumeAt - now));
                         continue;
                     }
                     if (held == null) {

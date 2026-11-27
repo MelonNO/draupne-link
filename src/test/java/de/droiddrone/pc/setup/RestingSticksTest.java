@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -130,6 +132,96 @@ class RestingSticksTest {
             test.close();
         }
         waitFor(RestingSticks::holding, 3000, "the holder taking the port back", log);
+    }
+
+    // ------------------------------------------------------------------ Drone setup's own rounds (1.0.73)
+
+    private static BetaflightUsb.Port port() {
+        return BetaflightUsb.findFlightControllers().get(0);
+    }
+
+    @Test
+    void droneSetupsOwnRoundIsFedFromItsFirstReadEvenBeforeABoardIsHeld() throws Exception {
+        FakeFlightBoard board = mspBoard();
+        try (BetaflightUsb fc = BetaflightUsb.open(port())) { // as the round opens it: no board held yet
+            assertTrue(fc.firmware().startsWith("BTFL"));
+            RestingSticks.feedRound(fc);
+            assertTrue(fc.feeding(), "the round's connection is fed");
+            waitFor(() -> !board.receiverLost(), 3000, "its sticks");
+            long end = System.currentTimeMillis() + 1000;
+            while (System.currentTimeMillis() < end) { // the round's MSP reads, beside the sticks
+                assertTrue(fc.featureMask() != 0);
+                assertFalse(board.receiverLost(), "the receiver lost while the round reads: the motors beep");
+            }
+            fc.enterCli();
+            assertFalse(fc.feeding(), "no sticks into the CLI");
+            assertFalse(fc.command("version").contains("$M"));
+        }
+        for (String line : board.cli()) assertTrue(line.equals("version") || line.equals("exit"), "nothing written: " + board.cli());
+        assertFalse(RestingSticks.holding(), "the round feeds its own connection, the holder starts nothing");
+    }
+
+    @Test
+    void aRoundOnABoardWhoseReceiverIsNotMspSendsNoSticks() throws Exception {
+        FakeFlightBoard board = plug(FakeFlightBoard.flown());
+        try (BetaflightUsb fc = BetaflightUsb.open(port())) {
+            RestingSticks.feedRound(fc);
+            assertFalse(fc.feeding());
+        }
+        assertEquals(0, sticks(board));
+    }
+
+    @Test
+    void aRoundOnAnArmedBoardSendsNoSticks() throws Exception {
+        FakeFlightBoard board = mspBoard();
+        board.arm();
+        try (BetaflightUsb fc = BetaflightUsb.open(port())) {
+            RestingSticks.feedRound(fc);
+            assertFalse(fc.feeding());
+        }
+        assertEquals(0, sticks(board));
+    }
+
+    @Test
+    void droneSetupsRoundAsksForItsSticksOnceItKnowsTheBoard() throws Exception {
+        Path root = Path.of("").toAbsolutePath();
+        while (root != null && !Files.exists(root.resolve("settings.gradle"))) root = root.getParent();
+        assertNotNull(root);
+        String page = Files.readString(root.resolve("src/main/java/de/droiddrone/pc/gui/DroneSetup.java"), StandardCharsets.UTF_8);
+        int id = page.indexOf("String boardId = boardId(fc);");
+        int fed = page.indexOf("RestingSticks.feedRound(fc);");
+        int cli = page.indexOf("fc.enterCli();", Math.max(id, 0));
+        assertTrue(id > 0 && fed > id && fed < cli, "the round is fed after its board is known and before its CLI");
+    }
+
+    @Test
+    void afterTheCliRestartsTheBoardTheHolderFeedsItAgain() throws Exception {
+        FakeFlightBoard board = mspBoard();
+        RestingSticks.hold("MADEUP1", id(board), log::add);
+        waitFor(RestingSticks::holding, 3000, "the holder's connection", log);
+        int restarts = board.restarts;
+        try (BetaflightUsb fc = SetupBoard.open(target(board))) {
+            fc.enterCli();
+            fc.exitCli(); // "exit": Betaflight restarts, as after every round
+        }
+        waitFor(() -> board.restarts > restarts, 3000, "the restart");
+        waitFor(RestingSticks::holding, 3000, "the holder back on the restarted board", log);
+        waitFor(() -> !board.receiverLost(), 3000, "its sticks again");
+        assertFalse(until(board::receiverLost, 500));
+    }
+
+    @Test
+    void aToolThatDiedWithItsConnectionOpenDoesNotKeepTheHolderAwayOnceItsPortWent() throws Exception {
+        FakeFlightBoard board = mspBoard();
+        RestingSticks.hold("MADEUP1", id(board), log::add);
+        waitFor(RestingSticks::holding, 3000, "the holder's connection", log);
+        BetaflightUsb dead = SetupBoard.open(target(board)); // never closed: the tool died
+        assertFalse(RestingSticks.holding());
+        assertFalse(until(RestingSticks::holding, 600), "a live connection has the port");
+        board.cutWire(); // its cable pulled and put back: that connection's port is gone
+        waitFor(RestingSticks::holding, 3000, "the holder back - not kept away for good by a connection nobody closed", log);
+        waitFor(() -> !board.receiverLost(), 3000, "its sticks again");
+        assertFalse(dead.live());
     }
 
     @Test
