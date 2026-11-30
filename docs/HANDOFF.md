@@ -4,24 +4,29 @@ Everything needed to pick up work on DRAUPNE Link from a new session or another 
 [README](../README.md) (what it does, troubleshooting), [CHANGELOG](CHANGELOG.md) (what changed when),
 [PROTOCOL](PROTOCOL.md) and [ROADMAP](ROADMAP.md).
 
-## Where things stand (2026-11-28: the test week merged with 1.0.72 and taken to `main`; latest release 1.0.72, PC only; not flown)
+## Where things stand (2026-11-30: 1.0.73 + phone pc.64 released - the test week, 1.0.72's fix and F-114; not flown)
 
+- **1.0.73 + phone app 2.3.0-pc.64** (released 2026-11-30 on the maintainer's word "release"; `main` = `beta`): the
+  test week below, 1.0.72's Drone setup fix, and F-114 (every COPY tries a busy clipboard again and says so when it
+  stays busy). The phone app is the week's last test build, pc.63-beta, under its release number (versionCode
+  2030064), published as `flight-2.3.0-pc.64` and pinned in `ApkShare`: the PC offers it and UPDATE PHONE APP installs
+  it. On the release commit: all fast tests 2,652 of 2,652, the flaky-test set 6 of 6, the app's scenarios 32 of 32.
 - **1.0.72** (2026-11-23, released from `main`, PC only; the phone app stays pc.55): Drone setup keeps a drone on USB
   quiet - resting sticks over USB while it is open (`setup/RestingSticks`), so CONFIRM's lost-link beacon no longer
   sets the motors beeping on the bench. Tried on made-up boards only. It was not on `beta`: on 2026-11-28 it was
   merged into the test week's code, where its feeder also stops after the week's CLI arming block (F-078) and before
   the ESC passthrough, and the closing step keeps the week's undo of that block (`BetaflightUsb`, `MotorTest`).
 - **The test week** (2026-11-21 evening - 2026-11-28, on `beta`): readers of the code, the test bench, Betaflight as
-  a program, and a rig for real hardware. As **1.0.73 (unreleased)** in [CHANGELOG](CHANGELOG.md): fixes F-059 -
+  a program, and a rig for real hardware. In **1.0.73** ([CHANGELOG](CHANGELOG.md)): fixes F-059 -
   F-113, S-LINK-1, S-LINK-2, S-PC and S-PHONE ([BENCH-FINDINGS.md](BENCH-FINDINGS.md)), the maintainer's answers
   built, improvements I-002 - I-017, the hardware rig. Every finding has the maintainer's answer (kept on the week's
   own page, not in the repo). **F-080 is still open** ("find a proper fix"): until it is fixed, no Read ESCs after
-  CONFIRM or a restart with the battery in - or unplug and replug it after, before flying; its red ESC row stays.
-  `build.gradle` says 1.0.72: **nothing of the week is released.**
-- **Phone app 2.3.0-pc.63-beta** (versionCode 2030063; its steps in [CHANGELOG](CHANGELOG.md)): sideloaded only,
-  never published. `ApkShare` stays pinned to the released **pc.55**: the PC offers pc.55, and UPDATE PHONE APP
-  installs pc.55. pc.55 on the drones' phones comes back after a crash in flight only behind a screen lock (F-083);
-  the maintainer says each has one.
+  CONFIRM or a restart with the battery in - or unplug and replug it after, before flying; its red ESC row stays
+  (1.0.73's release notes say so under "Known").
+- **Phone app 2.3.0-pc.64** (versionCode 2030064; its steps pc.56-beta - pc.63-beta in [CHANGELOG](CHANGELOG.md)):
+  released with 1.0.73. Each drone's phone needs "Install unknown apps" allowed for DRAUPNE Flight once before UPDATE
+  PHONE APP (F-058), and Tailscale on: from pc.58 the phone answers over Tailscale only (Q-006). It comes back after a
+  crash with or without a screen lock (F-083).
 - **What it was tested with** ([BENCH-RUNS.md](BENCH-RUNS.md)): on the final code every bench suite (2026-11-26), the
   timing set, 4 hours of the link fuzz and a fifth night; all fast tests; the phone app pc.63-beta in the emulator on
   Android 8, 11, 13, 14 and 15 (12 of 12 each) and for 3 hours. Earlier in the week the real phone (Android 15, the
