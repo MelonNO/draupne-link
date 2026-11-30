@@ -560,7 +560,7 @@ class BenchSelfTest {
                 assertFalse(serial.equals(hw.phoneAdb()), "the example's phone.adb is this PC's own phone's");
             }
         }
-        for (String own : List.of("100.101.102.103", "100.127.255.1", "100.64.1.10", "10.0.0.5", "192.168.1.20")) {
+        for (String own : List.of("100.88.12.34", "100.127.255.1", "100.64.1.10", "10.0.0.5", "192.168.1.20")) {
             assertFalse(exampleAddress(own), "a phone's own address is not one made up for examples: " + own);
         }
         assertEquals(de.droiddrone.common.UdpCommon.defaultPort, hw.phonePort());

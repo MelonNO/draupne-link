@@ -55,7 +55,7 @@ class TailscaleOnlyTest {
 
     @Test
     void tailscalesRangesAreTheCgnatBlockAndItsOwnIpv6Block() {
-        for (String in : List.of("100.64.0.0", "100.64.0.1", "100.101.102.103", "100.127.255.255", "fd7a:115c:a1e0::1", "fd7a:115c:a1e0:ab12:4843:cd96:6258:b240")) {
+        for (String in : List.of("100.64.0.0", "100.64.0.1", "100.64.0.77", "100.127.255.255", "fd7a:115c:a1e0::1", "fd7a:115c:a1e0:ab12:4843:cd96:6258:b240")) {
             assertTrue(TailscaleOnly.peer(ip(in)), in);
         }
         for (String out : List.of("100.63.255.255", "100.128.0.0", "10.0.2.2", "192.168.1.20", "192.168.43.1", "172.20.10.1", "127.0.0.1", "0.0.0.0",
@@ -80,8 +80,8 @@ class TailscaleOnlyTest {
         assertNull(TailscaleOnly.own(List.of(seen("rmnet_data0", false, "100.70.12.34"), seen("wlan0", false, "192.168.1.20"),
                 seen("ap0", false, "192.168.43.1"), seen("lo", false, "127.0.0.1"))));
         // ... and with Tailscale up beside it: Tailscale's, on its VPN
-        assertEquals(ip("100.101.102.103"), TailscaleOnly.own(List.of(seen("rmnet_data0", false, "100.70.12.34"),
-                seen("tun0", true, "100.101.102.103"))));
+        assertEquals(ip("100.64.0.77"), TailscaleOnly.own(List.of(seen("rmnet_data0", false, "100.70.12.34"),
+                seen("tun0", true, "100.64.0.77"))));
     }
 
     @Test
@@ -102,14 +102,14 @@ class TailscaleOnlyTest {
         TailscaleOnly.Place p = TailscaleOnly.place(null, false);
         assertSame(TailscaleOnly.Place.PARKED, p);
         assertTrue(p.parked);
-        for (String a : List.of("100.101.102.103", "fd7a:115c:a1e0::1", "10.0.2.2", "127.0.0.1")) assertFalse(p.passes(ip(a)), a);
+        for (String a : List.of("100.64.0.77", "fd7a:115c:a1e0::1", "10.0.2.2", "127.0.0.1")) assertFalse(p.passes(ip(a)), a);
     }
 
     @Test
     void onTailscaleOnlyTailscalesAddressesPass() {
-        TailscaleOnly.Place p = TailscaleOnly.place(ip("100.101.102.103"), false);
+        TailscaleOnly.Place p = TailscaleOnly.place(ip("100.64.0.77"), false);
         assertFalse(p.parked);
-        assertEquals(ip("100.101.102.103"), p.address);
+        assertEquals(ip("100.64.0.77"), p.address);
         assertTrue(p.passes(ip("100.90.1.1")), "the PC's Tailscale address");
         assertTrue(p.passes(ip("fd7a:115c:a1e0::9")));
         for (String a : List.of("10.0.2.2", "192.168.1.20", "192.168.43.2", "127.0.0.1", "8.8.8.8")) assertFalse(p.passes(ip(a)), a);
@@ -120,7 +120,7 @@ class TailscaleOnlyTest {
         // the test rig's build in the emulator alone: the rule as it was before Q-006
         TailscaleOnly.Place p = TailscaleOnly.place(null, true);
         assertSame(TailscaleOnly.Place.EVERYWHERE, p);
-        assertSame(TailscaleOnly.Place.EVERYWHERE, TailscaleOnly.place(ip("100.101.102.103"), true));
+        assertSame(TailscaleOnly.Place.EVERYWHERE, TailscaleOnly.place(ip("100.64.0.77"), true));
         for (String a : List.of("10.0.2.2", "127.0.0.1", "100.90.1.1")) assertTrue(p.passes(ip(a)), a);
     }
 
@@ -140,11 +140,11 @@ class TailscaleOnlyTest {
         assertFalse(w.rebindDue(TailscaleOnly.Place.PARKED), "no Tailscale, parked: nothing to do");
         assertFalse(w.allows(ip("100.90.1.1")), "parked: silent to everyone");
 
-        TailscaleOnly.Place a = TailscaleOnly.place(ip("100.101.102.103"), false);
+        TailscaleOnly.Place a = TailscaleOnly.place(ip("100.64.0.77"), false);
         assertTrue(w.rebindDue(a), "Tailscale up: opened anew on its address");
         w.opened(a);
         assertFalse(w.silent());
-        assertFalse(w.rebindDue(TailscaleOnly.place(ip("100.101.102.103"), false)), "the same address again (a VPN that reconnected): left as it is");
+        assertFalse(w.rebindDue(TailscaleOnly.place(ip("100.64.0.77"), false)), "the same address again (a VPN that reconnected): left as it is");
         assertTrue(w.allows(ip("100.90.1.1")));
         assertFalse(w.allows(ip("192.168.1.20")));
 
@@ -225,7 +225,7 @@ class TailscaleOnlyTest {
         DatagramSocket pc = keep(new DatagramSocket(0, LOCAL));
         TailscaleOnly.Watch watch = new TailscaleOnly.Watch();
         AtomicReference<TailscaleOnly.Place> wanted = new AtomicReference<>(TailscaleOnly.Place.PARKED);
-        InetAddress first = ip("100.101.102.103"), second = ip("100.77.0.5");
+        InetAddress first = ip("100.64.0.77"), second = ip("100.77.0.5");
         int portFirst, portSecond;
         try (DatagramSocket a = new DatagramSocket(0, LOCAL); DatagramSocket b = new DatagramSocket(0, LOCAL)) {
             portFirst = a.getLocalPort();
