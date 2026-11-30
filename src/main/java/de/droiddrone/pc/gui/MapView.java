@@ -677,10 +677,14 @@ class MapView extends JComponent {
         if (format != null) coordinateFormat = format;
     }
 
-    /** A pin's position as text in the chosen format, put on the clipboard (to paste into GO TO, a message, another map). */
-    static String copyPosition(Coordinates.Format format, Pins.Pin pin) {
+    /**
+     * A pin's position as text in the chosen format, put on the clipboard (to paste into GO TO, a message, another map).
+     * A busy clipboard is tried again and said beside {@code where} at {@code at} (F-114); {@code copied} runs once it
+     * is on the clipboard (may be null).
+     */
+    static String copyPosition(Coordinates.Format format, Pins.Pin pin, java.awt.Component where, java.awt.Point at, Runnable copied) {
         String text = Coordinates.format(format, pin.lat(), pin.lon());
-        java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(text), null);
+        ClipboardCopy.copy(text, where, at, copied, null);
         return text;
     }
 
@@ -1104,15 +1108,14 @@ class MapView extends JComponent {
         double[] here = toLatLon(x, y); // 1.0.51 (the pilot): the clicked point's grid to the clipboard
         String grid = Coordinates.format(coordinateFormat.get(), here[0], here[1]);
         JMenuItem copyGrid = new JMenuItem("Copy grid (" + grid + ")");
-        copyGrid.addActionListener(e -> java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
-                .setContents(new java.awt.datatransfer.StringSelection(grid), null));
+        copyGrid.addActionListener(e -> ClipboardCopy.copy(grid, this, new java.awt.Point(x, y))); // F-114: a busy clipboard is said there
         menu.add(copyGrid);
         if (pins != null) {
             Pins.Pin hit = pinAt(x, y);
             if (hit != null) {
                 String position = Coordinates.format(coordinateFormat.get(), hit.lat(), hit.lon());
                 JMenuItem copy = new JMenuItem("Copy " + hit.name() + " (" + position + ")");
-                copy.addActionListener(e -> copyPosition(coordinateFormat.get(), hit));
+                copy.addActionListener(e -> copyPosition(coordinateFormat.get(), hit, this, new java.awt.Point(x, y), null));
                 menu.add(copy);
                 JMenuItem rename = new JMenuItem("Rename " + hit.name() + "...");
                 rename.addActionListener(e -> renamePin(hit));

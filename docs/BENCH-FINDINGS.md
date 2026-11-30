@@ -703,6 +703,17 @@ for an id among this PC's last eight tries, and the fuzz checks that too. Not co
 the state machines of spectators, mirror, observer, names and fleet (only their readers), threads racing each other.
 The link has no integrity check of its own beyond UDP's and WireGuard's: a damaged mode byte is another command.
 
+**F-114 - COPY says so when the clipboard is busy (2026-11-28, the bench's random presser).** Windows lets one
+program at a time open its clipboard; while another holds it (a clipboard manager, a remote desktop, a program copying
+at that moment) Java's `setContents` throws "cannot open system clipboard". Each of the app's seven copies - the log's
+COPY, Find drone's two, the last known position, the map's grid and pin, the pin list, the copyable lines - called it
+itself, so the error went out on the Swing thread: nothing copied, nothing said (the random presser met it twice on
+2026-11-28 with the log's COPY). Now they all go through `ClipboardCopy`: a busy clipboard is tried again, 10 times 50
+ms apart on a Swing timer (the window goes on), and if it stays busy a note beside what was pressed says "The
+clipboard is busy - press again." for a moment; LOST DRONE's own copy of the position says it in the log. COPIED and
+the pin list's tick show only once the text is on the clipboard. Tests: `ClipboardCopyTest` (a clipboard held for its
+first opens, one that stays held; and no copy of the app's own outside it - fails on the code before).
+
 **F-113 - After a wake the phone app stays in front of the lock screen (2026-11-27, the bench's fifth night).** When
 the PC wakes the phone (PILOT UAV), or the app opens itself again, its screen comes over the lock screen with the
 display lit, for that one showing; once that screen is left, the lock screen is in front again (since 2026-11-22). In

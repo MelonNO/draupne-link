@@ -198,10 +198,11 @@ final class PinManagerDialog extends JDialog {
     }
 
     void copy(Pins.Pin p) {
-        MapView.copyPosition(format.get(), p);
-        sheet.copiedAt = System.currentTimeMillis();
-        sheet.copied = p;
-        sheet.anim.start();
+        MapView.copyPosition(format.get(), p, sheet, null, () -> { // the tick only once it is on the clipboard (F-114)
+            sheet.copiedAt = System.currentTimeMillis();
+            sheet.copied = p;
+            sheet.anim.start();
+        });
     }
 
     void remove(Pins.Pin p) {

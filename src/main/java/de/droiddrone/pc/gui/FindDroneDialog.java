@@ -19,9 +19,7 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.Toolkit;
 import java.awt.Window;
-import java.awt.datatransfer.StringSelection;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -101,14 +99,12 @@ final class FindDroneDialog extends JDialog {
         Theme.greyWhenOff(copy, copyMgrs, google, osm); // I-009: with no position to show they look off, grey
         copy.addActionListener(e -> {
             if (last == null) return;
-            clip(String.format(Locale.ROOT, "%.6f, %.6f", last.lat(), last.lon()));
-            copy.setText("COPIED");
+            ClipboardCopy.copy(String.format(Locale.ROOT, "%.6f, %.6f", last.lat(), last.lon()), copy, null, () -> copy.setText("COPIED"), null);
         });
         buttons.add(copy);
         copyMgrs.addActionListener(e -> {
             if (last == null) return;
-            clip(Coordinates.mgrs(last.lat(), last.lon(), 5));
-            copyMgrs.setText("COPIED");
+            ClipboardCopy.copy(Coordinates.mgrs(last.lat(), last.lon(), 5), copyMgrs, null, () -> copyMgrs.setText("COPIED"), null);
         });
         buttons.add(copyMgrs);
         google.addActionListener(e -> {
@@ -240,10 +236,6 @@ final class FindDroneDialog extends JDialog {
         }
         if (file != null) sb.append(fromFile ? "From the file   " : "Track file      ").append(file.getFileName()).append(fromFile ? "  (none this session)" : "").append('\n');
         return sb.toString().stripTrailing();
-    }
-
-    private static void clip(String s) {
-        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(s), null);
     }
 
     private static void browse(String url) {

@@ -107,9 +107,7 @@ import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
-import java.awt.Toolkit;
 import java.awt.Window;
-import java.awt.datatransfer.StringSelection;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
@@ -1343,12 +1341,10 @@ public class MainWindow extends JFrame {
         JButton copy = textButton("COPY", "Copy the log");
         Timer reset = new Timer(1500, e -> copy.setText("COPY"));
         reset.setRepeats(false);
-        copy.addActionListener(e -> {
-            Toolkit.getDefaultToolkit().getSystemClipboard()
-                    .setContents(new StringSelection(log.getText()), null);
+        copy.addActionListener(e -> ClipboardCopy.copy(log.getText(), copy, null, () -> { // F-114: a busy clipboard is said
             copy.setText("COPIED");
             reset.restart();
-        });
+        }, null));
         return copy;
     }
 
@@ -2535,8 +2531,8 @@ public class MainWindow extends JFrame {
         FindDroneDialog d = FindDroneDialog.openFor(this, name, lostTrack, () -> lastKnown.get(name), tileCache, mapSource, pins);
         String mgrs = d.mgrs();
         if (mgrs != null) {
-            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(mgrs), null);
-            logLine("LOST DRONE: last position " + mgrs + " copied.");
+            ClipboardCopy.copy(mgrs, null, null, () -> logLine("LOST DRONE: last position " + mgrs + " copied."),
+                    () -> logLine("LOST DRONE: last position " + mgrs + " - not copied: " + ClipboardCopy.BUSY));
         } else {
             logLine("LOST DRONE: no position yet.");
         }

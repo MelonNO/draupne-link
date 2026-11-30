@@ -7,8 +7,6 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import java.awt.Color;
 import java.awt.Font;
-import java.awt.Toolkit;
-import java.awt.datatransfer.StringSelection;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.function.Supplier;
@@ -65,7 +63,7 @@ final class CopyableText extends JTextField {
     private void copyToClipboard() {
         String text = copyText();
         if (text.isEmpty() || text.equals("-")) return;
-        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+        ClipboardCopy.copy(text, this, null); // F-114: a busy clipboard is said
     }
 
     /** Text and colour, only when they change (like MainWindow.setLabel); the tooltip shows the whole line. */

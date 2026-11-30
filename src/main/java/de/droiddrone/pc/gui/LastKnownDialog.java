@@ -18,9 +18,7 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.Toolkit;
 import java.awt.Window;
-import java.awt.datatransfer.StringSelection;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -86,7 +84,7 @@ final class LastKnownDialog extends JDialog {
         copy.setToolTipText("Name, grid and time to the clipboard");
         copy.addActionListener(e -> {
             String text = copyText(selected(), format.get());
-            if (text != null) Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+            if (text != null) ClipboardCopy.copy(text, copy, null); // F-114: a busy clipboard is said
         });
         JButton show = Theme.secondaryButton("Show on map");
         show.addActionListener(e -> {
