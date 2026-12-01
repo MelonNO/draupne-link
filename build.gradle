@@ -650,7 +650,7 @@ tasks.register('roverStage', Sync) {
 tasks.register('roverBundle', Tar) {
     group = 'rover'
     description = "The rover's Pi program: build/rover/draupne-rover-<version>.tar.gz (docs/rover/PI-INSTALL.md)"
-    dependsOn tasks.named('roverStage')
+    dependsOn tasks.named('roverStage'), tasks.named('roverCheck')
     from(new File(roverOut, 'stage')) {
         include "draupne-rover-${version}/**"
         exclude "draupne-rover-${version}/bin/rover-pi", "draupne-rover-${version}/*.sh"
@@ -703,6 +703,57 @@ tasks.register('roverJre') {
             java.nio.file.Files.copy(cached.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
         logger.lifecycle("roverJre: ${out} (Temurin ${roverJreVersion}, SHA-256 ${roverJreSha256})")
+    }
+}
+
+// What the Pi program's classes reach, read from the bundle's jars by the JDK's jdeps: a class that is in none of them
+// (a desktop jar the Pi does not get) or the desktop's AWT / Swing. Static: every class a reached class names counts,
+// called or not. roverBundle runs it and prints what it finds; -ProverStrict=true (or `gradlew roverCheck
+// -ProverStrict=true`) fails on a missing class. -ProverRoots=a.B,c.D: other classes to start from.
+tasks.register('roverCheck') {
+    group = 'rover'
+    description = "Which classes the rover's Pi program reaches that its bundle does not have (jdeps)"
+    dependsOn tasks.named('roverStage')
+    doLast {
+        def lib = new File(roverStageDir, 'lib')
+        def appJar = lib.listFiles().find { it.name.endsWith('-rover.jar') }
+        def others = lib.listFiles().findAll { it != appJar && it.name.endsWith('.jar') }
+        def exe = new File(System.getProperty('java.home'), 'bin/' + (org.gradle.internal.os.OperatingSystem.current().isWindows() ? 'jdeps.exe' : 'jdeps'))
+        def cmd = [exe.path, '-verbose:class', '-filter:none', '--multi-release', '21', '-cp', others*.path.join(File.pathSeparator), appJar.path]
+        def proc = cmd.execute()
+        def text = new StringBuilder(), err = new StringBuilder()
+        proc.waitForProcessOutput(text, err) // all of it read, not only what came before the process ended
+        if (proc.exitValue() != 0) throw new GradleException("roverCheck: jdeps failed:\n${err}\n${text}")
+        new File(roverOut, 'roverCheck-jdeps.txt').setText(text.toString(), 'UTF-8') // the whole class graph, to look into
+        def edges = [:].withDefault { [] }
+        def where = [:]
+        text.toString().eachLine { line ->
+            def m = line =~ /^\s+(\S+)\s+->\s+(\S+)\s+(.+?)\s*$/
+            if (m.matches()) {
+                edges[m.group(1)] << m.group(2)
+                where[m.group(2)] = m.group(3)
+            }
+        }
+        def roots = (project.findProperty('roverRoots') ?: roverMain).toString().split(',')*.trim()
+        def seen = new LinkedHashSet(roots)
+        def queue = new ArrayDeque(roots)
+        def missing = new TreeMap(), desktop = new TreeMap()
+        while (!queue.isEmpty()) {
+            def c = queue.poll()
+            edges[c].each { t ->
+                def at = where[t]
+                if (at == 'not found') missing.computeIfAbsent(t) { c }
+                else if (at == 'java.desktop' || at == 'java.datatransfer') desktop.computeIfAbsent(t) { c }
+                else if (at == appJar.name && seen.add(t)) queue.add(t)
+            }
+        }
+        roots.each { r -> if (!edges.containsKey(r) && !where.containsKey(r)) throw new GradleException("roverCheck: no class ${r} in ${appJar.name}") }
+        logger.quiet("roverCheck: ${roots.join(', ')} reach ${seen.size()} of the app's classes; ${missing.size()} missing, ${desktop.size()} AWT/Swing")
+        missing.take(30).each { t, from -> logger.quiet("  MISSING ${t}  (from ${from})") }
+        desktop.take(15).each { t, from -> logger.quiet("  AWT/SWING ${t}  (from ${from})") }
+        if (missing && project.findProperty('roverStrict') == 'true') {
+            throw new GradleException("roverCheck: the Pi program reaches ${missing.size()} class(es) its bundle lacks - add the jar to roverLibs or keep the code off them")
+        }
     }
 }
 
