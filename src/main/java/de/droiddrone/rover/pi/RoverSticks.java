@@ -11,7 +11,11 @@ import de.droiddrone.rover.RoverRules;
  *   <li>throttle: the frame's channel 3, on the RC channel RCMAP_THROTTLE names - after the pilot's limit
  *       ({@link RoverRules#limitThrottle}) and the interlock ({@link ThrottleGate}: held at neutral while it says no).</li>
  * </ul>
- * Both parameters are read from the Pixhawk; until both are known no override goes out at all. Every other channel
+ * Both parameters are read from the Pixhawk, and each channel's RCn_REVERSED: ArduPilot applies it to override values
+ * too, and the Pi's word with the PC is "frame steering above 1500 = steering right, frame throttle above 1500 = forward"
+ * - on a reversed channel the Pi sends 3000 - value (after the arming rule, the limit and the interlock, which judge
+ * the frame's own values). Until all four are known (read anew whenever the Pixhawk comes back) no override goes out
+ * at all. Every other channel
  * 1..18 comes from {@link AuxChannels} (by default released): the frame's pitch, yaw and switch channels never reach
  * the Pixhawk (the rover's Lua script toggles a diff lock on a channel held above 1800).
  * <p>
@@ -42,15 +46,20 @@ public final class RoverSticks {
     public static final long MIN_GAP_MS = 20;
     /** The ARM channel counts as on above this (the PC's ArmThrottleGate.ON_ABOVE_US). */
     public static final int ARM_ON_ABOVE_US = 1200;
-    /** MAVLink's "release" in channels 9-18 (UINT16_MAX - 1); 0 there means "ignore". */
-    static final int RELEASE_HIGH = 0xFFFE;
+    /** MAVLink's "ignore this channel" (UINT16_MAX), in channels 1-8 and 9-18 alike. */
+    static final int IGNORE = 0xFFFF;
+    /** A gap between two override frames longer than this is counted late (the rover's RC_FS_TIMEOUT is 0.5 s). */
+    public static final long LATE_MS = 250;
+    /** Modes the sticks drive: changed to only with the newest frame centred (or none fresh: neutral goes out). */
+    static final java.util.Set<Integer> STICK_MODES = java.util.Set.of(RoverRules.MODE_MANUAL, RoverRules.MODE_ACRO,
+            RoverRules.MODE_STEERING, RoverRules.MODE_SIMPLE);
     public static final String RCMAP_ROLL = "RCMAP_ROLL", RCMAP_THROTTLE = "RCMAP_THROTTLE";
 
     private final FcLink fc;
     private final RoverLinkLoss linkLoss;
     private final int armIndex;
     private volatile ThrottleGate gate = ThrottleGate.OPEN;
-    private volatile AuxChannels aux = AuxChannels.RELEASE_ALL;
+    private volatile AuxChannels aux = AuxChannels.LEAVE_ALL;
     private volatile int limitPct = 100;
 
     // under this
@@ -62,7 +71,9 @@ public final class RoverSticks {
     private boolean armHeld;
     private long sentAt;
     private int[] lastSent;
-    private boolean throttleBlocked;
+    private boolean throttleBlocked, stopped;
+    private long sentOkAt, worstGapMs;
+    private int lateFrames;
     private int armAsked, disarmAsked, armRefusedOffCentre, overridesSent;
 
     /** @param armIndex the ARM switch's index in the PC's frame (4 = AUX1); below 4: none, the Pi never arms */
@@ -79,7 +90,7 @@ public final class RoverSticks {
     }
 
     public void aux(AuxChannels a) {
-        aux = a == null ? AuxChannels.RELEASE_ALL : a;
+        aux = a == null ? AuxChannels.LEAVE_ALL : a;
     }
 
     /** The pilot's throttle limit, 5..100 percent of full travel. */
@@ -132,6 +143,11 @@ public final class RoverSticks {
         send(now, false);
     }
 
+    /** A frame now (at most one every {@link #MIN_GAP_MS}): the link-loss rule's neutral. */
+    public void sendNow(long now) {
+        send(now, false);
+    }
+
     /** The Pi's tick: a frame when none went for {@link #REPEAT_MS}. */
     public void tick(long now) {
         send(now, true);
@@ -142,25 +158,75 @@ public final class RoverSticks {
         synchronized (this) {
             if (sentAt != 0 && now - sentAt < (onlyIfDue ? REPEAT_MS : MIN_GAP_MS)) return;
             f = fields(now);
-            if (f == null) return;
+            if (f == null) {
+                sentOkAt = 0; // nothing may go out (map unknown): no gap to count from here
+                return;
+            }
             sentAt = now;
             lastSent = f;
         }
-        if (fc.sendOverride(f)) {
-            synchronized (this) {
-                overridesSent++;
+        boolean ok = fc.sendOverride(f);
+        synchronized (this) {
+            if (!ok) {
+                sentOkAt = 0; // locked or no wire: the stream stopped on purpose, not late
+                return;
             }
+            overridesSent++;
+            if (sentOkAt != 0) {
+                long gap = now - sentOkAt;
+                if (gap > worstGapMs) worstGapMs = gap;
+                if (gap > LATE_MS) lateFrames++;
+            }
+            sentOkAt = now;
         }
+    }
+
+    /**
+     * The Pi is ending: one last frame, steering and throttle at neutral (the Pixhawk stops at once rather than after
+     * its RC_FS_TIMEOUT); nothing but neutral from here.
+     */
+    public void stop() {
+        synchronized (this) {
+            stopped = true;
+            sentAt = 0;
+        }
+        send(FcLink.now(), false);
+    }
+
+    /**
+     * The Pi's own guard on a mode the PC asks: a mode the sticks drive (MANUAL, ACRO, STEERING, SIMPLE) only with
+     * the newest frame centred - switching HOLD to MANUAL with the throttle off centre moves the rover within 89 ms.
+     * No fresh frame: neutral goes out, the mode may be set.
+     */
+    public synchronized boolean modeAllowed(int mode, long now) {
+        if (!STICK_MODES.contains(mode)) return true;
+        boolean fresh = frameAt != 0 && now - frameAt < RoverRules.LINK_LOST_MS;
+        return !fresh || RoverRules.safeToArm(steerUs, throttleUs);
+    }
+
+    /** The longest gap between two override frames sent, ms, since start (or the last call of takeWorstGapMs). */
+    public synchronized long takeWorstGapMs() {
+        long w = worstGapMs;
+        worstGapMs = 0;
+        return w;
+    }
+
+    /** Gaps longer than {@link #LATE_MS} between override frames, since start. */
+    public synchronized int lateFrames() {
+        return lateFrames;
     }
 
     /** The 18 override fields now, or null while RCMAP_ROLL / RCMAP_THROTTLE are not known. Under this. */
     int[] fields(long now) {
         int steerCh = channel(RCMAP_ROLL), throttleCh = channel(RCMAP_THROTTLE);
         if (steerCh < 1 || throttleCh < 1 || steerCh == throttleCh) return null;
+        Boolean steerReversed = reversed(steerCh), throttleReversed = reversed(throttleCh);
+        if (steerReversed == null || throttleReversed == null) return null;
         boolean fresh = frameAt != 0 && now - frameAt < RoverRules.LINK_LOST_MS && !linkLoss.active();
         boolean drive = fresh && fc.armed();
-        int steer = drive ? clamp(steerUs) : RoverRules.NEUTRAL_US;
-        int throttle = drive ? RoverRules.limitThrottle(throttleUs, limitPct) : RoverRules.NEUTRAL_US;
+        if (stopped) drive = false;
+        int steer = drive ? stick(steerUs) : RoverRules.NEUTRAL_US;
+        int throttle = drive ? RoverRules.limitThrottle(stick(throttleUs), limitPct) : RoverRules.NEUTRAL_US;
         boolean blocked;
         try {
             blocked = !gate.throttleAllowed(now);
@@ -169,6 +235,8 @@ public final class RoverSticks {
         }
         throttleBlocked = blocked;
         if (blocked) throttle = RoverRules.NEUTRAL_US;
+        if (steerReversed) steer = 3000 - steer; // the channel's own sense: ArduPilot reverses override values too
+        if (throttleReversed) throttle = 3000 - throttle;
         int[] f = new int[18];
         AuxChannels a = aux;
         for (int c = 1; c <= 18; c++) {
@@ -182,13 +250,22 @@ public final class RoverSticks {
                 try {
                     u = a.us(c);
                 } catch (RuntimeException e) {
-                    u = AuxChannels.RELEASE;
+                    u = AuxChannels.LEAVE;
                 }
-                v = u == AuxChannels.RELEASE ? (c <= 8 ? 0 : RELEASE_HIGH) : Math.max(800, Math.min(2200, u));
+                v = u <= 0 || u >= IGNORE ? IGNORE : Math.max(800, Math.min(2200, u));
             }
             f[c - 1] = v;
         }
         return f;
+    }
+
+    /** RC{ch}_REVERSED as read from the Pixhawk (asked for here), null: not known yet. */
+    private Boolean reversed(int ch) {
+        String name = "RC" + ch + "_REVERSED";
+        fc.requestParam(name);
+        Float v = fc.param(name);
+        if (v == null || v.isNaN()) return null;
+        return v >= 0.5f;
     }
 
     private int channel(String param) {
@@ -198,7 +275,12 @@ public final class RoverSticks {
         return c >= 1 && c <= 18 ? c : -1;
     }
 
-    private static int clamp(int us) {
+    /**
+     * A stick value of the frame as it may go out: 1000..2000; one the frame doesn't really carry (0 = not sent,
+     * UINT16_MAX = "ignore", anything far outside a stick's travel) is the centre - never an end, never 0.
+     */
+    static int stick(int us) {
+        if (us < 900 || us > 2100) return RoverRules.NEUTRAL_US;
         return Math.max(1000, Math.min(2000, us));
     }
 
@@ -248,9 +330,9 @@ public final class RoverSticks {
         return overridesSent;
     }
 
-    /** Both stick channels known: the Pi can send sticks. */
+    /** Both stick channels and their senses known: the Pi can send sticks. */
     public boolean mapKnown() {
         int s = channel(RCMAP_ROLL), t = channel(RCMAP_THROTTLE);
-        return s >= 1 && t >= 1 && s != t;
+        return s >= 1 && t >= 1 && s != t && reversed(s) != null && reversed(t) != null;
     }
 }

@@ -177,7 +177,7 @@ class RoverPiHelloTest {
         a = new RawPc(piAt(), LOOP, "k");
         connectUntil(a, () -> pi.link().inSession(), 3000, "PC A's session");
         helloUntilTaken(a, pi);
-        b = new RawPc(piAt(), InetAddress.getByName("127.0.0.2"), "k"); // another PC: another address
+        b = new RawPc(piAt(), InetAddress.getByAddress(new byte[]{127, 0, 0, 2}), "k"); // another PC: another address
         // while A is heard: B is told where the pilot is, and watches through it
         for (int i = 0; i < 6; i++) {
             a.sticks(1500, 1500, 1500, 1500, 1000);
@@ -205,7 +205,7 @@ class RoverPiHelloTest {
         try (Stream<Path> files = Files.walk(state)) {
             for (Path f : files.filter(Files::isRegularFile).toList()) {
                 String text = Files.readString(f);
-                assertFalse(text.contains("127.0.0"), f + " names an address: " + text);
+                assertFalse(text.contains(LOOP.getHostAddress()) || text.contains(b.socket.getLocalAddress().getHostAddress()), f + " names an address: " + text);
                 assertFalse(text.contains(String.valueOf(a.port())) || text.contains(String.valueOf(b.port())), f + " names a port: " + text);
             }
         }

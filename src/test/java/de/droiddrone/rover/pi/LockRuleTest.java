@@ -211,6 +211,44 @@ class LockRuleTest {
         assertEquals(reading().size(), wire.written.size());
     }
 
+    private static MAVLinkPacket forced(boolean arm, boolean asInt) {
+        if (asInt) {
+            msg_command_int c = new msg_command_int();
+            c.command = 400;
+            c.param1 = arm ? 1 : 0;
+            c.param2 = LockRule.FORCE_MAGIC;
+            return pack(c);
+        }
+        msg_command_long c = new msg_command_long();
+        c.command = 400;
+        c.param1 = arm ? 1 : 0;
+        c.param2 = LockRule.FORCE_MAGIC;
+        return pack(c);
+    }
+
+    @Test
+    void theForceMagicNeverGoesOutLockedOrNot(@TempDir Path state) {
+        RecordingWire wire = new RecordingWire();
+        RoverLock lock = new RoverLock(state);
+        FcLink fc = new FcLink(wire, lock);
+        for (boolean locked : new boolean[]{true, false}) {
+            lock.set(locked);
+            for (boolean arm : new boolean[]{true, false}) {
+                for (boolean asInt : new boolean[]{false, true}) {
+                    MAVLinkPacket p = forced(arm, asInt);
+                    assertFalse(fc.send(p), "forced " + (arm ? "arm" : "disarm") + (locked ? " locked" : " unlocked"));
+                    byte[] f = p.encodePacket();
+                    assertFalse(fc.sendFrame(f, 0, f.length));
+                    assertTrue(LockRule.neverAllowed(p));
+                }
+            }
+        }
+        assertEquals(0, wire.written.size());
+        lock.set(false);
+        assertTrue(fc.armDisarm(true), "the Pi's own ARM: no force");
+        assertEquals(0f, new msg_command_long(MavSession.pad(wire.written.get(0))).param2);
+    }
+
     @Test
     void readsAndTheLinksOwnMessagesPassWhileLocked(@TempDir Path state) {
         RecordingWire wire = new RecordingWire();

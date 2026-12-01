@@ -81,8 +81,8 @@ class RoverSticksTest {
             }
             assertNotNull(out);
             for (int c = 1; c <= 18; c++) {
-                int want = c == 1 ? Math.max(1000, Math.min(2000, f[0] & 0xFFFF))
-                        : c == 2 ? RoverRules.limitThrottle(f[3] & 0xFFFF, pct) : 1000 + c;
+                int want = c == 1 ? RoverSticks.stick(f[0] & 0xFFFF)
+                        : c == 2 ? RoverRules.limitThrottle(RoverSticks.stick(f[3] & 0xFFFF), pct) : 1000 + c;
                 assertEquals(want, out[c - 1], "round " + round + ", channel " + c);
             }
         }
@@ -93,7 +93,7 @@ class RoverSticksTest {
     }
 
     @Test
-    void theDefaultReleasesEveryOtherChannelAndAYawAboveTheTriggerNeverReachesChannel4() throws Exception {
+    void theDefaultLeavesEveryOtherChannelAloneAndAYawAboveTheTriggerNeverReachesChannel4() throws Exception {
         up(true);
         armed();
         long now = FcLink.now();
@@ -102,12 +102,12 @@ class RoverSticksTest {
         int[] f = FakeArduRover.fields(rover.lastOverride());
         assertEquals(1700, f[0], "steering on RCMAP_ROLL's channel 1");
         assertEquals(1600, f[1], "throttle on RCMAP_THROTTLE's channel 2");
-        for (int c = 3; c <= 8; c++) assertEquals(0, f[c - 1], "channel " + c + " released (0)");
-        for (int c = 9; c <= 18; c++) assertEquals(0xFFFE, f[c - 1], "channel " + c + " released (UINT16_MAX-1)");
+        for (int c = 3; c <= 18; c++) assertEquals(0xFFFF, f[c - 1], "channel " + c + " left alone (UINT16_MAX), never 0");
         for (msg_rc_channels_override o : rover.overrides()) {
             int[] all = FakeArduRover.fields(o);
-            for (int c = 3; c <= 18; c++) assertTrue(all[c - 1] == 0 || all[c - 1] == 0xFFFE, "never a pilot value on " + c);
+            for (int c = 3; c <= 18; c++) assertEquals(0xFFFF, all[c - 1], "never a pilot value on " + c);
         }
+        assertEquals(0, rover.badStickFields.get());
     }
 
     @Test
@@ -207,7 +207,7 @@ class RoverSticksTest {
         Waits.waitFor(() -> arms(1).size() == 1, 3000, "ARM asked once");
         Waits.waitFor(() -> fc.armed(), 3000, "armed");
         assertEquals(1, sticks.armAsked());
-        for (msg_rc_channels_override o : rover.overrides()) assertEquals(0, o.chan5_raw, "the ARM switch never goes out as a channel");
+        for (msg_rc_channels_override o : rover.overrides()) assertEquals(0xFFFF, o.chan5_raw, "the ARM switch never goes out as a channel");
         sticks.frame(frame(1500, 1500, 1500, 1500, 1000), 5, now); // off: DISARM, always
         Waits.waitFor(() -> arms(0).size() == 1, 3000, "DISARM");
         Waits.waitFor(() -> !fc.armed(), 3000, "disarmed");

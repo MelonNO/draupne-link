@@ -33,7 +33,8 @@ import java.util.concurrent.TimeUnit;
  */
 final class FakeArduRover implements MavSession.Wire {
     static final int SYSID = 1;
-    final Map<String, Float> params = new ConcurrentHashMap<>(Map.of("RCMAP_ROLL", 1f, "RCMAP_THROTTLE", 2f, "RCMAP_PITCH", 7f, "RCMAP_YAW", 4f));
+    final Map<String, Float> params = new ConcurrentHashMap<>(Map.of("RCMAP_ROLL", 1f, "RCMAP_THROTTLE", 2f, "RCMAP_PITCH", 7f, "RCMAP_YAW", 4f,
+            "RC1_REVERSED", 0f, "RC2_REVERSED", 0f));
     final List<MAVLinkPacket> fromPi = new CopyOnWriteArrayList<>();
     /** Each message from the Pi with the time it came (monotonic ms), same order as fromPi. */
     final List<long[]> fromPiAt = new CopyOnWriteArrayList<>();
@@ -45,6 +46,10 @@ final class FakeArduRover implements MavSession.Wire {
     final java.util.Set<Integer> refusedModes = ConcurrentHashMap.newKeySet();
     volatile long heartbeatMs = 200;
     volatile boolean answerParams = true;
+    /** Says nothing at all (a Pixhawk rebooting, its USB out). */
+    volatile boolean silent;
+    /** Override frames whose steering or throttle channel (by RCMAP) was not a stick value 1000..2000 - 0 above all. */
+    final java.util.concurrent.atomic.AtomicInteger badStickFields = new java.util.concurrent.atomic.AtomicInteger();
     private final BlockingQueue<byte[]> toPi = new LinkedBlockingQueue<>();
     private final Parser parser = new Parser();
     private volatile boolean open = true;
@@ -77,6 +82,7 @@ final class FakeArduRover implements MavSession.Wire {
     }
 
     synchronized void out(MAVLinkPacket p) {
+        if (silent) return;
         p.seq = seq++ & 0xff;
         toPi.add(p.encodePacket());
     }
@@ -90,6 +96,12 @@ final class FakeArduRover implements MavSession.Wire {
             p = MavSession.pad(p);
             fromPi.add(p);
             fromPiAt.add(new long[]{now});
+            if (p.msgid == msg_rc_channels_override.MAVLINK_MSG_ID_RC_CHANNELS_OVERRIDE) {
+                int[] f = fields(new msg_rc_channels_override(p));
+                int st = Math.round(params.getOrDefault("RCMAP_ROLL", 1f)), th = Math.round(params.getOrDefault("RCMAP_THROTTLE", 3f));
+                if (f[st - 1] < 1000 || f[st - 1] > 2000 || f[th - 1] < 1000 || f[th - 1] > 2000) badStickFields.incrementAndGet();
+            }
+            if (silent) continue;
             answer(p);
         }
     }

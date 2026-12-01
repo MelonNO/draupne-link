@@ -127,7 +127,7 @@ public final class PiLink implements AutoCloseable {
     private Thread receiver, sessionThread;
 
     /**
-     * @param bind          the address to listen on (the Pi's Tailscale address; 127.0.0.1 in tests)
+     * @param bind          the address to listen on (the Pi's Tailscale address; the loopback address in tests)
      * @param port          0: one of the system's choosing (tests)
      * @param tailscaleOnly take and answer packets only from Tailscale addresses (TailscaleOnly.peer)
      */

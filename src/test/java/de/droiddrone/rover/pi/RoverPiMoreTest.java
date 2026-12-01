@@ -142,7 +142,7 @@ class RoverPiMoreTest {
     @Test
     void theTcpWireTalksToASimulatorsSerialAndComesBackAfterARestart() throws Exception {
         try (ServerSocket sim = new ServerSocket(0, 1, LOOP)) {
-            MavSession.Wire wire = FcWires.open("tcp:127.0.0.1:" + sim.getLocalPort());
+            MavSession.Wire wire = FcWires.open("tcp:" + LOOP.getHostAddress() + ":" + sim.getLocalPort());
             FcLink fc = new FcLink(wire, new RoverLock(state)).start();
             try {
                 for (int round = 0; round < 2; round++) {
@@ -198,7 +198,7 @@ class RoverPiMoreTest {
     void optionsFromTheCommandLineOverTheStateFolder() throws Exception {
         Files.writeString(state.resolve("rover.properties"), "key=fromfile\nfc=tcp:127.0.0.1:1\nname=RoverDelta\narmIndex=5\n");
         RoverPi.Options o = RoverPi.Options.parse(new String[]{"--state", state.toString(), "--fc", "serial:/dev/ttyACM0:921600",
-                "--bind", "127.0.0.1"});
+                "--bind", LOOP.getHostAddress()});
         assertEquals("fromfile", o.key);
         assertEquals("serial:/dev/ttyACM0:921600", o.fc);
         assertEquals("RoverDelta", o.name);

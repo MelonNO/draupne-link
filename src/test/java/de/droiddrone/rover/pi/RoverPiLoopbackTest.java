@@ -120,11 +120,11 @@ class RoverPiLoopbackTest {
         }, 5000, "the pilot's steering on channel 1 and throttle on channel 2");
         for (msg_rc_channels_override o : rover.overrides()) {
             int[] all = FakeArduRover.fields(o);
-            for (int c = 3; c <= 18; c++) assertTrue(all[c - 1] == 0 || all[c - 1] == 0xFFFE, "channel " + c + " released: " + all[c - 1]);
+            for (int c = 3; c <= 18; c++) assertEquals(0xFFFF, all[c - 1], "channel " + c + " left alone");
         }
-        // the mode bar: SPEED (ACRO 1), its answer back to the PC
-        assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_ACRO)));
-        Waits.waitFor(() -> rover.mode == RoverRules.MODE_ACRO, 3000, "the mode set");
+        // the mode bar: LOITER (no stick mode: taken with the sticks off centre), its answer back to the PC
+        assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_LOITER)));
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_LOITER, 3000, "the mode set");
         Waits.waitFor(() -> pc.getTelemetry().getLastCommandAck() != null && pc.getTelemetry().getLastCommandAck().command() == 176
                 && pc.getTelemetry().getLastCommandAck().result() == 0, 3000, "DO_SET_MODE's answer at the PC");
 
@@ -154,15 +154,19 @@ class RoverPiLoopbackTest {
         assertTrue(o.size() - n0 >= 8, "overrides go on without the pilot: " + (o.size() - n0));
         assertEquals(1500, o.get(o.size() - 1).chan1_raw);
         assertEquals(1500, o.get(o.size() - 1).chan2_raw);
+        assertEquals(0, rover.badStickFields.get());
 
         // frames back: the sticks again, but HOLD stays until the pilot picks a mode
         int modesBefore = rover.commands(176).size();
         startSticks();
         Waits.waitFor(() -> rover.lastOverride().chan1_raw == 1700, 3000, "the pilot's sticks again");
+        assertEquals(RoverRules.MODE_HOLD, rover.mode);
         Thread.sleep(1500);
         assertEquals(RoverRules.MODE_HOLD, rover.mode, "no surprise restart");
         assertEquals(modesBefore, rover.commands(176).size(), "no mode asked by the Pi");
         assertTrue(pi.linkLoss().latched());
+        radio = new short[]{1500, 1500, 1500, 1500, 1000, 1500, 1500, 1500}; // MANUAL only with the sticks centred
+        Thread.sleep(300);
         assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL)));
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_MANUAL, 3000, "the pilot's mode");
         assertFalse(pi.linkLoss().latched());
@@ -177,7 +181,7 @@ class RoverPiLoopbackTest {
         radio = new short[]{1700, 1500, 1500, 1600, 1000, 1000, 1000, 1000};
         startSticks();
         Waits.waitFor(() -> pi.sticks().frames() > 20, 5000, "the pilot's frames at the Pi");
-        assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_ACRO)));
+        assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_LOITER)));
         Thread.sleep(500);
         assertTrue(rover.overrides().isEmpty());
         assertTrue(rover.commands(176).isEmpty());

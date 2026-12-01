@@ -121,7 +121,7 @@ public final class RoverPi implements AutoCloseable {
     private volatile String name;
     private volatile long tunnelUsedAt = Long.MIN_VALUE / 2;
     private volatile boolean open = true;
-    private Thread ticker;
+    private Thread ticker, stickThread;
     // ROVER_SET: the last one's sequence and answer (under this)
     private int lastSetSeq = -1, lastSetResult = RoverWire.RESULT_NONE;
 
@@ -168,6 +168,10 @@ public final class RoverPi implements AutoCloseable {
         if (ticker != null) return this;
         fc.start();
         link.start();
+        stickThread = new Thread(this::stickLoop, "roverPiSticks");
+        stickThread.setDaemon(true);
+        stickThread.setPriority(Thread.MAX_PRIORITY);
+        stickThread.start();
         ticker = new Thread(this::tickLoop, "roverPiTick");
         ticker.setDaemon(true);
         ticker.start();
@@ -231,20 +235,39 @@ public final class RoverPi implements AutoCloseable {
     // ------------------------------------------------------------------ the tick
 
     /**
-     * 50 times a second: the link-loss rule, the steady override frame, telemetry, ROVER_STATE. The rule counts the
-     * silence from the Pi's start while no stick frame has come since: a Pi started anew under an armed rover (it
-     * restarted on the way) stops it too - the Pi's override frames hold the rover's sticks from the start, so no
-     * radio of its own drives it meanwhile.
+     * The override frames' own thread, 50 times a round of {@link #TICK_MS}: the link-loss rule and the steady frame -
+     * nothing else (no PC link, no file, no log): a gap of more than 0.5 s in the frames stops the rover (its
+     * RC_FS_TIMEOUT), RoverSticks counts the late ones. The rule counts the silence from the Pi's start while no stick
+     * frame has come since: a Pi started anew under an armed rover (it restarted on the way) stops it too - the Pi's
+     * override frames hold the rover's sticks from the start, so no radio of its own drives it meanwhile.
      */
-    private void tickLoop() {
-        long stateAt = 0, telemetryAt = 0, phoneStateAt = 0;
+    private void stickLoop() {
         final long startedAt = FcLink.now();
         while (open) {
             long now = FcLink.now();
             try {
                 long lastFrame = sticks.lastFrameAt();
+                boolean wasActive = linkLoss.active();
                 if (linkLoss.tick(now, lastFrame == 0 ? startedAt : lastFrame, fc.armed(), fc.mode())) fc.setMode(RoverRules.MODE_HOLD);
-                sticks.tick(now);
+                if (linkLoss.active() && !wasActive) sticks.sendNow(now); // neutral with the HOLD, not up to a repeat later
+                else sticks.tick(now);
+            } catch (RuntimeException e) {
+                // the next round
+            }
+            try {
+                Thread.sleep(TICK_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    /** The PC's side: telemetry, the phone state record, ROVER_STATE. */
+    private void tickLoop() {
+        long stateAt = 0, telemetryAt = 0, phoneStateAt = 0;
+        while (open) {
+            long now = FcLink.now();
+            try {
                 if (now - phoneStateAt >= 1000) {
                     phoneStateAt = now;
                     telemetry.queuePhoneState(sticks.mapKnown(), link.lastRcSeq(), fc.lastWriteAt() == 0 ? -1 : now - fc.lastWriteAt());
@@ -372,6 +395,10 @@ public final class RoverPi implements AutoCloseable {
         if (k == null) return;
         switch (k.kind) {
             case FcCommand.MODE -> {
+                if (!sticks.modeAllowed(k.mode, FcLink.now())) {
+                    answer(FcLink.CMD_DO_SET_MODE, FcPort.RESULT_DENIED); // a stick mode with the sticks off centre
+                    return;
+                }
                 linkLoss.pilotPickedMode();
                 mode(k.mode, FcLink.CMD_DO_SET_MODE);
             }
@@ -521,9 +548,23 @@ public final class RoverPi implements AutoCloseable {
 
     @Override
     public void close() {
+        if (!open) return;
         open = false;
-        Thread t = ticker;
+        Thread t = ticker, st = stickThread;
         if (t != null) t.interrupt();
+        if (st != null) {
+            st.interrupt();
+            try {
+                st.join(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        try {
+            sticks.stop(); // a last neutral frame: the rover stops now, not after its failsafe's timeout
+        } catch (RuntimeException ignored) {
+            // closing anyway
+        }
         link.close();
         fc.close();
     }
@@ -567,7 +608,8 @@ public final class RoverPi implements AutoCloseable {
                 FcLink f = pi.fcLink();
                 System.out.println("RoverPi: fc " + (f.alive() ? "up, mode " + RoverRules.modeName(f.mode()) + (f.armed() ? ", ARMED" : "") : "DOWN")
                         + ", pilot " + (pi.link().inSession() ? "connected" : "none") + (pi.lock().locked() ? ", LOCKED" : "")
-                        + ", refused by lock " + f.refusedByLock());
+                        + ", refused by lock " + f.refusedByLock() + ", worst override gap " + pi.sticks().takeWorstGapMs()
+                        + " ms, late frames " + pi.sticks().lateFrames());
             }
         }
     }

@@ -65,10 +65,11 @@ public final class FcLink implements FcPort, AutoCloseable {
             {1, 500},     // SYS_STATUS
             {147, 1000},  // BATTERY_STATUS
             {74, 200},    // VFR_HUD
-            {36, 200},    // SERVO_OUTPUT_RAW
+            {36, 200},    // SERVO_OUTPUT_RAW (the switched outputs' read-back needs 4 a second or more)
             {65, 1000},   // RC_CHANNELS
             {2, 1000},    // SYSTEM_TIME
             {242, 5000},  // HOME_POSITION
+            {285, 100},   // GIMBAL_DEVICE_ATTITUDE_STATUS (the camera part)
     };
 
     private final MavSession.Wire wire;
@@ -178,8 +179,7 @@ public final class FcLink implements FcPort, AutoCloseable {
     @Override
     public void requestParam(String name) {
         if (name == null || name.isEmpty() || name.length() > 16) return;
-        paramsWanted.add(name);
-        if (fcSysId > 0) askParam(name);
+        if (paramsWanted.add(name) && fcSysId > 0 && !params.containsKey(name)) askParam(name);
     }
 
     /**
@@ -266,7 +266,7 @@ public final class FcLink implements FcPort, AutoCloseable {
      */
     private boolean out(MAVLinkPacket p, byte[] raw) {
         synchronized (writeLock) {
-            if (lock.locked() && !LockRule.allowedWhileLocked(p)) {
+            if (LockRule.neverAllowed(p) || lock.locked() && !LockRule.allowedWhileLocked(p)) {
                 refused.incrementAndGet();
                 refusedById.computeIfAbsent(p.msgid, k -> new AtomicInteger()).incrementAndGet();
                 return false;
@@ -445,7 +445,13 @@ public final class FcLink implements FcPort, AutoCloseable {
                 return;
             }
             if (fcSysId > 0 && p.sysid != fcSysId && alive()) return; // another autopilot while ours speaks
-            boolean first = fcSysId != p.sysid;
+            // the Pixhawk new, or back after FRESH_MS of silence (rebooted, the USB out and in): every parameter is read
+            // anew - its stick map or channel senses may have changed meanwhile, and nothing is sent on the old ones
+            boolean first = fcSysId != p.sysid || !alive();
+            if (first) {
+                params.clear();
+                streamAskedAt.clear(); // a rebooted Pixhawk forgot its message intervals: asked again at once
+            }
             fcSysId = p.sysid;
             fcCompId = p.compid;
             mavType = h.type;
@@ -459,11 +465,12 @@ public final class FcLink implements FcPort, AutoCloseable {
             if (first) for (String name : paramsWanted) if (!params.containsKey(name)) askParam(name);
         } else if (fcSysId < 0 || p.sysid != fcSysId) {
             return; // not our Pixhawk's
-        } else if (p.compid != fcCompId) {
+        }
+        streamSeenAt.put(p.msgid, now());
+        if (p.compid != fcCompId) {
             callListeners(p); // another component of the rover (its gimbal): for the parts that listen, not the Pi's state
             return;
         }
-        streamSeenAt.put(p.msgid, now());
         switch (p.msgid) {
             case msg_vfr_hud.MAVLINK_MSG_ID_VFR_HUD -> {
                 vfrSpeed = new msg_vfr_hud(p).groundspeed;
