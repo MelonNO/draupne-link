@@ -54,12 +54,19 @@ class ArduNamesTest {
     void theAvoidanceStopsInsideThePcsProtectionAndRtlClimbsStraightUp() {
         Map<String, ArduPlan.Wanted> w = ArduPlan.wanted(ArduPlan.Choices.defaults(1));
         de.droiddrone.pc.air.AirParams air = de.droiddrone.pc.air.AirParams.defaults();
-        assertEquals(8f, w.get("AVD_F_DIST_XY").value());
+        // 2026-12-01 (Q-111): it stops outside the protection - 10 m sideways (2 m over it), 8 m in height. Before, 8 / 8
+        assertEquals(10f, w.get("AVD_F_DIST_XY").value());
         assertEquals(8f, w.get("AVD_F_DIST_Z").value());
         assertEquals(16f, w.get("AVD_W_DIST_XY").value());
         assertEquals(16f, w.get("AVD_W_DIST_Z").value());
-        assertEquals((float) air.radiusM(), w.get("AVD_F_DIST_XY").value(), "the PC's protection radius");
-        assertEquals((float) air.vertM(), w.get("AVD_F_DIST_Z").value(), "the PC's vertical protection");
+        assertEquals((float) air.avoidXyM(), w.get("AVD_F_DIST_XY").value(), "the PC's protection radius and its margin");
+        assertEquals((float) air.avoidZM(), w.get("AVD_F_DIST_Z").value(), "the PC's vertical protection and its margin");
+        assertTrue(air.avoidXyM() > air.radiusM() && air.avoidZM() >= air.vertM(), "never inside the protection");
+        // 2026-12-01 (Q-111): never over the wedge's own spacing - the height step (layerM, 10 m) and the neighbours a rank
+        // apart, hypot(cell, back) (14.1 m): over the step, followers in their places stopped each other (the model: 40 - 91
+        // stops in 350 s of FOLLOW GROUP at 12 / 12)
+        assertTrue(air.avoidZM() < air.layerM(), "under the wedge's height step: " + air.avoidZM());
+        assertTrue(air.avoidXyM() < Math.hypot(air.cellM(), air.backM()), "under the neighbours' distance: " + air.avoidXyM());
         assertEquals(0f, w.get("RTL_CONE_SLOPE").value(), "straight up");
         assertNull(ArduNames.alias("RTL_CONE_SLOPE"), "not renamed in 4.7");
         assertNull(ArduNames.shownBy("RTL_CONE_SLOPE"), "always there");
@@ -67,7 +74,7 @@ class ArduNamesTest {
         p.put("RTL_CONE_SLOPE", 3f);
         List<String> lines = ArduPlan.lines(ArduPlan.plan(ArduPlan.Choices.defaults(1), p));
         assertTrue(lines.contains("RTL_CONE_SLOPE 3 -> 0  (RTL climbs straight up)"), String.join(" | ", lines));
-        assertTrue(lines.contains("AVD_F_DIST_XY -> 8  (8 m sideways; once AVD_ENABLE is on)"), String.join(" | ", lines));
+        assertTrue(lines.contains("AVD_F_DIST_XY -> 10  (10 m sideways; once AVD_ENABLE is on)"), String.join(" | ", lines)); // Q-111
         assertTrue(lines.contains("AVD_W_DIST_Z -> 16  (warn at 16 m; once AVD_ENABLE is on)"), String.join(" | ", lines));
     }
 

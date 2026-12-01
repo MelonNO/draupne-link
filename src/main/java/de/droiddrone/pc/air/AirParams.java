@@ -119,6 +119,30 @@ public record AirParams(
     public static final double KEEP_MARGIN_M = 5;
 
     /**
+     * 2026-12-01 (Q-111): ArduPilot's own avoidance on every DRAUPNE drone (Drone setup's AVD_F_DIST_XY / AVD_F_DIST_Z,
+     * ArduPlan; the kinematic model's lead, VirtualAirspace) stops a drone this far outside the protection
+     * ({@link #radiusM} / {@link #vertM}), not at it. The separation checks stay at the protection. The pilot asked 12 /
+     * 12 (4 m each way). Measured in the model - every FC given the others as TRAFFIC once a second, AP_Avoidance's
+     * closest approach 5 s ahead - AVD_F_DIST_Z over the wedge's 10 m height step stops followers in plain FOLLOW
+     * GROUP (12 / 12: 40 and 91 stops in 350 s with 8 and 16 followers; 2 and 4 at 8 / 8), and each metre of
+     * AVD_F_DIST_XY over 8 adds stops on the wedge's moves, which keep 10 m (Wedge.clearSideM). So 2 m sideways (10 m)
+     * and none in height (8 m): the night's seeds 125 and 270 green (a lead stopped short of a cut-off follower whose
+     * predicted place was 2.5 m off), at a few more stops on moves (a wave 5 against 2, a join while following 2 against
+     * 0, three DISCARDs 42 against 31). Before, 8 / 8: the protection itself.
+     */
+    public static final double AVOID_MARGIN_XY_M = 2, AVOID_MARGIN_Z_M = 0;
+
+    /** 2026-12-01 (Q-111): ArduPilot's AVD_F_DIST_XY, m: the protection radius and {@link #AVOID_MARGIN_XY_M}. */
+    public double avoidXyM() {
+        return radiusM + AVOID_MARGIN_XY_M;
+    }
+
+    /** 2026-12-01 (Q-111): ArduPilot's AVD_F_DIST_Z, m: the vertical protection and {@link #AVOID_MARGIN_Z_M}. */
+    public double avoidZM() {
+        return vertM + AVOID_MARGIN_Z_M;
+    }
+
+    /**
      * AC-35 / FL-9: the settings that don't fit together, in plain words, or null when they do. Says the smallest
      * values that work. AC-6 for the wedge (2026-11-25): the nearest neighbours - a rank apart on one arm, hypot(cell,
      * back) - at least the radius + 5; and the cell at least the radius + 2, the clearance the wedge's moves keep (the

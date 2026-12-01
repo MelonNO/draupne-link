@@ -35,6 +35,9 @@ import java.util.function.Supplier;
  * <p>
  * Each encoder is a loopback connection: the picture goes over (4 bytes a pixel), the packets come back. Only this
  * app's process can use it: it is told a random token, which every connection sends first.
+ * <p>
+ * 2026-12-01 (Q-109, F-248): the recording's copy with the OSD has one of its own (not STANAG's): OpenH264 crashed the
+ * app there too, under OsdVideoWriter.
  */
 public final class EncoderProcess implements PictureEncoder.Factory, AutoCloseable {
     /** The worker's first words on the app's port. */
@@ -50,6 +53,11 @@ public final class EncoderProcess implements PictureEncoder.Factory, AutoCloseab
     private final Supplier<List<String>> command;
     private final Path folder;
     private final Consumer<String> log;
+    /**
+     * 2026-12-01 (Q-109, F-248): the OSD copy's encoder has a process of its own too (it crashed the app in OpenH264):
+     * whose process it is in its lines ("STANAG 4609", "OSD recording"), what comes after a stop, and its own log file.
+     */
+    private final String label, then, logName;
     private final byte[] token = new byte[16];
 
     private final Object lock = new Object();
@@ -68,9 +76,23 @@ public final class EncoderProcess implements PictureEncoder.Factory, AutoCloseab
      * @param folder where the process runs: its crash log and its few lines (stanag-encoder.log) go there
      */
     public EncoderProcess(Supplier<List<String>> command, Path folder, Consumer<String> log) {
+        this(command, folder, log, "STANAG 4609", " The streams start again.", "stanag-encoder.log");
+    }
+
+    /**
+     * 2026-12-01 (Q-109, F-248): a process for someone else than the STANAG streams (the OSD copy's encoder), its
+     * lines and log file its own.
+     * @param label whose it is, at the start of its lines
+     * @param then said after "the encoder process stopped (...)." (with its space), or ""
+     * @param logName its few lines, in folder
+     */
+    public EncoderProcess(Supplier<List<String>> command, Path folder, Consumer<String> log, String label, String then, String logName) {
         this.command = command;
         this.folder = folder;
         this.log = log;
+        this.label = label;
+        this.then = then;
+        this.logName = logName;
         new SecureRandom().nextBytes(token);
     }
 
@@ -111,6 +133,16 @@ public final class EncoderProcess implements PictureEncoder.Factory, AutoCloseab
         }
     }
 
+    /** 2026-12-01 (Q-109, F-248): started now when it isn't running (a failed start is said once, as for an encoder). */
+    @Override
+    public void warmUp() {
+        try {
+            port();
+        } catch (IOException ignored) {
+            // said once by port(); the first encoder tries again
+        }
+    }
+
     /** The worker's port; started (again) first when it isn't running. */
     private int port() throws IOException {
         synchronized (lock) {
@@ -124,7 +156,8 @@ public final class EncoderProcess implements PictureEncoder.Factory, AutoCloseab
                 start();
                 startFailSaid = false;
             } catch (IOException e) {
-                if (!startFailSaid && !closed) log.accept("STANAG 4609: the encoder process couldn't start (" + e.getMessage() + "). Trying again.");
+                // 2026-12-01 (Q-109, F-248): whose process, as the label says (STANAG's or the OSD copy's)
+                if (!startFailSaid && !closed) log.accept(label + ": the encoder process couldn't start (" + e.getMessage() + "). Trying again.");
                 startFailSaid = true;
                 throw new Down(e.getMessage());
             }
@@ -138,7 +171,8 @@ public final class EncoderProcess implements PictureEncoder.Factory, AutoCloseab
         quickDeaths = lived < QUICK_DEATH_MS ? quickDeaths + 1 : 0;
         nextStartAt = MonoClock.ms() + RESTART_WAIT_MS[Math.min(quickDeaths, RESTART_WAIT_MS.length - 1)];
         String why = endedBy != null ? endedBy : "exit code " + exitCode(p);
-        log.accept("STANAG 4609: the encoder process stopped (" + why + "). The streams start again."
+        // 2026-12-01 (Q-109, F-248): the label and what comes next are this process's own (STANAG's or the OSD copy's)
+        log.accept(label + ": the encoder process stopped (" + why + ")." + then
                 + (endedBy == null && crashed(p) ? " Crash log: hs_err_pid" + p.pid() + ".log in the logs folder." : ""));
         endedBy = null;
         process = null;
@@ -176,7 +210,8 @@ public final class EncoderProcess implements PictureEncoder.Factory, AutoCloseab
             cmd.add(Integer.toString(server.getLocalPort()));
             cmd.add(HexFormat.of().formatHex(token));
             p = new ProcessBuilder(cmd).directory(folder.toFile()).redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.appendTo(folder.resolve("stanag-encoder.log").toFile())).start();
+                    // 2026-12-01 (Q-109, F-248): each process its own log file (stanag-encoder.log, osd-encoder.log)
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(folder.resolve(logName).toFile())).start();
             startedAt = MonoClock.ms();
             starts++;
             server.setSoTimeout(250);

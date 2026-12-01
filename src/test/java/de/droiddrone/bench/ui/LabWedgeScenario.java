@@ -229,6 +229,8 @@ class LabWedgeScenario {
      * the map's, a tick old. Q-33: once it is on the under-layer, the lead flies 300 m on ahead - the group follows - and
      * RESERVE ARRIVED is said once, only when the reserve is in its place and the group has closed on the lead (the lead
      * within the leash of its hull, the group still). Nobody above anybody all along (Q-57).
+     * 2026-12-01 (Q-76, "come in low"): over its low point outside the wedge instead of beside BACK, down there instead
+     * of the BACK shaft, straight in under its place instead of along the keel (checkJoin).
      */
     @Test
     void aReserveJoinsFromBelowIntoItsPlace() throws Exception {
@@ -252,11 +254,11 @@ class LabWedgeScenario {
                 rig.waitForLog("CALLED " + f4, 15_000);
                 Wedge w = c.look.wedge;
                 double under = w.underAlt(), over = w.overAlt(4);
-                V2 waitAt = w.waitPoint(4);
+                V2 waitAt = w.lowPoint(4, 4); // 2026-12-01 (Q-76, "come in low"): over its low point - before, beside BACK
                 // down at the under-layer (or in its place already): the lead flies on ahead, the group follows (Q-33). Only
                 // after it has been beside BACK in its approach layer - on its launch it climbs through those heights
                 boolean[] beside = {false};
-                LabFlying.untilSaying(rig, pilot, f4 + " beside the BACK shaft, then down it at the under-layer", 420_000, () -> {
+                LabFlying.untilSaying(rig, pilot, f4 + " over its low point, then down there at the under-layer", 420_000, () -> {
                     Sample s = track.last();
                     if (s == null || s.pos()[i4] == null || s.group() == null) return false;
                     if ("IN_CELL".equals(s.states().get(f4))) return true;
@@ -732,13 +734,15 @@ class LabWedgeScenario {
      * The reserve's way in (Q-46), in the wedge's frame at each sample: beside BACK in its approach layer (over the
      * over-layer), down the BACK shaft, along the keel and out under its place at the under-layer, straight up into
      * place 4; from its way down until it is in, at least a protection radius sideways from each placed drone.
+     * 2026-12-01 (Q-76, "come in low"): over its low point (Wedge.lowPoint, abeam its place outside the wedge) in its
+     * approach layer, down there to the under-layer, straight in under its place, up - no shaft.
      */
     private void checkJoin(AppRig rig, Crew c, Look g3, List<Sample> ss, String f4, List<String> three) {
         Wedge w = c.look.wedge;
         int i4 = c.index.get(f4);
         int place = 4;
-        V2 wait = w.waitPoint(place), back = w.shaft(Wedge.Shaft.BACK, place), under = w.at(place);
-        List<V2> keelWay = List.of(back, w.keel(Wedge.rank(place)), under);
+        V2 wait = w.lowPoint(place, place), back = wait, under = w.at(place);
+        List<V2> keelWay = List.of(back, under);
         double underAlt = w.underAlt(), overAlt = w.overAlt(place), placeAlt = w.alt(place);
         int phase = 0; // 0 coming, 1 beside BACK, 2 down, 3 at the under-layer, 4 climbing, 5 in
         double waitMin = Double.POSITIVE_INFINITY, downOff = 0, keelOff = 0, keelUp = 0, climbOff = 0, nearest = Double.POSITIVE_INFINITY;
@@ -774,14 +778,15 @@ class LabWedgeScenario {
                 }
             }
         }
-        rig.film.remark(String.format(Locale.ROOT, "%s's way in (the placed drones' frame): beside BACK %.1f m from its point; down the shaft %.1f m off it; at the"
-                        + " under-layer %.1f m off the keel's way, %.1f m off its height; climbing %.1f m off its column; nearest a placed drone"
+        rig.film.remark(String.format(Locale.ROOT, "%s's way in (the placed drones' frame): over its low point %.1f m from it; down there %.1f m off it; at the"
+                        + " under-layer %.1f m off its way in, %.1f m off its height; climbing %.1f m off its column; nearest a placed drone"
                         + " sideways: %s. Phases seen: %d of 5.", f4, waitMin, downOff, keelOff, keelUp, climbOff, nearestSaid, phase));
-        rig.check(phase >= 1 && waitMin <= 4, String.format(Locale.ROOT, "%s waited beside the BACK shaft in its approach layer: %.1f m from its"
-                + " point (Q-46)", f4, waitMin));
-        rig.check(phase >= 3 && downOff <= 4, String.format(Locale.ROOT, "%s went down the BACK shaft to the under-layer: %.1f m off it (Q-46)", f4, downOff));
-        rig.check(phase >= 4 && keelOff <= 4 && keelUp <= 3, String.format(Locale.ROOT, "%s went along the keel at the under-layer to under its"
-                + " place: %.1f m off the way, %.1f m off the layer (Q-46)", f4, keelOff, keelUp));
+        rig.check(phase >= 1 && waitMin <= 4, String.format(Locale.ROOT, "%s was over its low point in its approach layer: %.1f m from it"
+                + " (Q-76)", f4, waitMin));
+        rig.check(phase >= 3 && downOff <= 4, String.format(Locale.ROOT, "%s came down outside the wedge to the under-layer: %.1f m off its"
+                + " low point (Q-76)", f4, downOff));
+        rig.check(phase >= 4 && keelOff <= 4 && keelUp <= 3, String.format(Locale.ROOT, "%s went in low to under its place: %.1f m off the way,"
+                + " %.1f m off the layer (Q-76)", f4, keelOff, keelUp));
         rig.check(phase >= 5 && climbOff <= 3.5, String.format(Locale.ROOT, "%s went straight up into place %d: %.1f m off its column (Q-46:"
                 + " enter from below)", f4, place, climbOff));
         rig.check(nearest >= c.look.p.radiusM(), String.format(Locale.ROOT, "%s was never over or under a placed drone on its way in: nearest"

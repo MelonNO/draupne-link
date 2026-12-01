@@ -770,6 +770,8 @@ final class FleetOps {
             }
         });
         link.virtualOnly(host::virtualOnly); // 2026-11-26 (Q-99 flyable demo, safety): the central gate (GroupLink.send)
+        // 2026-12-01 (Q-101, the pilot: "fast"): while DEMO's wedge is up its reserves join twice as fast; else as real
+        link.joinSpeed(() -> host.virtualOnly() ? de.droiddrone.pc.air.GroupController.DEMO_JOIN_SPEED : 1);
         return link;
     }
 
@@ -918,6 +920,19 @@ final class FleetOps {
     }
 
     /**
+     * 2026-12-01 (Q-101, the pilot: "fast"): a reserve on its way into the group now - its call's launch on (not AUTOLAUNCH's
+     * hold, not a DISPATCH), or joining (APPROACH) - and not yet in its place. DEMO's wedge flies it twice as fast
+     * (WedgeDemo). Swing thread (the launches are its).
+     */
+    boolean joining(String drone) {
+        if (drone == null || dispatched.containsKey(drone) || launchOnly.contains(drone)) return false;
+        GroupLink l = link;
+        de.droiddrone.pc.air.GroupController.State in = l == null ? null : l.memberState(drone);
+        if (in != null) return in == de.droiddrone.pc.air.GroupController.State.APPROACH;
+        return launching(drone) && !launchOver(drone);
+    }
+
+    /**
      * F-207: its launch is over though its last launch word stays - its call ended here (settled: in its place, or the
      * pilot's), or its phone said IN GROUP - and no new one is on (an order waiting, a DISPATCH).
      */
@@ -983,7 +998,8 @@ final class FleetOps {
         // asleep and not heard since this PC started: where the PC knows it (its name reply), as CALL RESERVE's list
         // has it (2026-11-25, review R12: the list said ready, and AUTOLAUNCH "its place isn't known")
         if (here == null) here = host.knownPlace(phone);
-        if (active()) { // a formation is up: it launches and joins it, as CALL RESERVE's reserve does
+        // 2026-12-01 (Q-79): a GUIDED POINT's launch goes straight up and holds - its point next, not the formation
+        if (active() && !launchToPoint.containsKey(phone)) { // a formation is up: it launches and joins it, as CALL RESERVE's reserve does
             host.log("AUTOLAUNCH: " + phone + " - up and into the formation.");
             callReserves(1, java.util.Set.of(phone.toLowerCase(java.util.Locale.ROOT)));
             de.droiddrone.common.launch.LaunchWire.Order called = pending.get(phone);
@@ -2077,6 +2093,7 @@ final class FleetOps {
         dropRefusedMarks();
         dropMovedMarks(de.droiddrone.pc.MonoClock.ms());
         tickAutolaunch(de.droiddrone.pc.MonoClock.ms());
+        tickLaunchToPoint(de.droiddrone.pc.MonoClock.ms()); // 2026-12-01 (Q-79): a GUIDED POINT's AUTOLAUNCH up: the point
         resendMarks(de.droiddrone.pc.MonoClock.ms());
         tickGuided(de.droiddrone.pc.MonoClock.ms()); // G6: GUIDED POINTs to drones nobody pilots, until taken
         noteSettled();
@@ -2556,7 +2573,8 @@ final class FleetOps {
 
     /**
      * AC-5 / AL-9 / AL-10: past the floor and on its way, it joins whoever is the lead now - the group's (a new place at
-     * the end, down the BACK shaft and up into it from below: the WEDGE); with the group lost, a new group round the drone
+     * the end, up into it from below: the WEDGE; 2026-12-01, Q-76: down outside the wedge, away from the lead, and in low
+     * under it - before, down the BACK shaft); with the group lost, a new group round the drone
      * the pilot flies; with neither, it holds in its approach layer and the pilot is told. The group refuses it when no
      * layer is under the ceiling (AC-13): it holds and is asked again. Asked again at each of its reports, so a group lost
      * after it joined (before it reached its place) is handled the same way. A cancel after arming changes nothing (FA10).
@@ -2574,14 +2592,15 @@ final class FleetOps {
             // AUTOLAUNCH: it holds where it climbed to while there is no formation; once one is up it joins it, as a
             // reserve does (2026-11-24, the pilot: "If there becomes one available after it has launched it joins")
             GroupLink gl = link;
-            if (gl == null || !gl.active() || !s.passedFloor) {
+            if (gl == null || !gl.active() || !s.passedFloor || launchToPoint.containsKey(drone)) { // 2026-12-01 (Q-79): its point next
                 if (s.state == de.droiddrone.common.launch.LaunchSequence.ON_THE_WAY) {
                     // up: no reserve on the ground any more (2026-11-25, review R11: still marked, DISPATCH counted it and
                     // sent it a route and a launch its phone ignored - again for good -, GROUP FLIGHT listed it a reserve)
                     marked.remove(drone);
                     // 2026-11-27 lab-group-buttons (lab-0100): the height it holds at - its own layer (AC-2), not the floor
                     // for all ("holds at 40 m" from drones holding at 50 and 60 m)
-                    if (heldSaid.add(drone)) host.log("AUTOLAUNCH: " + drone + " holds at " + Math.round(heldAt(drone)) + " m; it joins the next formation.");
+                    if (heldSaid.add(drone) && !launchToPoint.containsKey(drone)) // 2026-12-01 (Q-79): its point next, said then
+                        host.log("AUTOLAUNCH: " + drone + " holds at " + Math.round(heldAt(drone)) + " m; it joins the next formation.");
                 }
                 return;
             }
@@ -2837,6 +2856,23 @@ final class FleetOps {
         return items;
     }
 
+    /** 2026-12-01 (Q-85): DISCARD LEAD on the radio with no drone connected - why it isn't done. */
+    static final String DISCARD_NO_DRONE = "DISCARD LEAD: no drone connected - not done.";
+
+    /**
+     * 2026-12-01 (Q-85, the pilot: "say" - "Read them always: CALL RESERVE works, DISCARD says why not"): the radio's
+     * switch with no drone connected (the window's IdleFleetSwitches). Before, nothing read them then: a press did nothing
+     * and nothing was said. CALL RESERVE as ever (it joins the group in the air, or says why not); DISCARD LEAD says why not.
+     */
+    void onSwitchNoDrone(int event) {
+        if (host.watchOnly() || closed) return; // GU-8; nothing after close
+        if (FleetSwitches.kind(event) == FleetSwitches.DISCARD_LEAD) {
+            SwingUtilities.invokeLater(() -> problem(DISCARD_NO_DRONE));
+            return;
+        }
+        onSwitch(event);
+    }
+
     /** The radio's switch: DISCARD LEAD (FL-6) here; CALL RESERVE is the reserves'. Called off the stick thread's back. */
     void onSwitch(int event) {
         if (host.watchOnly() || closed) return; // GU-8; nothing after close
@@ -3037,9 +3073,19 @@ final class FleetOps {
             if (a != null) l.phone(d, a);
             // NaN: the group's next layer, refused over the ceiling (AC-13, 2026-11-25 WEDGE) - never sent there
             if (!l.addReserve(d, st == null || st.battery == 255 ? 50 : st.battery, Double.NaN, de.droiddrone.pc.MonoClock.ms())) {
+                // 2026-12-01 (Q-88, the pilot: "join"): no layer under the ceiling - it holds (in the mode it was left in,
+                // E3) and joins when one frees, as Q-71's reserves: the log says so once, and again when it joins; asked
+                // again at each tick. The log only: the OSD keeps the new lead's line. Before, never in the group (Q-72's
+                // case: a reserve made the lead, "Lead not in the group: no layer under the ceiling.")
+                if (l.controller() != null) {
+                    discarded.put(d, w);
+                    if (noLayerSaid.add(d)) host.log("DISCARD LEAD: " + d + " holds: " + notTaken(l) + " - joins when one frees.");
+                    continue;
+                }
                 host.log("DISCARD LEAD: " + d + " not in the group: " + notTaken(l) + ".");
                 continue;
             }
+            if (noLayerSaid.remove(d)) host.log(d + " joins: a layer under the ceiling is free."); // 2026-12-01 (Q-88)
             l.track(List.of(d));
             // F-207: the group's lead now - its own new lead's group, led by a later one if the pilot has discarded since
             String lead = l.lead() != null ? l.lead() : w.to();
@@ -3411,6 +3457,53 @@ final class FleetOps {
         return null;
     }
 
+    /** 2026-12-01 (Q-79): GUIDED POINT HERE on the ground - its point once its AUTOLAUNCH is up: drone, {lat, lon, heightM, since}. */
+    private final java.util.Map<String, double[]> launchToPoint = new java.util.LinkedHashMap<>();
+
+    /**
+     * 2026-12-01 (Q-79, the pilot: "make it autolaunch if able then move to the guided point, if not marked as safe to
+     * autolaunch tell the user that"): GUIDED POINT HERE for the drone flown here while it is on the ground. Before, the
+     * point went to the disarmed drone and nothing happened until someone flew it. Now, marked SAFE TO AUTOLAUNCH, it is
+     * AUTOLAUNCHed (straight up over itself, every check of its phone's) and goes to the point once it holds up there
+     * (guidedFor). The window ends its link first: its phone takes no launch while a pilot flies it.
+     * @return null: launching; else why not, in a few words
+     */
+    String launchToPoint(String phone, double lat, double lon, double heightM) {
+        if (host.watchOnly() || closed) return "watching only";
+        if (!isMarked(phone)) return phone + GuidedPoint.NOT_MARKED;
+        if (launching(phone) || launchToPoint.containsKey(phone)) return phone + " is launching already";
+        launchToPoint.put(phone, new double[]{lat, lon, heightM, de.droiddrone.pc.MonoClock.ms()});
+        autolaunch(phone);
+        return null;
+    }
+
+    /** Q-79: once a second - a GUIDED POINT's AUTOLAUNCH up and holding: the point goes; not launched, or not up in time: said. */
+    private void tickLaunchToPoint(long now) {
+        for (java.util.Map.Entry<String, double[]> e : new ArrayList<>(launchToPoint.entrySet())) {
+            String d = e.getKey();
+            double[] p = e.getValue();
+            de.droiddrone.common.launch.LaunchWire.Status s = launches.get(d);
+            boolean up = s != null && s.state == de.droiddrone.common.launch.LaunchSequence.ON_THE_WAY && guidable(d);
+            boolean on = launching(d) || autolaunchWaiting.containsKey(d);
+            GuidedPoint.LaunchStep step = GuidedPoint.launchStep(on, up, now - (long) p[3]);
+            if (step == GuidedPoint.LaunchStep.WAIT) continue;
+            launchToPoint.remove(d);
+            if (step == GuidedPoint.LaunchStep.SEND) {
+                callOver(d); // its own now: no reserve, never asked into a formation
+                String why = guidedFor(d, p[0], p[1], p[2]);
+                if (why != null) problem("GUIDED POINT: " + why + ".");
+                else host.log("GUIDED POINT: " + d + " up - to the point at " + Math.round(p[2]) + " m ...");
+            } else {
+                problem("GUIDED POINT: " + d + (step == GuidedPoint.LaunchStep.NOT_LAUNCHED ? " not launched" : " not up in time") + " - no point sent.");
+            }
+        }
+    }
+
+    /** Q-79: a GUIDED POINT waits for this drone's AUTOLAUNCH (tests). */
+    boolean launchingToPoint(String phone) {
+        return launchToPoint.containsKey(phone);
+    }
+
     /**
      * G6 (review 2026-11-25): a GUIDED POINT sent to a drone nobody pilots went once and was called taken - its phone
      * drops the point without a word (piloted, no GNSS, another PC its commander). Now it is sent again every
@@ -3457,6 +3550,51 @@ final class FleetOps {
             g.lastAt = now;
             l.command(d, de.droiddrone.common.FleetCmd.clear(g.lat, g.lon, g.amsl));
         }
+    }
+
+    /**
+     * 2026-12-01 (Q-80): a drone in the air on its own - not flown here, no pilot's link (its report says so), its fresh
+     * report armed and not landed: OUT OF ACTION asks first and sends it home (sendHome).
+     */
+    boolean inTheAirOnItsOwn(String drone) {
+        if (drone == null || drone.equalsIgnoreCase(String.valueOf(host.flownPhone())) || !flyingNow(drone)) return false;
+        GroupLink l = link;
+        FleetStatus s = l == null ? null : l.status(drone);
+        return s != null && !s.has(FleetStatus.PILOTED);
+    }
+
+    /**
+     * 2026-12-01 (Q-80, the pilot: "Ask first, then send it home (RTL) and mark it, as for the drone you fly"): OUT OF
+     * ACTION on a drone in the air on its own. The group lets it go (a follower's phone takes GUIDED back over an RTL while
+     * the group orders it), this PC's own plans for it end (its call, a guided point, DISCARD LEAD's wait), its phone is
+     * told it is in no group (DISBAND: a reserve's or a holder's launch stands aside, Q-63), and RTL goes as a fleet
+     * command - its phone passes its commander's FcCommand to the FC - again once a second, until a report shows RTL or
+     * SendHome.WAIT_MS (FleetSendHome). Then then.run() on Swing's thread.
+     * @return false: not sent - watching only, or not reachable from here (the caller marks it as before)
+     */
+    boolean sendHome(String drone, Runnable then) {
+        InetSocketAddress a = host.addressOf(drone);
+        if (a == null || host.watchOnly() || closed) return false;
+        GroupLink l;
+        try {
+            l = ensureLink();
+        } catch (java.io.IOException e) {
+            return false;
+        }
+        l.phone(drone, a);
+        if (l.letGo(drone)) host.log("OUT OF ACTION: " + drone + " leaves the group.");
+        waiting.remove(drone);
+        launchToPoint.remove(drone);
+        guidedOut.remove(drone);
+        if (launches.containsKey(drone)) callOver(drone);
+        l.command(drone, de.droiddrone.common.FleetCmd.disband());
+        long sentAt = de.droiddrone.pc.MonoClock.ms();
+        FleetSendHome.start(() -> l.command(drone, de.droiddrone.common.FcCommand.mode(de.droiddrone.pc.ArduModes.RTL)), () -> {
+            FleetStatus s = l.status(drone);
+            long now = de.droiddrone.pc.MonoClock.ms();
+            return s != null && s.mode == de.droiddrone.pc.ArduModes.RTL && l.heardAgoMs(drone, now) <= now - sentAt; // a report since
+        }, host::log, drone, then);
+        return true;
     }
 
     /** Q-6: the drone's home height above sea level as its fleet report says it; NaN: no report, or not known (0). */

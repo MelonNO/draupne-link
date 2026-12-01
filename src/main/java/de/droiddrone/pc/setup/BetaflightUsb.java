@@ -139,14 +139,19 @@ public final class BetaflightUsb implements AutoCloseable {
 
     public static BetaflightUsb open(Port p) throws IOException {
         RestingSticks.opening(); // the resting sticks' holder lets go of the port first
+        BetaflightUsb fc = null;
         try {
-            BetaflightUsb fc = openPort(p);
+            fc = openPort(p);
             fc.other = true;
             return fc;
-        } catch (IOException | RuntimeException e) {
-            RestingSticks.closed();
-            throw e;
+        } finally {
+            RestingSticks.opened(fc); // null: it did not open
         }
+    }
+
+    /** Not closed, and its port still there: a connection left unclosed (a tool that died) stops counting once its port went. */
+    boolean live() {
+        return !closed && wire.isOpen();
     }
 
     /** For {@link RestingSticks}' own connection: no word to itself. */
@@ -615,7 +620,7 @@ public final class BetaflightUsb implements AutoCloseable {
         try {
             closeWire();
         } finally {
-            if (other) RestingSticks.closed();
+            if (other) RestingSticks.closed(this);
         }
     }
 

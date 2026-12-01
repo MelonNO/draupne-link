@@ -50,6 +50,29 @@ public final class ArduSetupWriter {
         return name != null && BOARDS_OWN.matcher(name).matches();
     }
 
+    /** 2026-12-01 (Q-86): a gyro's offsets (INS_GYROFFS_X, INS_GYR2OFFS_Z ...). */
+    private static final java.util.regex.Pattern GYRO_OFFSETS = java.util.regex.Pattern.compile("INS\\d*_GYR\\d*OFFS_[XYZ]");
+
+    /**
+     * 2026-12-01 (Q-86, F-190, the pilot: "bycal"): RESTORE leaves this backup value as the board has it. The gyro offsets
+     * are the board's own only while it measures them at each start (INS_GYRO_CAL 1, ArduPilot's default); with
+     * INS_GYRO_CAL 0 they are a stored calibration, and restored.
+     * @param gyroCalAtStart INS_GYRO_CAL is not 0 on the board after the restore
+     */
+    static boolean keptOnRestore(String name, boolean gyroCalAtStart) {
+        if (!boardsOwn(name)) return false;
+        return gyroCalAtStart || !GYRO_OFFSETS.matcher(name).matches();
+    }
+
+    /**
+     * 2026-12-01 (Q-86): INS_GYRO_CAL as the board will have it after a restore - the backup's, which the restore writes
+     * when the board has it, or the board's own - is not 0. Not known anywhere: ArduPilot's default 1.
+     */
+    static boolean gyroCalAtStart(Map<String, Float> backup, Map<String, Float> now) {
+        Float cal = now.containsKey("INS_GYRO_CAL") && backup.containsKey("INS_GYRO_CAL") ? backup.get("INS_GYRO_CAL") : now.get("INS_GYRO_CAL");
+        return cal == null || Math.round(cal) != 0;
+    }
+
     private final MavSession fc;
     private final Consumer<String> log;
 
@@ -110,11 +133,40 @@ public final class ArduSetupWriter {
         } catch (IOException e) {
             return new Result(null, List.of(), "Couldn't read: " + e.getMessage());
         }
+        return restore(backupFile, want, now);
+    }
+
+    /**
+     * 2026-12-01 (Q-82, F-180): Drone setup's RESTORE BACKUP - the board as it is now saved first (as before every
+     * CONFIRM: a restore is undone by restoring that one), then {@link #restore(Path)}.
+     * @param backupDir where the board's backup goes (AppPaths.arduPilotBackupsDir())
+     */
+    public Result restore(Path backupFile, Path backupDir, java.time.LocalDateTime when) throws InterruptedException {
+        if (fc.armed()) return new Result(null, List.of(), "The drone is armed, or hasn't said: restore only on the bench, disarmed.");
+        Map<String, Float> want, now;
+        try {
+            want = ParamFile.read(backupFile);
+            now = fc.readAllParams(30_000);
+        } catch (IOException e) {
+            return new Result(null, List.of(), "Couldn't read: " + e.getMessage());
+        }
+        Path before = ParamFile.backupName(backupDir, fc.fcSysId(), when);
+        try {
+            ParamFile.write(before, now, "DRAUPNE Link backup before restore\nArduPilot system id " + fc.fcSysId());
+        } catch (IOException e) {
+            return new Result(null, List.of(), "Couldn't save the backup, nothing written: " + e.getMessage());
+        }
+        log.accept("Backup: " + before.getFileName());
+        return restore(backupFile, want, now);
+    }
+
+    private Result restore(Path backupFile, Map<String, Float> want, Map<String, Float> now) throws InterruptedException {
         List<String> written = new ArrayList<>(), kept = new ArrayList<>();
+        boolean gyroCal = gyroCalAtStart(want, now); // 2026-12-01 (Q-86): the gyro offsets restored only with INS_GYRO_CAL 0
         for (Map.Entry<String, Float> e : want.entrySet()) {
             Float have = now.get(e.getKey());
             if (have == null || ArduPlan.same(have, e.getValue())) continue; // a parameter this firmware lacks is left out
-            if (boardsOwn(e.getKey())) {
+            if (keptOnRestore(e.getKey(), gyroCal)) {
                 kept.add(e.getKey());
                 continue;
             }

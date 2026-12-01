@@ -41,6 +41,10 @@ import java.util.Set;
  * may also pause a step over BACK's foot, holding the shaft over it, until the one before - its way in already granted
  * with its place, waiting on nothing anyone in the shaft holds - is a rank on.
  * <p>
+ * 2026-12-01 (Q-76, the pilot's "come in low"): {@link #join} no longer uses a shaft - over its place's {@link #lowPoint}
+ * outside the wedge (holding nothing), down there to the floor layer, straight in under its place and up; it pauses
+ * over its low point or at its foot. The shafts are the re-orders' alone.
+ * <p>
  * "followers" in the moves is the wedge's size: the highest place taken - a drone in it or moving into it, not a
  * reserve still above in its approach layer; a move counts its own places too. The shafts and the over-layer follow it;
  * a move built for a smaller wedge stays safe as it grows (a side shaft holds the place it stands on, the BACK shaft
@@ -183,12 +187,70 @@ public final class Wedge {
     }
 
     /**
-     * Where a reserve waits for the BACK shaft (Q-46), in its own approach layer: beside the shaft, the protection
+     * Where a reserve waited for the BACK shaft (Q-46), in its own approach layer: beside the shaft, the protection
      * (radius + 2) behind it and as much to its right - never over it, where the one coming down would pass it, and off
      * the keel, where the BACK shaft of a bigger wedge stands (another reserve's, promised the next place).
+     * 2026-12-01 (Q-76): no join waits here any more ({@link #join} comes in low, by {@link #lowPoint}); kept for the
+     * airspace a cut-off drone near it holds (GroupController.resourcesNear).
      */
     public V2 waitPoint(int followers) {
         return shaft(Shaft.BACK, followers).plus(new V2(clearSideM(), -clearSideM()));
+    }
+
+    /**
+     * 2026-12-01 (Q-76, the pilot: "come in low"): how far outside the wedge a reserve comes down to the floor layer, at least -
+     * the protection (radius + 2) and 4 m more, as GroupController.resourcesNear counts near (14 m with 8 m): ORCA's
+     * radius + 3 never pushes it off its column by a place it passes, and a drone 2 - 3 m off its way still keeps 10 m.
+     */
+    public double lowOutM() {
+        return clearSideM() + 4;
+    }
+
+    /**
+     * 2026-12-01 (Q-76): where a reserve comes down from its approach layer to the floor layer for this place - outside
+     * the wedge, never through a shaft. A place on an arm (LEFT, RIGHT): level with it, out to its side - its last leg in
+     * sideways, across the group's way, as the join before came out under its place: a leg along the group's way (one
+     * abeam the arm) ended braking against the group setting off, and in the model the climb fell 3.9 m behind its
+     * column. Two cells out (20 m with 10 / 10), and at least {@link #lowOutM} off its arm: the arm is the hull's side
+     * for any size of wedge, so this stays outside it as the wedge grows, hypot(cell, back) = 14.1 m from the arm's next
+     * place and 20 m from its own; a reserve for each place of an arm comes down 14.1 m from the next one's. The point
+     * (BACK; a reserve into an empty wedge): on the keel, {@link #lowOutM} behind the BACK shaft of a wedge of this many
+     * followers. The wedge's frame, from the centre.
+     */
+    public V2 lowPoint(int place, int followers) {
+        return lowPoint(place, followers, way(place));
+    }
+
+    /**
+     * 2026-12-01 (Q-76, the coordinator's review: "pick each reserve's low point and side away from the lead"): its low
+     * point by one of its {@link #ways}. BACK: on the keel, {@link #lowOutM} behind the BACK shaft of a wedge of this
+     * many followers, for any place. LEFT / RIGHT: level with the place, out to that side (the point either side: 14.1 m
+     * from places 2 and 3 and off both arms).
+     */
+    public V2 lowPoint(int place, int followers, Shaft way) {
+        check(place);
+        if (way == Shaft.BACK) return shaft(Shaft.BACK, Math.max(followers, place)).plus(new V2(0, -lowOutM()));
+        int s = way == Shaft.LEFT ? -1 : 1;
+        if (side(place) == -s) throw new IllegalArgumentException("place " + place + " from the other arm's side");
+        // sideways d from the place is d back / hypot(cell, back) off its arm, hypot(d - cell, back) from the arm's next place
+        double out = Math.max(2 * p.cellM(), lowOutM() * Math.hypot(p.cellM(), p.backM()) / p.backM());
+        return at(place).plus(new V2(s * out, 0));
+    }
+
+    /** 2026-12-01 (Q-76): the way a reserve comes in to this place first - LEFT or RIGHT under its arm, BACK along the keel to the point. */
+    public static Shaft way(int place) {
+        return ways(place).get(0);
+    }
+
+    /**
+     * 2026-12-01 (Q-76, the coordinator's review): the ways a reserve may come in to this place, the first best - a place
+     * on an arm by its own side or BACK (along under the keel and out under it, as the join before from BACK's foot); the
+     * point by BACK, LEFT or RIGHT. A way across the wedge to the other arm's side passes under the other arm: none.
+     */
+    public static List<Shaft> ways(int place) {
+        int s = side(place);
+        if (s == 0) return List.of(Shaft.BACK, Shaft.LEFT, Shaft.RIGHT);
+        return List.of(s < 0 ? Shaft.LEFT : Shaft.RIGHT, Shaft.BACK);
     }
 
     // ------------------------------------------------------------------ the frame
@@ -276,30 +338,81 @@ public final class Wedge {
     }
 
     /**
-     * A reserve (or a drone rejoining) into its place (Q-46: "enter from below"): it waits beside BACK in its approach
-     * layer, holding nothing; down the BACK shaft to the under-layer, the keel's crossings at the shaft's rank held on the
-     * way (the over-layer, the places' heights, the under-layer); a hold at the shaft's foot; forward under the keel, out
-     * under its place and straight up into it - granted only with the place itself. approachAlt: above the base.
-     * 2026-11-30 (Q-98, "shorter waits at the shaft"): the under-layer's keel at the shaft's rank (the foot) is held from a
-     * step over it, by the foot's own stage.
+     * A reserve (or a drone rejoining) into its place (Q-46: "enter from below"). 2026-12-01 (Q-76, the pilot's "low":
+     * "approach at the floor layer, straight under its place, then up - no descent through a shaft; several at once along
+     * different ways"): over its {@link #lowPoint} in its approach layer, holding nothing; straight down there to the floor
+     * layer (the under-layer) outside the wedge, holding only that spot ({@link #lowRes}); at the floor layer straight in
+     * under its place and up into it - granted only with the place itself, as before. The point's way is BACK first:
+     * along under the keel, as the join before, and its spot behind BACK holds the keel there at every layer (the BACK
+     * shaft of a bigger wedge). Nothing two reserves for different places of the arms hold is the same: they come in at
+     * once (the proof: AirspacePartsTest.stagesThatHoldNothingInCommonNeverMeet). Before (F-174): one at a time down the
+     * BACK shaft from a wait point beside it - the shaft, the over-layer's keel and the crossing at its rank held from
+     * the approach layer to a step over the floor (25 - 30 s at 2.5 - 3 m/s), then forward under the keel; the lab's
+     * reserves 4 - 5 min from launch to their places, the third of three in the model 144 s. Stages: over, down, in
+     * (under its place and up), and by BACK out and on up. approachAlt: above the base. Its first {@link #ways}.
      */
     public List<Stage> join(int place, int followers, double approachAlt) {
+        return join(place, followers, approachAlt, way(place));
+    }
+
+    /**
+     * 2026-12-01 (Q-76, the coordinator's review: "pick each reserve's low point and side away from the lead"): as
+     * {@link #join(int, int, double)} by one of the place's {@link #ways}. BACK for a place on an arm: down behind BACK
+     * (the keel there held at every layer), along under the keel to its rank, out under it with the keel at its rank
+     * held, a step up, then on up with only its place - the join before from BACK's foot (Q-98's three stages), no shaft.
+     */
+    public List<Stage> join(int place, int followers, double approachAlt, Shaft way) {
         check(place);
-        int f = Math.max(followers, place), k = shaftRank(Shaft.BACK, f);
-        V2 back = shaft(Shaft.BACK, f);
-        Stage wait = new Stage(set(), List.of(new Point(waitPoint(f), approachAlt)), false, false);
-        // 2026-11-30 (Q-98, the pilot's "shorter waits at the shaft"): down the shaft to a height step over the under-layer
-        // (clearUpM) without the foot; the last step down to the foot is the foot's own stage, with the foot. The one before
-        // lets the shaft go as it sets off from the foot (in), so this one comes down meanwhile - never nearer the foot
-        // than clearUpM over it while the one before may be there, and onto it only once that one is a rank on (clearSideM).
-        // Before, it waited at its wait point until the one before was a rank on from the foot as well: in the model 3.8 -
-        // 4.8 s of every hand-over. Never sooner: a drone in the shaft over another going down it would be over that one's
-        // straight-up climb when the PC goes (AC-41), so one drone at a time comes down the shaft - its way down (25 - 30 s
-        // from the approach layers of a wedge of ten at 3 m/s) is the wait that is left
-        Stage down = new Stage(set(shaftRes(Shaft.BACK), keelOverRes(k), xingRes(k)),
-                List.of(new Point(back, approachAlt), new Point(back, underAlt() + clearUpM())), true, false);
-        List<Stage> out = new ArrayList<>(List.of(wait, down, foot(Shaft.BACK, f)));
-        out.addAll(in(Shaft.BACK, f, place)); // 2026-11-26 (Q-98): in two - forward under the keel, then out and up (2026-11-30: up in two)
+        if (!ways(place).contains(way)) throw new IllegalArgumentException("place " + place + " by " + way);
+        int f = Math.max(followers, place);
+        V2 low = lowPoint(place, f, way);
+        // BACK's spot is every BACK join's: it waits beside it, not over it, where another comes down (AirspacePartsTest's
+        // proof: two reserves both by BACK) - the protection behind it and as much to its right, as the BACK shaft's wait
+        // point was; it goes over with its way down. A side's spot is its place's alone: it waits over it
+        V2 waitAt = way == Shaft.BACK ? low.plus(new V2(clearSideM(), -clearSideM())) : low;
+        Stage over = new Stage(set(), List.of(new Point(waitAt, approachAlt)), false, false);
+        Set<String> spot = set(lowRes(place));
+        if (way == Shaft.BACK) { // behind BACK: the keel there at every layer, where a bigger wedge's BACK shaft and keel stand
+            for (int r = 0; r <= shaftRank(Shaft.BACK, f) + 3; r++) {
+                if (Math.abs(keel(r).n() - low.n()) < lowOutM()) spot.addAll(List.of(keelOverRes(r), xingRes(r), keelUnderRes(r)));
+            }
+        }
+        // entersShaft: its column kept clear from the grant on (GroupController.safeVelocities), as BACK's was
+        Stage down = new Stage(spot, List.of(new Point(low, approachAlt), new Point(low, underAlt())), true, false);
+        List<Stage> out = new ArrayList<>(List.of(over, down));
+        if (way != Shaft.BACK) {
+            // level with its place: in under it sideways (the arm's next place's column 10 m behind that way, as the join
+            // before passed it) and straight up - one stage; its first point where it is, so the spot it came down at is
+            // let go as it sets off. Up by a step over the floor (clearUpM), as the join before: there within 2 m of its
+            // column before it climbs on (the lab's climb 3.5 m off it at most, WedgeMovesTest)
+            List<Point> in = new ArrayList<>();
+            in.add(new Point(low, underAlt()));
+            in.addAll(new Way(low, underAlt()).to(at(place), underAlt()).to(at(place), underAlt() + clearUpM()).to(at(place), alt(place)).points());
+            out.add(new Stage(set(colRes(place), placeRes(place)), List.copyOf(in), false, false));
+            return List.copyOf(out);
+        }
+        // BACK: forward along under the keel from behind BACK to its rank, as the join before from BACK's foot - the keel
+        // from its spot to its rank held, with its place; out under it and a step up with the keel at its rank (the point:
+        // that step is its place); then on up with only its place
+        int k = shaftRank(Shaft.BACK, f), r = rank(place);
+        Set<String> res = set(colRes(place), placeRes(place));
+        for (String x : spot) if (x.startsWith("keel:under:")) res.add(x);
+        for (int i = r; i <= k; i++) res.add(keelUnderRes(i));
+        List<Point> in = new ArrayList<>();
+        in.add(new Point(low, underAlt()));
+        in.addAll(new Way(low, underAlt()).to(keel(k), underAlt()).to(keel(r), underAlt()).points());
+        out.add(new Stage(res, List.copyOf(in), false, false));
+        double step = Math.min(underAlt() + clearUpM(), alt(place));
+        List<Point> up = new ArrayList<>();
+        up.add(new Point(keel(r), underAlt())); // where it is: the keel behind its rank let go there
+        up.addAll(new Way(keel(r), underAlt()).to(at(place), underAlt()).to(at(place), step).points());
+        out.add(new Stage(set(keelUnderRes(r), colRes(place), placeRes(place)), List.copyOf(up), false, false));
+        if (alt(place) > step + 1e-9) {
+            List<Point> rest = new ArrayList<>();
+            rest.add(new Point(at(place), step)); // where it is: the keel at its rank let go there
+            rest.addAll(new Way(at(place), step).to(at(place), alt(place)).points());
+            out.add(new Stage(set(colRes(place), placeRes(place)), List.copyOf(rest), false, false));
+        }
         return List.copyOf(out);
     }
 
@@ -394,6 +507,7 @@ public final class Wedge {
      * (BACK's: the under-layer's keel at its rank; a side shaft's: the column of the place it stands on). Granted at
      * once to the drone that has them, it lets go of the way behind. 2026-11-30 (Q-98, "shorter waits at the shaft"):
      * a join comes to BACK's foot by this stage, from a step over it (join) - the foot granted only once free.
+     * 2026-12-01 (Q-76): re-orders only - a join comes in low, by no shaft.
      */
     private Stage foot(Shaft s, int f) {
         Set<String> res = set(shaftRes(s), s == Shaft.BACK ? keelUnderRes(shaftRank(s, f)) : colRes(shaftSpot(s, f)));
@@ -557,6 +671,11 @@ public final class Wedge {
 
     public static String shaftRes(Shaft s) {
         return "shaft:" + s;
+    }
+
+    /** 2026-12-01 (Q-76): the column outside the wedge where a reserve for this place comes down ({@link #lowPoint}). */
+    public static String lowRes(int place) {
+        return "low:" + place;
     }
 
     private static void check(int place) {

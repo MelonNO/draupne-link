@@ -78,6 +78,8 @@ class UnheardLaunchTest {
                 ops.tickUnheardLaunches(t0 + FleetOps.STALE_REPORT_MS + 2000); // once a second: said once
             });
             assertEquals(1, host.log.stream().filter(said::equals).count(), "said once in the log: " + host.log);
+            // 2026-12-01 (Q-89, the pilot: "line" - log and OSD only): no alert - neither its sound nor its banner
+            assertTrue(host.log.stream().noneMatch(l -> l.startsWith("! ")), "no alert (Q-89): " + host.log);
             assertEquals(FleetOps.NOT_HEARD, ops.stateOf("Bravo"), "FLEET's word");
             SwingUtilities.invokeAndWait(() -> ops.refreshOsd(null, MonoClock.ms()));
             assertEquals(said.toUpperCase(java.util.Locale.ROOT), ops.osd().notice(), "and on the OSD");

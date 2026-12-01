@@ -85,4 +85,21 @@ public final class FleetCommandGate {
     public static boolean leadConnect(boolean leadOrderedAsFollower, boolean fromCommander, long sinceLeadOrderMs) {
         return leadOrderedAsFollower && fromCommander && sinceLeadOrderMs >= 0 && sinceLeadOrderMs <= LEAD_CONNECT_MS;
     }
+
+    /**
+     * Whom the commander's order to lead (FleetCmd.LEAD) opens the hand-over for ({@link #leadConnect}): a follower, or
+     * one that stopped being one within {@link #LEFT_GROUP_MS} (the new lead's DISBAND and LEAD come together).
+     * <p>
+     * 2026-12-01 (F-192): and a reserve on its way to the group - its launch under way, or let go by that DISBAND within
+     * {@link #LEFT_GROUP_MS}. Q-72 makes such a reserve the group's lead at once (no layer under the ceiling for it), and
+     * it never was a follower: it got its commander's pilot session only by SessionGate's rules - refused while it flies
+     * if another PC had flown it since its phone app started. Its commander launched it and commands it now; nobody else
+     * gets more than before.
+     * @param follower        a follower now
+     * @param sinceLeftMs     how long since it stopped being a follower, or a reserve on its way was let go (-1: never)
+     * @param reserveOnItsWay its launch is under way now
+     */
+    public static boolean leadOrderOpens(boolean follower, long sinceLeftMs, boolean reserveOnItsWay) {
+        return follower || reserveOnItsWay || sinceLeftMs >= 0 && sinceLeftMs <= LEFT_GROUP_MS;
+    }
 }

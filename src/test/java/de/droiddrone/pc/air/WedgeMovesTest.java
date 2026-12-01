@@ -362,7 +362,8 @@ class WedgeMovesTest {
         r.battery = 95;
         a.follower("R0");
         assertTrue(a.gc.addReserve("R0", 95, new V2(-20, -80), appr, a.now), "taken");
-        V2 back = w.shaft(Wedge.Shaft.BACK, 4), col = w.at(4);
+        // 2026-12-01 (Q-76, "come in low"): at the floor layer at its low point beside the wedge - before, BACK's foot
+        V2 back = w.lowPoint(4, 4), col = w.at(4);
         double under = w.underAlt(), placeAlt = w.alt(4), climbOff = 0, topOff = 0;
         int phase = 0; // 0 coming, 1 at the under-layer (the lead flies off), 2 climbing
         boolean in = false;
@@ -550,8 +551,10 @@ class WedgeMovesTest {
             a.follower("R0");
             assertTrue(a.gc.addReserve("R0", 95, new V2(-20, -80), appr, a.now), "taken");
             GroupController.Member m = a.gc.members().get("R0");
-            V2 back = w.shaft(Wedge.Shaft.BACK, 4);
-            List<V2> keelWay = List.of(back, w.keel(Wedge.rank(4)), w.at(4));
+            // 2026-12-01 (Q-76, "come in low"): its way at the floor layer from its low point beside the wedge straight in
+            // under its place - before, from BACK's foot along the keel, its corner under rank 2, out under place 4
+            V2 back = w.lowPoint(4, 4);
+            List<V2> keelWay = List.of(back, w.at(4));
             double under = w.underAlt(), keelOff = 0, worstGrowth = 0;
             String worstSaid = "-";
             int phase = 0; // 0 coming, 1 at the under-layer (the lead flies off), 2 climbing
@@ -751,6 +754,9 @@ class WedgeMovesTest {
     void theMovesCloseAtTwelveWhileTheGroupFollows() {
         assertEquals(12, Groups.params().moveCapMs(), 1e-9, "the pilot's 12 m/s (Q-98)");
         VirtualAirspace a = Groups.group(12, 171);
+        // 2026-12-01 (Q-77, "following the lead first"): the lead at the moves' 12 m/s - faster, the group follows it at
+        // the catch-up's 15 and the wave waits until it slows (FollowFirstTest); before, at its 15
+        a.copters.get("LEAD").pilotSpeed = Groups.params().moveCapMs();
         a.pilot = Groups.goTo(0, 3000, a.copters.get("LEAD").u); // far ahead: the group follows
         a.run(25);
         String home = Groups.inPlace(a, 1).id;

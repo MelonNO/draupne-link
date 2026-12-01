@@ -206,7 +206,8 @@ class SitlParamNamesTest {
         de.droiddrone.pc.air.AirParams air = de.droiddrone.pc.air.AirParams.defaults();
         assertEquals(8.0, air.radiusM(), "the PC's protection sideways (Q-57)");
         assertEquals(8.0, air.vertM(), "the PC's protection in height (Q-57)");
-        assertEquals(8f, after.get("AVD_F_DIST_XY"), "AVD_F_DIST_XY: too close inside 8 m sideways");
+        // 2026-12-01 (Q-111): it stops 2 m outside the protection sideways (AirParams.avoidXyM). Before, 8
+        assertEquals(10f, after.get("AVD_F_DIST_XY"), "AVD_F_DIST_XY: too close inside 10 m sideways");
         assertEquals(8f, after.get("AVD_F_DIST_Z"), "AVD_F_DIST_Z: ... and 8 m in height");
         assertEquals(16f, after.get("AVD_W_DIST_XY"), "AVD_W_DIST_XY: warned at 16 m");
         assertEquals(16f, after.get("AVD_W_DIST_Z"), "AVD_W_DIST_Z: warned at 16 m");

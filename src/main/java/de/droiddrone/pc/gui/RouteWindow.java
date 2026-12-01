@@ -241,9 +241,10 @@ final class RouteWindow extends JDialog {
         Route copy = r.copy();
         ControlLink l = link.get();
         boolean airborne = l != null && airborne(l);
+        double fromAmsl = airborne ? startAmsl(l) : Double.NaN; // 2026-12-01 (F-175): the way out from its own height
         Thread t = new Thread(() -> {
             try {
-                RoutePlanner.Plan p = RoutePlanner.plan(copy, from, !airborne, terrain, RoutePlanner.Limits.ARDUCOPTER_DEFAULT);
+                RoutePlanner.Plan p = RoutePlanner.plan(copy, from, !airborne, fromAmsl, terrain, RoutePlanner.Limits.ARDUCOPTER_DEFAULT);
                 RouteProfile prof = RouteProfile.of(p, RouteProfile.Battery.DEFAULT, null);
                 SwingUtilities.invokeLater(() -> {
                     if (serial != planSerial) return;
@@ -341,7 +342,35 @@ final class RouteWindow extends JDialog {
     private boolean fitsWhereItIs(ControlLink l, RoutePlanner.Plan p) {
         double[] from = start();
         return from != null && p.takeoff() != airborne(l)
-                && de.droiddrone.pc.map.Mercator.distanceM(p.startLat(), p.startLon(), from[0], from[1]) <= REPLAN_MOVED_M;
+                && de.droiddrone.pc.map.Mercator.distanceM(p.startLat(), p.startLon(), from[0], from[1]) <= REPLAN_MOVED_M
+                && (p.takeoff() || heightFits(p.startAmslM(), startAmsl(l))); // 2026-12-01 (F-175)
+    }
+
+    /** 2026-12-01 (F-175): in the air, the plan's start this much higher than the drone is now: planned again first. */
+    static final double REPLAN_LOWER_M = 5;
+
+    /**
+     * 2026-12-01 (F-175): a plan made in the air still fits the drone's height (above sea level, the map's; NaN: not
+     * known). Its way out climbs from where the drone was: come lower since, its first leg was never checked from there.
+     * Planned not knowing it (its home's ground not looked up yet) and known now: planned again. Higher is clear of
+     * the way planned.
+     */
+    static boolean heightFits(double plannedAmsl, double nowAmsl) {
+        if (Double.isNaN(nowAmsl)) return true; // not known now: as before (UPLOAD looks its home's ground up first)
+        return !Double.isNaN(plannedAmsl) && nowAmsl >= plannedAmsl - REPLAN_LOWER_M;
+    }
+
+    /**
+     * 2026-12-01 (F-175): the drone's height above sea level as the plan counts it - its home's ground on the map and
+     * its height over home (the mission's heights are the map's, MissionBuilder); NaN: either not known.
+     */
+    private double startAmsl(ControlLink l) {
+        FcTelemetry.Home home = l.getTelemetry().getHome();
+        return startAmsl(home == null ? Double.NaN : terrain.heightM(home.latDeg(), home.lonDeg()), l.getTelemetry().getAltitude());
+    }
+
+    static double startAmsl(double homeGroundAmsl, FcTelemetry.Altitude alt) {
+        return alt == null || Double.isNaN(homeGroundAmsl) ? Double.NaN : homeGroundAmsl + alt.meters();
     }
 
     private void upload() {

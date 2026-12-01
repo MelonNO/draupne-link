@@ -2264,6 +2264,15 @@ public class ControlLink {
     public static final int FC_COMMAND_MIN_PC_BUILD = 65;
 
     /**
+     * 2026-12-01 (Q-87, F-191): the first phone app that passes the mode channel's "ignore" (UINT16_MAX) on to ArduPilot
+     * (RcOverride) - the one a mode kept after a take-over in the air needs (RcSession: Q-4). F-191's fix came in
+     * 2.3.0-pc.58-fleet, but main released pc.58 to pc.64 without it (pc.64: DRAUPNE Link 1.0.73), so the number that
+     * tells it is the fleet's next, 2.3.0-pc.65-fleet - as {@link #FC_COMMAND_MIN_PC_BUILD}. An older app gets the mode
+     * switch's position, as before Q-4.
+     */
+    public static final int MODE_KEEP_MIN_PC_BUILD = 65;
+
+    /**
      * Fleet AP-6 / G2: the pilot's command to an ArduPilot flight controller (FcCommand: a mode, mission START / PAUSE /
      * CONTINUE), in this PC's own pilot session only - never as a spectator or watcher. Sent twice (unnumbered: one lost
      * and the button would do nothing; a mode set twice is the same mode). The FC's answer comes back as

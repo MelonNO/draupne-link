@@ -101,14 +101,33 @@ public final class RoutePlanner {
      * A route planned: out from the start through its points (then hold, B5), and back the same way reversed (B6).
      * takeoff: the drone starts on the ground at start (a NAV_TAKEOFF first); else it is in the air there ("fly to
      * here").
+     * <p>
+     * 2026-12-01 (F-175): startAmslM - the drone's own height at the start when it was planned in the air (NaN: on the
+     * ground, or not known); climbFirst - it is lower there than the way out needs: the mission's first item is the
+     * start itself at the way out's first height (out's first waypoint), a climb in place before it leaves.
      */
-    public record Plan(Route route, double startLat, double startLon, boolean takeoff, Line out, Line back, Limits limits) {}
+    public record Plan(Route route, double startLat, double startLon, boolean takeoff, Line out, Line back, Limits limits,
+                       double startAmslM, boolean climbFirst) {}
 
     /**
      * The route flown from start ({lat, lon}). Throws {@link MissingTerrain} when any ground height on the way out or
      * back is not known.
      */
     public static Plan plan(Route route, double[] start, boolean takeoff, TerrainSource terrain, Limits limits) throws MissingTerrain {
+        return plan(route, start, takeoff, Double.NaN, terrain, limits);
+    }
+
+    /**
+     * 2026-12-01 (F-175): the same from a drone in the air at startAmslM (height above sea level, the map's: its home's
+     * ground and its height over home; NaN: not known - planned as if at the route's height, as before). Before, the
+     * way out was planned as if the drone were at the route's height already: the mission leaves the start out, so a
+     * drone hovering at 25 m flew a straight line from there to the first waypoint 70 m up, its climb never checked
+     * against the ground (a hill right after the start). Now the way out begins at its own height: it climbs along the
+     * first leg as fast as it may (RT-4), under the set height only by what it hasn't climbed yet (never lower over the
+     * ground than it starts); where the ground ahead needs more than that, it climbs in place first ({@link Plan#climbFirst}).
+     */
+    public static Plan plan(Route route, double[] start, boolean takeoff, double startAmslM, TerrainSource terrain,
+                            Limits limits) throws MissingTerrain {
         if (route.size() == 0) throw new IllegalArgumentException("a route needs a point");
         List<double[]> out = new ArrayList<>(); // {lat, lon, height above ground, route point number}
         out.add(new double[]{start[0], start[1], route.heightAt(0), -1});
@@ -122,9 +141,15 @@ public final class RoutePlanner {
         Map<Long, double[]> missing = new LinkedHashMap<>();
         Samples so = sample(out, terrain, missing), sb = sample(back, terrain, missing);
         if (!missing.isEmpty()) throw new MissingTerrain(new ArrayList<>(missing.values()));
-        return new Plan(route.copy(), start[0], start[1], takeoff, line(so, route.smoothingM(), limits),
-                line(sb, route.smoothingM(), limits), limits);
+        double from = takeoff ? Double.NaN : startAmslM; // F-175: a take-off starts on the ground (NAV_TAKEOFF climbs)
+        boolean[] climbFirst = {false};
+        Line o = line(so, route.smoothingM(), limits, from, climbFirst);
+        return new Plan(route.copy(), start[0], start[1], takeoff, o, line(sb, route.smoothingM(), limits, Double.NaN, null),
+                limits, from, climbFirst[0]);
     }
+
+    /** F-175: a climb in place under this is none (the mission's first item at once reached). */
+    static final double CLIMB_FIRST_MIN_M = 1.0;
 
     /** The path sampled every metre (vertices among the samples): where, how far along, the ground, the set height. */
     private record Samples(double[] along, double[] lat, double[] lon, double[] ground, double[] height, int[] vertexAt, int[] vertexNumber) {}
@@ -180,21 +205,41 @@ public final class RoutePlanner {
         return lon;
     }
 
-    private static Line line(Samples s, double smoothing, Limits limits) {
+    /**
+     * @param startAmsl  F-175: the drone's own height at the start (NaN: at the way's first height, as before)
+     * @param climbFirst F-175: set [0] when it must climb in place before it leaves (null: not asked)
+     */
+    private static Line line(Samples s, double smoothing, Limits limits, double startAmsl, boolean[] climbFirst) {
         int n = s.along.length;
-        double[] floor = new double[n];
+        double[] floor = new double[n], groundMax = new double[n];
         // the higher ground of a sample and its neighbours: the line runs straight from one sample to the next, so
         // with both ends over the higher of the two grounds, a step or peak between samples stays under it too
         for (int i = 0; i < n; i++) {
             double g = s.ground[i];
             if (i > 0) g = Math.max(g, s.ground[i - 1]);
             if (i < n - 1) g = Math.max(g, s.ground[i + 1]);
+            groundMax[i] = g;
             floor[i] = g + s.height[i];
         }
         // RT-4: descents no steeper than allowed (forward), climbs no steeper - started early enough (backward)
         double up = limits.climbGrade(), down = limits.descentGrade();
         for (int i = 1; i < n; i++) floor[i] = Math.max(floor[i], floor[i - 1] - down * (s.along[i] - s.along[i - 1]));
         for (int i = n - 2; i >= 0; i--) floor[i] = Math.max(floor[i], floor[i + 1] - up * (s.along[i + 1] - s.along[i]));
+        if (!Double.isNaN(startAmsl) && startAmsl < floor[0] - EPS) {
+            // 2026-12-01 (F-175): the drone is lower at the start than the way needs there. On the way out it may be
+            // under the set height only by what it can't have climbed yet: the clearance it starts with, plus its climb
+            // so far at the climb limit (never lower over the ground than it is now) - started early enough as any climb
+            // (backward). Where the ground needs more than it climbs along the leg from where it is, it climbs in place
+            // first (z0). From there it climbs as fast as it may until it meets the floor: the line's floor is the lower
+            // of the two.
+            double keep = Math.max(0, startAmsl - s.ground[0]);
+            double[] low = new double[n];
+            for (int i = 0; i < n; i++) low[i] = groundMax[i] + Math.min(s.height[i], keep + up * (s.along[i] - s.along[0]));
+            for (int i = n - 2; i >= 0; i--) low[i] = Math.max(low[i], low[i + 1] - up * (s.along[i + 1] - s.along[i]));
+            double z0 = Math.min(floor[0], Math.max(startAmsl, low[0]));
+            for (int i = 0; i < n; i++) floor[i] = Math.min(floor[i], z0 + up * (s.along[i] - s.along[0]));
+            if (climbFirst != null) climbFirst[0] = z0 > startAmsl + CLIMB_FIRST_MIN_M;
+        }
 
         // RT-3: as few waypoints as keep the line within [floor, floor + smoothing] and the slopes within the limits
         List<Integer> at = new ArrayList<>();

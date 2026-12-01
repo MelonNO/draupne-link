@@ -43,6 +43,8 @@ public record RouteProfile(double outM, double backM, double outS, double backS,
             outS += Math.max(0, out.waypoints().get(0).altAmslM() - out.ground()[0]) / lim.climbMs();
             int last = back.ground().length - 1;
             backS += Math.max(0, back.waypoints().get(back.waypoints().size() - 1).altAmslM() - back.ground()[last]) / lim.descentMs();
+        } else if (plan.climbFirst()) { // 2026-12-01 (F-175): its climb in place before it leaves takes time too
+            outS += Math.max(0, out.waypoints().get(0).altAmslM() - plan.startAmslM()) / lim.climbMs();
         }
         double perS = battery.percentPerMinute() / 60;
         int low = out.lowestClearanceIndex();

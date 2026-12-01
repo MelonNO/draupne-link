@@ -821,8 +821,8 @@ class LabRouteScenario {
                 pressModeBar(ui, rig, "GO");
                 pilot.until("AUTO again: the mode bar's GO", 10_000, () -> lab.mode(d) == LabForBench.AUTO);
                 Integer toAfter = lab.wpCurrent(d);
-                // the bar's GO after LOI (not after its own PAUSE) is START "from the first point" by its own words;
-                // ArduPilot entering AUTO resumes its mission where it was (MIS_RESTART 0): what it did is said
+                // 2026-12-01 (Q-78, the pilot: "continue"): the bar's GO after LOI is CONTINUE - on from where it was, as
+                // its words say (before: START "from the first point"); ArduPilot resumes its mission there: what it did is said
                 rig.film.remark("Flying to item " + toBefore + " before LOI, to item " + toAfter + " after GO.");
 
                 // 4. to the route's end: it holds there in AUTO

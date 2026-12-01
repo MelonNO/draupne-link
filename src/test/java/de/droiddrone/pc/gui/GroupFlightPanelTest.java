@@ -21,6 +21,15 @@ class GroupFlightPanelTest {
                 3, 1, 9, 0, 0, FleetCards.NO_TEMP, FleetCards.NO_TEMP, null, null);
     }
 
+    /**
+     * 2026-12-01 (Q-105): a drone awake and in the air with nobody at its sticks - FLEET's ARMED - NO PILOT sign; only
+     * such a drone is offered to ADD.
+     */
+    static FleetCards.Card inTheAir(String name) {
+        return new FleetCards.Card(name, false, MapView.Kind.ACTIVE, FleetCards.ARMED_NO_PILOT, Double.NaN, -1, 50, false, -1, 0, 1000,
+                3, 1, 9, 0, 0, FleetCards.NO_TEMP, FleetCards.NO_TEMP, null, null);
+    }
+
     @Test
     void beforeAGroupItListsTheDronesToAddAndStartsWithThem() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
@@ -29,7 +38,7 @@ class GroupFlightPanelTest {
             FleetOps ops = FleetOpsTest.ops("MobileAlpha", log);
             try {
                 GroupFlightPanel p = new GroupFlightPanel(ops);
-                p.refresh(List.of(card("MobileAlpha", MapView.Kind.ACTIVE), card("MobileBravo", MapView.Kind.ACTIVE),
+                p.refresh(List.of(card("MobileAlpha", MapView.Kind.ACTIVE), inTheAir("MobileBravo"), // 2026-12-01 (Q-105): in the air
                         card("MobileCharlie", MapView.Kind.OUT_OF_ACTION)));
                 List<String> t = p.texts();
                 assertEquals("NO GROUP - NEXT LEAD Alpha", t.get(0)); // shown as "Alpha" (2026-11-24, the pilot)
@@ -71,9 +80,10 @@ class GroupFlightPanelTest {
             FleetOps ops = FleetOpsTest.ops("MobileAlpha", log);
             try {
                 GroupFlightPanel p = new GroupFlightPanel(ops);
+                // 2026-12-01 (Q-105): the others in the air - only the FC type leaves one out here
                 List<FleetCards.Card> cards = List.of(card("MobileAlpha", MapView.Kind.ACTIVE).withFc("ARDU"),
-                        card("MobileBravo", MapView.Kind.ACTIVE).withFc("BTFL"), card("MobileCharlie", MapView.Kind.ACTIVE).withFc("ARDU"),
-                        card("MobileDelta", MapView.Kind.ACTIVE), card("MobileEcho", MapView.Kind.ASLEEP).withFc("INAV"));
+                        inTheAir("MobileBravo").withFc("BTFL"), inTheAir("MobileCharlie").withFc("ARDU"),
+                        inTheAir("MobileDelta"), card("MobileEcho", MapView.Kind.ASLEEP).withFc("INAV"));
                 p.refresh(cards);
                 List<String> t = p.texts();
                 assertTrue(t.contains("Charlie"), "an ArduPilot drone to add: " + t);
@@ -87,6 +97,42 @@ class GroupFlightPanelTest {
                 assertFalse(ops.isChosen("MobileBravo"));
                 p.refresh(cards);
                 assertFalse(p.texts().contains("Bravo"), p.texts().toString());
+            } finally {
+                ops.close();
+            }
+        });
+    }
+
+    /**
+     * 2026-12-01 (Q-105, the pilot: "Offer only drones awake and in the air"): ADD offered sleeping drones (STANDBY, DEEP
+     * SLEEP, OVERWATCH) and drones on the ground - START then said why one couldn't come. Now only a drone awake and in
+     * the air (armed, nobody at its sticks). One chosen before stays listed, to be left out. Before Q-105 Charlie (on the
+     * ground) and the sleepers were offered.
+     */
+    @Test
+    void addOffersOnlyDronesAwakeAndInTheAir() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            Theme.install();
+            List<String> log = new ArrayList<>();
+            FleetOps ops = FleetOpsTest.ops("MobileAlpha", log);
+            try {
+                GroupFlightPanel p = new GroupFlightPanel(ops);
+                List<FleetCards.Card> cards = List.of(card("MobileAlpha", MapView.Kind.ACTIVE), inTheAir("MobileBravo"),
+                        card("MobileCharlie", MapView.Kind.ACTIVE), card("MobileDelta", MapView.Kind.STANDBY),
+                        card("MobileEcho", MapView.Kind.ASLEEP), card("MobileFoxtrot", MapView.Kind.OVERWATCH));
+                p.refresh(cards);
+                List<String> t = p.texts();
+                assertTrue(t.contains("Bravo"), "awake and in the air: offered - " + t);
+                for (String n : List.of("Charlie", "Delta", "Echo", "Foxtrot")) assertFalse(t.contains(n), n + " is not offered: " + t);
+                assertEquals(1, t.stream().filter("ADD"::equals).count(), "one ADD: " + t);
+                ops.choose("MobileCharlie", true); // chosen while it flew, landed since
+                p.refresh(cards);
+                assertTrue(p.texts().contains("Charlie"), "still listed, to be left out: " + p.texts());
+                // nothing in the air: said so
+                p.refresh(List.of(card("MobileAlpha", MapView.Kind.ACTIVE), card("MobileDelta", MapView.Kind.STANDBY)));
+                ops.choose("MobileCharlie", false);
+                p.refresh(List.of(card("MobileAlpha", MapView.Kind.ACTIVE), card("MobileDelta", MapView.Kind.STANDBY)));
+                assertTrue(p.texts().contains("No other drones in the air."), p.texts().toString());
             } finally {
                 ops.close();
             }

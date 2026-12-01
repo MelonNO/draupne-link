@@ -126,6 +126,45 @@ final class MapGroupLayer {
         return out;
     }
 
+    /** 2026-12-01 (Q-74): a landing spot's mark's radius, pixels. */
+    static final double LANDING_R = 7;
+
+    /**
+     * 2026-12-01 (Q-74, F-169; the pilot: "mark" - "don't hover here" for the lead): a small mark at each cut-off
+     * drone's landing spot (its rally point) while it is on its way there - a ring with an arrow down in it, the keep-out
+     * zone's red on a dark edge. Whatever the zoom, the same size; with or without the group's label. Before, a lead
+     * flown onto such a spot had only TRAFFIC to say a drone would come down there.
+     */
+    static void paintLandings(Graphics2D g, GroupLink.Picture p, MapProjection proj) {
+        if (p == null || p.landing().isEmpty()) return;
+        Graphics2D g2 = (Graphics2D) g.create();
+        try {
+            Theme.smooth(g2);
+            for (double[] ll : p.landing().values()) {
+                Point2D s = proj.toScreen(ll[0], ll[1]);
+                double x = s.getX(), y = s.getY(), r = LANDING_R;
+                if (x < -r - 4 || y < -r - 4 || x > proj.w() + r + 4 || y > proj.h() + r + 4) continue;
+                Path2D arrow = new Path2D.Double(); // down: it comes down here
+                arrow.moveTo(x, y - 4);
+                arrow.lineTo(x, y + 3.5);
+                arrow.moveTo(x - 3, y + 0.5);
+                arrow.lineTo(x, y + 3.5);
+                arrow.lineTo(x + 3, y + 0.5);
+                Ellipse2D ring = new Ellipse2D.Double(x - r, y - r, 2 * r, 2 * r);
+                g2.setColor(new Color(0, 0, 0, 150));
+                g2.setStroke(new BasicStroke(3.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(ring);
+                g2.draw(arrow);
+                g2.setColor(KEEP_OUT);
+                g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(ring);
+                g2.draw(arrow);
+            }
+        } finally {
+            g2.dispose();
+        }
+    }
+
     /** The label's top: over the keep-out zone, pixels. */
     private static double labelTop(Shape keepOut) {
         return keepOut.getBounds2D().getMinY() - 20;

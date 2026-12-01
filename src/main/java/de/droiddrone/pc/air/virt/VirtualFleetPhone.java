@@ -326,6 +326,16 @@ public final class VirtualFleetPhone implements AutoCloseable {
                         baroDriftM = 0; // as the phone's Mavlink: disarmed only, the barometer calibrated where it stands
                         baroCals.incrementAndGet();
                     }
+                    // 2026-12-01 (Q-80): RTL from its commander (OUT OF ACTION in the air), as the phone's Mavlink.command
+                    // sets any mode - home, and its reports say RTL while it goes
+                    if (k != null && k.kind == de.droiddrone.common.FcCommand.MODE && k.mode == MODE_RTL && armed) synchronized (copter) {
+                        auto = false;
+                        holding = false;
+                        copter.apply(FleetIntent.rtl(rtlAltM()), refLat, refLon);
+                        repoTarget = null;
+                        ownStop.asked(MODE_RTL); // the PC's mode (Q-62), as the phone's Mavlink.setMode
+                        fleetRtl = true;
+                    }
                 }
                 case FleetCmd.MARK -> launchMark(c.data, c.at, c.length, now);
                 case FleetCmd.LAUNCH -> {
@@ -343,6 +353,7 @@ public final class VirtualFleetPhone implements AutoCloseable {
                 }
                 case FleetCmd.DISBAND -> {
                     synchronized (copter) {
+                        if (seq.underWay()) reserveLetGoAt = now; // 2026-12-01 (F-192): as FleetRole - its LEAD may come with it
                         seq.letGo(); // Q-63: a reserve on its way is let go too, as the phone's FleetRole (letGoTick)
                     }
                     if (brain != null) {
@@ -354,7 +365,13 @@ public final class VirtualFleetPhone implements AutoCloseable {
                 case FleetCmd.LEAD -> { // as FleetRole: a follower told to lead lets its commander's session in (FL-6)
                     if (c.length < 4) break;
                     boolean lead = c.data[c.at + 1] != 0;
-                    boolean follower = brain != null || leftGroupAt != 0 && now - leftGroupAt <= FleetCommandGate.LEFT_GROUP_MS;
+                    // 2026-12-01 (F-192): as FleetRole - a reserve on its way too (Q-72 makes it the lead at once)
+                    long left = Math.max(leftGroupAt, reserveLetGoAt);
+                    boolean onItsWay;
+                    synchronized (copter) {
+                        onItsWay = seq.underWay();
+                    }
+                    boolean follower = FleetCommandGate.leadOrderOpens(brain != null, left == 0 ? -1 : now - left, onItsWay);
                     if (!lead) leadOrderedAt = 0;
                     else if (!inSession() && follower && (leadOrderedAt == 0 || now - leadOrderedAt > FleetCommandGate.LEAD_CONNECT_MS)) leadOrderedAt = now;
                 }
@@ -423,6 +440,7 @@ public final class VirtualFleetPhone implements AutoCloseable {
      * (see CATCH_UP_MAX_STEPS): the loop's body as it was, run once for each step due.
      */
     private long step(long now, long lastBrain) {
+        limits(); // 2026-12-01 (Q-101): DEMO's reserve on its way in, twice as fast
         autoTick();
         launchTick(now);
         ownStop.fcMode(arduMode(), now); // Q-28: its heartbeat, as the phone's Mavlink reads it
@@ -450,6 +468,50 @@ public final class VirtualFleetPhone implements AutoCloseable {
         copter.step(STEP_MS / 1000.0, windE, windN, groundAmsl); // Q-99 (2026-11-26): DEMO CONTROLS' wind (0 unless set)
         if (sticksFly) flightClock(STEP_MS / 1000.0);
         return lastBrain;
+    }
+
+    /**
+     * 2026-12-01 (Q-101; the pilot: "fast" - "In DEMO only, the reserves fly twice as fast (the rest as real)"): while DEMO
+     * has it as a reserve on its way in (WedgeDemo, from FleetOps.joining), its FC's own limits this many times the real
+     * ones - its launch climb and its join's climbs and descents (its FC's own rates), the top speed and the acceleration
+     * the PC then asks of it (GroupController.DEMO_JOIN_SPEED). 1: as real - every other time, and outside DEMO.
+     */
+    private volatile double reserveSpeed = 1;
+    /** Its real limits {maxSpeed, climb, descent, accel, accelU, jerk} while sped up, and by how much; null: as real. */
+    private double[] realLimits;
+    private double limitsK = 1;
+
+    public void reserveSpeed(double k) {
+        reserveSpeed = Double.isNaN(k) || k < 1 ? 1 : k;
+    }
+
+    public double reserveSpeed() {
+        return reserveSpeed;
+    }
+
+    /** Q-101: its limits as reserveSpeed has them now - sped up (k for speeds, k^2 for accelerations) or as real (under the copter's lock). */
+    private void limits() {
+        double k = reserveSpeed;
+        if (k == limitsK) return;
+        VirtualCopter c = copter;
+        if (realLimits != null) { // as real first
+            c.maxSpeed = realLimits[0];
+            c.climb = realLimits[1];
+            c.descent = realLimits[2];
+            c.accel = realLimits[3];
+            c.accelU = realLimits[4];
+            c.jerk = realLimits[5];
+            realLimits = null;
+        }
+        limitsK = k;
+        if (k <= 1) return;
+        realLimits = new double[]{c.maxSpeed, c.climb, c.descent, c.accel, c.accelU, c.jerk};
+        c.maxSpeed *= k;
+        c.climb *= k;
+        c.descent *= k;
+        c.accel *= k * k;
+        c.accelU *= k * k; // NaN stays NaN: its height then at accel, sped up with it
+        c.jerk *= k * k * k;
     }
 
     /**
@@ -498,6 +560,7 @@ public final class VirtualFleetPhone implements AutoCloseable {
             s.routeState = route == null && rally == null ? 0 : de.droiddrone.common.MissionUpload.DONE;
             s.routePercent = route == null ? 0 : 100;
             s.mode = auto || holding ? 3 : 5; // at its LOITER_UNLIM ArduPilot stays in AUTO
+            if (fleetRtl && copter.mode() == VirtualCopter.Mode.RTL) s.mode = MODE_RTL; // 2026-12-01 (Q-80): its commander's RTL
             boolean asPhone = flagsAsPhone; // F-205: the real phone's flags (see flagsAsPhone)
             if (asPhone ? armed : armed && !copter.landed) s.flags |= FleetStatus.ARMED;
             if (copter.gnssOk) s.flags |= FleetStatus.GNSS;
@@ -755,6 +818,8 @@ public final class VirtualFleetPhone implements AutoCloseable {
     private volatile int lastPcPort;
     /** FL-6 as FleetRole: when its commander's order to lead came to it as a follower (0: none), and when it left the group. */
     private volatile long leadOrderedAt, leftGroupAt;
+    /** 2026-12-01 (F-192), as FleetRole: when a DISBAND let this reserve go on its way (0: never). */
+    private volatile long reserveLetGoAt;
     private volatile int sessions, sticksTaken;
     /** When the current session's first stick frame came (wall clock; 0: none yet). */
     private volatile long firstStickAt;
@@ -1032,6 +1097,9 @@ public final class VirtualFleetPhone implements AutoCloseable {
 
     // ---- fleet RT-8 in the pilot's session: UPLOAD from the route window, as the real phone takes it (Udp's MissionBlock
     // case, then Mavlink's upload over USB and the status record) - here "read back" at once
+
+    /** 2026-12-01 (Q-80): its commander sent it home (RTL) by a fleet command - its reports say RTL while it flies that. */
+    private volatile boolean fleetRtl;
 
     /** The phone app's version as it reports it: pc.65-fleet and up take FcCommand and MissionBlock (ControlLink.FC_COMMAND_MIN_PC_BUILD). */
     public static final String APP_VERSION = "2.3.0-pc.65-fleet";

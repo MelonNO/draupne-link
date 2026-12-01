@@ -191,6 +191,31 @@ final class GuidedPoint {
         return arduMode == de.droiddrone.pc.ArduModes.GUIDED;
     }
 
+    /**
+     * 2026-12-01 (Q-79, the pilot: "make it autolaunch if able then move to the guided point, if not marked as safe to
+     * autolaunch tell the user that"): GUIDED POINT HERE for the drone flown here while it is on the ground - AUTOLAUNCH
+     * first, then the point (FleetOps.launchToPoint). Not marked: these words after its name, nothing launched.
+     */
+    static final String NOT_MARKED = " not marked SAFE TO AUTOLAUNCH - not launched";
+    /** Q-79: its AUTOLAUNCH not up and holding this long after the press: the point is dropped, and said. */
+    static final long LAUNCH_WAIT_MS = 180_000;
+
+    /** Q-79: what a GUIDED POINT waiting for its drone's AUTOLAUNCH does now. */
+    enum LaunchStep { WAIT, SEND, NOT_LAUNCHED, TOO_LONG }
+
+    /**
+     * Q-79: up and holding (its launch says so, its report flying with nobody at its sticks): the point goes; its launch
+     * over without it up (refused, cancelled, failed - or never started): not launched; else it waits LAUNCH_WAIT_MS.
+     * @param launching its AUTOLAUNCH is on: waiting for its report, ordered, or under way
+     * @param up        up and holding where AUTOLAUNCH took it
+     * @param ageMs     since the press
+     */
+    static LaunchStep launchStep(boolean launching, boolean up, long ageMs) {
+        if (up) return LaunchStep.SEND;
+        if (!launching) return LaunchStep.NOT_LAUNCHED;
+        return ageMs > LAUNCH_WAIT_MS ? LaunchStep.TOO_LONG : LaunchStep.WAIT;
+    }
+
     /** The right-click's GUIDED POINT HERE for this drone, with the height kept (NaN: asked at the press): "...: B @ 40 M". */
     static String hereItem(String drone, double heightM) {
         return ITEM + ": " + drone + (Double.isNaN(heightM) ? "" : " @ " + Math.round(heightM) + " M");

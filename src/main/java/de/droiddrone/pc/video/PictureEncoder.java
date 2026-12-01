@@ -11,6 +11,14 @@ public interface PictureEncoder extends AutoCloseable {
     /** Makes encoders: {@code width x height}, at {@code fps}, {@code bitRate} bits a second, a key frame every {@code gop}. */
     interface Factory {
         PictureEncoder open(int width, int height, int fps, int bitRate, int gop) throws IOException;
+
+        /**
+         * 2026-12-01 (Q-109, F-248): ready for a first encoder without making one - the encoder process started now,
+         * so a recording's first pictures don't wait for it. May take a second: not on a thread that must not wait.
+         * Nothing for the encoder in this process.
+         */
+        default void warmUp() {
+        }
     }
 
     /** In this process, as up to 1.0.67. */

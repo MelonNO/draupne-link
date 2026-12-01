@@ -109,7 +109,48 @@ class ArduModeBarTest {
         bar.press(ArduModeBar.Action.LOITER);
         bar.update(ardu, ArduModes.LOITER, null, 4);
         bar.press(ArduModeBar.Action.START);
-        assertEquals(FcCommand.MISSION_START, kind(last(sent)), "LOITER pressed, not PAUSE: START again");
+        // 2026-12-01 (Q-78, the pilot: "continue"): this said "LOITER pressed, not PAUSE: START again"
+        assertEquals(FcCommand.CONTINUE, kind(last(sent)), "LOI pressed on the route: GO goes on from where it was");
+    }
+
+    /**
+     * 2026-12-01 (Q-78, the pilot: "continue"): the mode bar's GO after LOI on a running route goes on from where it was
+     * (CONTINUE, as ArduPilot does) and GO's tip says so. Before, GO sent START and its words said "from the first point".
+     * Not after a mode the radio's switch gave, nor after RTL: START then, as before.
+     */
+    @Test
+    void goAfterLoiOnARouteGoesOnFromWhereItWas() {
+        List<byte[]> sent = new ArrayList<>();
+        ArduModeBar bar = new ArduModeBar(c -> sent.add(c));
+        FcTelemetry.Status ardu = new FcTelemetry.Status(true, List.of("ARM", "AUTO"), List.of(), 0, 0, 0, true, "AUTO");
+        bar.update(ardu, ArduModes.AUTO, null, 0);
+        assertEquals("II: hold the route here", bar.tip(ArduModeBar.Action.START));
+        bar.press(ArduModeBar.Action.LOITER);
+        assertEquals(ArduModes.LOITER, FcCommand.read(last(sent), last(sent).length).mode);
+        bar.update(ardu, ArduModes.LOITER, null, 1);
+        assertEquals("GO: on from where it was", bar.tip(ArduModeBar.Action.START), "the words say so");
+        bar.press(ArduModeBar.Action.LOITER); // LOI again while it holds: still the route's hold
+        bar.update(ardu, ArduModes.LOITER, null, 2);
+        bar.press(ArduModeBar.Action.START);
+        assertEquals(FcCommand.CONTINUE, kind(last(sent)), "GO after LOI: CONTINUE, not START");
+        assertTrue(ArduModeBar.Action.START.tip.contains("on from where it was"), ArduModeBar.Action.START.tip);
+        assertFalse(ArduModeBar.Action.START.tip.contains("START"), "no START from the first point in its words");
+
+        // the radio's switch took it out of the hold (POS HOLD), then LOI: no route held - START
+        bar.update(ardu, ArduModes.AUTO, null, 3);
+        bar.press(ArduModeBar.Action.LOITER);
+        bar.update(ardu, ArduModes.POSHOLD, null, 4);
+        bar.press(ArduModeBar.Action.LOITER);
+        bar.update(ardu, ArduModes.LOITER, null, 5);
+        bar.press(ArduModeBar.Action.START);
+        assertEquals(FcCommand.MISSION_START, kind(last(sent)), "the switch ended the hold: START");
+
+        // RTL on the route: START (not the route's hold)
+        bar.update(ardu, ArduModes.AUTO, null, 6);
+        bar.press(ArduModeBar.Action.RTL);
+        bar.update(ardu, ArduModes.RTL, null, 7);
+        bar.press(ArduModeBar.Action.START);
+        assertEquals(FcCommand.MISSION_START, kind(last(sent)), "after RTL: START");
     }
 
     @Test

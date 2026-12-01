@@ -202,12 +202,14 @@ class LabFleetScenario {
                 // 2026-12-01 F-247 (fin-lab: this scene was older than F-215): the mode taken over in the air is kept until
                 // the mode switch stands at POS HOLD - never at STABILIZE (Q-94) - and the switch stood at POS HOLD from the
                 // start, so it never moved there. The middle keeps POS HOLD; up again ends the hold
+                // 2026-12-01 (Q-94, the pilot: "any position - once it has stood still ~0.4 s"): the middle held would end
+                // the hold at STABILIZE now - only a flick through it (under RcSession.MODE_SETTLE_MS) keeps POS HOLD
                 rig.radio.sticks(0, 0, 0, 0); // throttle mid: holds its height in STABILIZE's manual throttle more or less
                 int holdFrom = rig.log().size();
                 rig.radio.aux(2, 0);
-                Ui.pause(1500);
-                rig.check(lab.mode(d) == LabForBench.POSHOLD, "the mode switch in the middle keeps POS HOLD while the mode is kept (F-215 / Q-94): mode " + lab.mode(d));
-                rig.radio.aux(2, 1); // up, and it stands: the hold ends
+                Ui.pause(150);
+                rig.radio.aux(2, 1); // up again, and it stands: the hold ends
+                rig.check(lab.mode(d) == LabForBench.POSHOLD, "a flick to the middle keeps POS HOLD while the mode is kept (F-215): mode " + lab.mode(d));
                 waitForLogSince(rig, holdFrom, "Mode switch at POS HOLD: the mode is the switch's again.", 10_000);
                 pilot.until("POSHOLD at the hold's end", 10_000, () -> lab.mode(d) == LabForBench.POSHOLD);
 

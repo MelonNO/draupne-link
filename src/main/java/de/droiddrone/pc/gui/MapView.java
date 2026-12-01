@@ -427,7 +427,11 @@ class MapView extends JComponent {
         }
     }
 
-    /** Every drone's path on the map, each in its sign's colour; the flown drone's only while its sign shows. */
+    /**
+     * Every drone's path on the map, each in its sign's colour; the flown drone's only while its sign shows. 2026-12-01
+     * (Q-93, the pilot: "60s_all" - "the follower drones have a different colour and are more transparent"): the last
+     * PATH_MS behind every drone, as built; a follower's in its own colour (pathColor) and fainter (pathAlpha).
+     */
     private void paintPaths(Graphics2D g0, MapProjection proj, boolean flownShown) {
         if (!pathsShown || forPicture) return;
         long now = pathClock.getAsLong();
@@ -435,7 +439,10 @@ class MapView extends JComponent {
         try {
             g.setComposite(AlphaComposite.SrcOver); // faded over the map, also in a picture (snapshot paints with Src)
             synchronized (paths) {
-                for (NetDrone d : netDrones) paintPath(g, paths.get(pathKey(d.name())), pathColor(d, d.sign()), now, proj);
+                for (NetDrone d : netDrones) {
+                    DroneIcons.Sign sign = d.sign();
+                    paintPath(g, paths.get(pathKey(d.name())), pathColor(d, sign), pathAlpha(sign), now, proj); // Q-93
+                }
                 FlightTrack.Point last = track == null ? null : track.last();
                 if (flownShown && last != null) paintPath(g, paths.get(FLOWN_PATH), flownColor(last), now, proj);
             }
@@ -450,6 +457,11 @@ class MapView extends JComponent {
      * line in c. Legs wholly off the map are left out.
      */
     static void paintPath(Graphics2D g, java.util.Collection<double[]> path, Color c, long now, MapProjection proj) {
+        paintPath(g, path, c, 1, now, proj);
+    }
+
+    /** As above, alpha (0..1) of the way opaque at its newest (2026-12-01, Q-93: a follower's fainter). */
+    static void paintPath(Graphics2D g, java.util.Collection<double[]> path, Color c, double alpha, long now, MapProjection proj) {
         if (path == null || path.size() < 2) return;
         int n = path.size(), i = 0;
         double[] xs = new double[n], ys = new double[n], age = new double[n];
@@ -470,7 +482,7 @@ class MapView extends JComponent {
                 boolean out = level <= 0 || Math.max(xs[j - 1], xs[j]) < -4 || Math.min(xs[j - 1], xs[j]) > proj.w() + 4
                         || Math.max(ys[j - 1], ys[j]) < -4 || Math.min(ys[j - 1], ys[j]) > proj.h() + 4;
                 if (run != null && (out || level != runLevel)) {
-                    strokePath(g, run, runLevel, pass == 0, c);
+                    strokePath(g, run, runLevel, pass == 0, c, alpha);
                     run = null;
                 }
                 if (out) continue;
@@ -481,13 +493,13 @@ class MapView extends JComponent {
                 }
                 run.lineTo(xs[j], ys[j]);
             }
-            if (run != null) strokePath(g, run, runLevel, pass == 0, c);
+            if (run != null) strokePath(g, run, runLevel, pass == 0, c, alpha);
         }
     }
 
     /** A run of a path's legs at one step of fading: the dark edge, or the line in c. */
-    private static void strokePath(Graphics2D g, Path2D run, int level, boolean edge, Color c) {
-        double k = level / (double) PATH_LEVELS;
+    private static void strokePath(Graphics2D g, Path2D run, int level, boolean edge, Color c, double alpha) {
+        double k = level / (double) PATH_LEVELS * alpha; // Q-93: a follower's fainter, its dark edge with it
         g.setColor(edge ? new Color(0, 0, 0, (int) Math.round(90 * k)) : Theme.alpha(c, (int) Math.round(235 * k)));
         g.draw(run);
     }
@@ -995,6 +1007,9 @@ class MapView extends JComponent {
                 if (tool == Tool.NONE && e.getClickCount() == 1 && onDronePicked != null) {
                     NetDrone picked = netDroneAt(e.getX(), e.getY());
                     if (picked != null) { // 2026-11-10 (the pilot): picked on the map, picked in the PHONE list and FLEET
+                        // 2026-12-01 (Q-106, F-244; the pilot: "ring"): its rings and small name here too, as a pick in
+                        // FLEET gives them - before, the click chose its PHONE row and FLEET row, the map stayed as it was
+                        highlight(picked.name());
                         onDronePicked.accept(picked.name());
                         return;
                     }
@@ -2507,6 +2522,7 @@ class MapView extends JComponent {
                 GroupFloor f = groupFloor;
                 groupHoverArea = forPicture ? null : MapGroupLayer.hoverArea(group, proj);
                 groupFloorButtons = MapGroupLayer.paint(g, group, proj, f != null && f.shown(), groupHover || forPicture);
+                MapGroupLayer.paintLandings(g, group, proj); // 2026-12-01 (Q-74): the cut-off drones' landing spots
             } else {
                 groupFloorButtons = null;
             }
@@ -2537,7 +2553,8 @@ class MapView extends JComponent {
             // rest); the drone flown here over all of it
             paintNetDrones(g, proj);
             if (demoLayer != null) demoLayer.over(g, proj); // WEDGE DEMO: its drones over the others, under the flown one
-            if (!forPicture) GroundViewLayer.paintOverwatchAlerts(g, overwatchMarks, proj);
+            // 2026-12-01 (Q-91, F-198): an alert's name goes while its own drone is hovered - its detailed tag stands there
+            if (!forPicture) GroundViewLayer.paintOverwatchAlerts(g, overwatchMarks, proj, hoveredNet);
             if (last != null) paintDrone(g, last, proj);
             else if (!forPicture && replayPath == null && demoLayer == null) paintNoPosition(g, w, h); // WEDGE DEMO: its lead is the one flown
             // the drones' tags over the signs: the hovered drone's name and state (2026-11-26: its neighbours' signs
@@ -3021,6 +3038,18 @@ class MapView extends JComponent {
 
     /** A follower's flight path (FLIGHT PATHS): lilac, apart from the flown drone's blue. */
     static final Color FOLLOWER_PATH_COLOR = new Color(0xce93d8);
+
+    /**
+     * 2026-12-01 (Q-93, the pilot: "the follower drones have a different colour and are more transparent"): a follower's
+     * path this much of the way opaque at its newest, the lead's and every other drone's full - a wedge's followers'
+     * paths read as one faint band behind the drones, the lead's line stands out.
+     */
+    static final double FOLLOWER_PATH_ALPHA = 0.45;
+
+    /** How opaque a drone's path is at its newest, by its sign: a follower's FOLLOWER_PATH_ALPHA, any other's 1. */
+    static double pathAlpha(DroneIcons.Sign sign) {
+        return sign == DroneIcons.Sign.FOLLOWER ? FOLLOWER_PATH_ALPHA : 1;
+    }
 
     /** A drone's sign colour: its Kind's; 1.0.64: an overwatch that sees nothing in the warning colour. */
     static Color signColor(NetDrone d) {

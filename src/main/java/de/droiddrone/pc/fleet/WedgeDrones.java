@@ -50,6 +50,12 @@ public final class WedgeDrones implements AutoCloseable {
      */
     public static final int MIN_COUNT = 4;
     /**
+     * 2026-12-01 (Q-103; the pilot: "five" - "5, and the scenario works (a lead + 4 called in)"): DEMO's show, one to fly
+     * and four to call - what his PC has (26 names, his 10 phones', DEMO's own 11: 5 left). From here on nothing asks for
+     * more names; under it the log says what PHONE would free.
+     */
+    public static final int SHOW_COUNT = 5;
+    /**
      * Their ground, AMSL: level, their own (the window's fleet logic takes the same while DEMO runs). 2026-11-27 Q-99 demo
      * (the DEMO bench scene): 100 m, not 0 - a phone sends home 0 for "not known", and FleetOps read every wedge drone's
      * home so: FLEET's HEIGHT "-" for every drone not flown here, GUIDED POINT refused ("isn't reported flying"), a
@@ -128,8 +134,10 @@ public final class WedgeDrones implements AutoCloseable {
             close();
             throw e;
         }
+        // 2026-12-01 (Q-103, the pilot: "five", not "forget"): five or more - one to fly, four to call - say no more;
+        // before, every row short of ten asked to forget phones
         this.log.accept("Wedge: " + phones.size() + " ArduPilot drones on the ground, to be marked SAFE TO AUTOLAUNCH."
-                + (phones.size() < COUNT ? " (" + COUNT + " if more drone names were free: PHONE, forget phones no longer used)" : ""));
+                + (phones.size() < SHOW_COUNT ? " (" + SHOW_COUNT + " if more drone names were free: PHONE, forget phones no longer used)" : ""));
     }
 
     private VirtualFleetPhone phone(String name, int host, int slot, double e, double n, double battery) throws IOException {

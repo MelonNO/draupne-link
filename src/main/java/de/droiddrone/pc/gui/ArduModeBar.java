@@ -32,7 +32,9 @@ final class ArduModeBar extends JPanel {
         LOITER("LOI", "LOITER: hold here", ArduModes.LOITER),
         RTL("RTL", "RTL: come home", ArduModes.RTL),
         LAND("LND", "LAND here", ArduModes.LAND),
-        START("GO", "Route: START, or go on after PAUSE", ArduModes.AUTO);
+        // 2026-12-01 (Q-78, the pilot: "continue"): GO after LOI on a running route goes on from where it was, as
+        // ArduPilot does - before, the tip said START (and GO sent it) as if from the first point
+        START("GO", "Route: GO. After LOI or II: on from where it was", ArduModes.AUTO);
 
         final String label, tip;
         final int mode;
@@ -50,7 +52,10 @@ final class ArduModeBar extends JPanel {
     private Action refused;
     private long refusedAt;
     private Action lastSent;
-    /** GO paused a running route (the drone holds in LOITER): the next GO goes on from where it was. */
+    /**
+     * GO paused a running route (the drone holds in LOITER): the next GO goes on from where it was. 2026-12-01 (Q-78):
+     * LOI pressed on a running route too.
+     */
     private boolean paused;
 
     /** @param send sends a command (ControlLink.sendFcCommand); false: not sent */
@@ -68,7 +73,10 @@ final class ArduModeBar extends JPanel {
         setVisible(false);
     }
 
-    /** What a press sends. GO: PAUSE while the route runs (AUTO), CONTINUE after a PAUSE, else START from the first point. */
+    /**
+     * What a press sends. GO: PAUSE while the route runs (AUTO), CONTINUE after a PAUSE or LOI (2026-12-01, Q-78: on from
+     * where it was), else START (ArduPilot flies a new route from its first point; one it left off, from where it was).
+     */
     byte[] commandFor(Action a) {
         return switch (a) {
             case LOITER -> FcCommand.mode(ArduModes.LOITER);
@@ -83,7 +91,11 @@ final class ArduModeBar extends JPanel {
         if (!isVisible()) return; // GU-8: hidden (not this PC's own ArduPilot drone): a press sends nothing
         byte[] c = commandFor(a);
         if (!send.test(c)) return;
-        paused = a == Action.START && modeNow == ArduModes.AUTO;
+        // 2026-12-01 (Q-78): LOI on a running route holds it as GO's own PAUSE does - the next GO goes on (CONTINUE);
+        // LOI again while it holds keeps that; anything else ends it
+        boolean onRoute = modeNow == ArduModes.AUTO;
+        paused = onRoute ? a == Action.START || a == Action.LOITER : a == Action.LOITER && paused;
+        tips();
         lastSent = a;
         ackBeforePress = newestAck; // only an answer after this press is this press's
         pressedAt = lastNow;
@@ -142,8 +154,22 @@ final class ArduModeBar extends JPanel {
         if (paused && mode != ArduModes.LOITER && mode != ArduModes.AUTO) paused = false;
         if (mode != modeNow || refused != null) {
             modeNow = mode;
+            tips();
             for (Button b : buttons) b.repaint();
         }
+    }
+
+    /** 2026-12-01 (Q-78): GO's tip says what a press does now - II on a running route, on from where it was after LOI or II. */
+    String tip(Action a) {
+        if (a != Action.START) return a.tip;
+        if (modeNow == ArduModes.AUTO) return "II: hold the route here";
+        if (paused && modeNow == ArduModes.LOITER) return "GO: on from where it was";
+        return a.tip;
+    }
+
+    private void tips() {
+        Button b = buttons[Action.START.ordinal()];
+        if (b != null) b.setToolTipText(tip(Action.START));
     }
 
     boolean lit(Action a) {

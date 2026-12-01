@@ -630,6 +630,7 @@ final class Tour {
     /** SETUP > Fleet demo (TO-5, TOOLS > Advanced): the tour from its first ArduPilot step, as Overwatch demo from FLEET. */
     static void fleetDemo(MainWindow main) {
         if (main.demoRunning()) return; // 2026-11-26 (Q-99 flyable demo): the wedge is DEMO's now - its check is this one
+        if (refusedInTheAir(main)) return; // 2026-12-01 (F-178)
         Tour t = new Tour(main, null);
         t.demo = true;
         run(t, Math.max(0, arduStepIndex(t.steps)));
@@ -829,6 +830,7 @@ final class Tour {
      * counts as seen too (SETUP > Tour has everything any time).
      */
     static void offerNew(MainWindow main, List<String> features) {
+        if (whyNotNow(de.droiddrone.pc.PossiblyFlying.pc()) != null) return; // 2026-12-01 (F-178): offered at a later start
         main.save(java.util.Map.of(SEEN_KEY, String.join(",", FEATURES)));
         List<String> what = new ArrayList<>();
         for (String f : features) what.add(switch (f) {
@@ -857,6 +859,7 @@ final class Tour {
 
     /** Asks first; the tour runs on yes. The whole tour counts every feature as seen. */
     static void offer(MainWindow main) {
+        if (whyNotNow(de.droiddrone.pc.PossiblyFlying.pc()) != null) return; // 2026-12-01 (F-178): offered at a later start
         main.save(java.util.Map.of(OFFERED_KEY, "true", SEEN_KEY, String.join(",", FEATURES)));
         Object[] options = {"Yes", "Not now"};
         int answer = Dialogs.option(main, "Take a short tour of the window?",
@@ -874,8 +877,32 @@ final class Tour {
             Dialogs.message(main, "End the demo first (SETUP > End demo).", "Tour", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
+        if (refusedInTheAir(main)) return; // 2026-12-01 (F-178)
         main.save(java.util.Map.of(SEEN_KEY, String.join(",", FEATURES)));
         run(new Tour(main, null), 0);
+    }
+
+    /** 2026-12-01 (F-178): the tour's word while a drone may be flying. */
+    static final String NOT_IN_THE_AIR = "Land first. The tour moves the map and starts drones of its own.";
+
+    /**
+     * 2026-12-01 (F-178): why the tour (and the Overwatch and Fleet demos) can't start now - a drone on this PC may be
+     * flying (PossiblyFlying: armed, or lost armed within its window) - or null. Read from the code: its steps ask to
+     * close the virtual fleet (in the lab, the drones in the air), hide the map window, turn FOLLOW off and move the map
+     * to drones of its own, and ask for PILOT UAV on one of them. The lab saw it command nothing in the air; the map and
+     * the pilot's link are not the tour's to take then.
+     */
+    static String whyNotNow(de.droiddrone.pc.PossiblyFlying flag) {
+        return flag.holds() ? NOT_IN_THE_AIR : null;
+    }
+
+    /** F-178: said and true while a drone may be flying - the tour doesn't start. */
+    private static boolean refusedInTheAir(MainWindow main) {
+        String why = whyNotNow(de.droiddrone.pc.PossiblyFlying.pc());
+        if (why == null) return false;
+        main.logLine("Tour not started: a drone may be flying (" + de.droiddrone.pc.PossiblyFlying.reasonNow() + ").");
+        Dialogs.message(main, why, "Tour", JOptionPane.INFORMATION_MESSAGE);
+        return true;
     }
 
     /**
@@ -884,6 +911,7 @@ final class Tour {
      */
     static void demo(MainWindow main) {
         if (main.demoRunning()) return; // 2026-11-26 (Q-99 flyable demo): the wedge is DEMO's now - its check is this one
+        if (refusedInTheAir(main)) return; // 2026-12-01 (F-178)
         Tour t = new Tour(main, null);
         t.demo = true;
         run(t, Math.max(0, t.fleetStepIndex()));

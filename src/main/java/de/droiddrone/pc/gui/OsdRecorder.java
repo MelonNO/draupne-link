@@ -1,6 +1,9 @@
 package de.droiddrone.pc.gui;
 
+import de.droiddrone.pc.MonoClock;
+import de.droiddrone.pc.video.EncoderProcess;
 import de.droiddrone.pc.video.OsdVideoWriter;
+import de.droiddrone.pc.video.PictureEncoder;
 import de.droiddrone.pc.video.VideoDecoder;
 import de.droiddrone.pc.video.VideoPipeline;
 
@@ -16,6 +19,10 @@ import java.util.function.Consumer;
  * PC): pictures are left out of this file (never out of the raw one); far behind: frames up to the next key frame.
  * 1.0.45: the raw file's sound goes in too, the same frames at the same timestamps, through a queue of its own (the
  * frame queue's length says how far behind the pictures are).
+ * 2026-12-01 (Q-109, F-248): OpenH264 crashed the app on this thread. The encoder now runs where the factory says -
+ * in the app, a process of its own: its crash ends that process, not the app. The file stays open with all it has,
+ * the pictures meanwhile are left out (the sound goes on), and a new encoder with the same config goes on in it; one
+ * with another config: the file is closed whole and the copy waits for the next part.
  */
 final class OsdRecorder implements VideoPipeline.RecordingTap {
     /** About three seconds of frames waiting; more and frames are dropped up to the next key frame. */
@@ -76,10 +83,21 @@ final class OsdRecorder implements VideoPipeline.RecordingTap {
     private final java.util.concurrent.ArrayBlockingQueue<Sound> sound = new java.util.concurrent.ArrayBlockingQueue<>(SOUND_QUEUE);
     private volatile boolean dropping; // the queue overflowed: frames left out up to the next key frame
     private Thread thread;
+    /** 2026-12-01 (Q-109, F-248): where the copy's encoder runs (the app: an EncoderProcess of its own). */
+    private final PictureEncoder.Factory encoders;
+    /** 2026-12-01 (Q-109, F-248): no encoder (its process stopped or starts again): asked for again this often. */
+    static final long RETRY_MS = 1000;
 
-    OsdRecorder(Source view, Consumer<String> log) {
+    /** @param encoders 2026-12-01 (Q-109, F-248): where the encoder runs - in the app its own EncoderProcess */
+    OsdRecorder(Source view, Consumer<String> log, PictureEncoder.Factory encoders) {
         this.view = view;
         this.log = log;
+        this.encoders = encoders;
+        // 2026-12-01 (Q-109, F-248): the encoder's process started now (made at the connection), not at the first
+        // armed picture - the pictures would be left out while a JVM starts
+        Thread warm = new Thread(encoders::warmUp, "osd-encoder-start");
+        warm.setDaemon(true);
+        warm.start();
     }
 
     /** The file next to the raw one: "flight-x.mkv" -> "flight-x-osd.mkv". */
@@ -182,6 +200,8 @@ final class OsdRecorder implements VideoPipeline.RecordingTap {
     private boolean failed;
     private long firstMs = -1;
     private long left, written;
+    /** 2026-12-01 (Q-109, F-248): no encoder: the next try for one at this time (MonoClock); -1 = one is in use. */
+    private long retryAtMs = -1;
     /** The picture with the OSD over it (1.0.65: shared with the STANAG streams). */
     private final OsdFrame frame = new OsdFrame();
 
@@ -207,6 +227,7 @@ final class OsdRecorder implements VideoPipeline.RecordingTap {
                     failed = false;
                     firstMs = -1;
                     left = written = 0;
+                    retryAtMs = -1; // 2026-12-01 (Q-109, F-248): a new part asks for an encoder at once
                     audioTrack = null;
                     decoder = VideoDecoder.oneThread(s.hevc(), s.codecConfig());
                 } else if (item instanceof Track t) {
@@ -235,10 +256,27 @@ final class OsdRecorder implements VideoPipeline.RecordingTap {
         int[] size = outputSize(decoder.width(), decoder.height());
         int w = size[0], h = size[1];
         if (w <= 0 || h <= 0) return;
-        if (writer == null) {
-            writer = new OsdVideoWriter(file, w, h, 30, audioTrack);
-            frame.size(w, h);
-            log.accept("OSD recording to " + file + " (" + w + "x" + h + ", " + writer.codecName() + ").");
+        // 2026-12-01 (Q-109, F-248): no encoder (its process stopped, or starts again): pictures left out until the
+        // next try; the file stays open, the sound goes on in it
+        if (retryAtMs >= 0 && MonoClock.ms() < retryAtMs) {
+            left++;
+            return;
+        }
+        try {
+            if (writer == null) {
+                writer = new OsdVideoWriter(file, w, h, 30, audioTrack, encoders); // its encoder first: none, no file
+                frame.size(w, h);
+                log.accept("OSD recording to " + file + " (" + w + "x" + h + ").");
+            } else if (!writer.hasEncoder()) {
+                // another config can't go on in this file: it is closed whole (run), the next part has a copy again
+                if (!writer.resume()) throw new java.io.IOException("the new encoder differs");
+                log.accept("OSD recording goes on.");
+            }
+            retryAtMs = -1;
+        } catch (EncoderProcess.Down e) { // said once by the process itself
+            retryAtMs = MonoClock.ms() + RETRY_MS;
+            left++;
+            return;
         }
         if (frame.width() != w || frame.height() != h) return; // the stream changed size: a new file comes with it
         boolean flipX = view.mirror() != view.upsideDown(), flipY = view.upsideDown(); // as the screen shows it
@@ -246,7 +284,15 @@ final class OsdRecorder implements VideoPipeline.RecordingTap {
         // fleet AL-21: the lead's recording leaves the launch views out (each reserve's phone records its own launch)
         if (osd != null && osd.fleet() != null) osd = osd.withFleet(osd.fleet().withoutMinis());
         frame.draw(decoder, flipX, flipY, osd, view.osdLayout(), view.displayMs());
-        writer.write(frame.pixels(), ptsMs);
+        try {
+            writer.write(frame.pixels(), ptsMs);
+        } catch (EncoderProcess.Down e) {
+            // 2026-12-01 (Q-109, F-248): the encoder's process stopped (said once by it): all written so far stays in
+            // the open file, and the next picture asks for a new encoder
+            retryAtMs = MonoClock.ms();
+            left++;
+            return;
+        }
         written++;
     }
 

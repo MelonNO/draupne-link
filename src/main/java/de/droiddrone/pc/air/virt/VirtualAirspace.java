@@ -354,8 +354,12 @@ public final class VirtualAirspace {
             if (c == lead || c.landed || !linkUp(c.id)) continue;
             them.add(new de.droiddrone.pc.air.ConflictPredictor.Track(c.id, c.e, c.n, c.u, c.ve, c.vn, c.vu, 0));
         }
+        // 2026-12-01 (Q-111): at Drone setup's AVD_F_DIST_XY / _Z (AirParams.avoidXyM / avoidZM: 10 / 8), outside the
+        // protection. Before, at the protection itself (radiusM / vertM, 8 / 8): a lead flown on at a follower landing in
+        // its way was stopped, let go and stopped again until it was inside the 8 m line (seed 125: 7.4 m), and one passing
+        // a cut-off follower whose predicted place was 2.5 m off passed it at 7.3 m (seed 270)
         for (de.droiddrone.pc.air.ConflictPredictor.Track o : them) {
-            if (de.droiddrone.pc.air.ConflictPredictor.lossWithin(me, o, params.radiusM(), params.vertM())) return true;
+            if (de.droiddrone.pc.air.ConflictPredictor.lossWithin(me, o, params.avoidXyM(), params.avoidZM())) return true;
         }
         return false;
     }

@@ -40,6 +40,14 @@ public final class EncoderWorker {
         int appPort = Integer.parseInt(args[1]);
         byte[] token = EncoderProcess.token(args[2]);
         WindowsTuning.belowNormal();
+        // 2026-12-01 (Q-109, F-248): FFmpeg's native code loaded and OpenH264 opened once before the hello, so a started
+        // process encodes at once: the OSD copy starts it at the connection, and its first armed pictures were left out
+        // while the first encoder loaded all this (a second or so)
+        try {
+            new H264Encoder(320, 240, 30, 300_000, 60).close();
+        } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+            // each encoder asked for says it
+        }
         ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         Socket hello = new Socket();
         hello.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), appPort), 10_000);

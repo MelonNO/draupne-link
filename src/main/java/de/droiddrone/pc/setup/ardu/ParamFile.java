@@ -48,6 +48,29 @@ public final class ParamFile {
         return out;
     }
 
+    /**
+     * 2026-12-01 (Q-82, F-180): the backups in this folder (.param), the newest first - by when each was saved, then by
+     * name (its date). None: empty.
+     */
+    public static List<Path> backups(Path dir) throws IOException {
+        List<Path> out = new ArrayList<>();
+        if (!Files.isDirectory(dir)) return out;
+        try (java.util.stream.Stream<Path> s = Files.list(dir)) {
+            s.filter(p -> p.getFileName().toString().endsWith(".param") && Files.isRegularFile(p)).forEach(out::add);
+        }
+        Map<Path, Long> when = new java.util.HashMap<>();
+        for (Path p : out) {
+            try {
+                when.put(p, Files.getLastModifiedTime(p).toMillis());
+            } catch (IOException e) {
+                when.put(p, 0L);
+            }
+        }
+        out.sort(java.util.Comparator.<Path>comparingLong(when::get).reversed()
+                .thenComparing(java.util.Comparator.comparing((Path p) -> p.getFileName().toString()).reversed()));
+        return out;
+    }
+
     /** "ArduPilot sysid 3 2026-11-23 14-05-31.param" in the backups folder. */
     public static Path backupName(Path dir, int sysId, LocalDateTime when) {
         return dir.resolve("ArduPilot sysid " + sysId + " " + when.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH-mm-ss")) + ".param");

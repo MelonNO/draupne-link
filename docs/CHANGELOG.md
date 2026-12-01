@@ -2,10 +2,10 @@
 
 Every DRAUPNE Link release (DroidDrone PC up to 1.0.15), newest first. The release pages on GitHub show only that version's changes.
 
-## 1.0.74 + phone pc.66-beta (2026-12-01, a beta pre-release: not Latest)
+## 1.0.74 + phone pc.67-beta (2026-12-01, a beta pre-release: not Latest)
 
 Beta: the fleet work joined with 1.0.73, and the test nights of 2026-11-25 - 12-01, with the phone app **DRAUPNE
-Flight 2.3.0-pc.66-beta** (versionCode 2030066). Published as a pre-release: UPDATE and the phones look only at
+Flight 2.3.0-pc.67-beta** (versionCode 2030067). Published as a pre-release: UPDATE and the phones look only at
 Latest, so it reaches only those who install it by hand. **Not flown.**
 
 ### Safety
@@ -36,6 +36,16 @@ Latest, so it reaches only those who install it by hand. **Not flown.**
   API versions ends at 1.47. `FcApi` (shared Common code) knows 1.48 too; every other version keeps upstream's rule,
   and the sticks' gate (which already let a yellow one through) asks the same. Needs the next phone app build.
   Tests: FcApiTest (3).
+
+### The evening of 1 Dec: your answers Q-74 - Q-111 and the open findings
+
+- **The OSD copy's encoder runs in its own helper process** (F-248, Q-109): a native crash in OpenH264 ends only that encoder; the -osd.mkv goes on in the same file after a short gap, the app and the live picture never stop. About 2 - 3 ms more per picture at 720p on the copy's own thread.
+- **Faster wedge joins** (Q-76, Q-77): reserves come in low beside their place, several at once (LEFT, RIGHT, BACK), each on the way furthest from the lead, waiting while the lead comes near. Three reserves: 86 / 116 / 144 s -> 80 / 85 / 93 s in the model. Following the lead comes first: moves inside the wedge wait while the group flies faster than 13.5 m/s.
+- **Separation:** CLEAR THE WAY for an old lead in the new lead's way (Q-110); ArduPilot's avoidance 10 m sideways / 8 m in height (Q-111, asked to confirm: 12 / 12 made the group stop itself); an old lead with no layer under the ceiling holds and joins when one frees (Q-88); a silent drone on its own way home is predicted (Q-75).
+- **ArduPilot Drone setup:** Lost Copter Sound on a free AUX, driven by BEEPER (Q-81); RESTORE BACKUP (Q-82, F-180); CANCEL on calibration (Q-83, F-181); 'Restart the board to use it' after a compass calibration (Q-84); gyro offsets restored only when INS_GYRO_CAL is 0 (Q-86). Betaflight: Drone setup's own reading rounds get the resting sticks too.
+- **Flying:** GO after LOI goes on from where it was (Q-78); GUIDED POINT HERE on the ground autolaunches a drone marked SAFE TO AUTOLAUNCH first (Q-79); OUT OF ACTION on a drone in the air asks, sends it home, then marks it (Q-80); with no drone connected the radio's CALL RESERVE works and DISCARD says why not (Q-85); a phone app before pc.65 gets the mode switch as before and is told to update (Q-87); any mode switch position held 0.4 s ends a kept mode (Q-94); the group's ceiling leaves room for one reserve's layer (Q-96); GROUP FLIGHT's ADD offers only drones awake and in the air (Q-105).
+- **Routes and fleet:** a route planned in flight starts from the drone's real height (F-175); the tour waits while a drone may be flying (F-178); a reserve on its way hands over to its commander's session (F-192, phone app pc.67-beta).
+- **Map and DEMO:** a cut-off drone's landing spot is marked (Q-74); an alert's label hides while its drone is hovered (Q-91); followers' trails are fainter (Q-93); a click on a sign rings it (Q-106); DEMO's reserves join twice as fast (Q-101), with 5 wedge drones on your PC (Q-103).
 
 ### Known
 

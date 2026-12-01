@@ -153,53 +153,109 @@ class WedgeTest {
         assertEquals(P, D, "the pilot's numbers are the defaults");
     }
 
+    /**
+     * 2026-12-01 (Q-76, the pilot's "come in low": "approach at the floor layer, straight under its place, then up - no
+     * descent through a shaft; several at once along different ways"). Before: a wait beside BACK, down the BACK shaft
+     * (the shaft, the keel's crossings at its rank), a hold at its foot, forward under the keel, out under its place and up.
+     */
     @Test
-    void aReserveWaitsBesideBackComesDownItAndInFromBelow() {
+    void aReserveComesDownOutsideTheWedgeAndInLowUnderItsPlace() {
         // 5 followers, the reserve promised place 6 (rank 3, left): the wedge is 6 for its move
         double approach = GroupDesign.approachM(P, 6, 0);
         assertEquals(w.overAlt(6) + 10, approach, 1e-9, "its approach layer a step over the over-layer");
         List<Wedge.Stage> j = w.join(6, 5, approach);
-        assertEquals(6, j.size(), "wait, down, foot, in, up, on up (2026-11-26, Q-98: the way in in two; 2026-11-30: the climb in two)");
-        Wedge.Stage wait = j.get(0), down = j.get(1), foot = j.get(2), in = j.get(3), up = j.get(4), onUp = j.get(5);
-        V2 back = w.shaft(Wedge.Shaft.BACK, 6);
-        assertEquals(new V2(0, -30), back, "BACK a rank behind rank 3");
-        assertTrue(wait.resources().isEmpty(), "it waits holding nothing");
-        assertEquals(List.of(new Wedge.Point(new V2(10, -40), approach)), wait.points(), "beside BACK: 10 m behind and right, never over it");
+        assertEquals(3, j.size(), "over its low point, down there, in under its place and up");
+        Wedge.Stage over = j.get(0), down = j.get(1), in = j.get(2);
+        V2 low = w.lowPoint(6, 6);
+        assertEquals(Wedge.Shaft.LEFT, Wedge.way(6), "a place on the left arm: in from the left");
+        assertEquals(w.at(6).plus(new V2(-20, 0)), low, "level with its place, two cells out to its side");
         for (int g = 6; g <= 21; g++) {
-            assertTrue(w.shaft(Wedge.Shaft.BACK, g).dist(wait.points().get(0).at()) >= w.clearSideM(), "clear of BACK as the wedge grows: " + g);
+            assertEquals(Math.hypot(10, 10), w.outsideEdge(low, g), 1e-9, "14.1 m outside the hull as the wedge grows: " + g);
         }
-        assertTrue(w.outsideEdge(wait.points().get(0).at(), 6) >= 7, "outside the hull");
-        assertTrue(down.entersShaft(), "it takes BACK from outside");
-        // 2026-11-30 (Q-98, "shorter waits at the shaft"): down the shaft to a step over the under-layer, the foot not held
-        // yet (the one before may still be there: clearUpM over it); the last step down with the foot
-        assertEquals(Set.of(Wedge.shaftRes(Wedge.Shaft.BACK), Wedge.keelOverRes(4), Wedge.xingRes(4)), down.resources(),
-                "the shaft and the keel's crossings at its rank over the under-layer");
-        assertEquals(List.of(new Wedge.Point(back, approach), new Wedge.Point(back, 40 + w.clearUpM())), down.points(),
-                "straight down to a step over the under-layer");
-        assertEquals(Set.of(Wedge.shaftRes(Wedge.Shaft.BACK), Wedge.keelUnderRes(4)), foot.resources(), "at the foot: only that spot");
-        assertEquals(List.of(new Wedge.Point(back, 40)), foot.points(), "the last step down, and a hold there");
-        assertTrue(in.resources().containsAll(Set.of(Wedge.placeRes(6), Wedge.colRes(6), Wedge.keelUnderRes(3), Wedge.keelUnderRes(4))),
-                "the way in only with the place: " + in.resources());
-        assertFalse(in.resources().contains(Wedge.shaftRes(Wedge.Shaft.BACK)), "the shaft let go once it is on its way");
-        assertEquals(List.of(new Wedge.Point(back, 40), new Wedge.Point(w.keel(3), 40)), in.points(),
-                "from the foot, where it is (BACK let go there, Q-98 2026-11-30), forward under the keel");
-        // Q-98 (2026-11-26): out and up holding only the keel at its rank, its column and its place - the shaft's foot and
-        // the keel back to it let go where this stage starts, where the drone already is
-        assertEquals(Set.of(Wedge.placeRes(6), Wedge.colRes(6), Wedge.keelUnderRes(3)), up.resources());
-        assertTrue(in.resources().containsAll(up.resources()), "granted at once: it holds all of it");
-        List<Wedge.Point> pts = up.points();
-        assertEquals(new Wedge.Point(w.keel(3), 40), pts.get(0), "from where it is");
-        assertEquals(new Wedge.Point(w.at(6), 40), pts.get(1), "out under its place");
-        // 2026-11-30 (Q-98, "shorter waits at the shaft"): a step up its own column with the keel, the rest without it
-        assertEquals(new Wedge.Point(w.at(6), 40 + w.clearUpM()), pts.get(2), "straight up a step (Q-46)");
-        assertEquals(3, pts.size());
-        assertTrue(up.resources().stream().noneMatch(down.resources()::contains), "the next one may come down BACK meanwhile");
-        assertEquals(Set.of(Wedge.placeRes(6), Wedge.colRes(6)), onUp.resources(), "the keel let go a step up its column");
-        assertTrue(up.resources().containsAll(onUp.resources()), "granted at once: it holds all of it");
-        assertEquals(List.of(new Wedge.Point(w.at(6), 40 + w.clearUpM()), new Wedge.Point(w.at(6), w.alt(6))), onUp.points(),
-                "from where it is straight on up into its place (Q-46)");
-        assertTrue(w.alt(6) > 40 + w.clearUpM(), "its place over that step");
-        assertTrue(w.at(6).dist(w.keel(3)) >= w.clearSideM(), "its column clear of the keel sideways");
+        for (int n = 1; n <= 21; n++) {
+            if (n != 6) assertTrue(low.dist(w.at(n)) >= Math.hypot(10, 10) - 1e-9, "14.1 m from every other place: " + n + " " + low.dist(w.at(n)));
+        }
+        for (Wedge.Shaft s : Wedge.Shaft.values()) {
+            for (int g = 6; g <= 21; g++) assertTrue(low.dist(w.shaft(s, g)) >= 14, "clear of every shaft: " + s + " " + g);
+        }
+        assertTrue(over.resources().isEmpty(), "over its low point holding nothing");
+        assertEquals(List.of(new Wedge.Point(low, approach)), over.points());
+        assertTrue(down.entersShaft(), "its column kept clear while it comes down (as BACK's was)");
+        assertEquals(Set.of(Wedge.lowRes(6)), down.resources(), "only its own spot");
+        assertEquals(List.of(new Wedge.Point(low, approach), new Wedge.Point(low, 40)), down.points(), "straight down to the floor layer");
+        assertEquals(Set.of(Wedge.placeRes(6), Wedge.colRes(6)), in.resources(), "in only with its place");
+        assertEquals(List.of(new Wedge.Point(low, 40), new Wedge.Point(w.at(6), 40), new Wedge.Point(w.at(6), 40 + w.clearUpM()),
+                        new Wedge.Point(w.at(6), w.alt(6))), in.points(),
+                "from where it is (its spot let go there) straight in under its place, and up by a step (Q-46)");
+        for (int n = 1; n <= 21; n++) { // the arm's next place (8) 10 m behind its way in, as the join before passed it
+            if (n != 6) assertTrue(V2.segDist(w.at(n), low, w.at(6)) >= w.clearSideM() - 1e-9, "under no other place's column: " + n);
+        }
+        for (Wedge.Stage s : j) assertTrue(s.resources().stream().noneMatch(r -> r.startsWith("shaft:")), "no shaft (Q-76)");
+        // several at once: the next three places hold nothing in common, each down its own spot 14 m or more from the others'
+        List<Wedge.Stage> j7 = w.join(7, 5, GroupDesign.approachM(P, 6, 1)), j8 = w.join(8, 5, GroupDesign.approachM(P, 6, 2));
+        assertEquals(Wedge.Shaft.RIGHT, Wedge.way(7));
+        for (List<Wedge.Stage> a : List.of(j, j7, j8)) {
+            for (List<Wedge.Stage> b : List.of(j, j7, j8)) {
+                if (a == b) continue;
+                for (Wedge.Stage x : a) for (Wedge.Stage y : b) assertTrue(java.util.Collections.disjoint(x.resources(), y.resources()), x + " / " + y);
+            }
+        }
+        assertEquals(Math.hypot(10, 10), w.lowPoint(6, 8).dist(w.lowPoint(8, 8)), 1e-9, "two of one arm 14.1 m apart");
+    }
+
+    /** 2026-12-01 (Q-76): the point's way is BACK - down behind the BACK shaft, along under the keel and up. */
+    @Test
+    void aReserveIntoThePointComesInLowAlongTheKeel() {
+        double approach = GroupDesign.approachM(P, 1, 0);
+        List<Wedge.Stage> j = w.join(1, 0, approach);
+        assertEquals(Wedge.Shaft.BACK, Wedge.way(1));
+        assertEquals(4, j.size(), "over, down, along the keel, up");
+        V2 low = w.lowPoint(1, 1);
+        assertEquals(new V2(0, -14), low, "14 m behind BACK (the centre, with one)");
+        assertEquals(14, w.outsideEdge(low, 1), 1e-9);
+        // behind BACK: the keel there at every layer - where a bigger wedge's BACK shaft and keel stand
+        assertTrue(j.get(1).resources().containsAll(Set.of(Wedge.lowRes(1), Wedge.keelOverRes(2), Wedge.xingRes(2), Wedge.keelUnderRes(2),
+                Wedge.keelOverRes(3), Wedge.xingRes(3), Wedge.keelUnderRes(3))), j.get(1).resources().toString());
+        assertTrue(j.get(2).resources().containsAll(Set.of(Wedge.placeRes(1), Wedge.colRes(1), Wedge.keelUnderRes(0), Wedge.keelUnderRes(1))),
+                j.get(2).resources().toString());
+        assertEquals(new Wedge.Point(w.at(1), 40), j.get(2).points().get(j.get(2).points().size() - 1), "under the point");
+        assertEquals(Set.of(Wedge.placeRes(1), Wedge.colRes(1), Wedge.keelUnderRes(0)), j.get(3).resources(),
+                "the keel behind let go: up into its place, a step (the keel's own let go once in it, as the join before)");
+        assertEquals(new Wedge.Point(w.at(1), w.alt(1)), j.get(3).points().get(j.get(3).points().size() - 1));
+        // the review: the point by either side too, level with it 20 m out - 14.1 m from places 2 and 3
+        assertEquals(List.of(Wedge.Shaft.BACK, Wedge.Shaft.LEFT, Wedge.Shaft.RIGHT), Wedge.ways(1));
+        for (Wedge.Shaft s : List.of(Wedge.Shaft.LEFT, Wedge.Shaft.RIGHT)) {
+            V2 side = w.lowPoint(1, 1, s);
+            assertEquals(Math.hypot(10, 10), Math.min(side.dist(w.at(2)), side.dist(w.at(3))), 1e-9, s.toString());
+            assertTrue(w.outsideEdge(side, 3) >= Math.hypot(10, 10) - 1e-9, s + " outside the hull");
+        }
+    }
+
+    /**
+     * 2026-12-01 (Q-76, the coordinator's review: "pick each reserve's low point and side away from the lead"): a place on
+     * an arm comes in by its own side or BACK - down 14 m behind BACK (the keel there held at every layer), along under the
+     * keel to its rank, out under its place with the keel at its rank, a step up, on up (the join before from BACK's foot,
+     * no shaft). The other arm's side passes under the other arm: never.
+     */
+    @Test
+    void aPlaceOnAnArmMayComeInByBack() {
+        assertEquals(List.of(Wedge.Shaft.LEFT, Wedge.Shaft.BACK), Wedge.ways(6));
+        assertEquals(List.of(Wedge.Shaft.RIGHT, Wedge.Shaft.BACK), Wedge.ways(7));
+        assertThrows(IllegalArgumentException.class, () -> w.join(6, 5, 90, Wedge.Shaft.RIGHT));
+        double approach = GroupDesign.approachM(P, 6, 0);
+        List<Wedge.Stage> j = w.join(6, 5, approach, Wedge.Shaft.BACK);
+        V2 low = w.lowPoint(6, 6, Wedge.Shaft.BACK);
+        assertEquals(w.shaft(Wedge.Shaft.BACK, 6).plus(new V2(0, -14)), low);
+        assertEquals(5, j.size(), "over, down, along the keel, out and a step up, on up");
+        assertEquals(List.of(new Wedge.Point(low, approach), new Wedge.Point(low, 40)), j.get(1).points());
+        assertTrue(j.get(1).resources().containsAll(Set.of(Wedge.lowRes(6), Wedge.keelOverRes(5), Wedge.xingRes(5), Wedge.keelUnderRes(5))),
+                j.get(1).resources().toString());
+        assertTrue(j.get(2).resources().containsAll(Set.of(Wedge.placeRes(6), Wedge.colRes(6), Wedge.keelUnderRes(3), Wedge.keelUnderRes(4))));
+        assertEquals(new Wedge.Point(w.keel(3), 40), j.get(2).points().get(j.get(2).points().size() - 1), "along the keel to its rank");
+        assertEquals(Set.of(Wedge.placeRes(6), Wedge.colRes(6), Wedge.keelUnderRes(3)), j.get(3).resources());
+        assertEquals(List.of(new Wedge.Point(w.keel(3), 40), new Wedge.Point(w.at(6), 40), new Wedge.Point(w.at(6), 50)), j.get(3).points());
+        assertEquals(Set.of(Wedge.placeRes(6), Wedge.colRes(6)), j.get(4).resources());
+        for (Wedge.Stage s : j) assertTrue(s.resources().stream().noneMatch(r -> r.startsWith("shaft:")), "no shaft");
     }
 
     @Test

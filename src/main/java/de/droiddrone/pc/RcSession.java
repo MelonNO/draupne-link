@@ -164,6 +164,8 @@ public class RcSession {
                 () -> link.getTelemetry().isDisarmedNow(MonoClock.ms(), FC_ARMED_FRESH_MS), armSwitch,
                 link::sticksUnheard, FC_READ_WAIT_MS));
         armBlocked = () -> link.getTelemetry().isPhoneInstalling(MonoClock.ms());
+        // 2026-12-01 (Q-87): a phone app before F-191's fix (or one not known yet) gets no "ignore" - as before Q-4
+        phoneKeepsMode = () -> phoneKeepsMode(link.getTelemetry().getPhonePcBuild());
     }
 
     /**
@@ -298,9 +300,56 @@ public class RcSession {
         beeperChannel = off == null ? at : -1;
     }
 
-    /** Why the BEEPER does nothing on this drone (not set up, its channel taken), or null when it works. */
+    /**
+     * Why the BEEPER does nothing on this drone (not set up, its channel taken), or null when it works. 2026-12-01 (Q-81):
+     * an ArduPilot drone's own ({@link #arduBeeperOff}) once it says it is one.
+     */
     public String beeperOff() {
-        return beeperOff;
+        return arduGateOn() ? arduBeeperOff : beeperOff;
+    }
+
+    /** What ArduPilot's Drone setup keeps (Q-81): the AUX its Lost Copter Sound is on, 0: none. */
+    public static final String ARDU_BEEPER_KEY = "drone.arduBeeperAux";
+    public static final String ARDU_BEEPER_NOT_SET_UP = "BEEPER off: not set up in ArduPilot drone setup";
+    /** 2026-12-01 (Q-81): an ArduPilot drone's BEEPER channel in the frame (3 + its AUX), -1: none; and why not. */
+    private volatile int arduBeeperChannel = -1;
+    private volatile String arduBeeperOff = ARDU_BEEPER_NOT_SET_UP;
+
+    /**
+     * 2026-12-01 (Q-81, the pilot: "switch"; F-177): an ArduPilot drone's BEEPER. ArduPilot has no BEEPER mode and
+     * AUX14 is its RC18, past its 16 channels: ArduPilot's Drone setup puts its Lost Copter Sound (RCx_OPTION 30) on a
+     * free AUX ({@link #ARDU_BEEPER_KEY}), and while held the button moves that AUX up in the frames instead - with the
+     * same rules as Betaflight's (sticks going, a fresh DISARMED, {@link #BEEPER_MAX_MS}). Never ARM's channel, the mode
+     * switch's, or one the radio's mapping drives. Called after the ARM gate and the mode switch are set.
+     * @param aux the AUX (1 - 12, ArduPilot's switches end at RC16); anything else: not set up
+     */
+    public void setArduBeeper(int aux) {
+        int at = 3 + aux;
+        ArmThrottleGate g = armGate;
+        String a = "AUX" + aux;
+        String off = aux < 1 || aux > de.droiddrone.pc.setup.ardu.ArduBeeper.MAX_AUX ? ARDU_BEEPER_NOT_SET_UP
+                : g != null && g.armIndex() == at || armSwitch != null && armSwitch.channel() == at
+                ? "BEEPER off: " + a + " in use by ARM - run ArduPilot drone setup"
+                : at == modeSwitchAt ? "BEEPER off: " + a + " in use by the mode switch - run ArduPilot drone setup"
+                : mapper.isMapped(at) ? "BEEPER off: " + a + " in use by the radio mapping" : null;
+        arduBeeperOff = off;
+        arduBeeperChannel = off == null ? at : -1;
+    }
+
+    /** 2026-12-01 (Q-81): why an ArduPilot drone's BEEPER does nothing, or null when it beeps (whatever the drone is now). */
+    public String arduBeeperOff() {
+        return arduBeeperOff;
+    }
+
+    /** 2026-12-01 (Q-81): the BEEPER's channel for the drone as known now - ArduPilot's own once it says it is one. */
+    private int beeperChannelNow() {
+        return arduGateOn() ? arduBeeperChannel : beeperChannel;
+    }
+
+    /** 2026-12-01 (Q-81): the AUX the BEEPER moves on this drone now, 0: none. */
+    public int beeperAux() {
+        int ch = beeperChannelNow();
+        return ch < 0 ? 0 : ch - 3;
     }
 
     /**
@@ -369,8 +418,8 @@ public class RcSession {
     }
 
     /** This frame beeps: BEEPER held (for under BEEPER_MAX_MS), set up and free, and the FC freshly DISARMED. */
-    private boolean beepNow(long now) {
-        if (!beeperHeld || beeperChannel < 0) return false;
+    private boolean beepNow(long now, int channel) {
+        if (!beeperHeld || channel < 0) return false; // 2026-12-01 (Q-81): the drone's channel - ArduPilot's or AUX14
         if (now - beeperHeldAt >= BEEPER_MAX_MS) {
             if (!beeperTimedOut) events.accept("BEEPER let go after " + BEEPER_MAX_MS / 1000 + " s - press again for more.");
             beeperTimedOut = true;
@@ -458,6 +507,12 @@ public class RcSession {
      * while it flew in GUIDED fly it at once, and STABILIZE with the throttle at the bottom stops the motors of the POS
      * HOLD after it (ArduPilot's auto_armed). The pilot's answer is this one line; the OSD's and the log's words name POS
      * HOLD ({@link #MODE_KEPT}).
+     * <p>
+     * 2026-12-01 (Q-94/F-215, the pilot's answer "settled": "Yes, any position - once it has stood still ~0.4 s"): the
+     * line above was built on the suggested answer, not the pilot's. A mode kept after a take-over in the air now ends at
+     * any position the switch has stood at {@link #MODE_SETTLE_MS} - ACRO and STABILIZE included - and that mode goes by
+     * command ({@link #holdEnds}). These modes stay the only ones sent by command where the pilot didn't choose the mode
+     * by standing the switch there: a flick's re-select, GPS RESCUE off, the pilot's mode again.
      */
     static final int[] HOLD_ENDS_AT = {de.droiddrone.pc.ArduModes.POSHOLD, de.droiddrone.pc.ArduModes.LOITER};
 
@@ -873,9 +928,10 @@ public class RcSession {
 
     private void onFrame(Joystick.State state, short[] channels) {
         long now = clock.getAsLong();
-        boolean beep = channels != null && beepNow(now);
+        int beeperAt = beeperChannelNow(); // 2026-12-01 (Q-81): an ArduPilot drone's Lost Copter Sound AUX, else AUX14
+        boolean beep = channels != null && beepNow(now, beeperAt);
         beeping = beep;
-        if (channels != null) channels = withBeeper(channels, beeperChannel, beep);
+        if (channels != null) channels = withBeeper(channels, beeperAt, beep);
         ArmThrottleGate gate = armGate;
         // 2026-12-01 F-247: the radio's own ARM on the gate's channel, before the gate holds it OFF (the start rule's)
         boolean radioArduArmOn = channels != null && gateIndexOn(channels);
@@ -1128,12 +1184,45 @@ public class RcSession {
      * {@link #HOLD_ENDS_AT} has (the pilot's answer to Q-94: POS HOLD or LOITER, never ACRO or STABILIZE) - and that mode
      * goes by command too: ArduPilot changes mode only when its channel changes, and the value it kept through the hold
      * may be that band already (MobileLima's 2000).
+     * <p>
+     * 2026-12-01 (Q-94): the pilot's answer was "settled" - any position once it has stood MODE_SETTLE_MS, ACRO and
+     * STABILIZE included ({@link #holdEnds}); the flick protection above stays. 2026-12-01 (Q-87): never sent to a phone
+     * app too old to pass it on ({@link #PHONE_TOO_OLD}).
      */
     static final short MODE_CHANNEL_KEPT = (short) 0xFFFF;
-    /** F-215 / Q-94 (2026-11-26): the OSD's word while the mode is kept - POS HOLD on the switch ends it. */
-    public static final String MODE_KEPT = "MODE KEPT - SWITCH TO POS HOLD";
-    /** The log's word as the hold begins (F-215, 2026-11-26: the lab scenes look for it). */
-    public static final String MODE_KEPT_LOG = "Taken over in the air: its mode is kept until the mode switch moves to POS HOLD.";
+    /**
+     * F-215 / Q-94 (2026-11-26): the OSD's word while the mode is kept. 2026-12-01 (Q-94): any position the switch stands
+     * at ends it, so the word no longer names POS HOLD.
+     */
+    public static final String MODE_KEPT = "MODE KEPT - MOVE THE MODE SWITCH";
+    /** The log's word as the hold begins (F-215, 2026-11-26: the lab scenes look for it; 2026-12-01 Q-94: any position). */
+    public static final String MODE_KEPT_LOG = "Taken over in the air: its mode is kept until the mode switch moves.";
+    /**
+     * 2026-12-01 (Q-87, the pilot: "asbefore"; F-191): a phone app without F-191's fix can't pass the mode channel's
+     * "ignore" on - every frame with it fails there, and no sticks reach the drone at all. With such a phone no mode is
+     * kept: the switch's position goes out, as before Q-4, and this is said (log once, OSD for
+     * {@link #PHONE_TOO_OLD_OSD_MS}).
+     */
+    public static final String PHONE_TOO_OLD = "Phone app too old to keep the mode - update it.";
+    /** 2026-12-01 (Q-87): how long the OSD says {@link #PHONE_TOO_OLD} after the take-over (or until the switch moves). */
+    static final long PHONE_TOO_OLD_OSD_MS = 10_000;
+    /**
+     * 2026-12-01 (Q-87): the phone app passes "ignore" on (DRAUPNE Flight pc.65 and up: ControlLink.MODE_KEEP_MIN_PC_BUILD).
+     * The app's link asks its phone's version; a session made without one (tests) counts it as able.
+     */
+    private volatile BooleanSupplier phoneKeepsMode = () -> true;
+    /** 2026-12-01 (Q-87): when the take-over in the air found the phone too old to keep the mode (clock ms; 0: not). */
+    private volatile long phoneTooOldAt;
+
+    /** 2026-12-01 (Q-87): a phone app of this pc build passes "ignore" on (-1, not known or too old to say: no). */
+    static boolean phoneKeepsMode(int pcBuild) {
+        return pcBuild >= ControlLink.MODE_KEEP_MIN_PC_BUILD;
+    }
+
+    /** 2026-12-01 (Q-87): whether the phone app passes the mode channel's "ignore" on (see {@link #PHONE_TOO_OLD}). */
+    void setPhoneKeepsMode(BooleanSupplier keeps) {
+        phoneKeepsMode = keeps == null ? () -> true : keeps;
+    }
     private volatile boolean modeKept;
     /** Volatile: pilotModeNow (Q-36) reads them off the stick thread. */
     private volatile boolean modeKeptDecided;
@@ -1168,19 +1257,35 @@ public class RcSession {
         // 2026-11-25 (test day, AG-REVIEW): a move since this session began (waiting for the FC's state) is the pilot's
         // mode already - F-118 stops the new lead's way out for it - so nothing is kept over it. F-215 (2026-11-26): once
         // it stands at a mode HOLD_ENDS_AT has; still on its way, or at ACRO or STABILIZE, kept as any take-over in the air
-        modeKept = armed && modeSwitchAt >= 4 && !pilotsModeStands();
+        boolean keep = armed && modeSwitchAt >= 4 && !pilotsModeStands();
+        // 2026-12-01 (Q-87): a phone app too old to pass "ignore" on would lose every stick frame - as before Q-4 then
+        if (keep && !phoneKeepsMode.getAsBoolean()) {
+            keep = false;
+            if (modeKeptApplies()) {
+                phoneTooOldAt = Math.max(1, clock.getAsLong());
+                events.accept(PHONE_TOO_OLD);
+            }
+        }
+        modeKept = keep;
         modeKeptSettles = modeSwitch.settles();
         if (modeKept) events.accept(MODE_KEPT_LOG);
     }
 
-    /** F-215: the pilot moved the mode switch in this session and it stands at a mode {@link #HOLD_ENDS_AT} has. */
+    /**
+     * F-215: the pilot moved the mode switch in this session and it stands at a mode {@link #HOLD_ENDS_AT} has.
+     * 2026-12-01 (Q-94, the pilot: "any position - once it has stood still ~0.4 s"): at any mode.
+     */
     private boolean pilotsModeStands() {
-        return modeSwitch.movedAt() != 0 && modeSwitch.settled() && holdEndsAt(modeSwitch.settledMode());
+        return modeSwitch.movedAt() != 0 && modeSwitch.settled() && modeSwitch.settledMode() >= 0;
     }
 
-    /** F-215: the hold ends now - the switch came to stand since it began, at a mode {@link #HOLD_ENDS_AT} has. */
+    /**
+     * F-215: the hold ends now - the switch came to stand since it began, at a mode {@link #HOLD_ENDS_AT} has.
+     * 2026-12-01 (Q-94, the pilot: "any position - once it has stood still ~0.4 s"): at any mode, ACRO and STABILIZE
+     * included; a flick (under {@link #MODE_SETTLE_MS}) still ends nothing.
+     */
     private boolean holdEnds() {
-        return modeSwitch.settles() != modeKeptSettles && modeSwitch.settled() && holdEndsAt(modeSwitch.settledMode());
+        return modeSwitch.settles() != modeKeptSettles && modeSwitch.settled() && modeSwitch.settledMode() >= 0;
     }
 
     /**
@@ -1189,7 +1294,8 @@ public class RcSession {
      * decide it for an armed drone.
      */
     private boolean modeKeptNow(boolean armed) {
-        if (!modeKeptDecided) return armed && modeSwitchAt >= 4 && !pilotsModeStands();
+        // 2026-12-01 (Q-87): nothing kept with a phone app too old to pass "ignore" on
+        if (!modeKeptDecided) return armed && modeSwitchAt >= 4 && !pilotsModeStands() && phoneKeepsMode.getAsBoolean();
         return modeKept && !holdEnds();
     }
 
@@ -1216,6 +1322,14 @@ public class RcSession {
         int i = modeSwitchAt;
         if (i < 4 || i >= ch.length) return ch;
         boolean ardu = modeKeptApplies();
+        boolean phoneKeeps = phoneKeepsMode.getAsBoolean();
+        if (modeKept && ardu && !phoneKeeps) { // 2026-12-01 (Q-87): the phone app found too old since: as before Q-4
+            modeKept = false;
+            if (phoneTooOldAt == 0) {
+                phoneTooOldAt = Math.max(1, now);
+                events.accept(PHONE_TOO_OLD);
+            }
+        }
         if (modeKept) {
             if (holdEnds()) {
                 modeKept = false;
@@ -1238,15 +1352,19 @@ public class RcSession {
         }
         if (!modeSwitch.settled()) { // on its way: not one position it passes goes out
             short[] out = ch.clone();
-            out[i] = modeSent < 0 ? MODE_CHANNEL_KEPT : (short) modeSent;
+            // 2026-12-01 (Q-87): never "ignore" to a phone app too old to pass it on
+            out[i] = modeSent >= 0 ? (short) modeSent : phoneKeeps ? MODE_CHANNEL_KEPT : ch[i];
             return out;
         }
-        boolean first = modeSent < 0;
+        // 2026-12-01 (Q-87): an old phone app had no "ignore" before this value - nothing kept, nothing to re-say
+        boolean first = modeSent < 0 && phoneKeeps;
         modeSent = ch[i];
         int m = modeSwitch.settledMode();
         boolean flying = fcArmed || now < handedOverUntil;
         if (flying && (first || settledNow && modeSwitch.settledBack()) && fcModeNow() != m) {
-            int c = byCommand(m);
+            // 2026-12-01 (Q-94): the first value in the air comes only where the pilot's move stood before the sticks
+            // went live (no hold for it) - the pilot's mode, any position, as a hold's end; a flick back: byCommand's
+            int c = first ? m : byCommand(m);
             String sw = de.droiddrone.pc.ArduModes.name(m, 2);
             events.accept("Mode switch " + (first ? "at " : "back at ") + sw + ": " + de.droiddrone.pc.ArduModes.name(c, 2)
                     + " by command" + (c != m ? " - " + sw + " only by moving the switch." : "."));
@@ -1270,6 +1388,10 @@ public class RcSession {
 
     /** Q-4: the OSD's word while the drone's mode is kept and differs from the switch's; null: not. */
     public String modeKeptWhy() {
+        // 2026-12-01 (Q-87): the phone app too old to keep the mode - said until the switch moves, at most 10 s
+        long old = phoneTooOldAt;
+        if (old != 0 && modeKeptApplies() && clock.getAsLong() - old < PHONE_TOO_OLD_OSD_MS
+                && modeSwitch.movedAt() < old) return PHONE_TOO_OLD;
         if (!modeKept || !modeKeptApplies()) return null;
         int now = fcModeNow();
         return now >= 0 && now == modeSwitch.settledMode() ? null : MODE_KEPT;

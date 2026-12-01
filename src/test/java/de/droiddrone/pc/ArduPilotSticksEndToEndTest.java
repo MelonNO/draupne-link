@@ -326,19 +326,21 @@ class ArduPilotSticksEndToEndTest {
             Thread.sleep(10);
         }
         waitFor(() -> RcSession.MODE_KEPT.equals(session.modeKeptWhy()), 2000, "MODE KEPT on the OSD", log);
-        // F-215 / Q-94 (2026-11-26): STABILIZE ends no hold in the air (this test said it did before F-215) - kept, LOITER
+        // 2026-12-01 (Q-94, the pilot: "any position - once it has stood still ~0.4 s"): the switch to the middle and left
+        // there - kept while it is on its way (F-215), then STABILIZE once it has stood RcSession.MODE_SETTLE_MS, by
+        // command too. Before, STABILIZE never ended the hold: only POS HOLD or LOITER did
         modeSwitch = 1500;
-        end = System.currentTimeMillis() + 1500;
-        while (System.currentTimeMillis() < end) {
-            assertEquals(ArduModes.LOITER, ardu.mode, "STABILIZE never reaches it\n" + String.join("\n", log));
+        long movedAt = System.currentTimeMillis();
+        while (System.currentTimeMillis() - movedAt < RcSession.MODE_SETTLE_MS / 2) {
+            assertEquals(ArduModes.LOITER, ardu.mode, "not before it stood\n" + String.join("\n", log));
             Thread.sleep(10);
         }
-        assertEquals(RcSession.MODE_KEPT, session.modeKeptWhy(), "the OSD: SWITCH TO POS HOLD");
-        modeSwitch = ON; // POS HOLD: its mode once it has stood RcSession.MODE_SETTLE_MS, by command too
-        waitFor(() -> ardu.mode == ArduModes.POSHOLD, 3000, "the switch's POS HOLD once it stood", log);
+        waitFor(() -> ardu.mode == ArduModes.STABILIZE, 3000, "the switch's STABILIZE once it stood", log);
         assertNull(session.modeKeptWhy());
+        assertTrue(said("Mode switch at STABILIZE: the mode is the switch's again."), String.join("\n", log));
+        modeSwitch = ON; // POS HOLD on purpose, the hold over: the switch's own
+        waitFor(() -> ardu.mode == ArduModes.POSHOLD, 3000, "the switch's POS HOLD once it stood", log);
         assertTrue(ardu.armed);
-        assertTrue(said("Mode switch at POS HOLD: the mode is the switch's again."), String.join("\n", log));
     }
 
     /** One window refresh's step of the take-over rule, as MainWindow.guidedToPosHold does it. */

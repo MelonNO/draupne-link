@@ -97,7 +97,10 @@ class LeadHeightTest {
         assertTrue(a.separated(), Groups.describe(a) + "\n" + a.events);
     }
 
-    /** The lead climbs over what the ceiling allows: the group's top (its over-layer) stops at it - said once an episode. */
+    /**
+     * The lead climbs over what the ceiling allows: the group's top stops at it - said once an episode. 2026-12-01 (Q-96):
+     * its top is one reserve's approach layer over the over-layer (room for one reserve kept): the over-layer a step under.
+     */
     @Test
     void theCeilingCapsTheClimbAndSaysSoOnce() {
         VirtualAirspace a = Groups.group(8, 6);
@@ -110,8 +113,8 @@ class LeadHeightTest {
             a.step();
             for (GroupController.Member m : a.gc.members().values()) highest = Math.max(highest, a.copters.get(m.id).u);
         }
-        assertEquals(ceiling, a.gc.rankAmsl(over), 0.01, "the over-layer at the ceiling");
-        assertTrue(highest < ceiling - p.layerM() + 2, "the top rank a step under it: " + highest);
+        assertEquals(ceiling - p.layerM(), a.gc.rankAmsl(over), 0.01, "the over-layer a step under the ceiling (Q-96: one reserve's layer kept)");
+        assertTrue(highest < ceiling - 2 * p.layerM() + 2, "the top rank two steps under it: " + highest);
         assertEquals(1, count(a, "CEILING"), a.events.toString());
         assertTrue(a.events.stream().anyMatch(e -> e.endsWith("CEILING 160 m: the group follows the lead no higher")), a.events.toString());
         for (double u : new double[]{290, 305, 295}) { // the lead up there, a little up and down: nothing more said
@@ -166,5 +169,26 @@ class LeadHeightTest {
         assertEquals(List.of(1, 2, 3, 4, 5, 6), places, "the wave filled the point\n" + a.events);
         assertEquals(up, a.gc.rankAmsl(0), 0.1, "a step under the new lead again");
         assertTrue(a.separated(), "the hand-over: " + Groups.describe(a) + "\n" + a.events);
+    }
+
+    /**
+     * 2026-12-01 (Q-96, the pilot's answer "asbuilt": "2 m/s, 3 m dead band; the cap leaves room for one reserve's
+     * layer"): the group stopped at the ceiling with its lead far over it still has room for one reserve - the next
+     * approach layer under the ceiling, and a reserve called then is taken in, not refused "no layer under the ceiling".
+     */
+    @Test
+    void theCapLeavesRoomForOneReservesLayer() {
+        VirtualAirspace a = Groups.group(8, 6);
+        AirParams p = a.params;
+        double ceiling = Groups.GROUND + GroupDesign.ceiling(p);
+        a.pilot = Groups.goTo(0, Groups.LEAD_N, Groups.GROUND + 300);
+        a.run(120);
+        double next = a.gc.nextApproachAlt();
+        assertTrue(GroupDesign.underCeiling(p, next - a.gc.groundAmsl()), "the next reserve's layer " + next + " under the ceiling " + ceiling);
+        assertEquals(ceiling, next, 0.01, "the cap: one reserve's layer at the ceiling");
+        int over = Wedge.lastRank(8) + 1;
+        assertEquals(ceiling - p.layerM(), a.gc.rankAmsl(over), 0.01, "the over-layer a step under it");
+        assertTrue(a.gc.addReserve("R0", 90, null, Double.NaN, a.now), "a reserve called at the cap is taken in");
+        assertFalse(a.gc.addReserve("R1", 90, null, Double.NaN, a.now), "room for one: a second is refused at the cap");
     }
 }

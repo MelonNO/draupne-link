@@ -109,6 +109,15 @@ public final class ArduTools {
         public Position asked() {
             return asked;
         }
+
+        /**
+         * 2026-12-01 (Q-83): no more of its questions taken here. ArduPilot has no command that ends the six-position
+         * calibration (AP_AccelCal waits for each position for good; it cancels only when armed): Drone setup's CANCEL
+         * restarts the board, which ends it there.
+         */
+        public void stop() {
+            fc.removePacketListener(this);
+        }
     }
 
     /**
@@ -145,6 +154,7 @@ public final class ArduTools {
         return fc.command(MAV_CMD_DO_START_MAG_CAL, 0, 0, 1, 0, 0, 0, 0, 3000);
     }
 
+    /** 2026-12-01 (Q-83): Drone setup's CANCEL - MAV_CMD_DO_CANCEL_MAG_CAL, every compass (ArduPilot's answer back). */
     public int cancelCompassCal() throws IOException, InterruptedException {
         return fc.command(MAV_CMD_DO_CANCEL_MAG_CAL, 0, 0, 0, 0, 0, 0, 0, 3000);
     }

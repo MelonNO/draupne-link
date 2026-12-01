@@ -452,7 +452,12 @@ class SeparationSuiteTest {
         VirtualAirspace a = Groups.group(16, 120);
         double alt = leadAlt(a) + 10;
         a.pilot = (t, l) -> new double[]{300 * Math.sin(t / 60), 250 + t * 2, alt}; // a slow wander, the group in tow
-        a.onNewLead = id -> a.pilot = (t, l) -> new double[]{l.e + 200, l.n + 200, alt + 20};
+        // 2026-12-01 (Q-77, "following the lead first"): the new lead off for good at 10 m/s, under the moves' 12 - at its
+        // 15 the group follows it at 15 and the moves wait for good (FollowFirstTest); before, at 15
+        a.onNewLead = id -> {
+            a.copters.get(id).pilotSpeed = 10;
+            a.pilot = (t, l) -> new double[]{l.e + 200, l.n + 200, alt + 20};
+        };
         a.run(5);
         for (GroupController.Member m : a.gc.members().values()) a.copters.get(m.id).battery = 40 + 2 * (16 - m.place);
         a.launchReserve("R0", -300, 200, 99);

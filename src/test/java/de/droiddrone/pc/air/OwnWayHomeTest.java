@@ -58,7 +58,9 @@ class OwnWayHomeTest {
                 if (s % 20 == 0) speeds.append(String.format(java.util.Locale.ROOT, " %.1f", a.gc.velocity().length()));
             }
             assertTrue(slowest > 1, "place " + place + ": the group never stopped for it, m/s every 2 s:" + speeds);
-            for (int s = 0; s < 200 && !places(a).equals(upTo(11)); s++) a.run(1); // the wave: one place after another
+            // the wave: one place after another - 2026-12-01 (Q-77, "following the lead first"): once the group has slowed,
+            // its lead 3 km on (at its 15 m/s the group follows at 15, the moves wait); before, while it followed at 12
+            for (int s = 0; s < 400 && !places(a).equals(upTo(11)); s++) a.run(1);
             assertEquals(1, said(a, "ON ITS WAY HOME " + id), "said once: " + a.events);
             assertEquals(VirtualCopter.Mode.RTL, home.mode(), "its RTL kept");
             assertEquals(upTo(11), places(a), "the wave filled place " + place + ": " + a.events);
@@ -84,5 +86,55 @@ class OwnWayHomeTest {
             assertEquals(upTo(11), places(a), "the wave filled place " + place + ": " + a.events);
             assertTrue(a.separated(), "place " + place + ": " + Groups.describe(a) + "\n" + a.events);
         }
+    }
+
+    /**
+     * 2026-12-01 (Q-75, the pilot: "predict"): one on ArduPilot's own way home that the PC no longer hears is predicted as
+     * a cut-off follower is - its climb where its brake stops it, its way home to its rally point, its way down - for
+     * TRAFFIC and the lead's ADS-B targets (GroupController.unheard). Before, once silent it was in none of them: the
+     * lead's own avoidance never had it. Here its link is lost early in its climb, the group following its lead north.
+     */
+    @Test
+    void oneOnItsOwnWayHomeNoLongerHeardIsPredictedClimbHomeLand() {
+        VirtualAirspace a = Groups.group(12, 175);
+        VirtualCopter lead = a.copters.get("LEAD");
+        a.pilot = Groups.goTo(0, 600, lead.u); // the group in tow, north
+        a.run(15);
+        String id = Groups.inPlace(a, 2).id;
+        VirtualCopter home = a.copters.get(id);
+        a.fcRtl(id);
+        a.run(2);
+        assertTrue(a.gc.ownWayHome().contains(id), a.events.toString());
+        a.setLink(id, false);
+        a.run(1.5); // past the PC's silence threshold
+        double ret = a.phones.get(id).plan().returnAltRelM + home.homeAmsl;
+        V2 rally = new V2(home.rallyE, home.rallyN);
+        double worstClimbH = 0, worstV = 0, worstHome = 0;
+        boolean climbed = false, cruised = false;
+        StringBuilder trace = new StringBuilder();
+        for (int s = 0; s < 6000 && !home.landed; s++) {
+            a.step();
+            if (a.now % 1000 != 0 || home.u < home.homeAmsl + 10) continue; // its last metres: the prediction may be down first
+            double[] at = a.gc.unheard(a.now).get(id);
+            assertNotNull(at, "predicted at " + a.t() + " s, the drone at " + home.pos() + " " + home.u + "\n" + trace);
+            double h = Math.hypot(at[0] - home.e, at[1] - home.n), v = Math.abs(at[2] - home.u);
+            trace.append(String.format(java.util.Locale.ROOT, " %.0f:%.1f/%.1f", a.t(), h, v));
+            boolean climbing = home.u < ret - 2 && Math.hypot(home.ve, home.vn) < 1;
+            if (climbing) {
+                climbed = true;
+                worstClimbH = Math.max(worstClimbH, h);
+            } else if (rally.dist(home.pos()) > 1) {
+                cruised = true;
+                // on its way home: on the line from its column to its rally point, a few seconds of its way off at most
+                worstHome = Math.max(worstHome, h);
+            }
+            worstV = Math.max(worstV, v);
+        }
+        assertTrue(home.landed || home.u < home.homeAmsl + 2, "home and down: " + home.pos() + " " + home.u);
+        assertTrue(climbed && cruised, "climbed and flew home: " + trace);
+        assertTrue(worstClimbH < 3, "its climb where its brake stopped it: " + worstClimbH + " m\n" + trace);
+        assertTrue(worstV < 6, "its height: " + worstV + " m\n" + trace);
+        assertTrue(worstHome < 25, "on its way home: " + worstHome + " m\n" + trace);
+        assertTrue(a.separated(), Groups.describe(a) + "\n" + a.events);
     }
 }

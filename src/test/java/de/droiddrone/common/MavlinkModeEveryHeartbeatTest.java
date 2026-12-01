@@ -55,7 +55,8 @@ class MavlinkModeEveryHeartbeatTest {
     @Test
     void thePhoneAppIsPc66() throws Exception {
         String gradle = Files.readString(root().resolve("flight-app/overlay/Flight/build.gradle"), StandardCharsets.UTF_8);
-        assertTrue(gradle.contains("versionCode 2030066"), "versionCode");
-        assertTrue(gradle.contains("versionName \"2.3.0-pc.66-beta\""), "versionName");
+        // 2026-12-01: pc.66 or any later build (pc.67-beta carries F-192 too)
+        assertTrue(java.util.regex.Pattern.compile("versionCode (\\d+)").matcher(gradle).results().anyMatch(m -> Integer.parseInt(m.group(1)) >= 2030066), "versionCode pc.66 or later");
+        assertTrue(java.util.regex.Pattern.compile("versionName \"2\\.3\\.0-pc\\.(\\d+)-").matcher(gradle).results().anyMatch(m -> Integer.parseInt(m.group(1)) >= 66), "versionName pc.66 or later");
     }
 }

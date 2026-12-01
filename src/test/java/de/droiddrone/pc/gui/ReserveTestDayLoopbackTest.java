@@ -611,6 +611,26 @@ class ReserveTestDayLoopbackTest {
         assertEquals(1, count("R1: barometer not calibrated (older phone app)."), log.toString());
     }
 
+    /**
+     * 2026-12-01 (F-211, "NOT LAUNCHED: its height is 8 m under the map's ground" in the lab): the check compares like
+     * with like - the reserve's height above the sea where it stands now (its FC's estimate while it is on the ground,
+     * after Q-7's calibration) with the map's ground at that same spot. Its home - where it last armed, here 20 m lower
+     * (it landed on higher ground) - is not what is compared. So the lab's refusals came from its drones' heights, not
+     * from this check: each SITL drone's ground is the lab's own model of the place, which isn't the map's.
+     */
+    @Test
+    void theHeightCheckComparesWhereItStandsNotItsHome() throws Exception {
+        ground = 100;
+        lead();
+        VirtualFleetPhone r = onTheGround("R1", -150, 60);
+        r.copter.homeAmsl = ground - 20; // where it last armed: 20 m lower than where it stands now
+        ops = ops();
+        mark("R1");
+        SwingUtilities.invokeAndWait(() -> ops.callReserves(1));
+        until(() -> r.launchState() == LaunchSequence.CLIMBING || said("NOT LAUNCHED"), 40_000, "R1 climbing");
+        assertFalse(said("NOT LAUNCHED"), "its height where it stands is the map's ground there: " + log);
+    }
+
     /** Q-7: the check stays - a height really off the map (its GPS, not its barometer) is still not launched. */
     @Test
     void aHeightOffTheMapAfterTheCalibrationIsStillNotLaunched() throws Exception {

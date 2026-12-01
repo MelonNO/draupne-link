@@ -70,10 +70,16 @@ class AirspacePartsTest {
             }
         }
         out.add(new Move("new lead", new Wedge.Point(w.at(1), w.alt(1)), List.of(w.newLeadOut()), f + 2));
-        for (int m = 1; m <= f + 1; m++) {
+        // 2026-12-01 (Q-76, "come in low"): from over its low point - three reserves at once into the next three places, and
+        // rejoins into any; each in an approach layer of its own, by each of its place's ways (the review: picked away from
+        // the lead). Before, from the wait point beside BACK, to f + 1
+        for (int m = 1; m <= f + 3; m++) {
             int g = Math.max(f, m);
             double approach = GroupDesign.approachM(p, f, m - 1);
-            out.add(new Move("join " + m, new Wedge.Point(w.waitPoint(g), approach), w.join(m, f, approach), g + 2));
+            for (Wedge.Shaft way : Wedge.ways(m)) {
+                List<Wedge.Stage> j = w.join(m, f, approach, way); // from where it waits: over its low point, beside BACK's
+                out.add(new Move("join " + m + " by " + way, j.get(0).points().get(0), j, g + 2));
+            }
         }
         return out;
     }
@@ -219,34 +225,39 @@ class AirspacePartsTest {
         TransitScheduler s = new TransitScheduler();
         int f = 9;
         for (int n = 1; n <= f; n++) s.hold("D" + n, Set.of(Wedge.placeRes(n)));
-        // a reserve: its wait holds nothing; down BACK
-        List<Wedge.Stage> r1 = w.join(10, f, GroupDesign.approachM(p, f, 0));
+        // 2026-12-01 (Q-76, "come in low"): reserves take no shaft - two at once, each down its own spot outside the wedge.
+        // Before, the first took BACK and the second waited for it (one drone a shaft); the shafts' rules are the re-orders'
+        List<Wedge.Stage> r1 = w.join(10, f, GroupDesign.approachM(p, f, 0)), r2 = w.join(11, 10, GroupDesign.approachM(p, f, 1));
         s.ask("R1", r1.get(0), TransitScheduler.PRIO_TRANSIT, 0);
-        assertEquals(Set.of("R1"), s.decide(), "the wait holds nothing");
+        s.ask("R2", r2.get(0), TransitScheduler.PRIO_TRANSIT, 0);
+        assertEquals(Set.of("R1", "R2"), s.decide(), "over its low point: holding nothing");
         s.ask("R1", r1.get(1), TransitScheduler.PRIO_TRANSIT, 1);
-        assertEquals(Set.of("R1"), s.decide());
-        assertEquals(1, s.shaftsInUse());
-        // a second reserve: one drone a shaft
-        List<Wedge.Stage> r2 = w.join(11, 10, GroupDesign.approachM(p, f, 1));
-        s.ask("R2", r2.get(0), TransitScheduler.PRIO_TRANSIT, 1);
-        assertEquals(Set.of("R2"), s.decide());
-        s.ask("R2", r2.get(1), TransitScheduler.PRIO_TRANSIT, 2);
-        assertTrue(s.decide().isEmpty(), "one drone a shaft");
-        // R1 at the foot: the hold is granted at once and lets go of the way behind
-        grant(s, "R1", r1.get(1), r1.get(2));
-        assertEquals(Set.of(Wedge.shaftRes(Wedge.Shaft.BACK), Wedge.keelUnderRes(6)), s.heldBy("R1"));
-        // 2 over the top by LEFT: leaving its place needs no shaft; the way back over the keel takes the second
+        s.ask("R2", r2.get(1), TransitScheduler.PRIO_TRANSIT, 1);
+        assertEquals(Set.of("R1", "R2"), s.decide(), "both on their way down at once");
+        assertEquals(0, s.shaftsInUse(), "by no shaft");
+        // 2 over the top by LEFT: leaving its place needs no shaft; the way back over the keel takes one
         List<Wedge.Stage> m2 = w.reorder(2, 3, Wedge.Shaft.LEFT, 11);
         s.ask("D2", m2.get(0), TransitScheduler.PRIO_WAITING, 3);
         assertEquals(Set.of("D2"), s.decide());
-        assertEquals(1, s.shaftsInUse(), "up its column: no shaft");
+        assertEquals(0, s.shaftsInUse(), "up its column: no shaft");
         grant(s, "D2", m2.get(0), m2.get(1));
         assertNull(s.holderOf(Wedge.placeRes(2)), "at the top of its column: its place let go");
         grant(s, "D2", m2.get(1), m2.get(2));
         grant(s, "D2", m2.get(2), m2.get(3));
+        assertEquals(1, s.shaftsInUse());
+        // 4 over the top: by LEFT it waits - one drone a shaft; by BACK it goes, the second from outside
+        List<Wedge.Stage> m4 = w.reorder(4, 2, Wedge.Shaft.LEFT, 11);
+        grant(s, "D4", null, m4.get(0));
+        grant(s, "D4", m4.get(0), m4.get(1));
+        s.ask("D4", m4.get(2), TransitScheduler.PRIO_WAITING, 3);
+        assertTrue(s.decide().isEmpty(), "one drone a shaft");
+        m4 = w.reorder(4, 2, Wedge.Shaft.BACK, 11);
+        grant(s, "D4", m4.get(1), m4.get(2));
+        grant(s, "D4", m4.get(2), m4.get(3));
+        assertEquals(Set.of(Wedge.shaftRes(Wedge.Shaft.BACK), Wedge.keelUnderRes(6)), s.heldBy("D4"), "at BACK's foot: only that spot");
         assertEquals(2, s.shaftsInUse());
-        // 3 to 2 by RIGHT: up and to the top, but not a third shaft from outside - kept for an emergency
-        List<Wedge.Stage> m3 = w.reorder(3, 2, Wedge.Shaft.RIGHT, 11);
+        // 3 to 4 by RIGHT: up and to the top, but not a third shaft from outside - kept for an emergency
+        List<Wedge.Stage> m3 = w.reorder(3, 4, Wedge.Shaft.RIGHT, 11);
         grant(s, "D3", null, m3.get(0));
         grant(s, "D3", m3.get(0), m3.get(1));
         s.ask("D3", m3.get(2), TransitScheduler.PRIO_WAITING, 4);
@@ -256,13 +267,13 @@ class AirspacePartsTest {
         assertEquals(Set.of("held:X"), s.decide(), "an emergency may take the third");
         assertEquals(3, s.shaftsInUse());
         s.releaseAll("held:X");
-        // 2 at LEFT's foot waits for the under-layer's keel at rank 6, where R1 waits at BACK's foot; R1's place is free:
-        // in it goes. Then 2 gets its way in - 3 let go of place 3 at its column's top
+        // 2 at LEFT's foot waits for the under-layer's keel at rank 6, where 4 waits at BACK's foot; 4's new place (2) is
+        // free: in it goes. Then 2 gets its way in - 3 let go of place 3 at its column's top
         s.ask("D2", m2.get(4), TransitScheduler.PRIO_WAITING, 5);
-        assertTrue(s.decide().isEmpty(), "the under-layer's keel at BACK's foot is R1's");
-        grant(s, "R1", r1.get(2), r1.get(3));
-        s.releaseAll("R1");
-        s.hold("R1", Set.of(Wedge.placeRes(10)));
+        assertTrue(s.decide().isEmpty(), "the under-layer's keel at BACK's foot is 4's");
+        grant(s, "D4", m4.get(3), m4.get(4));
+        s.releaseAll("D4");
+        s.hold("D4", Set.of(Wedge.placeRes(2)));
         grant(s, "D2", m2.get(3), m2.get(4));
         assertTrue(s.heldBy("D2").contains(Wedge.placeRes(3)), "the way in with the place");
         s.releaseAll("D2");
@@ -271,7 +282,7 @@ class AirspacePartsTest {
         s.ask("held:Y", new Wedge.Stage(Set.of(Wedge.shaftRes(Wedge.Shaft.BACK)), List.of(), false, true), TransitScheduler.PRIO_LEAD, 6);
         assertEquals(Set.of("held:Y"), s.decide());
         for (Wedge.Shaft sh : new Wedge.Shaft[]{Wedge.Shaft.BACK, Wedge.Shaft.LEFT, Wedge.Shaft.RIGHT}) {
-            s.ask("D3", w.reorder(3, 2, sh, 11).get(2), TransitScheduler.PRIO_WAITING, 7);
+            s.ask("D3", w.reorder(3, 4, sh, 11).get(2), TransitScheduler.PRIO_WAITING, 7);
         }
         assertEquals(Set.of("D3"), s.decide());
         assertTrue(s.heldBy("D3").contains(Wedge.shaftRes(Wedge.Shaft.LEFT)), "BACK busy: LEFT, the first free - " + s.heldBy("D3"));

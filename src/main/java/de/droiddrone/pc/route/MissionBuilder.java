@@ -72,6 +72,10 @@ public final class MissionBuilder {
         if (plan.takeoff()) {
             RoutePlanner.Waypoint first = out.get(0);
             items.add(at(items.size(), MissionItem.NAV_TAKEOFF, first.lat(), first.lon(), first.altAmslM()));
+        } else if (plan.climbFirst()) {
+            // 2026-12-01 (F-175): planned in the air lower than the ground ahead needs: up where it is first, then away
+            RoutePlanner.Waypoint first = out.get(0);
+            items.add(at(items.size(), MissionItem.NAV_WAYPOINT, first.lat(), first.lon(), first.altAmslM()));
         }
         // the start is where the drone is (or took off to): the way out begins with the waypoint after it
         for (int i = 1; i < out.size() - 1; i++) {

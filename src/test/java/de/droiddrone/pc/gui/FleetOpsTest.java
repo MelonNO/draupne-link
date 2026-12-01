@@ -43,6 +43,29 @@ class FleetOpsTest {
         return t;
     }
 
+    /**
+     * 2026-12-01 (Q-85, the pilot: "Read them always: CALL RESERVE works, DISCARD says why not"): the radio's switches
+     * with no drone connected (MainWindow's IdleFleetSwitches). DISCARD LEAD says why it isn't done - even with a group in
+     * the air, no drone is flown here to hand over; CALL RESERVE goes the way it always goes (here: nowhere to send one,
+     * and it says why).
+     */
+    @Test
+    void withNoDroneConnectedDiscardSaysWhyNotAndCallReserveIsCalled() throws Exception {
+        List<String> log = new ArrayList<>();
+        FleetOps f = ops(null, log);
+        f.onSwitchNoDrone(de.droiddrone.pc.FleetSwitches.DISCARD_LEAD);
+        javax.swing.SwingUtilities.invokeAndWait(() -> { });
+        assertEquals(List.of("! " + FleetOps.DISCARD_NO_DRONE), log);
+        assertEquals("DISCARD LEAD: no drone connected - not done.", FleetOps.DISCARD_NO_DRONE);
+        f.refreshOsd(null, de.droiddrone.pc.MonoClock.ms());
+        assertEquals(FleetOps.DISCARD_NO_DRONE.toUpperCase(java.util.Locale.ROOT), f.osd().notice(), "and on the OSD");
+        log.clear();
+        f.onSwitchNoDrone(de.droiddrone.pc.FleetSwitches.CALL_RESERVE | 1 << 8);
+        javax.swing.SwingUtilities.invokeAndWait(() -> { });
+        javax.swing.SwingUtilities.invokeAndWait(() -> { });
+        assertEquals(List.of("! CALL RESERVE: no group, and no drone flown here."), log, "the call made, and why nobody comes");
+    }
+
     /** 2026-11-24, the pilot: "if there is an issue with call reserve or discard that a error message pops up in the osd". */
     @Test
     void aCallReserveOrDiscardProblemShowsOnTheOsd() {

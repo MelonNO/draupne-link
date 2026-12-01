@@ -132,6 +132,16 @@ public final class GroupLink implements AutoCloseable {
         virtualOnly = on == null ? () -> false : on;
     }
 
+    /**
+     * 2026-12-01 (Q-101; the pilot: "fast"): how many times as fast a joining reserve flies, asked at each FOLLOW GROUP -
+     * GroupController.DEMO_JOIN_SPEED while DEMO's wedge is up (FleetOps), else 1: as real.
+     */
+    private volatile java.util.function.DoubleSupplier joinSpeed = () -> 1;
+
+    public void joinSpeed(java.util.function.DoubleSupplier k) {
+        joinSpeed = k == null ? () -> 1 : k;
+    }
+
     /** Commands dropped so far because their drone wasn't virtual (tests). */
     public int droppedNotVirtual() {
         return notVirtual.get();
@@ -298,6 +308,7 @@ public final class GroupLink implements AutoCloseable {
         // F-169 (2026-11-25): the rally points' line starts at the lead's spot - none is given within two protection
         // radii of it (before, the point's was right there: cut off, it came down where the lead may hover)
         g.form(leadDrone, batteries, new V2(0, 0), rally, 0, rally);
+        g.setJoinSpeed(joinSpeed.getAsDouble()); // 2026-12-01 (Q-101): DEMO's reserves twice as fast; 1 elsewhere
         group = g;
         inPlaceSince = Map.of(); // 2026-11-26 (F-222): a new group - formed round them, nobody has stood in a place yet
         lead = leadDrone;
@@ -364,6 +375,14 @@ public final class GroupLink implements AutoCloseable {
     public synchronized boolean outWhereItIs(String drone) {
         GroupController g = group;
         boolean was = g != null && g.outWhereItIs(drone);
+        if (was) refreshView();
+        return was;
+    }
+
+    /** 2026-12-01 (Q-80): the group lets this member go, sent home (GroupController.letGo); on the tick's lock. False: not one. */
+    public synchronized boolean letGo(String drone) {
+        GroupController g = group;
+        boolean was = g != null && g.letGo(drone);
         if (was) refreshView();
         return was;
     }
@@ -446,11 +465,22 @@ public final class GroupLink implements AutoCloseable {
      * that hull, the floor, how many follow, the lead. 2026-11-25 WEDGE (Q-43, Q-45): the hull - the polygon round the
      * places and the shafts (Wedge.hull), turned with the group - and the heading replace the cube's square half widths,
      * cells and shafts; keep-out and leash are measured from the hull, as the group measures them (Wedge.outsideEdge).
+     * <p>
+     * 2026-12-01 (Q-74, F-169): landing - where each cut-off follower comes down {lat, lon}, by drone, while it is on its
+     * way there (GroupController.landingSpots): the map marks them, "don't hover here" for the lead. None in a spectator's
+     * mirror (MirrorCodec carries the rest).
      */
     public record Picture(double lat, double lon, double headingDeg, List<double[]> hull, double keepOutM, double leashM,
-                          double floorM, int followers, String lead) {
+                          double floorM, int followers, String lead, Map<String, double[]> landing) {
         public Picture {
             hull = hull == null ? List.of() : List.copyOf(hull);
+            landing = landing == null || landing.isEmpty() ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(landing));
+        }
+
+        /** As before Q-74: no landing spots. */
+        public Picture(double lat, double lon, double headingDeg, List<double[]> hull, double keepOutM, double leashM,
+                       double floorM, int followers, String lead) {
+            this(lat, lon, headingDeg, hull, keepOutM, leashM, floorM, followers, lead, Map.of());
         }
 
         /** The hull's corners in metres from the centre (east, north). */
@@ -487,7 +517,7 @@ public final class GroupLink implements AutoCloseable {
             hull.add(GeoLocal.offset(lat0, lon0, at.e(), at.n()));
         }
         return new Picture(centre[0], centre[1], psi, hull, p.keepOutM(), p.leashM(), p.floorM(),
-                g.members().size(), lead);
+                g.members().size(), lead, g.landingSpots()); // 2026-12-01 (Q-74): the cut-off drones' landing spots
     }
 
     private V2 local(double lat, double lon) {
@@ -555,7 +585,7 @@ public final class GroupLink implements AutoCloseable {
                     s.has(FleetStatus.OWN_WAY_HOME));
             if (e.getKey().equals(groupLead)) leadReport = r;
             else if (g.members().containsKey(e.getKey())) reports.put(e.getKey(), r);
-            else others.add(new GroupController.Other(e.getKey(), r.pos(), r.altAmsl(), r.vel(), false));
+            else others.add(new GroupController.Other(e.getKey(), r.pos(), r.altAmsl(), r.vel(), false, heard)); // 2026-12-01 (Q-75): when heard
         }
         GroupController.Out out = g.tick(now, reports, leadReport, others, new V2(0, 0));
         inPlaceSince = java.util.Collections.unmodifiableMap(placeDwell.tick(g, reports, now)); // 2026-11-26 (F-222)

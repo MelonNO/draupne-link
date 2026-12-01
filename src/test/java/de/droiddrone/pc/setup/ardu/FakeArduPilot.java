@@ -246,6 +246,15 @@ public final class FakeArduPilot implements MavSession.Wire {
         }
     }
 
+    /**
+     * 2026-12-01 (Q-83, Q-84): one compass's end of ArduPilot's compass calibration, as it sends it (MAG_CAL_REPORT):
+     * its id, the compasses calibrating (a bit each), and its MAG_CAL_STATUS (4: success, 5: failed).
+     */
+    public void magCalReport(int compassId, int calMask, int status) {
+        emit(new com.MAVLink.common.msg_mag_cal_report(12.5f, 0, 0, 0, 1, 1, 1, 0, 0, 0, (short) compassId, (short) calMask,
+                (short) status, (short) 1, 0f, (short) 0, (short) 0, 1f, sysId, 1, true).pack());
+    }
+
     private void askPosition(int pos) {
         emit(new msg_command_long(pos, 0, 0, 0, 0, 0, 0, ArduTools.MAV_CMD_ACCELCAL_VEHICLE_POS, (short) 255, (short) 190, (short) 0,
                 sysId, 1, true).pack());

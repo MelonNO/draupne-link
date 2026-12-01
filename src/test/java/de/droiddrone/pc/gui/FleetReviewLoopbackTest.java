@@ -497,7 +497,9 @@ class FleetReviewLoopbackTest {
             assertTrue(modesAsked.contains("R1 " + de.droiddrone.pc.ArduModes.POSHOLD), "POS HOLD for R1: " + modesAsked);
             assertTrue(log.contains("NEW LEAD R1 is out of the group: POS HOLD - fly it."), log.toString());
             // the old lead: as the code does for any DISCARD with no layer under the ceiling - not made a follower
-            assertTrue(log.contains("DISCARD LEAD: Lead not in the group: no layer under the ceiling."), log.toString());
+            // 2026-12-01 (Q-88, the pilot: "join"): it holds and joins when a layer frees (oldLeadWithNoLayerHoldsAndJoins...).
+            // Before, "DISCARD LEAD: Lead not in the group: no layer under the ceiling." and never in the group
+            assertTrue(log.contains("DISCARD LEAD: Lead holds: no layer under the ceiling - joins when one frees."), log.toString());
             SwingUtilities.invokeAndWait(() -> ops.refreshOsd(null, MonoClock.ms() + 10_000));
             String reserves = ops.osd().reserves();
             assertTrue(reserves == null || !reserves.contains("R1"), "its call is over: " + reserves);
@@ -515,6 +517,51 @@ class FleetReviewLoopbackTest {
             watch.join(1000);
         }
         assertTrue(highest[0] <= ceiling, "never over the ceiling: " + highest[0]);
+    }
+
+    /**
+     * 2026-12-01 (Q-88, the pilot: "join"): Q-72's case - DISCARD LEAD made a reserve on its way the lead, and the old lead
+     * has no layer under the ceiling. It holds (in the mode it was left in, E3) and joins once a layer frees, as Q-71's
+     * reserves: said once in the log (the OSD keeps the new lead's line), and again when it joins. Here the floor stepped
+     * down frees one.
+     * Before, "DISCARD LEAD: Lead not in the group: no layer under the ceiling." and it was never in the group.
+     */
+    @Test
+    void anOldLeadWithNoLayerUnderTheCeilingHoldsAndJoinsWhenOneFrees() throws Exception {
+        VirtualFleetPhone lead = phone("Lead", 200, 0, 80);
+        lead.copter.pilot(200, 0, 80);
+        VirtualFleetPhone f1 = phone("F1", -30, -30, 60);
+        onTheGround("R1", -150, 60);
+        ops = ops();
+        // as Q-72's case: one follower, the point at 70 m, the over-layer at 80; the next approach layer at 90 m is over
+        // the 85 m ceiling
+        SwingUtilities.invokeAndWait(() -> ops.setDesignForTests(de.droiddrone.pc.air.GroupDesign.with(
+                de.droiddrone.pc.air.AirParams.defaults(), 20, 10, 20, 120, 100, 60, 85)));
+        autolaunch("R1");
+        until(() -> "HOLDING".equals(state("R1")), 60_000, "R1 up and holding");
+        form("F1");
+        until(() -> count("! R1 holds: no layer under the ceiling - joins when one frees.") == 1, 20_000, "R1 holding, no layer");
+        f1.setLink(false); // cut off: nobody of the group in a place
+        until(() -> ops.memberStateForTests("F1") == de.droiddrone.pc.air.GroupController.State.LOST, 15_000, "F1 lost");
+        assertEquals("R1", discard(), "R1 the new lead at once (Q-72): " + log);
+        String holds = "DISCARD LEAD: Lead holds: no layer under the ceiling - joins when one frees.";
+        until(() -> log.contains(holds), 10_000, "the old lead holding");
+        SwingUtilities.invokeAndWait(() -> ops.refreshOsd(null, MonoClock.ms()));
+        assertEquals("DISCARD LEAD: R1 (ON ITS WAY) IS THE NEW LEAD.", ops.osd().notice(), "the OSD keeps the new lead's line");
+        f1.setLink(true);
+        until(() -> FleetOps.inFormation(ops.memberStateForTests("F1")), 60_000, "F1 back in its place");
+        ticks(3000); // asked again at each tick, said once
+        assertEquals(1, log.stream().filter(holds::equals).count(), "said once: " + log);
+        assertNull(ops.memberStateForTests("Lead"), "not in the group yet: " + log);
+        assertFalse(log.stream().anyMatch(l -> l.startsWith("DISCARD LEAD: Lead not in the group")), "never let go: " + log);
+        click("F1", "Floor -5 m");
+        click("F1", "Floor -5 m"); // 50 m: the next approach layer at 80 m, under the ceiling
+        until(() -> ops.memberStateForTests("Lead") != null, 30_000, "the old lead joins");
+        String joins = "Lead joins: a layer under the ceiling is free.";
+        assertEquals(1, log.stream().filter(joins::equals).count(), "the join said: " + log);
+        assertTrue(log.indexOf(joins) > log.indexOf(holds), log.toString());
+        assertTrue(log.contains("DISCARD LEAD: Lead joins R1's group as a follower."), log.toString());
+        assertEquals(1, log.stream().filter(holds::equals).count(), "the hold said once: " + log);
     }
 
     /**

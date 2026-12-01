@@ -214,6 +214,7 @@ final class GroupFlightPanel extends JPanel {
             // GUIDED targets its phone sends (FL-2; AP-13: ArduPilot for follow), and only an ArduPilot phone reports to
             // the group (START said "X hasn't reported."). A type not known (never connected here) stays: START asks it
             if (c.fc() != null && !c.fc().isEmpty() && !de.droiddrone.common.FcInfo.ARDUPILOT_ID.equals(c.fc())) continue;
+            if (!awakeInTheAir(c)) continue; // 2026-12-01 (Q-105): asleep or on the ground - not offered
             out.add(n);
         }
         for (String c : v.chosen()) { // chosen, though FLEET has no card of it now: still shown, to be left out
@@ -222,6 +223,15 @@ final class GroupFlightPanel extends JPanel {
             if (!has) out.add(c);
         }
         return out;
+    }
+
+    /**
+     * 2026-12-01 (Q-105, the pilot: "Offer only drones awake and in the air"): ADD offered sleeping drones (STANDBY, DEEP
+     * SLEEP, OVERWATCH) and drones on the ground, and START then said why one couldn't come. Now only a drone awake and
+     * armed with nobody at its sticks - FLEET's ARMED - NO PILOT sign (its phone says armed, no pilot's link).
+     */
+    static boolean awakeInTheAir(FleetCards.Card c) {
+        return c != null && c.kind() == MapView.Kind.ACTIVE && FleetCards.ARMED_NO_PILOT.equals(c.badge());
     }
 
     /** What the buttons and sections say (the rows' figures left out: they repaint in place). */
@@ -270,7 +280,7 @@ final class GroupFlightPanel extends JPanel {
         if (!v.active()) {
             content.add(section("FOLLOWERS"));
             if (v.lead() == null) content.add(note("Fly an ArduPilot drone to lead."));
-            if (candidates.isEmpty()) content.add(note("No other drones."));
+            if (candidates.isEmpty()) content.add(note("No other drones in the air.")); // 2026-12-01 (Q-105): ADD's rule said
             for (String n : candidates) {
                 boolean in = false;
                 for (String c : v.chosen()) in |= c.equalsIgnoreCase(n);

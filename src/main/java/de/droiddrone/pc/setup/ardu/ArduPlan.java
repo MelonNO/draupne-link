@@ -34,7 +34,8 @@ import java.util.Map;
  *       position; Copter 4.6 and 4.7 alike), not 1 (its default: LAND).</li>
  *   <li>Avoidance of the other DRAUPNE drones, given as ADSB_VEHICLE by the PC (AC-11, FD-8): AVD_ENABLE 1, stop and
  *       hold (AVD_F_ACTION 6 = hover) inside the PC's protection - 8 m sideways / 8 m height (AirParams radiusM / vertM;
- *       2026-11-25 WEDGE, Q-57: before, 10 / 10) - warn inside twice that, 16 m; ADSB_TYPE 1 takes the
+ *       2026-11-25 WEDGE, Q-57: before, 10 / 10) - warn inside twice that, 16 m; 2026-12-01 (Q-111): it stops at 10 m
+ *       sideways / 8 m in height (AirParams avoidXyM / avoidZM), outside the protection; ADSB_TYPE 1 takes the
  *       messages. It looks 5 s ahead (AVD_F_TIME, as the PC's ConflictPredictor; warns 10 s ahead) and flies on in its
  *       mode after a stop (AVD_F_RCVRY 1, not ArduPilot's RTL) - F-154. Not tried on a real drone.</li>
  *   <li>The arm switch (ArduPilot's RCx_OPTION 153) and the 6-position mode channel on the AUX channels DRAUPNE's
@@ -202,9 +203,11 @@ public final class ArduPlan {
             put(w, "AVD_ENABLE", 1, "avoid other DRAUPNE drones");
             put(w, "AVD_F_ACTION", 6, "too close: stop and hold");
             // 2026-11-25 WEDGE (Q-57): the PC's own protection, 8 m sideways and 8 m in height; warned at twice that
+            // 2026-12-01 (Q-111): stopped outside the protection - 10 m sideways, 8 m in height (AirParams.avoidXyM / avoidZM:
+            // the margins the wedge's spacing allows). Before, at the protection itself, 8 / 8
             de.droiddrone.pc.air.AirParams air = de.droiddrone.pc.air.AirParams.defaults();
-            put(w, "AVD_F_DIST_XY", air.radiusM(), fmt(air.radiusM()) + " m sideways");
-            put(w, "AVD_F_DIST_Z", air.vertM(), fmt(air.vertM()) + " m in height");
+            put(w, "AVD_F_DIST_XY", air.avoidXyM(), fmt(air.avoidXyM()) + " m sideways");
+            put(w, "AVD_F_DIST_Z", air.avoidZM(), fmt(air.avoidZM()) + " m in height");
             put(w, "AVD_W_DIST_XY", 2 * air.radiusM(), "warn at " + fmt(2 * air.radiusM()) + " m");
             put(w, "AVD_W_DIST_Z", 2 * air.vertM(), "warn at " + fmt(2 * air.vertM()) + " m");
             // F-154 (2026-11-25, the pilot's lab test): ArduPilot's own 30 s look-ahead read any drift between drones

@@ -60,6 +60,19 @@ final class ArduSetupPages {
         volatile int radioArmAux = 1, radioModeAux = 2;
 
         /**
+         * 2026-12-01 (Q-81): the AUX numbers this PC's radio and its switches use (ArduBeeper.takenOnThisPc) - the
+         * BEEPER's Lost Copter Sound goes on none of them. Empty until read from this PC's settings.
+         */
+        volatile java.util.Set<Integer> radioTaken = java.util.Set.of();
+        /**
+         * 2026-12-01 (Q-81): where this PC keeps the BEEPER's AUX for the stick frames (MainWindow.save: RcSession's
+         * ARDU_BEEPER_KEY), and what it holds now. Nothing kept in the tests.
+         */
+        volatile java.util.function.Consumer<Map<String, String>> save = m -> {
+        };
+        private volatile String beeperSaved;
+
+        /**
          * Which board the pages work on: one more each time a board is found (FIND, a restart). A page's "written" and
          * its plan belong to one board - another board found after Back starts them anew.
          */
@@ -71,6 +84,19 @@ final class ArduSetupPages {
             de.droiddrone.pc.setup.ModeSwitch modes = de.droiddrone.pc.setup.ModeSwitch.parse(config.getString(de.droiddrone.pc.setup.ModeSwitch.KEY));
             radioArmAux = arm > 0 ? arm : 1;
             radioModeAux = ArduPlan.modeAuxBeside(radioArmAux, modes != null ? modes.aux() : 2);
+            radioTaken = de.droiddrone.pc.setup.ardu.ArduBeeper.takenOnThisPc(config); // 2026-12-01 (Q-81)
+            beeperSaved = config.getString(de.droiddrone.pc.RcSession.ARDU_BEEPER_KEY);
+        }
+
+        /**
+         * 2026-12-01 (Q-81): the board read has its BEEPER on this AUX (0: none) - kept for the BEEPER button, as
+         * Betaflight's Drone setup keeps its "BEEPER on AUX14" from a read. Saved only when it changes.
+         */
+        void beeperOnBoard(int aux) {
+            String v = Integer.toString(aux);
+            if (v.equals(beeperSaved)) return;
+            beeperSaved = v;
+            save.accept(Map.of(de.droiddrone.pc.RcSession.ARDU_BEEPER_KEY, v));
         }
 
         MavSession fc() {
@@ -98,6 +124,7 @@ final class ArduSetupPages {
     static void open(MainWindow main) {
         State state = new State();
         state.radioFrom(main.config());
+        state.save = main::save; // 2026-12-01 (Q-81): the BEEPER's AUX, for the stick frames
         WizardDialog w = create(main, state, () -> main.logLine("ArduPilot drone setup finished."));
         w.setVisible(true);
         state.close();
@@ -583,9 +610,13 @@ final class ArduSetupPages {
         private final JSpinner rtlAlt = new JSpinner(new SpinnerNumberModel(30, 10, 300, 5));
         private final JTextArea plan = logArea();
         private final JButton confirm = Theme.primaryButton("CONFIRM");
+        /** 2026-12-01 (Q-82, F-180): a backup back onto the board - the newest first, asked before it writes. */
+        private final JButton restore = Theme.secondaryButton("RESTORE BACKUP");
         private List<ArduPlan.Change> changes = List.of();
         private boolean written;
         private boolean seeded;
+        /** 2026-12-01 (Q-81): the BEEPER's AUX in the plan now (0: none free). */
+        int beeperAux;
 
         SettingsPage(State state) {
             this.state = state;
@@ -598,8 +629,9 @@ final class ArduSetupPages {
 
         @Override
         String hint() {
+            // 2026-12-01 (Q-82): RESTORE BACKUP named here too
             return "Its own id in the fleet, the battery, how high it comes home. The plan shows every change; "
-                    + "CONFIRM saves a backup first, then writes and reads back each one.";
+                    + "CONFIRM saves a backup first, then writes and reads back each one. RESTORE BACKUP puts one back.";
         }
 
         @Override
@@ -624,8 +656,34 @@ final class ArduSetupPages {
             JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
             Theme.transparent(row);
             row.add(confirm);
+            // 2026-12-01 (Q-82, F-180): undo a setup here - before, only Mission Planner and the .param file did
+            restore.addActionListener(e -> restoreBackup());
+            restore.setToolTipText("Writes a saved backup back onto the board. Asked first.");
+            row.add(javax.swing.Box.createHorizontalStrut(8));
+            row.add(restore);
             p.add(row, BorderLayout.SOUTH);
             return p;
+        }
+
+        /**
+         * 2026-12-01 (Q-81): the wanted values besides the choices' - what From Betaflight carried, and the BEEPER's
+         * Lost Copter Sound on the highest free AUX (never this PC's ARM, mode switch or radio switches).
+         */
+        private Map<String, ArduPlan.Wanted> extra(ArduPlan.Choices c, Map<String, Float> now) {
+            de.droiddrone.pc.setup.ardu.FromBetaflight.Carried bf = state.carried;
+            Map<String, ArduPlan.Wanted> e = new java.util.LinkedHashMap<>(bf == null ? Map.of() : bf.extra());
+            java.util.Set<Integer> taken = new java.util.HashSet<>(state.radioTaken);
+            taken.add(c.armAux());
+            taken.add(ArduPlan.modeAuxBeside(c.armAux(), c.modeAux()));
+            beeperAux = de.droiddrone.pc.setup.ardu.ArduBeeper.aux(taken, now);
+            e.putAll(de.droiddrone.pc.setup.ardu.ArduBeeper.wanted(beeperAux, c.armAux(), now));
+            return e;
+        }
+
+        /** 2026-12-01 (Q-81): the board's BEEPER as read now, kept for the BEEPER button (none: 0). */
+        private void noteBeeper(Map<String, Float> now) {
+            if (de.droiddrone.pc.setup.ardu.ArduBeeper.onBoard(beeperAux, now)) state.beeperOnBoard(beeperAux);
+            else if (beeperAux == 0) state.beeperOnBoard(0);
         }
 
         ArduPlan.Choices choices() {
@@ -676,12 +734,15 @@ final class ArduSetupPages {
             Map<String, Float> now = state.params;
             if (now == null) return;
             Float id = de.droiddrone.pc.setup.ardu.ArduNames.value(now, "SYSID_THISMAV"); // MAV_SYSID on Copter 4.7
-            de.droiddrone.pc.setup.ardu.FromBetaflight.Carried bf = state.carried;
-            changes = ArduPlan.plan(choices(), bf == null ? Map.of() : bf.extra(), now);
+            ArduPlan.Choices c = choices();
+            changes = ArduPlan.plan(c, extra(c, now), now); // 2026-12-01 (Q-81): the BEEPER among them
             plan.setText("");
             List<String> lines = ArduPlan.lines(changes);
             if (lines.isEmpty()) append(plan, "Nothing to change.");
             for (String l : lines) append(plan, l);
+            // 2026-12-01 (Q-81): the switches where the plan shows them - the BEEPER's AUX too, or that none was free
+            append(plan, de.droiddrone.pc.setup.ardu.ArduBeeper.line(c.armAux(), ArduPlan.modeAuxBeside(c.armAux(), c.modeAux()), beeperAux));
+            noteBeeper(now);
             confirm.setEnabled(!writing && changes.stream().anyMatch(de.droiddrone.pc.setup.ardu.ArduPlan.Change::writable));
             if (id != null && !written && id.intValue() != 1 && (Integer) sysId.getValue() == 2) sysId.setValue(id.intValue());
         }
@@ -690,8 +751,9 @@ final class ArduSetupPages {
         private void replanAfterWrite() {
             Map<String, Float> now = state.params;
             if (now == null) return;
-            de.droiddrone.pc.setup.ardu.FromBetaflight.Carried bf = state.carried;
-            changes = ArduPlan.plan(choices(), bf == null ? Map.of() : bf.extra(), now);
+            ArduPlan.Choices c = choices();
+            changes = ArduPlan.plan(c, extra(c, now), now); // 2026-12-01 (Q-81): the BEEPER among them
+            noteBeeper(now); // 2026-12-01 (Q-81): written - the BEEPER button moves it from the next CONNECT
             confirm.setEnabled(changes.stream().anyMatch(de.droiddrone.pc.setup.ardu.ArduPlan.Change::writable));
         }
 
@@ -703,6 +765,7 @@ final class ArduSetupPages {
             if (fc == null || changes.isEmpty() || writing) return;
             writing = true;
             confirm.setEnabled(false);
+            restore.setEnabled(false); // 2026-12-01 (Q-82): one write at a time
             append(plan, "--- writing");
             List<ArduPlan.Change> todo = changes;
             int board = state.board;
@@ -723,6 +786,7 @@ final class ArduSetupPages {
                 return r;
             }, r -> {
                 writing = false;
+                restore.setEnabled(true); // 2026-12-01 (Q-82)
                 if (r == null) { // the worker failed outright (the footer says how)
                     confirm.setEnabled(true);
                     return;
@@ -736,6 +800,93 @@ final class ArduSetupPages {
                     confirm.setEnabled(true);
                     append(plan, "STOPPED: " + r.failure());
                     log("ArduPilot setup stopped: " + r.failure());
+                }
+            });
+        }
+
+        /**
+         * 2026-12-01 (Q-82, F-180, the pilot: "yes"): RESTORE BACKUP - the backups Drone setup saved, the newest first
+         * and chosen, asked before anything is written. Then the same path as CONFIRM: the board saved first, each value
+         * written and read back, a stop at the first that doesn't read back (ArduSetupWriter.restore).
+         */
+        private void restoreBackup() {
+            if (state.fc() == null || writing) return;
+            restore.setEnabled(false);
+            background(() -> {
+                try {
+                    return de.droiddrone.pc.setup.ardu.ParamFile.backups(AppPaths.arduPilotBackupsDir());
+                } catch (Exception e) {
+                    return List.<java.nio.file.Path>of();
+                }
+            }, files -> {
+                restore.setEnabled(!writing);
+                if (files == null || files.isEmpty()) {
+                    append(plan, "No backup yet: CONFIRM saves one first.");
+                    return;
+                }
+                javax.swing.JComboBox<String> pick = new javax.swing.JComboBox<>();
+                for (java.nio.file.Path f : files) pick.addItem(backupName(f));
+                pick.setSelectedIndex(0); // the newest
+                JPanel ask = new JPanel(new GridLayout(0, 1, 0, 6));
+                ask.add(new JLabel("Restore this backup onto the board? Newest first."));
+                ask.add(pick);
+                ask.add(new JLabel("Each value that differs is written and read back."));
+                if (Dialogs.confirm(plan, ask, "Restore backup", javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) {
+                    append(plan, "Restore cancelled: nothing written.");
+                    return;
+                }
+                writeBackup(files.get(Math.max(0, pick.getSelectedIndex())));
+            });
+        }
+
+        /** "ArduPilot sysid 3 2026-11-23 14-05-31" for "....param". */
+        static String backupName(java.nio.file.Path f) {
+            String n = f.getFileName().toString();
+            return n.endsWith(".param") ? n.substring(0, n.length() - ".param".length()) : n;
+        }
+
+        /** 2026-12-01 (Q-82): the chosen backup written, on the wizard's worker; the plan then against what the board holds. */
+        private void writeBackup(java.nio.file.Path file) {
+            MavSession fc = state.fc();
+            if (fc == null || writing) return;
+            writing = true;
+            confirm.setEnabled(false);
+            restore.setEnabled(false);
+            append(plan, "--- restoring " + backupName(file));
+            int board = state.board;
+            background(() -> {
+                ArduSetupWriter.Result r;
+                try {
+                    r = new ArduSetupWriter(fc, l -> append(plan, l)).restore(file, AppPaths.arduPilotBackupsDir(), java.time.LocalDateTime.now());
+                } catch (Exception e) {
+                    return new ArduSetupWriter.Result(null, List.of(), e.getMessage());
+                }
+                if (board == state.board) {
+                    try {
+                        state.params = fc.readAllParams(30_000);
+                    } catch (Exception ignored) {
+                        // the next plan reads again
+                    }
+                }
+                return r;
+            }, r -> {
+                writing = false;
+                restore.setEnabled(true);
+                if (r == null) {
+                    confirm.setEnabled(true);
+                    return;
+                }
+                if (r.ok()) {
+                    append(plan, "Restored: " + r.written().size() + " written, each read back.");
+                    log("ArduPilot setup: backup " + file.getFileName() + " restored, " + r.written().size() + " written");
+                    if (board == state.board) {
+                        written = false; // the board is as the backup now, not as this plan: CONFIRM again for it
+                        replanAfterWrite();
+                    }
+                } else {
+                    confirm.setEnabled(true);
+                    append(plan, "STOPPED: " + r.failure());
+                    log("ArduPilot setup, restore stopped: " + r.failure());
                 }
             });
         }
@@ -1102,24 +1253,36 @@ final class ArduSetupPages {
             }
             restart.setEnabled(false);
             append(plan, "Restarting ...");
-            background(() -> {
-                try {
-                    new ArduTools(fc).reboot();
-                    state.close();
-                    Thread.sleep(6000);
-                    ArduUsb.Found f = ArduUsb.find();
-                    if (f == null) return "Not back yet: FIND, Search again.";
-                    state.use(f);
-                    state.params = f.session().readAllParams(30_000);
-                    return null;
-                } catch (Exception e) {
-                    return "Restart: " + e.getMessage();
-                }
-            }, failure -> {
+            background(() -> restartBoard(state), failure -> { // 2026-12-01 (Q-84): one restart for this page and CALIBRATE
                 restart.setEnabled(true);
                 append(plan, failure == null ? "Back: the board answers again." : failure);
                 if (failure == null) replan();
             });
+        }
+    }
+
+    /** Tests only: how long a restarted board gets before it is looked for again (ArduPilot is up in about 5 s). */
+    static volatile long restartWaitMs = 6000;
+
+    /**
+     * RESTART BOARD's work, on a worker: the board restarted, let go, looked for again (it must speak first) and its
+     * parameters read. null: back; else why not. 2026-12-01 (Q-84): one for FRAME AND TUNING and CALIBRATE (and the
+     * accelerometer's CANCEL, Q-83) - it was FRAME AND TUNING's own.
+     */
+    static String restartBoard(State state) {
+        MavSession fc = state.fc();
+        if (fc == null) return "Restart: no board.";
+        try {
+            new ArduTools(fc).reboot();
+            state.close();
+            Thread.sleep(restartWaitMs);
+            ArduUsb.Found f = ArduUsb.find();
+            if (f == null) return "Not back yet: FIND, Search again.";
+            state.use(f);
+            state.params = f.session().readAllParams(30_000);
+            return null;
+        } catch (Exception e) {
+            return "Restart: " + e.getMessage();
         }
     }
 
@@ -1133,9 +1296,29 @@ final class ArduSetupPages {
         private final JButton placed = Theme.primaryButton("DONE - IT IS SO");
         private final JButton level = Theme.secondaryButton("LEVEL");
         private final JButton compass = Theme.secondaryButton("COMPASS");
+        /** 2026-12-01 (Q-83, F-181, the pilot: "yes"): stops the calibration that runs - on the board - and says so. */
+        private final JButton cancel = Theme.secondaryButton("CANCEL");
+        /**
+         * 2026-12-01 (Q-84, F-181, the pilot: "yes"): ArduPilot uses a new compass calibration only after a restart (it
+         * won't arm before: "PreArm: Compass calibrated requires reboot") - RESTART BOARD here too, not only on FRAME AND
+         * TUNING.
+         */
+        private final JButton restart = Theme.secondaryButton("RESTART BOARD");
         private final JTextArea out = logArea();
         private volatile ArduTools.AccelCal cal;
         private boolean accelDone;
+
+        /** 2026-12-01 (Q-83): which calibration runs on the board now (Swing's thread): CANCEL stops that one. */
+        enum Running { NONE, ACCEL, COMPASS }
+
+        Running running = Running.NONE;
+        /** 2026-12-01 (Q-83): RESTART BOARD (or the accelerometer's CANCEL) under way. */
+        private boolean restarting;
+        /** 2026-12-01 (Q-83): each compass start's number - reports of one cancelled, or of an older one, are not taken. */
+        private int compassRound;
+        /** The compasses calibrating (MAG_CAL_REPORT's cal_mask), those that reported, and whether one failed. */
+        private int compassMask, compassReported;
+        private boolean compassFailed;
 
         CalibratePage(State state) {
             this.state = state;
@@ -1148,8 +1331,9 @@ final class ArduSetupPages {
 
         @Override
         String hint() {
+            // 2026-12-01 (Q-83, Q-84): CANCEL and RESTART BOARD
             return "ACCELEROMETER: put the drone as the picture shows, then DONE - six times. LEVEL: on a flat table. "
-                    + "COMPASS: turn it round every axis until it says done.";
+                    + "COMPASS: turn it round every axis until it says done, then RESTART BOARD. CANCEL stops a calibration.";
         }
 
         @Override
@@ -1164,19 +1348,21 @@ final class ArduSetupPages {
             JPanel buttons = new JPanel();
             buttons.setLayout(new BoxLayout(buttons, BoxLayout.Y_AXIS));
             Theme.transparent(buttons);
-            for (JButton b : new JButton[]{accel, placed, level, compass}) {
+            for (JButton b : new JButton[]{accel, placed, level, compass, cancel, restart}) { // 2026-12-01 (Q-83, Q-84): CANCEL, RESTART BOARD
                 buttons.add(b);
                 buttons.add(javax.swing.Box.createVerticalStrut(8));
             }
             placed.setEnabled(false);
+            cancel.setEnabled(false); // until a calibration runs
+            cancel.setToolTipText("Stops the calibration on the board. The accelerometer's: the board restarts.");
             accel.addActionListener(e -> startAccel());
             placed.addActionListener(e -> placed());
             level.addActionListener(e -> run("LEVEL", t -> "level: " + (t.levelTrim() == 0 ? "done" : "refused")));
-            compass.addActionListener(e -> run("COMPASS", t -> {
-                int r = t.startCompassCal(rep -> append(out, "compass " + rep.compass_id + ": " + (rep.cal_status == 4 ? "GOOD" : "status " + rep.cal_status)
-                        + ", fitness " + Math.round(rep.fitness) + " mGauss"));
-                return r == 0 ? "compass: turn it round every axis" : "compass refused (" + r + ")";
-            }));
+            // 2026-12-01 (Q-83, Q-84): the compass's calibration is followed to its end - CANCEL while it runs, then
+            // "Restart the board to use it" (it kept saying "turn it round every axis")
+            compass.addActionListener(e -> startCompass());
+            cancel.addActionListener(e -> cancel());
+            restart.addActionListener(e -> restart("Board restarted", "Back: the board answers again."));
             p.add(left, BorderLayout.CENTER);
             p.add(buttons, BorderLayout.EAST);
             p.add(new JScrollPane(out), BorderLayout.SOUTH);
@@ -1200,24 +1386,29 @@ final class ArduSetupPages {
             }, line -> append(out, line));
         }
 
+        /**
+         * 2026-12-01 (Q-83): the buttons for what runs - none, a calibration (CANCEL only, and DONE for the six
+         * positions: LEVEL or COMPASS in the middle of one would start another), or a restart (nothing).
+         */
+        private void buttons() {
+            boolean free = running == Running.NONE && !restarting;
+            accel.setEnabled(free);
+            level.setEnabled(free);
+            compass.setEnabled(free);
+            restart.setEnabled(free);
+            cancel.setEnabled(running != Running.NONE && !restarting);
+            if (running != Running.ACCEL) placed.setEnabled(false);
+        }
+
         private void startAccel() {
             MavSession fc = state.fc();
-            if (fc == null) return;
-            accel.setEnabled(false);
-            level.setEnabled(false); // LEVEL or COMPASS in the middle of the six positions would start another calibration
-            compass.setEnabled(false);
+            if (fc == null || running != Running.NONE || restarting) return;
+            running = Running.ACCEL; // 2026-12-01 (Q-83): CANCEL from now
+            buttons();
             background(() -> {
                 try {
                     cal = new ArduTools(fc).startAccelCal(pos -> SwingUtilities.invokeLater(() -> show(pos)),
-                            ok -> SwingUtilities.invokeLater(() -> {
-                                accelDone = ok;
-                                ask.setText(ok ? "Accelerometer: done" : "Accelerometer: failed, again");
-                                placed.setEnabled(false);
-                                accel.setEnabled(true);
-                                level.setEnabled(true);
-                                compass.setEnabled(true);
-                                append(out, ok ? "accelerometer: done" : "accelerometer: failed");
-                            }));
+                            ok -> SwingUtilities.invokeLater(() -> accelOver(ok)));
                     return null;
                 } catch (Exception e) {
                     return e.getMessage();
@@ -1225,14 +1416,151 @@ final class ArduSetupPages {
             }, failure -> {
                 if (failure != null) {
                     append(out, "accelerometer: " + failure);
-                    accel.setEnabled(true);
-                    level.setEnabled(true);
-                    compass.setEnabled(true);
+                    if (running == Running.ACCEL) running = Running.NONE;
+                    buttons();
+                }
+            });
+        }
+
+        /** The six positions' end, from ArduPilot. 2026-12-01 (Q-83): not after a CANCEL - that one is over here. */
+        private void accelOver(boolean ok) {
+            if (running != Running.ACCEL) return;
+            running = Running.NONE;
+            accelDone = ok;
+            ask.setText(ok ? "Accelerometer: done" : "Accelerometer: failed, again");
+            append(out, ok ? "accelerometer: done" : "accelerometer: failed");
+            buttons();
+        }
+
+        /** 2026-12-01 (Q-83, Q-84): COMPASS, followed to its end: every compass's report, or CANCEL. */
+        private void startCompass() {
+            MavSession fc = state.fc();
+            if (fc == null || running != Running.NONE || restarting) return;
+            running = Running.COMPASS;
+            int round = ++compassRound;
+            compassMask = 0;
+            compassReported = 0;
+            compassFailed = false;
+            buttons();
+            append(out, "COMPASS ...");
+            background(() -> {
+                try {
+                    int r = new ArduTools(fc).startCompassCal(rep -> SwingUtilities.invokeLater(() -> compassReport(round, rep)));
+                    return r == 0 ? null : "compass refused (" + r + ")";
+                } catch (Exception e) {
+                    return "COMPASS: " + e.getMessage();
+                }
+            }, failure -> {
+                if (round != compassRound || running != Running.COMPASS) return; // cancelled, or over, meanwhile
+                if (failure != null) {
+                    running = Running.NONE;
+                    append(out, failure);
+                    buttons();
+                    return;
+                }
+                ask.setText("Compass: turn it round");
+                append(out, "compass: turn it round every axis");
+            });
+        }
+
+        /**
+         * 2026-12-01 (Q-84): one compass's MAG_CAL_REPORT. Once every compass calibrating has reported: done - "Restart
+         * the board to use it" (ArduPilot uses the new offsets only after a restart) - or failed.
+         */
+        private void compassReport(int round, com.MAVLink.common.msg_mag_cal_report rep) {
+            if (round != compassRound || running != Running.COMPASS) return;
+            boolean good = rep.cal_status == com.MAVLink.enums.MAG_CAL_STATUS.MAG_CAL_SUCCESS;
+            append(out, "compass " + rep.compass_id + ": " + (good ? "GOOD" : "status " + rep.cal_status)
+                    + ", fitness " + Math.round(rep.fitness) + " mGauss");
+            compassMask |= rep.cal_mask;
+            compassReported |= 1 << rep.compass_id;
+            compassFailed |= !good;
+            if (compassMask != 0 && (compassReported & compassMask) != compassMask) return; // another one still turning
+            running = Running.NONE;
+            if (compassFailed) {
+                ask.setText("Compass: failed, again");
+                append(out, "compass: failed");
+            } else {
+                ask.setText("Compass: done. Restart the board to use it.");
+                append(out, "compass: done. Restart the board to use it (RESTART BOARD).");
+            }
+            buttons();
+        }
+
+        /**
+         * 2026-12-01 (Q-83, F-181): CANCEL - stops the calibration on the board. The compass's: MAV_CMD_DO_CANCEL_MAG_CAL.
+         * The accelerometer's six positions: ArduPilot has no command that ends them (AP_AccelCal waits for each position
+         * for good and cancels only when armed), so the board restarts - that ends it - and is found again.
+         */
+        private void cancel() {
+            MavSession fc = state.fc();
+            if (fc == null || restarting) return;
+            if (running == Running.COMPASS) {
+                cancel.setEnabled(false);
+                int round = compassRound;
+                background(() -> {
+                    try {
+                        int r = new ArduTools(fc).cancelCompassCal();
+                        return r == 0 ? null : "refused (" + r + ")";
+                    } catch (Exception e) {
+                        return e.getMessage();
+                    }
+                }, failure -> {
+                    if (round != compassRound || running != Running.COMPASS) return; // over meanwhile
+                    if (failure != null) {
+                        append(out, "compass: cancel " + failure); // it goes on: CANCEL again
+                        buttons();
+                        return;
+                    }
+                    compassRound++; // its later reports are not this page's
+                    running = Running.NONE;
+                    ask.setText("Compass: cancelled");
+                    append(out, "compass: cancelled on the board");
+                    buttons();
+                });
+            } else if (running == Running.ACCEL) {
+                ArduTools.AccelCal c = cal;
+                if (c != null) c.stop(); // its next question is not shown
+                running = Running.NONE;
+                ask.setText("Accelerometer: cancelling ...");
+                append(out, "accelerometer: cancelling - the board restarts (ArduPilot has no other way)");
+                restart("Accelerometer: cancelled", "accelerometer: cancelled on the board (restarted)");
+            }
+        }
+
+        /**
+         * 2026-12-01 (Q-84; Q-83 for the accelerometer's CANCEL): RESTART BOARD on this page - the board restarts and is
+         * found again (it must speak first), as on FRAME AND TUNING ({@link #restartBoard}).
+         */
+        private void restart(String okAsk, String okLine) {
+            MavSession fc = state.fc();
+            if (fc == null || restarting) {
+                buttons();
+                return;
+            }
+            if (fc.armed()) {
+                append(out, "Armed, or not known: no restart.");
+                buttons();
+                return;
+            }
+            restarting = true;
+            buttons();
+            append(out, "Restarting ...");
+            background(() -> restartBoard(state), failure -> {
+                restarting = false;
+                cal = null;
+                buttons();
+                if (failure == null) {
+                    ask.setText(okAsk);
+                    append(out, okLine);
+                } else {
+                    append(out, failure);
                 }
             });
         }
 
         private void show(ArduTools.Position p) {
+            if (running != Running.ACCEL) return; // 2026-12-01 (Q-83): a cancelled calibration's question
             ask.setText(p.words);
             double[] a = attitude(p);
             drone.setAttitude(a[0], a[1], a[2]);

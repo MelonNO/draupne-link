@@ -1,7 +1,7 @@
 <!-- The release page text: only the version being released. Older versions are in CHANGELOG.md. -->
 ## New in 1.0.74 (beta)
 
-**A beta pre-release, not Latest:** UPDATE and the phones don't offer it. Install it by hand to try it. With the phone app **DRAUPNE Flight 2.3.0-pc.66-beta** (attached): install it on each drone's phone by hand.
+**A beta pre-release, not Latest:** UPDATE and the phones don't offer it. Install it by hand to try it. With the phone app **DRAUPNE Flight 2.3.0-pc.67-beta** (attached): install it on each drone's phone by hand.
 
 **Not flown.** Tested on the bench: the real app, ArduPilot SITL with the real phone app in Android emulators, virtual fleets. Fly it props off first.
 
@@ -21,6 +21,14 @@
 - PC setup opens on the first step not done.
 - FLEET confirms a mode when the phone takes it; no stale TAKEOFF sign.
 - Phone app: Betaflight's MSP API 1.48 (2026.6) shows green.
+
+### New tonight (your answers)
+- Faster wedge joins: reserves come in low, several at once, clear of the lead; following the lead comes first.
+- CLEAR THE WAY for an old lead; ArduPilot's avoidance 10 m / 8 m.
+- ArduPilot Drone setup: a beeper (Lost Copter Sound), RESTORE BACKUP, CANCEL on calibration, restart after a compass calibration.
+- GO after LOI goes on; GUIDED POINT HERE on the ground autolaunches first; OUT OF ACTION in the air sends it home.
+- The OSD copy's encoder in its own process: a crash there never stops the app.
+- Map: cut-off drones' landing spots marked; a click rings a drone. DEMO: reserves twice as fast.
 
 ### Known
 - Not flown, not tried on a real ArduPilot board.

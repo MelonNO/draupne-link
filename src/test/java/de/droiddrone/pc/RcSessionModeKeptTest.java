@@ -18,6 +18,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * went out - MobileLima's flick from POS HOLD through ACRO and back (0.28 s at the bottom) rolled it into the ground at
  * 24.5 m/s. Now no position the switch passes reaches an ArduPilot drone in the air (RcSession.MODE_SETTLE_MS), the hold
  * ends only once the switch stands at POS HOLD or LOITER (RcSession.HOLD_ENDS_AT), and that mode goes by command too.
+ * 2026-12-01 (Q-94, the pilot's answer "settled"): the hold ends at any position once it has stood MODE_SETTLE_MS - ACRO
+ * and STABILIZE included. 2026-12-01 (Q-87): a phone app before pc.65 gets no "ignore" - the switch's position, as
+ * before Q-4, and PHONE TOO OLD said.
  */
 class RcSessionModeKeptTest {
     /** AUX1 ARM (4), AUX4 the mode switch (7). */
@@ -64,45 +67,66 @@ class RcSessionModeKeptTest {
     }
 
     /**
-     * Q-4, F-215: taken over at ACRO, kept through STABILIZE however long it stands there; POS HOLD ends it once it has
-     * stood MODE_SETTLE_MS - its value out and POS HOLD by command. Before F-215 this test said the first moved frame
-     * (STABILIZE) went out at once: the very frame that, at the bottom (ACRO), crashed MobileLima.
+     * Q-4, F-215: taken over at ACRO, kept while the switch is on its way. 2026-12-01 (Q-94, the pilot's answer
+     * "settled": "Yes, any position - once it has stood still ~0.4 s"): STABILIZE ends it once it has stood
+     * MODE_SETTLE_MS - its value out and STABILIZE by command. Before, STABILIZE never ended it (only POS HOLD or LOITER).
      */
     @Test
-    void anArmedDroneTakenOverKeepsItsModeUntilTheSwitchStandsAtPosHold() {
+    void anArmedDroneTakenOverKeepsItsModeUntilTheSwitchStandsAnywhere() {
         boolean[] armed = {true}, disarmed = {false};
         RcSession s = session(armed, disarmed, true);
         s.onInput(radio(true, -1f)); // loitering, taken over with the switch at ACRO
         assertTrue(s.isRcEnabled());
         assertEquals(KEPT, s.lastSent()[MODE], "the mode channel: ignore - not ACRO");
         assertEquals(RcSession.MODE_KEPT, s.modeKeptWhy(), "on the OSD");
-        assertEquals("MODE KEPT - SWITCH TO POS HOLD", RcSession.MODE_KEPT);
+        assertEquals("MODE KEPT - MOVE THE MODE SWITCH", RcSession.MODE_KEPT, "Q-94: any position ends it, none named");
         assertTrue(events.contains(RcSession.MODE_KEPT_LOG), events.toString());
         now[0] += 20;
         s.onInput(radio(true, -1f));
         assertEquals(KEPT, s.lastSent()[MODE], "still kept");
         assertEquals(2000, s.lastSent()[4], "ARM as the radio has it");
         List<Short> sent = new ArrayList<>();
-        hold(s, radio(true, 0f), 1500, sent); // the pilot moves the switch to the middle and leaves it there
-        assertTrue(sent.stream().allMatch(v -> v == KEPT), "STABILIZE never ends the hold (Q-94): " + sent);
+        hold(s, radio(true, 0f), RcSession.MODE_SETTLE_MS, sent); // the pilot moves the switch to the middle: on its way
+        assertTrue(sent.stream().allMatch(v -> v == KEPT), "not stood long enough yet: " + sent);
         assertEquals(RcSession.MODE_KEPT, s.modeKeptWhy(), "the OSD still says so");
         assertEquals(List.of(), commands);
-        sent.clear();
-        hold(s, radio(true, 1f), RcSession.MODE_SETTLE_MS, sent); // up: POS HOLD, not stood long enough yet
-        assertTrue(sent.stream().allMatch(v -> v == KEPT), sent.toString());
         now[0] += 20;
-        s.onInput(radio(true, 1f));
-        assertEquals(2000, s.lastSent()[MODE], "stood MODE_SETTLE_MS at POS HOLD: the switch's again");
-        assertEquals(List.of(ArduModes.POSHOLD), commands, "and POS HOLD by command: ArduPilot's own value may be 2000 already");
+        s.onInput(radio(true, 0f));
+        assertEquals(1500, s.lastSent()[MODE], "stood MODE_SETTLE_MS at STABILIZE: the switch's again (Q-94)");
+        assertEquals(List.of(ArduModes.STABILIZE), commands, "and STABILIZE by command: ArduPilot's own value may be 1500 already");
         assertNull(s.modeKeptWhy());
-        assertTrue(events.contains("Mode switch at POS HOLD: the mode is the switch's again."), events.toString());
+        assertTrue(events.contains("Mode switch at STABILIZE: the mode is the switch's again."), events.toString());
         sent.clear();
-        hold(s, radio(true, -1f), 1000, sent); // and to ACRO on purpose, the hold over: the pilot's own choice
-        assertEquals(1000, s.lastSent()[MODE], "a mode chosen outside a hold, once it stands");
+        hold(s, radio(true, 1f), 1000, sent); // and to POS HOLD on purpose, the hold over: the switch's own
+        assertEquals(2000, s.lastSent()[MODE], "a mode chosen outside a hold, once it stands");
         int settledAt = (int) (RcSession.MODE_SETTLE_MS / 20); // frames 20 ms apart, the first at the move
-        assertEquals(2000, (short) sent.get(settledAt - 1), "not before it stood MODE_SETTLE_MS: " + sent);
-        assertEquals(1000, (short) sent.get(settledAt), sent.toString());
-        assertEquals(List.of(ArduModes.POSHOLD), commands, "never ACRO by command");
+        assertEquals(1500, (short) sent.get(settledAt - 1), "not before it stood MODE_SETTLE_MS: " + sent);
+        assertEquals(2000, (short) sent.get(settledAt), sent.toString());
+        assertEquals(List.of(ArduModes.STABILIZE), commands, "outside a hold the switch's own channel: nothing by command");
+    }
+
+    /**
+     * 2026-12-01 (Q-94, the pilot: "any position - once it has stood still ~0.4 s", ACRO included): taken over at POS
+     * HOLD, the switch down to ACRO and left there - the hold ends at ACRO once it has stood, ACRO by command; a flick
+     * through ACRO (under MODE_SETTLE_MS) still ends nothing (F-215). Before, ACRO never ended a hold.
+     */
+    @Test
+    void acroThatStandsEndsTheHoldAFlickThroughItDoesNot() {
+        boolean[] armed = {true}, disarmed = {false};
+        RcSession s = session(armed, disarmed, true);
+        List<Short> sent = new ArrayList<>();
+        s.onInput(radio(true, 1f)); // taken over at POS HOLD: kept
+        hold(s, radio(true, 1f), 1000, sent);
+        hold(s, radio(true, -1f), RcSession.MODE_SETTLE_MS - 100, sent); // a flick down
+        hold(s, radio(true, 1f), RcSession.MODE_SETTLE_MS - 100, sent); // and up, not stood yet
+        assertTrue(sent.stream().allMatch(v -> v == KEPT), "a flick ends nothing: " + sent);
+        assertEquals(List.of(), commands);
+        sent.clear();
+        hold(s, radio(true, -1f), RcSession.MODE_SETTLE_MS + 200, sent); // down to ACRO, and it stays there
+        assertEquals(1000, s.lastSent()[MODE], "ACRO stood MODE_SETTLE_MS: the hold is over (Q-94)");
+        assertEquals(List.of(ArduModes.ACRO), commands, "ACRO by command too");
+        assertFalse(sent.subList(0, (int) (RcSession.MODE_SETTLE_MS / 20) - 1).contains((short) 1000), "not before it stood: " + sent);
+        assertNull(s.modeKeptWhy());
     }
 
     /**
@@ -136,11 +160,12 @@ class RcSessionModeKeptTest {
 
     /**
      * MobileNovember (12:46:59, 0.36 s in the middle, the throttle at the bottom: STABILIZE, then POS HOLD at motor idle -
-     * 15 m/s into the ground) and MobileMike (12:51:38, 0.5 s in the middle): flicks through the middle in a hold. The
-     * middle never goes out - a flick's 0.36 s as a stop's 0.5 s (STABILIZE ends no hold, Q-94).
+     * 15 m/s into the ground) and MobileMike (12:51:38, 0.5 s in the middle): flicks through the middle in a hold.
+     * November's 0.36 s never goes out (F-215). 2026-12-01 (Q-94, the pilot: "any position - once it has stood still
+     * ~0.4 s"): Mike's 0.5 s has stood - STABILIZE ends the hold there, by command, then POS HOLD is the switch's own.
      */
     @Test
-    void novemberAndMikeReplaysTheMiddleNeverReachesArduPilotInAHold() {
+    void novemberAndMikeReplaysTheMiddleReachesArduPilotOnlyOnceItStood() {
         for (long middleMs : new long[]{360, 500}) {
             boolean[] armed = {true}, disarmed = {false};
             commands.clear();
@@ -150,9 +175,17 @@ class RcSessionModeKeptTest {
             hold(s, sticks(0, 0, -1f, 2000), 4000, sent);
             hold(s, sticks(0, 0, -1f, 1500), middleMs, sent);
             hold(s, sticks(0, 0, -1f, 2000), 1000, sent);
-            assertTrue(sent.stream().allMatch(v -> v == KEPT || v == 2000), middleMs + " ms in the middle: " + sent);
-            assertFalse(sent.contains((short) 1500));
-            assertEquals(List.of(ArduModes.POSHOLD), commands, middleMs + " ms: POS HOLD by command once it stood");
+            if (middleMs < RcSession.MODE_SETTLE_MS) {
+                assertTrue(sent.stream().allMatch(v -> v == KEPT || v == 2000), middleMs + " ms in the middle: " + sent);
+                assertFalse(sent.contains((short) 1500));
+                assertEquals(List.of(ArduModes.POSHOLD), commands, middleMs + " ms: POS HOLD by command once it stood");
+            } else {
+                int firstMiddle = sent.indexOf((short) 1500);
+                assertTrue(firstMiddle >= 0, middleMs + " ms: STABILIZE stood - the hold's end (Q-94): " + sent);
+                assertTrue(sent.subList(0, firstMiddle).stream().allMatch(v -> v == KEPT), sent.toString());
+                assertEquals(2000, s.lastSent()[MODE], "then POS HOLD, the switch's own once it stood");
+                assertEquals(List.of(ArduModes.STABILIZE), commands, middleMs + " ms: STABILIZE by command at the hold's end, then none");
+            }
         }
     }
 
@@ -242,7 +275,7 @@ class RcSessionModeKeptTest {
     /**
      * F-215's rule as a property: random flicks - every band for under MODE_SETTLE_MS - on an armed ArduPilot drone. The
      * mode channel out is always a band the switch has stood in MODE_SETTLE_MS, as a reference worked out here says;
-     * nothing else ever. In a hold: "ignore" until it ends, and it ends only at POS HOLD.
+     * nothing else ever. In a hold: "ignore" until it ends - 2026-12-01 (Q-94): at any band once it stood there.
      */
     @Test
     void randomDwellsUnderTheSettleTimeNeverReachArduPilot() {
@@ -265,6 +298,7 @@ class RcSessionModeKeptTest {
             int refBand = RcSession.modeBand(2000), curBand = refBand;
             long curSince = now[0];
             boolean ended = false;
+            int holdEndMode = -1; // 2026-12-01 (Q-94): the mode the hold ended at - by command once, whatever it is
             int steps = 3 + rnd.nextInt(12);
             for (int k = 0; k < steps; k++) {
                 int us = bandsUs[rnd.nextInt(bandsUs.length)];
@@ -282,13 +316,21 @@ class RcSessionModeKeptTest {
                     if (inHold && !ended) {
                         if (out == KEPT) continue;
                         ended = true;
-                        assertEquals(ArduModes.POSHOLD, RcSession.modeAt(out), "run " + run + ": a hold ends only at POS HOLD");
+                        // 2026-12-01 (Q-94): a hold ends at any band - the one the switch stood in MODE_SETTLE_MS
+                        assertEquals(refBand, RcSession.modeBand(out), "run " + run + ": a hold ends only where the switch stood");
+                        holdEndMode = RcSession.modeAt(out);
                     }
                     assertNotEquals(KEPT, out, "run " + run);
                     assertEquals(refBand, RcSession.modeBand(out), "run " + run + " step " + k + ": only a band that stood MODE_SETTLE_MS");
                 }
             }
-            for (int c : commands) assertTrue(RcSession.holdEndsAt(c), "run " + run + ": by command only " + c + " - never ACRO or STABILIZE");
+            // 2026-12-01 (Q-94): the hold's end by command at its own mode, first; every other only a mode HOLD_ENDS_AT has
+            for (int j = 0; j < commands.size(); j++) {
+                int c = commands.get(j);
+                if (j == 0 && inHold && c == holdEndMode) continue;
+                assertTrue(RcSession.holdEndsAt(c), "run " + run + ": by command only " + c + " - never ACRO or STABILIZE but at a hold's end");
+            }
+            if (inHold) assertEquals(holdEndMode, (int) commands.get(0), "run " + run + ": the hold's end by command");
         }
     }
 
@@ -440,7 +482,7 @@ class RcSessionModeKeptTest {
         assertTrue(LinkLog.sentFrame(s.sentFrame()).endsWith(" 65535"), LinkLog.sentFrame(s.sentFrame()));
     }
 
-    /** F-215 / Q-94: one constant holds the pilot's answer. */
+    /** F-215: by command only POS HOLD or LOITER where the pilot didn't stand the switch there (2026-12-01 Q-94: a hold's end at any). */
     @Test
     void holdsEndAtPosHoldOrLoiterOnly() {
         assertTrue(RcSession.holdEndsAt(ArduModes.POSHOLD));
@@ -452,5 +494,112 @@ class RcSessionModeKeptTest {
         assertEquals(ArduModes.POSHOLD, RcSession.byCommand(ArduModes.POSHOLD));
         assertEquals(-1, RcSession.byCommand(-1));
         assertTrue(RcSession.MODE_SETTLE_MS > 200, "longer than ArduPilot's own switch debounce");
+    }
+
+    /**
+     * 2026-12-01 (Q-87, the pilot: "asbefore"; F-191): a phone app without F-191's fix fails every frame carrying "ignore"
+     * - no sticks at all. With such a phone, a take-over in the air keeps nothing: the switch's position goes out (as
+     * before Q-4), never "ignore", and the log and the OSD say 'Phone app too old to keep the mode - update it.' (the OSD
+     * until the switch moves, at most 10 s). Before, the old phone got "ignore" and lost the sticks.
+     */
+    @Test
+    void anOldPhoneAppGetsTheSwitchAsBeforeAndIsTold() {
+        boolean[] armed = {true}, disarmed = {false};
+        RcSession s = session(armed, disarmed, true);
+        s.setPhoneKeepsMode(() -> RcSession.phoneKeepsMode(64)); // the released pc.64 (DRAUPNE Link 1.0.73)
+        List<Short> sent = new ArrayList<>();
+        s.onInput(radio(true, 1f)); // taken over in the air at POS HOLD
+        sent.add(s.lastSent()[MODE]);
+        assertTrue(s.isRcEnabled());
+        assertEquals(2000, s.lastSent()[MODE], "the switch's position, not \"ignore\"");
+        assertTrue(events.contains(RcSession.PHONE_TOO_OLD), events.toString());
+        assertFalse(events.contains(RcSession.MODE_KEPT_LOG), events.toString());
+        assertEquals("Phone app too old to keep the mode - update it.", RcSession.PHONE_TOO_OLD);
+        assertEquals(RcSession.PHONE_TOO_OLD, s.modeKeptWhy(), "on the OSD");
+        hold(s, radio(true, 1f), 2000, sent);
+        assertEquals(RcSession.PHONE_TOO_OLD, s.modeKeptWhy(), "still, 2 s on");
+        hold(s, radio(true, 0f), 1000, sent); // the pilot moves the switch: the OSD has said enough
+        assertNull(s.modeKeptWhy());
+        assertFalse(sent.contains(KEPT), "never \"ignore\" to an old phone app: " + sent);
+        assertEquals(1500, s.lastSent()[MODE], "the switch's, once it stood (F-215's settling as ever)");
+        assertEquals(1, events.stream().filter(RcSession.PHONE_TOO_OLD::equals).count(), "said once");
+        assertEquals(List.of(), commands, "nothing by command: as before Q-4");
+    }
+
+    /** 2026-12-01 (Q-87): the OSD's line goes after 10 s even if the switch never moves. */
+    @Test
+    void theOldPhoneLineLeavesTheOsdAfterTenSeconds() {
+        boolean[] armed = {true}, disarmed = {false};
+        RcSession s = session(armed, disarmed, true);
+        s.setPhoneKeepsMode(() -> false);
+        s.onInput(radio(true, -1f));
+        assertEquals(1000, s.lastSent()[MODE]);
+        List<Short> sent = new ArrayList<>();
+        hold(s, radio(true, -1f), RcSession.PHONE_TOO_OLD_OSD_MS - 100, sent);
+        assertEquals(RcSession.PHONE_TOO_OLD, s.modeKeptWhy());
+        hold(s, radio(true, -1f), 200, sent);
+        assertNull(s.modeKeptWhy());
+        assertFalse(sent.contains(KEPT), sent.toString());
+    }
+
+    /** 2026-12-01 (Q-87): a phone app found too old while a mode is kept: the switch's from the next frame, said once. */
+    @Test
+    void aPhoneFoundTooOldInAHoldGetsTheSwitchFromTheNextFrame() {
+        boolean[] armed = {true}, disarmed = {false}, keeps = {true};
+        RcSession s = session(armed, disarmed, true);
+        s.setPhoneKeepsMode(() -> keeps[0]);
+        s.onInput(radio(true, 1f));
+        assertEquals(KEPT, s.lastSent()[MODE], "a new phone app: the mode kept (Q-4)");
+        keeps[0] = false;
+        List<Short> sent = new ArrayList<>();
+        hold(s, radio(true, 1f), 200, sent);
+        assertFalse(sent.contains(KEPT), sent.toString());
+        assertEquals(2000, s.lastSent()[MODE]);
+        assertEquals(1, events.stream().filter(RcSession.PHONE_TOO_OLD::equals).count(), events.toString());
+        assertEquals(RcSession.PHONE_TOO_OLD, s.modeKeptWhy());
+    }
+
+    /** 2026-12-01 (Q-87): a Betaflight drone's take-over says nothing of the phone's age (no mode is kept there anyway). */
+    @Test
+    void aBetaflightTakeOverSaysNothingOfThePhonesAge() {
+        boolean[] armed = {true}, disarmed = {false};
+        RcSession s = session(armed, disarmed, false);
+        s.setPhoneKeepsMode(() -> false);
+        s.onInput(radio(true, -1f));
+        assertFalse(events.contains(RcSession.PHONE_TOO_OLD), events.toString());
+        assertNull(s.modeKeptWhy());
+    }
+
+    /**
+     * 2026-12-01 (Q-87): which phone apps pass "ignore" on - F-191's fix came in 2.3.0-pc.58-fleet, whose number main's
+     * released pc.58 to pc.64 share without it; the fleet's next number, pc.65, is the first that tells it. A version not
+     * known (-1) counts as old.
+     */
+    @Test
+    void thePhoneAppsThatKeepTheMode() {
+        assertEquals(65, ControlLink.MODE_KEEP_MIN_PC_BUILD);
+        assertFalse(RcSession.phoneKeepsMode(FcTelemetry.pcBuild("2.3.0-pc.64")), "released with 1.0.73, no F-191 fix");
+        assertFalse(RcSession.phoneKeepsMode(FcTelemetry.pcBuild("2.3.0-pc.58")));
+        assertFalse(RcSession.phoneKeepsMode(FcTelemetry.pcBuild(null)), "not said yet");
+        assertFalse(RcSession.phoneKeepsMode(FcTelemetry.pcBuild("2.3.0")), "too old to say");
+        assertTrue(RcSession.phoneKeepsMode(FcTelemetry.pcBuild("2.3.0-pc.65-fleet")));
+        assertTrue(RcSession.phoneKeepsMode(FcTelemetry.pcBuild("2.3.0-pc.66-beta")));
+        assertTrue(RcSession.phoneKeepsMode(FcTelemetry.pcBuild(de.droiddrone.pc.air.virt.VirtualFleetPhone.APP_VERSION)),
+                "the virtual phones keep it (the loopback tests' take-overs)");
+    }
+
+    /**
+     * 2026-12-01 (Q-95, the pilot: "keep"): ACRO stays on two of the mode switch's six positions - ACRO, ACRO, STABILIZE,
+     * STABILIZE, POS HOLD, POS HOLD - so a 3-position switch is ACRO down, STABILIZE in the middle, POS HOLD up.
+     */
+    @Test
+    void acroIsKeptOnItsTwoPositions() {
+        assertArrayEquals(new int[]{ArduModes.ACRO, ArduModes.ACRO, ArduModes.STABILIZE, ArduModes.STABILIZE,
+                ArduModes.POSHOLD, ArduModes.POSHOLD}, de.droiddrone.pc.setup.ardu.ArduPlan.DEFAULT_MODES);
+        assertEquals(ArduModes.ACRO, RcSession.modeAt(1000));
+        assertEquals(ArduModes.ACRO, RcSession.modeAt(1300));
+        assertEquals(ArduModes.STABILIZE, RcSession.modeAt(1500));
+        assertEquals(ArduModes.POSHOLD, RcSession.modeAt(2000));
+        assertEquals(ArduModes.ACRO, de.droiddrone.pc.setup.ardu.ArduPlan.Choices.defaults(1).flightModes()[1]);
     }
 }

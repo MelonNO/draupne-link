@@ -114,6 +114,11 @@ final class WedgeDemo implements AutoCloseable {
 
         boolean isMarked(String phone);
 
+        /** 2026-12-01 (Q-101): a reserve on its way into the group now (FleetOps.joining) - DEMO flies it twice as fast. */
+        default boolean joining(String phone) {
+            return false;
+        }
+
         void log(String line);
 
         /** END on the card: DEMO ends. */
@@ -523,8 +528,21 @@ final class WedgeDemo implements AutoCloseable {
             default -> {
             }
         }
+        speedReserves(d, host::joining); // 2026-12-01 (Q-101): a reserve on its way in, twice as fast
         sideView(d, now);
         card.refresh();
+    }
+
+    /**
+     * 2026-12-01 (Q-101; the pilot: "fast" - "In DEMO only, the reserves fly twice as fast (the rest as real)"): each of
+     * them on its way in as a reserve (joining: its call's launch, its join) flies twice as fast - its FC's own limits
+     * (VirtualFleetPhone.reserveSpeed) as the PC's orders for it (GroupController.DEMO_JOIN_SPEED); every other as real.
+     */
+    static void speedReserves(WedgeDrones d, java.util.function.Predicate<String> joining) {
+        for (String n : d.names()) {
+            VirtualFleetPhone p = d.phone(n);
+            if (p != null) p.reserveSpeed(joining.test(n) ? de.droiddrone.pc.air.GroupController.DEMO_JOIN_SPEED : 1);
+        }
     }
 
     /**

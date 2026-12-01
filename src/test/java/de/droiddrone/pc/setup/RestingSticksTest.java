@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -132,6 +134,98 @@ class RestingSticksTest {
         waitFor(RestingSticks::holding, 3000, "the holder taking the port back", log);
     }
 
+    // ------------------------------------------------------------------ Drone setup's own rounds (1.0.73)
+    // 2026-12-01: beta's 33d87aae, its tests on this file's own made-up board (beta's are on FakeFlightBoard)
+
+    private static BetaflightUsb.Port port() {
+        return BetaflightUsb.findFlightControllers().get(0);
+    }
+
+    @Test
+    void droneSetupsOwnRoundIsFedFromItsFirstReadEvenBeforeABoardIsHeld() throws Exception {
+        Board board = plug(new Board(1));
+        try (BetaflightUsb fc = BetaflightUsb.open(port())) { // as the round opens it: no board held yet
+            assertTrue(fc.firmware().startsWith("BTFL"));
+            RestingSticks.feedRound(fc);
+            assertTrue(fc.feeding(), "the round's connection is fed");
+            waitFor(() -> !board.receiverLost(), 3000, "its sticks");
+            long end = System.currentTimeMillis() + 1000;
+            while (System.currentTimeMillis() < end) { // the round's MSP reads, beside the sticks
+                assertTrue(fc.featureMask() != 0);
+                assertFalse(board.receiverLost(), "the receiver lost while the round reads: the motors beep");
+            }
+            fc.enterCli();
+            assertFalse(fc.feeding(), "no sticks into the CLI");
+            assertFalse(fc.command("version").contains("$M"));
+        }
+        for (String line : board.cli()) assertTrue(line.equals("version") || line.equals("exit"), "nothing written: " + board.cli());
+        assertFalse(RestingSticks.holding(), "the round feeds its own connection, the holder starts nothing");
+    }
+
+    @Test
+    void aRoundOnABoardWhoseReceiverIsNotMspSendsNoSticks() throws Exception {
+        Board board = plug(new Board(1));
+        board.features = BetaflightPlan.FEATURE_RX_SERIAL; // as a board someone flew with its own receiver
+        try (BetaflightUsb fc = BetaflightUsb.open(port())) {
+            RestingSticks.feedRound(fc);
+            assertFalse(fc.feeding());
+        }
+        assertEquals(0, board.sticks());
+    }
+
+    @Test
+    void aRoundOnAnArmedBoardSendsNoSticks() throws Exception {
+        Board board = plug(new Board(1));
+        board.armed = true;
+        try (BetaflightUsb fc = BetaflightUsb.open(port())) {
+            RestingSticks.feedRound(fc);
+            assertFalse(fc.feeding());
+        }
+        assertEquals(0, board.sticks());
+    }
+
+    @Test
+    void droneSetupsRoundAsksForItsSticksOnceItKnowsTheBoard() throws Exception {
+        Path root = Path.of("").toAbsolutePath();
+        while (root != null && !Files.exists(root.resolve("settings.gradle"))) root = root.getParent();
+        assertNotNull(root);
+        String page = Files.readString(root.resolve("src/main/java/de/droiddrone/pc/gui/DroneSetup.java"), StandardCharsets.UTF_8);
+        int id = page.indexOf("String boardId = boardId(fc);");
+        int fed = page.indexOf("RestingSticks.feedRound(fc);");
+        int cli = page.indexOf("enterCli(fc", Math.max(id, 0)); // here the round opens its CLI by enterCli(fc, switchRx, ...)
+        assertTrue(id > 0 && fed > id && fed < cli, "the round is fed after its board is known and before its CLI");
+    }
+
+    @Test
+    void afterTheCliRestartsTheBoardTheHolderFeedsItAgain() throws Exception {
+        Board board = plug(new Board(1));
+        RestingSticks.hold(PORT, board.id(), log::add);
+        waitFor(RestingSticks::holding, 3000, "the holder's connection", log);
+        int restarts = board.restarts;
+        try (BetaflightUsb fc = SetupBoard.open(new SetupBoard(PORT, board.id()))) {
+            fc.enterCli();
+            fc.exitCli(); // "exit": Betaflight restarts, as after every round
+        }
+        waitFor(() -> board.restarts > restarts, 3000, "the restart");
+        waitFor(RestingSticks::holding, 3000, "the holder back on the restarted board", log);
+        waitFor(() -> !board.receiverLost(), 3000, "its sticks again");
+        assertFalse(until(board::receiverLost, 500));
+    }
+
+    @Test
+    void aToolThatDiedWithItsConnectionOpenDoesNotKeepTheHolderAwayOnceItsPortWent() throws Exception {
+        Board board = plug(new Board(1));
+        RestingSticks.hold(PORT, board.id(), log::add);
+        waitFor(RestingSticks::holding, 3000, "the holder's connection", log);
+        BetaflightUsb dead = SetupBoard.open(new SetupBoard(PORT, board.id())); // never closed: the tool died
+        assertFalse(RestingSticks.holding());
+        assertFalse(until(RestingSticks::holding, 600), "a live connection has the port");
+        board.cutWire(); // its cable pulled and put back: that connection's port is gone
+        waitFor(RestingSticks::holding, 3000, "the holder back - not kept away for good by a connection nobody closed", log);
+        waitFor(() -> !board.receiverLost(), 3000, "its sticks again");
+        assertFalse(dead.live());
+    }
+
     @Test
     void theCliTakesNoSticksAndItsAnswerHasNoneOfTheirs() throws Exception {
         Board board = plug(new Board(1));
@@ -206,7 +300,8 @@ class RestingSticksTest {
         volatile int features = BetaflightPlan.FEATURE_RX_MSP;
         volatile byte[] ranges = ranges(0, 0, 32, 48);
         volatile boolean armed, twoAtOnce;
-        volatile int opens;
+        /** 2026-12-01 (beta's 33d87aae ported): restarts - each "exit" of its CLI. */
+        volatile int opens, restarts;
         private volatile long lastSticksNs;
         private final List<Integer> requests = Collections.synchronizedList(new ArrayList<>());
         private final List<String> cli = Collections.synchronizedList(new ArrayList<>());
@@ -238,6 +333,11 @@ class RestingSticksTest {
             synchronized (cli) {
                 return List.copyOf(cli);
             }
+        }
+
+        /** 2026-12-01 (beta's 33d87aae ported): the cable pulled and put back - the open connection's port is gone. */
+        synchronized void cutWire() {
+            if (current != null) current.open = false;
         }
 
         synchronized BetaflightUsb.Wire connect() {
@@ -318,6 +418,7 @@ class RestingSticksTest {
                         cli.add(l);
                         if (l.equals("exit")) {
                             open = false; // Betaflight restarts
+                            restarts++;
                             return;
                         }
                         out.writeBytes((l + "\r\n" + l + "\r\n# ").getBytes(StandardCharsets.US_ASCII));

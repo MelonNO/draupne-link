@@ -137,8 +137,10 @@ final class FleetRole {
             case FleetCmd.LEAD:
                 if (c.length >= 4) {
                     boolean lead = c.data[c.at + 1] != 0;
-                    // FL-6: a follower told to lead - its commander's pilot session is let in (mayLead)
-                    boolean follower = brain != null || leftGroupAt != 0 && now - leftGroupAt <= FleetCommandGate.LEFT_GROUP_MS;
+                    // FL-6: a follower told to lead - its commander's pilot session is let in (mayLead). 2026-12-01
+                    // (F-192): a reserve on its way too - Q-72 makes it the lead at once, and it never was a follower
+                    long left = Math.max(leftGroupAt, reserveLetGoAt);
+                    boolean follower = FleetCommandGate.leadOrderOpens(brain != null, left == 0 ? -1 : now - left, launch.underWay());
                     if (!lead) leadOrderedAt = 0;
                     else if (!inSession && follower && (leadOrderedAt == 0 || now - leadOrderedAt > FleetCommandGate.LEAD_CONNECT_MS)) leadOrderedAt = now;
                     Udp.setLead(lead);
@@ -158,6 +160,7 @@ final class FleetRole {
                 disbandAt = now;
                 // Q-63 (2026-11-25): a reserve on its way to the group is let go too - held as a follower let go
                 // (LaunchSequence.letGo; taken with the follower's below, takeLetGo)
+                if (launch.underWay()) reserveLetGoAt = now; // 2026-12-01 (F-192): its LEAD may come with it (Q-72)
                 launch.letGo();
                 if (brain != null) {
                     log("No longer a follower");
@@ -229,6 +232,8 @@ final class FleetRole {
 
     /** FL-6: when the commander's order to lead came to this follower (0: none standing), and when it left the group. */
     private volatile long leadOrderedAt, leftGroupAt;
+    /** 2026-12-01 (F-192): when a DISBAND let this reserve go on its way (0: never) - a LEAD with it opens the hand-over. */
+    private volatile long reserveLetGoAt;
     /** When the last DISBAND came (0: none): a GROUP just after it is a late one (FleetCommandGate.lateGroup). */
     private volatile long disbandAt;
 

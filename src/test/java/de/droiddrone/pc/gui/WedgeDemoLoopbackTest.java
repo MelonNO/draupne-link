@@ -313,16 +313,27 @@ class WedgeDemoLoopbackTest {
             public de.droiddrone.pc.route.TerrainSource terrain() {
                 return (la, lo) -> WedgeDrones.GROUND; // as the window while DEMO's wedge flies
             }
+
+            public boolean virtualOnly() { // 2026-12-01 (Q-101): as MainWindow's while DEMO's wedge is up (demoWedgeUp)
+                return demoWedgeUp;
+            }
         });
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * 2026-12-01 (Q-101): DEMO's speed as the window has it while DEMO's wedge is up - the fleet logic's virtualOnly (its
+     * GroupLink's join speed with it) and WedgeDemo's tick (each reserve on its way in sped up). Off: as before.
+     */
+    private volatile boolean demoWedgeUp;
 
     private void tick() {
         try {
             SwingUtilities.invokeAndWait(() -> {
                 ops.tickReserves();
                 ops.refreshOsd(null, MonoClock.ms());
+                if (demoWedgeUp) WedgeDemo.speedReserves(drones, ops::joining); // as WedgeDemo.tick
             });
         } catch (Exception e) {
             throw new RuntimeException(e);
@@ -731,6 +742,47 @@ class WedgeDemoLoopbackTest {
         assertEquals(lead, ops.picture().lead(), "the group's lead stays " + lead);
         assertEquals(2, ops.picture().followers(), "two follow it");
         assertFalse(log.stream().anyMatch(l -> l.contains("no drone flown here")), String.join("\n", log));
+
+        end();
+    }
+
+    /**
+     * 2026-12-01 (Q-103; the pilot: "five" - "5, and the scenario works (a lead + 4 called in)"): DEMO on the pilot's PC -
+     * his ten phones keep their names, DEMO's own eleven are kept for them - builds the wedge with the five names left: one
+     * taken off, four called in, all in their places round it. Q-101 (the pilot: "fast"): with DEMO's wedge up its
+     * reserves fly in twice as fast - the PC's orders (GroupLink's join speed) and their FC's limits (WedgeDemo's tick) -
+     * and each is as real again once in its place.
+     */
+    @Test
+    void onThePilotsPcFiveBuildTheWedgeALeadAndFourCalledInTwiceAsFast() throws Exception {
+        drones.close();
+        for (int i = 0; i < 10; i++) config.set("name." + Names.Kind.PHONE.name(i), "PHONE"); // his ten phones in the name map
+        fleet.close();
+        fleet = new Fleet(config, null, log::add);
+        fleet.setGroundAmsl(WedgeDrones.GROUND);
+        fleet.expectOwn(() -> 6 + 1 + 4); // DemoMode.ownDrones: the six, the virtual pilot PC's, the scenario's four
+        for (int i = 0; i < 6; i++) fleet.add(fleet.freeName(), LAT + (40 + 10 * i) / 111_320.0, LON, 0); // the six, up first (the fleet closes them)
+        drones = new WedgeDrones(fleet, LAT, LON, ARM, MODE, log::add);
+        List<String> names = drones.names();
+        assertEquals(5, names.size(), "five on the pilot's PC: " + names);
+        demoWedgeUp = true;
+        allMarked();
+        String lead = names.get(0);
+        takeOff(lead);
+
+        long calledAt = System.currentTimeMillis();
+        for (int i = 0; i < 4; i++) callReserve();
+        until(() -> launched().size() == 4, 30_000, "four reserves armed for their launch");
+        List<String> called = launched();
+        assertFalse(called.contains(lead), "never the drone flown here: " + called);
+        until(() -> called.stream().anyMatch(n -> drones.phone(n).reserveSpeed() > 1), 10_000, "DEMO's reserves on their way, sped up");
+        until(() -> ops.picture() != null && lead.equals(ops.picture().lead()), 120_000, "the group formed round " + lead);
+        until(() -> called.stream().allMatch(this::inGroup), 360_000, "all four in their places in the wedge");
+        System.out.println("Q-103 / Q-101: CALL RESERVE x4 to all IN GROUP, DEMO's speed: " + (System.currentTimeMillis() - calledAt) / 1000 + " s " + called);
+        assertEquals(4, ops.picture().followers(), "a lead and four");
+        ticksFor(1000);
+        for (String n : names) assertEquals(1, drones.phone(n).reserveSpeed(), 0, n + ": as real again, in its place (or flown)");
+        for (String r : called) assertTrue(at(r)[2] - WedgeDrones.GROUND > 40, r + " up with the wedge");
 
         end();
     }

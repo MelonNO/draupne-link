@@ -17,15 +17,27 @@ import static org.junit.jupiter.api.Assertions.*;
  * Greyed for one now, its tooltip saying why.
  */
 class BeeperPerFcTest {
+    /**
+     * 2026-12-01 (Q-81, the pilot: "switch"): greyed for an ArduPilot drone only while its Lost Copter Sound isn't set up
+     * (ArduPilot's Drone setup puts it on an AUX, and BEEPER moves that AUX) - or its AUX is taken here.
+     */
     @Test
-    void greyedForAnArduPilotDroneOnly() {
-        String why = MainWindow.beeperWhyNot(new FcInfo(FcInfo.FC_VARIANT_ARDUPILOT, 4, 6, 0, 0, 0, 3, 2));
+    void greyedForAnArduPilotDroneOnlyWhileItsBeeperIsNotSetUp() {
+        FcInfo ardu = new FcInfo(FcInfo.FC_VARIANT_ARDUPILOT, 4, 6, 0, 0, 0, 3, 2);
+        String why = MainWindow.beeperWhyNot(ardu, MainWindow.arduBeeperOff(null));
         assertEquals(MainWindow.BEEPER_ARDUPILOT, why);
         assertTrue(why.contains("ArduPilot") && !why.contains("beeps"), "says why, never that it beeps: " + why);
         assertTrue(why.length() <= 60, "short: " + why);
-        assertNull(MainWindow.beeperWhyNot(new FcInfo(FcInfo.FC_VARIANT_BETAFLIGHT, 4, 5, 1, 0, 1, 46, 0)), "Betaflight's BEEPER mode beeps");
-        assertNull(MainWindow.beeperWhyNot(new FcInfo(FcInfo.FC_VARIANT_INAV, 7, 1, 0, 0, 2, 5, 0)));
-        assertNull(MainWindow.beeperWhyNot(null), "not known yet: as before");
+        assertNull(MainWindow.beeperWhyNot(ardu, null), "set up: it beeps");
+        assertEquals("BEEPER off: AUX12 in use by the radio mapping", MainWindow.beeperWhyNot(ardu, "BEEPER off: AUX12 in use by the radio mapping"));
+        FcInfo betaflight = new FcInfo(FcInfo.FC_VARIANT_BETAFLIGHT, 4, 5, 1, 0, 1, 46, 0);
+        assertNull(MainWindow.beeperWhyNot(betaflight, MainWindow.BEEPER_ARDUPILOT), "Betaflight's BEEPER mode beeps");
+        assertNull(MainWindow.beeperWhyNot(new FcInfo(FcInfo.FC_VARIANT_INAV, 7, 1, 0, 0, 2, 5, 0), MainWindow.BEEPER_ARDUPILOT));
+        assertNull(MainWindow.beeperWhyNot(null, MainWindow.BEEPER_ARDUPILOT), "not known yet: as before");
+        assertTrue(MainWindow.BEEPER_ARDU_RESTING.length() <= 70, MainWindow.BEEPER_ARDU_RESTING);
+        assertEquals(12, MainWindow.arduBeeperAux("12"));
+        assertEquals(0, MainWindow.arduBeeperAux(""));
+        assertEquals(0, MainWindow.arduBeeperAux("x"));
     }
 
     /** The greyed BEEPER is drawn dim and shows no hand; enabled again, as it was. */

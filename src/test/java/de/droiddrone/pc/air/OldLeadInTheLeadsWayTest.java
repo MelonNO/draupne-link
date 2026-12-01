@@ -2,7 +2,6 @@ package de.droiddrone.pc.air;
 
 import de.droiddrone.pc.air.virt.VirtualAirspace;
 import de.droiddrone.pc.air.virt.VirtualCopter;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -17,8 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * for a cut-off follower's way, AC-37) before the lead's avoidance has to act.
  */
 class OldLeadInTheLeadsWayTest {
-    @Test
-    @Disabled("Q-110: CLEAR for an old lead is off until the pilot says (GroupController.CLEAR_OLD_LEADS)")
+    @Test // 2026-12-01 (Q-110, the pilot: "on"): enabled with CLEAR for an old lead (GroupController.CLEAR_OLD_LEADS)
     void anOldLeadInTheNewLeadsWayStepsAside() {
         VirtualAirspace a = Groups.group(8, 145);
         double alt = a.copters.get("LEAD").u;
@@ -59,8 +57,7 @@ class OldLeadInTheLeadsWayTest {
     }
 
     /** The night's reds themselves (their PCs never go). */
-    @Test
-    @Disabled("Q-110: green only with CLEAR for an old lead, off until the pilot says (GroupController.CLEAR_OLD_LEADS)")
+    @Test // 2026-12-01 (Q-110, the pilot: "on"): enabled - green only with CLEAR for an old lead (GroupController.CLEAR_OLD_LEADS)
     void seeds130And145And152KeepSeparation() {
         SeparationSuiteTest.randomCase(130, 600, true);
         SeparationSuiteTest.randomCase(145, 600, true);

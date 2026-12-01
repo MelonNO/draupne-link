@@ -155,8 +155,12 @@ final class GroundViewLayer {
      * An overwatch alert's mark at its drone (a calm one has none - its eye sign stands for it): rings pulsing out while
      * the alert is on, a disc with an eye, and its name. Over the other drones' signs (1.0.50, the pilot: an alert over
      * the rest of the map), under the drone flown here and the drones' tags (2026-11-26).
+     * <p>
+     * 2026-12-01 (Q-91, F-198; the pilot: "hide"): hovered, the drone's detailed tag stands where its alert's name is -
+     * its bottom 6 - 8 px under that name. The name goes while the mouse is on its drone (hovered: that drone's name,
+     * null: none); the rings, the disc and the camera's view stay.
      */
-    static void paintOverwatchAlerts(Graphics2D g0, List<MapView.OverwatchMark> marks, MapProjection proj) {
+    static void paintOverwatchAlerts(Graphics2D g0, List<MapView.OverwatchMark> marks, MapProjection proj, String hovered) {
         if (marks.isEmpty()) return;
         Graphics2D g = (Graphics2D) g0.create();
         try {
@@ -182,7 +186,7 @@ final class GroundViewLayer {
                 g.setColor(Color.WHITE);
                 g.setStroke(new BasicStroke(1.4f));
                 g.draw(new Ellipse2D.Double(d.getX() - 3, d.getY() - 3, 6, 6)); // an eye: it watches
-                if (m.label() != null) {
+                if (m.label() != null && !m.drone().equalsIgnoreCase(String.valueOf(hovered))) { // Q-91: not under its drone's tag
                     g.setFont(Theme.headingFont(11f));
                     FontMetrics fm = g.getFontMetrics();
                     int tw = fm.stringWidth(m.label()) + 10;

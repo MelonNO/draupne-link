@@ -1147,4 +1147,178 @@ class MapViewTest {
         assertEquals(MapView.FOLLOWER_PATH_COLOR, follower);
         assertEquals(DroneIcons.Sign.ACTIVE.color(), MapView.pathColor(d, DroneIcons.Sign.ACTIVE), "another drone's path in its sign's colour");
     }
+
+    // ------------------------------------------------------------------ 2026-12-01: the pilot's answers
+
+    /**
+     * 2026-12-01 (Q-93, the pilot: "60s_all" - "the follower drones have a different colour and are more transparent"):
+     * every drone's path is its last minute; a follower's in its own lilac and fainter - a wedge's followers read as one
+     * faint band, the other drones' lines as before. Before, a follower's path was as opaque as any.
+     */
+    @Test
+    void aFollowersPathIsFainterThanAnotherDronesTheSameMinuteLong(@TempDir Path dir) {
+        assertEquals(60_000, MapView.PATH_MS, "the last 60 s");
+        assertEquals(MapView.FOLLOWER_PATH_ALPHA, MapView.pathAlpha(DroneIcons.Sign.FOLLOWER), 0);
+        assertEquals(1, MapView.pathAlpha(DroneIcons.Sign.ACTIVE), 0);
+        assertTrue(MapView.FOLLOWER_PATH_ALPHA <= 0.5, "more transparent: " + MapView.FOLLOWER_PATH_ALPHA);
+
+        MapView map = new MapView(new TileCache(dir, "test", false));
+        long[] now = {5_000_000};
+        map.pathClock = () -> now[0];
+        map.setSize(400, 300);
+        map.centreOn(59.9149, 10.7542, 16);
+        BufferedImage empty = map.snapshot(400, 300);
+        // MobileMike follows in the group (y = 100), MobileLima flies alone (y = 200): both east, 40 px every 5 s
+        for (int i = 0; i <= 8; i++) {
+            if (i > 0) now[0] += 5_000;
+            double[] mike = map.toLatLon(40 + 40 * i, 100), lima = map.toLatLon(40 + 40 * i, 200);
+            map.setNetDrones(java.util.List.of(
+                    new MapView.NetDrone("MobileMike", mike[0], mike[1], "IN GROUP", MapView.Kind.ACTIVE, false, null, null, Double.NaN, false, false, true),
+                    new MapView.NetDrone("MobileLima", lima[0], lima[1], "FLYING", MapView.Kind.ACTIVE, false, null)), (n, w) -> { });
+        }
+        MapView.NetDrone mikeNow = map.netDrones().get(0), limaNow = map.netDrones().get(1);
+        assertEquals(DroneIcons.Sign.FOLLOWER, mikeNow.sign());
+        assertEquals(MapView.FOLLOWER_PATH_COLOR, MapView.pathColor(mikeNow, mikeNow.sign()), "its own colour, as before");
+        assertEquals(9, map.pathOf("MobileMike").size(), "a follower's minute is kept as any drone's");
+        BufferedImage img = map.snapshot(400, 300);
+        int mikeRgb = MapView.pathColor(mikeNow, mikeNow.sign()).getRGB(), limaRgb = MapView.pathColor(limaNow, limaNow.sign()).getRGB();
+        double follower = opacity(img, 330, 100, mikeRgb, empty.getRGB(330, 100));
+        double alone = opacity(img, 330, 200, limaRgb, empty.getRGB(330, 200));
+        String said = String.format(java.util.Locale.ROOT, "the follower's newest leg %.2f opaque, the other drone's %.2f", follower, alone);
+        assertTrue(alone > 0.75, said);
+        assertTrue(follower > 0.2, "still there: " + said);
+        assertTrue(follower < 0.6 && follower < 0.7 * alone, "fainter: " + said);
+        double older = opacity(img, 140, 100, mikeRgb, empty.getRGB(140, 100));
+        assertTrue(older < follower, "and it fades with age as any: " + older + " 25 s back, " + follower + " now");
+    }
+
+    /**
+     * How opaque a line of colour rgb over bg is at (x, y), 4 px up and down: the most of the way from bg to rgb, in the
+     * channel where they differ most (0: none of it, 1: the colour itself).
+     */
+    private static double opacity(BufferedImage img, int x, int y, int rgb, int bg) {
+        int shift = 0, most = -1;
+        for (int s = 0; s <= 16; s += 8) {
+            int d = Math.abs(((rgb >> s) & 255) - ((bg >> s) & 255));
+            if (d > most) {
+                most = d;
+                shift = s;
+            }
+        }
+        double c = (rgb >> shift) & 255, b = (bg >> shift) & 255, best = 0;
+        for (int yy = y - 4; yy <= y + 4; yy++) best = Math.max(best, (((img.getRGB(x, yy) >> shift) & 255) - b) / (c - b));
+        return best;
+    }
+
+    /**
+     * 2026-12-01 (Q-91, F-198; the pilot: "hide"): an overwatch alert's name ('OVERWATCH x - MOTION') stood 6 - 8 px over
+     * the bottom of its own drone's detailed tag when that drone was hovered. Its drone hovered, the name goes - its red
+     * disc stays; another drone hovered, or none, the name is there.
+     */
+    @Test
+    void anAlertsNameGoesWhileItsOwnDroneIsHovered(@TempDir Path dir) {
+        MapView map = new MapView(new TileCache(dir, "test", false));
+        map.setSize(640, 400);
+        double[] mike = map.toLatLon(200, 150), lima = map.toLatLon(200, 320);
+        map.setNetDrones(java.util.List.of(
+                new MapView.NetDrone("MobileMike", mike[0], mike[1], "OVERWATCH", MapView.Kind.OVERWATCH, false, null),
+                new MapView.NetDrone("MobileLima", lima[0], lima[1], "STANDBY", MapView.Kind.STANDBY, false, null)), (n, w) -> { });
+        map.setOverwatchMarks(java.util.List.of(new MapView.OverwatchMark("MobileMike", mike[0], mike[1], null, Double.NaN, true, false,
+                "OVERWATCH MIKE - MOTION")));
+        int shown = alertName(map.snapshot(640, 400), 200, 150);
+        assertTrue(shown > 20, "nothing hovered: its name shows - " + shown);
+
+        move(map, 200, 150);
+        BufferedImage hovered = map.snapshot(640, 400);
+        assertNotNull(map.tagArea(), "its detailed tag");
+        assertEquals(0, alertName(hovered, 200, 150), "its own drone hovered: its name goes");
+        assertTrue(reddish(hovered, 200, 150, 9) > 10, "its alert's disc stays: " + reddish(hovered, 200, 150, 9));
+
+        move(map, 200, 320);
+        assertTrue(alertName(map.snapshot(640, 400), 200, 150) > 20, "another drone hovered: its name shows");
+        map.dispatchEvent(new MouseEvent(map, MouseEvent.MOUSE_EXITED, 0, 0, 700, 150, 0, false, MouseEvent.NOBUTTON));
+        assertTrue(alertName(map.snapshot(640, 400), 200, 150) > 20, "the mouse off the map: its name shows");
+    }
+
+    /**
+     * The alert name's red letters for its drone at (x, y): right of and under it, past its rings' reach (40 px) and past
+     * where its drone's detailed tag ends - what the tag doesn't cover.
+     */
+    private static int alertName(BufferedImage img, int x, int y) {
+        int n = 0;
+        for (int yy = y + 10; yy <= y + 28; yy++) {
+            for (int xx = x + 100; xx <= x + 190; xx++) {
+                int c = img.getRGB(xx, yy), r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+                if (r > 150 && r - g > 70 && r - b > 70) n++;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * 2026-12-01 (Q-106, F-244; the pilot: "ring"): a click on a drone's sign rings it and shows its small name, as a pick
+     * in FLEET does - and still chooses it in the PHONE list and FLEET. Before, the map stayed as it was.
+     */
+    @Test
+    void aClickOnADronesSignRingsItAndShowsItsName(@TempDir Path dir) {
+        MapView map = new MapView(new TileCache(dir, "test", false));
+        map.setSize(640, 400);
+        double[] lima = map.toLatLon(300, 150);
+        map.setNetDrones(java.util.List.of(new MapView.NetDrone("MobileLima", lima[0], lima[1], "STANDBY", MapView.Kind.STANDBY, false, null)),
+                (n, w) -> { });
+        java.util.List<String> picked = new java.util.ArrayList<>();
+        map.setOnDronePicked(picked::add);
+        int before = ring(map.snapshot(640, 400), 300, 150);
+        assertNull(map.highlighted());
+
+        click(map, 300, 150);
+        assertEquals(java.util.List.of("MobileLima"), picked, "chosen in the PHONE list and FLEET, as before");
+        assertEquals("MobileLima", map.highlighted(), "picked on the map as in FLEET");
+        move(map, 560, 380); // the cursor off it: nothing hides its name
+        BufferedImage img = map.snapshot(640, 400);
+        assertTrue(ring(img, 300, 150) > before + 30, "its ring: " + ring(img, 300, 150) + " white px, " + before + " before");
+        assertTrue(pickedName(map) > 5, "its small name");
+
+        click(map, 100, 330); // a click elsewhere on the map: nothing else picked, the ring stays as FLEET's does
+        assertEquals("MobileLima", map.highlighted());
+        assertEquals(1, picked.size());
+    }
+
+    /** White pixels on the picked drone's ring round (x, y): 14 - 16 px out. */
+    private static int ring(BufferedImage img, int x, int y) {
+        int n = 0;
+        for (int yy = y - 17; yy <= y + 17; yy++) {
+            for (int xx = x - 17; xx <= x + 17; xx++) {
+                double d = Math.hypot(xx - x, yy - y);
+                int c = img.getRGB(xx, yy);
+                if (d >= 14 && d <= 16 && ((c >> 16) & 255) > 230 && ((c >> 8) & 255) > 230 && (c & 255) > 230) n++;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * 2026-12-01 (Q-74, F-169; the pilot: "mark" - "don't hover here" for the lead): a cut-off drone's landing spot, as the
+     * group's picture has it, is marked on the map in the keep-out red - the group's label hidden or not; none without one.
+     */
+    @Test
+    void aCutOffDronesLandingSpotIsMarked(@TempDir Path dir) {
+        MapView map = new MapView(new TileCache(dir, "test", false));
+        map.setSize(400, 300);
+        map.centreOn(59.9149, 10.7542, 16);
+        double[] centre = map.toLatLon(200, 150), spot = map.toLatLon(330, 240);
+        map.setGroup(new de.droiddrone.pc.air.GroupLink.Picture(centre[0], centre[1], 0, java.util.List.of(), 20, 70, 40, 3, "MobileAlpha"));
+        int red = MapGroupLayer.KEEP_OUT.getRGB() & 0xffffff;
+        assertEquals(0, nearAround(map.snapshot(400, 300), 330, 240, 10, red, 40), "nobody cut off: no mark");
+
+        map.setGroup(new de.droiddrone.pc.air.GroupLink.Picture(centre[0], centre[1], 0, java.util.List.of(), 20, 70, 40, 3, "MobileAlpha",
+                java.util.Map.of("MobileBravo", spot)));
+        BufferedImage img = map.snapshot(400, 300);
+        int mark = nearAround(img, 330, 240, 10, red, 40);
+        assertTrue(mark > 25, "its mark: " + mark + " px");
+        assertTrue(nearAround(img, 330, 240, 2.5, red, 40) > 2, "its arrow down in the middle");
+        assertEquals(0, nearAround(img, 330, 240, 30, red, 40) - mark, "small: nothing of it past 10 px");
+        assertEquals(1, map.group().landing().size());
+        assertTrue(nearAround(map.picture(400, 300), 330, 240, 10, red, 40) > 25, "in EXPORT's picture too (the group is)");
+    }
 }

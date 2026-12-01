@@ -47,7 +47,46 @@ class WedgeDronesNamesTest {
                 assertTrue(letter >= 12, "never one of the pilot's phones' names: " + n);
                 assertFalse(w.phone(n).armed(), n + " on the ground, disarmed");
             }
-            assertTrue(log.stream().anyMatch(l -> l.startsWith("Wedge: 7 ArduPilot drones on the ground") && l.contains("forget phones")), log.toString());
+            // 2026-12-01 (Q-103, the pilot: "five", not "forget"): seven - one to fly and more than four to call - asks nothing
+            assertTrue(log.stream().anyMatch(l -> l.startsWith("Wedge: 7 ArduPilot drones on the ground") && !l.contains("forget")), log.toString());
+        }
+    }
+
+    /**
+     * 2026-12-01 (Q-103; the pilot: "five" - "5, and the scenario works (a lead + 4 called in)"): the pilot's PC - his ten
+     * phones keep their names, DEMO's own eleven (its six, the virtual pilot PC's, the scenario's four) are kept for them -
+     * gives the wedge five: one to fly, four to call, and the log asks nothing more of him. One name fewer, and the wedge is
+     * four with the log saying what PHONE would free; under four it doesn't come up (as before).
+     */
+    @Test
+    void onThePilotsPcTheWedgeIsFiveALeadAndFourToCall() throws IOException {
+        assertEquals(5, WedgeDrones.SHOW_COUNT);
+        List<String> log = new ArrayList<>();
+        Fleet fleet = fleet(10, 0, log);
+        fleet.expectOwn(() -> 6 + 1 + 4); // DemoMode.ownDrones
+        try {
+            for (int i = 0; i < 6; i++) fleet.add(fleet.freeName(), LAT, LON, 0); // the six, up first
+            try (WedgeDrones w = new WedgeDrones(fleet, LAT, LON, 4, 5, log::add)) {
+                assertEquals(5, w.names().size(), "five: " + w.names());
+                assertEquals(w.names(), w.reserves(), "all five on the ground, to be marked: one flown, four called");
+                assertTrue(log.stream().anyMatch(l -> l.equals("Wedge: 5 ArduPilot drones on the ground, to be marked SAFE TO AUTOLAUNCH.")),
+                        "nothing more asked: " + log);
+                fleet.add(fleet.freeName(), LAT, LON, 0); // the virtual pilot PC's drone
+                for (int i = 0; i < 4; i++) assertFalse(fleet.add(fleet.freeName(), LAT, LON, 0).name().isEmpty(), "SET UP SCENARIO's four named");
+            }
+        } finally {
+            fleet.close();
+        }
+
+        List<String> fewer = new ArrayList<>();
+        Fleet one = fleet(11, 0, fewer);
+        one.expectOwn(() -> 6 + 1 + 4);
+        try (WedgeDrones w = new WedgeDrones(one, LAT, LON, 4, 5, fewer::add)) {
+            assertEquals(4, w.names().size(), "a name fewer: four");
+            assertTrue(fewer.stream().anyMatch(l -> l.startsWith("Wedge: 4 ArduPilot drones on the ground") && l.contains("5 if more drone names were free")),
+                    fewer.toString());
+        } finally {
+            one.close();
         }
     }
 

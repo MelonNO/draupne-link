@@ -997,6 +997,11 @@ public class MainWindow extends JFrame {
             }
 
             @Override
+            public boolean joining(String phone) { // 2026-12-01 (Q-101): DEMO's reserves on their way in fly twice as fast
+                return fleetOps.joining(phone);
+            }
+
+            @Override
             public void log(String line) {
                 logLine(line);
             }
@@ -1346,6 +1351,7 @@ public class MainWindow extends JFrame {
                 this::logLine, SwingUtilities::invokeLater);
         this.configFile = configFile;
         this.service = service;
+        service.setInputListener(idleSwitches()); // 2026-12-01 (Q-85): the radio's fleet switches with no drone connected
         cameraView.configure(config);
         cameraOnMap = !"false".equalsIgnoreCase(config.getString(CameraView.SHOW_KEY));
         names = new Names(config, this::save);
@@ -2024,31 +2030,61 @@ public class MainWindow extends JFrame {
     }
 
     static final String BEEPER_TIP = "BEEPER: hold to make the drone beep, to find it. Disarmed only, 10 s max";
-    /** F-177: BEEPER on an ArduPilot drone - greyed, this its tooltip. */
-    static final String BEEPER_ARDUPILOT = "BEEPER off: ArduPilot ignores it - Betaflight only";
+    /**
+     * F-177: BEEPER on an ArduPilot drone - greyed, this its tooltip. 2026-12-01 (Q-81): only until ArduPilot's Drone setup
+     * has put its Lost Copter Sound on an AUX (was "BEEPER off: ArduPilot ignores it - Betaflight only").
+     */
+    static final String BEEPER_ARDUPILOT = RcSession.ARDU_BEEPER_NOT_SET_UP;
+    /** 2026-12-01 (Q-81): an ArduPilot drone's BEEPER is its AUX in the stick frames - none go while the phone rests. */
+    static final String BEEPER_ARDU_RESTING = "BEEPER: wake the phone - ArduPilot beeps only with sticks live.";
 
     /**
      * F-177 (2026-11-26): why BEEPER is greyed for this flight controller, or null: it may beep. BEEPER is AUX14 up -
      * Betaflight's BEEPER mode; on a resting phone, Betaflight's lost-receiver beep (the phone holds back idle sticks an
-     * ArduPilot drone never gets). ArduPilot has no BEEPER mode, and AUX14 is its RC18, past its 16 channels. Its own
-     * ways - PLAY_TUNE, or a Lost Copter Sound switch (RCx_OPTION 30) - aren't open from here: the phone's tunnel passes
-     * no PLAY_TUNE (MavTunnel.toFc), and Drone setup puts no such switch. It said "beeps while DISARMED" all the same.
+     * ArduPilot drone never gets). ArduPilot has no BEEPER mode, and AUX14 is its RC18, past its 16 channels.
+     * 2026-12-01 (Q-81, the pilot: "switch"): ArduPilot's Drone setup puts its Lost Copter Sound switch (RCx_OPTION 30)
+     * on a free AUX and BEEPER moves that AUX (RcSession.setArduBeeper) - greyed only while that isn't set up or can't be.
+     * @param arduOff the session's word for an ArduPilot drone ({@link #arduBeeperOff}): null - it beeps
      */
-    static String beeperWhyNot(FcInfo fc) {
-        return fc != null && fc.getFcVariant() == FcInfo.FC_VARIANT_ARDUPILOT ? BEEPER_ARDUPILOT : null;
+    static String beeperWhyNot(FcInfo fc, String arduOff) {
+        return arduPilot(fc) ? arduOff : null;
     }
 
-    /** F-177: BEEPER greyed for an ArduPilot drone, its tooltip saying why; back as it was for any other. */
+    /** 2026-12-01 (Q-81): the flight controller says it is ArduPilot. */
+    static boolean arduPilot(FcInfo fc) {
+        return fc != null && fc.getFcVariant() == FcInfo.FC_VARIANT_ARDUPILOT;
+    }
+
+    /** 2026-12-01 (Q-81): the saved AUX of an ArduPilot drone's Lost Copter Sound (RcSession.ARDU_BEEPER_KEY); 0: none or not a number. */
+    static int arduBeeperAux(String saved) {
+        try {
+            return saved == null || saved.isBlank() ? 0 : Integer.parseInt(saved.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** 2026-12-01 (Q-81): why an ArduPilot drone's BEEPER does nothing with this session (none yet: not set up). */
+    static String arduBeeperOff(RcSession s) {
+        return s == null ? BEEPER_ARDUPILOT : s.arduBeeperOff();
+    }
+
+    /**
+     * F-177: BEEPER greyed for an ArduPilot drone, its tooltip saying why; back as it was for any other. 2026-12-01
+     * (Q-81): an ArduPilot drone set up for it beeps - its tooltip then follows the drone (it was set once, at CONNECT,
+     * before the flight controller was known).
+     */
     private void refreshBeeper() {
         Connection c = connection;
-        String off = c == null ? null : beeperWhyNot(c.getLink().getFcInfo());
+        RcSession s = session;
+        String off = c == null ? null : beeperWhyNot(c.getLink().getFcInfo(), arduBeeperOff(s));
         if (off != null) {
             if (beeperButton.isEnabled()) beeperButton.setEnabled(false); // lets go of a press too (the button's model)
             if (!off.equals(beeperButton.getToolTipText())) beeperButton.setToolTipText(off);
-        } else if (!beeperButton.isEnabled()) {
-            beeperButton.setEnabled(true);
-            RcSession s = session;
-            beeperButton.setToolTipText(s == null || s.beeperOff() == null ? BEEPER_TIP : s.beeperOff());
+        } else {
+            if (!beeperButton.isEnabled()) beeperButton.setEnabled(true);
+            String tip = s == null || s.beeperOff() == null ? BEEPER_TIP : s.beeperOff();
+            if (!tip.equals(beeperButton.getToolTipText())) beeperButton.setToolTipText(tip);
         }
     }
 
@@ -2056,7 +2092,8 @@ public class MainWindow extends JFrame {
     static String beeperPressedText(RcSession s) {
         if (s.beeperOff() != null) return s.beeperOff() + ".";
         if (!s.isRcEnabled()) return "BEEPER: no sticks sent now - can't beep.";
-        return "BEEPER held (AUX" + ModeSwitch.BEEPER_AUX
+        // 2026-12-01 (Q-81): the AUX it moves on this drone - an ArduPilot drone's Lost Copter Sound, or AUX14
+        return "BEEPER held (AUX" + (s.beeperAux() > 0 ? s.beeperAux() : ModeSwitch.BEEPER_AUX)
                 + "): beeps while DISARMED, " + RcSession.BEEPER_MAX_MS / 1000 + " s max.";
     }
 
@@ -2120,10 +2157,16 @@ public class MainWindow extends JFrame {
             // 1.0.71 (the pilot: it beeps when "beeper is pressed", in standby too): no stick frames go while the phone
             // rests, so BEEPER asks the phone itself (phone app pc.54) - it lets Betaflight miss its receiver that long
             Connection linked = connection;
-            // F-177: an ArduPilot drone ignores BEEPER - greyed (refreshBeeper); a press before that is said, not sent
-            String arduOff = held && linked != null ? beeperWhyNot(linked.getLink().getFcInfo()) : null;
+            // F-177: an ArduPilot drone without its BEEPER set up is greyed (refreshBeeper); a press before that is said, not sent
+            String arduOff = held && linked != null ? beeperWhyNot(linked.getLink().getFcInfo(), arduBeeperOff(s)) : null;
             if (arduOff != null) {
                 logLine(arduOff + ".");
+                return;
+            }
+            // 2026-12-01 (Q-81): an ArduPilot drone beeps by its AUX in the stick frames - the phone's own beep while it
+            // rests is Betaflight's (its lost receiver), so none while the sticks are paused
+            if (held && linked != null && arduPilot(linked.getLink().getFcInfo()) && sticksPaused()) {
+                logLine(BEEPER_ARDU_RESTING);
                 return;
             }
             if (linked != null && !linked.getLink().isSpectator() && sticksPaused() && held != beepAsked) {
@@ -2725,8 +2768,13 @@ public class MainWindow extends JFrame {
         }
         // BEEPER only where Drone setup put it, and never on a channel ARM or the radio uses (1.0.49)
         s.setBeeperSetUp("true".equalsIgnoreCase(config.getString(RcSession.BEEPER_KEY)));
+        // 2026-12-01 (Q-81): an ArduPilot drone's own - its Lost Copter Sound's AUX, as ArduPilot's Drone setup kept it
+        // (after the ARM gate and the mode switch above: never on their channels)
+        s.setArduBeeper(arduBeeperAux(config.getString(RcSession.ARDU_BEEPER_KEY)));
         beeperButton.setToolTipText(s.beeperOff() == null ? BEEPER_TIP : s.beeperOff());
-        if (!watch && s.beeperOff() != null && !s.beeperOff().equals(RcSession.BEEPER_NOT_SET_UP)) logLine(s.beeperOff() + ".");
+        // 2026-12-01 (Q-81): "not set up" is no news for an ArduPilot drone either - only a channel taken is said
+        if (!watch && s.beeperOff() != null && !s.beeperOff().equals(RcSession.BEEPER_NOT_SET_UP)
+                && !s.beeperOff().equals(RcSession.ARDU_BEEPER_NOT_SET_UP)) logLine(s.beeperOff() + ".");
         connection.getLink().setMaxStickLagMs(config.getMaxStickLagMs());
         if (!watch) {
             connection.getLink().setDetection(detection.levelFor(target.name())); // the drone's own (1.0.46)
@@ -2898,7 +2946,7 @@ public class MainWindow extends JFrame {
                         + " PILOT UAV brings it back.");
             }
         }
-        service.setInputListener(null);
+        service.setInputListener(idleSwitches()); // 2026-12-01 (Q-85): no drone connected - the fleet switches still read
         remoteUpdateAskedAt = 0; // a remote update in flight: the phone goes on with it, this PC stops following it
         updatePhoneButton.setText("Update phone app");
         updatePhoneButton.setEnabled(true);
@@ -3471,6 +3519,24 @@ public class MainWindow extends JFrame {
     private boolean markOutOfAction(String name, String why, boolean sentHome) {
         if (name == null || name.isBlank() || isOutOfAction(name)) return false;
         Connection c = connection;
+        // 2026-12-01 (Q-80, the pilot: "Ask first, then send it home (RTL) and mark it, as for the drone you fly"): one in
+        // the air on its own (a reserve, a follower, a holder) - before, marked at once while it flew on. In the air: its
+        // fleet report says so, or FLEET's ARMED - NO PILOT (its phone's word to the name service)
+        boolean armedNoPilot = fleets != null && fleets.cards().stream()
+                .anyMatch(k -> k.name().equalsIgnoreCase(name) && FleetCards.ARMED_NO_PILOT.equals(k.badge()));
+        if (!sentHome && !pilotLinkedTo(name) && (fleetOps.inTheAirOnItsOwn(name) || armedNoPilot)) {
+            if (Dialogs.confirm(this, FleetSendHome.question(name), "OUT OF ACTION", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION)
+                return false;
+            if (fleetOps.sendHome(name, () -> {
+                if (pilotLinkedTo(name)) logLine("OUT OF ACTION: " + name + " linked again - not marked."); // the pilot's now
+                else markOutOfAction(name, why, true);
+            })) {
+                logLine("OUT OF ACTION: " + name + " sent home (RTL).");
+                return true;
+            }
+            logLine("OUT OF ACTION: " + name + " can't be sent home from here - marked.");
+            sentHome = true; // asked already; its "may be flying" hold stays
+        }
         if (pilotLinkedTo(name)) {
             ControlLink l = c.getLink();
             boolean home = !sentHome && de.droiddrone.pc.SendHome.answersArmed(l, MonoClock.ms()); // Q-3: RTL first
@@ -4144,6 +4210,7 @@ public class MainWindow extends JFrame {
         lastKnown.flush(); // 1.0.71: every phone's last place on disk before the exit
         awaitVideoClosed(VIDEO_CLOSE_MS); // 1.0.64: the pipeline ends on its own thread - its recording whole before the exit
         if (osdRecorder != null) osdRecorder.finish(3000); // the file with the OSD closed whole, not cut off by the exit
+        if (osdEncoders != null) osdEncoders.close(); // 2026-12-01 (Q-109, F-248): the copy's encoder process, once its file is closed
         settingsWriter.shutdown(); // what is queued (the OSD layout, the window's place) reaches the file before the exit
         try {
             settingsWriter.awaitTermination(2, TimeUnit.SECONDS);
@@ -4999,12 +5066,20 @@ public class MainWindow extends JFrame {
 
     /** The second file of a recording, with the OSD drawn in (1.0.42); one for the window, used by each connection. */
     private OsdRecorder osdRecorder;
+    /**
+     * 2026-12-01 (Q-109, F-248): the copy's encoder in a process of its own, not STANAG's (OpenH264 crashed the app
+     * under the copy): a crash ends that process, not the app. Started with the copy's first picture.
+     */
+    private de.droiddrone.pc.video.EncoderProcess osdEncoders;
 
     private void startRecording(VideoPipeline v) {
         try {
             Path dir = AppPaths.videosDir();
             boolean withOsd = !"false".equalsIgnoreCase(config.getString(RECORD_OSD_KEY));
-            if (withOsd && osdRecorder == null) osdRecorder = new OsdRecorder(OsdRecorder.Source.of(videoView), this::logLine);
+            if (withOsd && osdRecorder == null) { // 2026-12-01 (Q-109, F-248): with its own encoder process
+                osdEncoders = new de.droiddrone.pc.video.EncoderProcess(AppPaths::appCommand, AppPaths.dataDir().resolve("logs"), this::logLine, "OSD recording", "", "osd-encoder.log");
+                osdRecorder = new OsdRecorder(OsdRecorder.Source.of(videoView), this::logLine, osdEncoders);
+            }
             v.setRecordingTap(withOsd ? osdRecorder : null);
             // a recording made while the tour flies one of its drones is noted by its exact path (and its OSD copy's),
             // so the tour's end takes that and nothing else of the pilot's videos
@@ -5088,6 +5163,14 @@ public class MainWindow extends JFrame {
     /** The link while connected, else null. */
     ControlLink activeLink() {
         return connection == null ? null : connection.getLink();
+    }
+
+    /**
+     * 2026-12-01 (Q-85, the pilot: "Read them always: CALL RESERVE works, DISCARD says why not"): the joystick's listener
+     * while no drone is connected - only the radio's DISCARD LEAD and CALL RESERVE are read (FleetOps.onSwitchNoDrone).
+     */
+    private de.droiddrone.pc.IdleFleetSwitches idleSwitches() {
+        return new de.droiddrone.pc.IdleFleetSwitches(() -> mapper, config, fleetOps::onSwitchNoDrone, MonoClock::ms);
     }
 
     /** What would be sent right now (when not connected). */
@@ -6934,7 +7017,29 @@ public class MainWindow extends JFrame {
             logLine("GUIDED POINT not sent: " + d + "'s link is gone.");
             return;
         }
+        // 2026-12-01 (Q-79): known on the ground - AUTOLAUNCH first if marked, then the point (before: sent to the disarmed drone)
+        if (l.getTelemetry().isDisarmedNow(MonoClock.ms(), RcSession.FC_ARMED_FRESH_MS)) {
+            guidedAfterLaunch(d, lat, lon, h);
+            return;
+        }
         sendGuided(l, d, new GuidedPoint.Point(lat, lon, h, MonoClock.ms()));
+    }
+
+    /**
+     * 2026-12-01 (Q-79, the pilot: "make it autolaunch if able then move to the guided point, if not marked as safe to
+     * autolaunch tell the user that"): GUIDED POINT HERE for the drone flown here on the ground. Marked SAFE TO AUTOLAUNCH:
+     * its link here ends (its phone takes no launch while a pilot flies it), AUTOLAUNCH takes it up, then it goes to the
+     * point (FleetOps.launchToPoint). Not marked: said, nothing else.
+     */
+    private void guidedAfterLaunch(String d, double lat, double lon, double h) {
+        if (!fleetOps.isMarked(d)) {
+            fleetOps.problem("GUIDED POINT: " + d + GuidedPoint.NOT_MARKED + "."); // the log and the OSD
+            return;
+        }
+        logLine("GUIDED POINT: " + d + " on the ground - link ends, AUTOLAUNCH, then to the point.");
+        disconnect();
+        String why = fleetOps.launchToPoint(d, lat, lon, h);
+        if (why != null) fleetOps.problem("GUIDED POINT: " + why + ".");
     }
 
     /** G7: the drone a point can go to now, when it is the one the menu named; else null, and why in the log. */

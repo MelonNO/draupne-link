@@ -81,14 +81,14 @@ class ArduSetupSitlScenario {
 
     /**
      * Today's values (2026-11-25, T2 / WEDGE, Q-30, Q-47, Q-57, F-154) as numbers of their own here, not the app's
-     * constants: the avoidance at 8 m / 8 m, warned at 16 m / 16 m, 5 s ahead, flying on after a stop; the phone app
+     * constants: the avoidance at 10 m / 8 m (2026-12-01, Q-111; before, 8 / 8), warned at 16 m / 16 m, 5 s ahead, flying on after a stop; the phone app
      * stopped: RTL in every mode; RTL straight up.
      */
     static final Map<String, Float> TODAY = todays();
 
     private static Map<String, Float> todays() {
         Map<String, Float> m = new LinkedHashMap<>();
-        m.put("AVD_F_DIST_XY", 8f);
+        m.put("AVD_F_DIST_XY", 10f); // 2026-12-01 (Q-111): 2 m outside the protection sideways. Before, 8
         m.put("AVD_F_DIST_Z", 8f);
         m.put("AVD_W_DIST_XY", 16f);
         m.put("AVD_W_DIST_Z", 16f);
@@ -156,7 +156,7 @@ class ArduSetupSitlScenario {
      * again after Search again (a new USB connection). SETTINGS: its plan is Drone setup's own (ArduPlan) for the page's
      * choices; CONFIRM. PORTS: the drone-to-drone radio on a free SERIAL (never SERIAL1, the app's); CONFIRM. FRAME AND
      * TUNING: the page's own choice (Betaflight X); CONFIRM. Read back on the bench's own session: every change of the
-     * three plans, and today's values written as numbers here (AVD 8 / 8 / 16 / 16, AVD_F_TIME 5, AVD_F_RCVRY 1,
+     * three plans, and today's values written as numbers here (AVD 10 / 8 / 16 / 16 - Q-111, AVD_F_TIME 5, AVD_F_RCVRY 1,
      * FS_OPTIONS 0, RTL_CONE_SLOPE 0). RESTART BOARD: ArduPilot takes it (its answer on the app's USB), restarts (the
      * bench's console connected again), the app finds it again by itself, and every value is still there. Close. The
      * backup of the first CONFIRM is in the sandbox's Documents and holds the starting values; it is written back with
@@ -344,7 +344,7 @@ class ArduSetupSitlScenario {
             Float have = now.get(n);
             if (have == null || !ArduPlan.same(have, v)) today.add(n + " " + have + ", today's " + v);
         });
-        rig.check(today.isEmpty(), "read back " + when + ": today's values (AVD 8 / 8 / 16 / 16, AVD_F_TIME 5, AVD_F_RCVRY 1, FS_OPTIONS 0,"
+        rig.check(today.isEmpty(), "read back " + when + ": today's values (AVD 10 / 8 / 16 / 16, AVD_F_TIME 5, AVD_F_RCVRY 1, FS_OPTIONS 0," // Q-111
                 + " RTL_CONE_SLOPE 0): " + today);
         Float proto = now.get("SERIAL" + radio + "_PROTOCOL"), frame = now.get("FRAME_TYPE");
         rig.check(proto != null && Math.round(proto) == 2, "read back " + when + ": the radio's SERIAL" + radio + " is MAVLink 2: " + proto);

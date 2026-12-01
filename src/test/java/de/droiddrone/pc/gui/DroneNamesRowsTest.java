@@ -83,7 +83,7 @@ class DroneNamesRowsTest {
             try {
                 GroupFlightPanel p = new GroupFlightPanel(ops);
                 fleet.setGroupPanel(p);
-                p.refresh(List.of(card("MobileAlpha"), card("MobileBravo")));
+                p.refresh(List.of(card("MobileAlpha"), GroupFlightPanelTest.inTheAir("MobileBravo"))); // 2026-12-01 (Q-105): ADD offers it in the air only
                 javax.swing.JLabel bravo = p.labelOf("Bravo");
                 assertNotNull(bravo, "Bravo listed as a drone to add: " + p.texts());
                 for (java.awt.event.MouseListener l : bravo.getMouseListeners())

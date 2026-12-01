@@ -69,6 +69,11 @@ public final class LabNoticeAccess {
         return Tour.running();
     }
 
+    /** 2026-12-01 (F-178): the tour's word when it won't start while a drone may be flying. */
+    public static String tourNotInTheAir() {
+        return Tour.NOT_IN_THE_AIR;
+    }
+
     /** The tour's step showing now: {its title, its button's words, "on" or "off"}; null while none shows. */
     public static String[] tourStep() {
         Tour.TourNotice n = notice();

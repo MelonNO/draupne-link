@@ -60,7 +60,9 @@ import java.util.Set;
  * <li>Reserves and rejoins (AC-5, AC-38, FA8; WEDGE Q-46): in an approach layer of their own over the group (under the
  *   ceiling, AC-13), beside the BACK shaft, down it to the under-layer, along the keel to under the new place at the
  *   end, and straight up into it. The way to the wait point beside BACK is the world's, never the wedge's turn, at
- *   transit speed until within the leash of the hull (F-185, F-186: {@link #aim}).</li>
+ *   transit speed until within the leash of the hull (F-185, F-186: {@link #aim}). 2026-12-01 (Q-76, "come in low"):
+ *   no shaft - over its place's low point outside the wedge, down there to the floor layer, straight in under its place
+ *   and up ({@link Wedge#join}); several at once.</li>
  * <li>Battery order (AC-30, Q-49): the lowest batteries in front (lowest); at every enter or exit, or every 5 min; a
  *   drone moves only when its battery puts it in another rank, over the top: up its own column, back along the keel in
  *   the over-layer, down a free shaft (BACK, LEFT or RIGHT), forward along the keel in the under-layer and up into its
@@ -74,7 +76,9 @@ import java.util.Set;
  *   other groups'. Only sideways. Its order carries its place now and that velocity.</li>
  * <li>Every move is granted stage by stage ({@link TransitScheduler}); a mover predicted to lose separation with
  *   anyone ({@link ConflictPredictor}) holds where it is. While any move goes on the group is no faster than
- *   {@link AirParams#moveCapMs} (AC-39).</li>
+ *   {@link AirParams#moveCapMs} (AC-39). 2026-12-01 (Q-77, "following the lead first"): while the group must follow
+ *   faster than that, moves inside the wedge wait at the end of their stage and the group is not held back
+ *   ({@link #capsGroup}).</li>
  * <li>Floor (FL-14): changed live, never under 10 m; above 120 m the event says so.</li>
  * </ul>
  * Safe choices where the PRD leaves a gap are said where they are made.
@@ -106,6 +110,30 @@ public final class GroupController {
      * the others' time to get round a drone nobody can move, not a move.
      */
     public static final double CAREFUL_MS = 8;
+    /**
+     * 2026-12-01 (Q-101; the pilot: "fast" - "In DEMO only, the reserves fly twice as fast (the rest as real)"): DEMO's
+     * reserves join this many times as fast. The demo's CALL RESERVE took 85 - 97 s to RESERVE ARRIVED, the real join.
+     */
+    public static final double DEMO_JOIN_SPEED = 2;
+    /**
+     * Q-101: a joining drone's (APPROACH: on its way in, down BACK, under the keel, up into its place) own speeds this many
+     * times the real ones - its speed cap and top, its way in, how fast its own way speeds up and brakes. 1 everywhere but
+     * DEMO's wedge (GroupLink.joinSpeed); the lead, the group's speeds and the drones in their places always as real.
+     */
+    private double joinSpeed = 1;
+
+    public void setJoinSpeed(double k) {
+        joinSpeed = Double.isNaN(k) || k < 1 ? 1 : k;
+    }
+
+    public double joinSpeed() {
+        return joinSpeed;
+    }
+
+    /** Q-101: this drone's own speeds' factor now - joinSpeed while it joins, else 1. */
+    private double fast(Member m) {
+        return m.state == State.APPROACH ? joinSpeed : 1;
+    }
     /**
      * A mover predicted (ConflictPredictor, 5 s ahead) to lose separation within this holds where it is (AC-9), s - or
      * sooner when it closes faster than this lets it stop: v t >= v^2 / 2a + v r, so t >= v / 2a + r, a the group's
@@ -223,7 +251,15 @@ public final class GroupController {
     }
 
     /** A drone of no concern to this group's orders that it must keep clear of (another group's, an old lead). */
-    public record Other(String id, V2 pos, double altAmsl, V2 vel, boolean lead) {}
+    public record Other(String id, V2 pos, double altAmsl, V2 vel, boolean lead, long heardAt) {
+        /**
+         * 2026-12-01 (Q-75): heardAt - when the PC last heard it (its clock; -1: now, as before). GroupLink passes every
+         * drone it has ever heard, the silent ones too: a drone on its own way home no longer heard is predicted (unheard).
+         */
+        public Other(String id, V2 pos, double altAmsl, V2 vel, boolean lead) {
+            this(id, pos, altAmsl, vel, lead, -1);
+        }
+    }
 
     /** What one tick says: orders, plans when (re)made, events, the lead's RTL height above its home. */
     public record Out(Map<String, GroupOrder> orders, Map<String, ExitPlan> plans, List<String> events, double leadRtlAltRelM,
@@ -266,6 +302,11 @@ public final class GroupController {
         double drainPerS;
         long batteryAt = -1;
         Wedge.Shaft joinShaft;
+        /**
+         * 2026-12-01 (Q-76, the coordinator's review): on its way down outside the wedge, the lead (or a drone nobody here
+         * flies) coming near under it - back up to its approach layer over its low point until clear (leadGuard).
+         */
+        boolean backUp;
         /** The last exit plan it was sent: what it flies if it is cut off. */
         ExitPlan plan;
         boolean shifted;
@@ -450,7 +491,10 @@ public final class GroupController {
 
     /** Q-92: the group's top over its base - its over-layer, or a reserve's approach layer above that (the ceiling's measure). */
     private double topOverBase() {
-        double top = wedge.overAlt(span());
+        // 2026-12-01 (Q-96, the pilot: "the cap leaves room for one reserve's layer"): one reserve's approach layer over
+        // the over-layer always counts, so at the cap the next reserve still has a layer under the ceiling. Before, the
+        // over-layer went up to the ceiling and CALL RESERVE there said "no layer under the ceiling"
+        double top = Math.max(wedge.overAlt(span()), GroupDesign.approachM(p, moveF(null), 0));
         for (Member m : members.values()) {
             if (m.state == State.APPROACH && !Double.isNaN(m.approachAlt) && !descending(m)) top = Math.max(top, m.approachAlt - baseAmsl);
         }
@@ -933,8 +977,15 @@ public final class GroupController {
         }
         // the centre
         V2 want = centreVelocity(now, lead, leadFresh, others, wind, events);
-        boolean moving = members.values().stream().anyMatch(m -> m.state == State.MOVING || m.state == State.LEAVING
-                || m.state == State.APPROACH && m.stage >= 0 || m.state == State.LANDING);
+        // 2026-12-01 (Q-77, the pilot: "following the lead first: moves inside the wedge wait while the group must move
+        // fast, and run when it slows"): the group must follow faster than the moves' cap - moves inside the wedge get no
+        // next stage (runMoves) and none starts (wave, orderCheck); the cap holds the group only while one still flies the
+        // stage it had (capsGroup). Before, any move - a reserve's way in too - held the group to the moves' cap all
+        // through it (F-174: about 2 m/s in the wave then, its turn and catch-up capped; 12 m/s since Q-98)
+        boolean wasHurry = hurry;
+        hurry = !landMode && want.length() > p.moveCapMs() + (hurry ? HURRY_OFF_MS : HURRY_ON_MS);
+        if (wasHurry && !hurry) lastOrderCheck = -1; // slowed: the battery order looked at again now
+        boolean moving = members.values().stream().anyMatch(m -> capsGroup(m, reports.get(m.id)));
         if (moving && !landMode) want = want.capped(p.moveCapMs());
         // a drone in the group that may stop or come down any moment (near 3 %, landing, not flying as told, cut off): the
         // group no faster than during a move, so the others have time to get round it - at the moves' old 8 m/s
@@ -982,8 +1033,8 @@ public final class GroupController {
             }
             tookOver = null;
         }
-        if (!landMode && !leaving) wave();
-        if (!landMode && !leaving && (changed || lastOrderCheck < 0 || now - lastOrderCheck >= p.orderCheckMs())) orderCheck(now);
+        if (!landMode && !leaving && !hurry) wave(); // 2026-12-01 (Q-77): no move starts while the group must follow fast
+        if (!landMode && !leaving && !hurry && (changed || lastOrderCheck < 0 || now - lastOrderCheck >= p.orderCheckMs())) orderCheck(now);
         // orders
         leadTraffic(now, lead, reports, others, events);
         forceLanding(reports, others, wind, events);
@@ -1088,6 +1139,23 @@ public final class GroupController {
     }
 
     /**
+     * 2026-12-01 (Q-74, F-169; the pilot: "mark" - "don't hover here" for the lead): where each cut-off follower comes
+     * down - its last exit plan's rally point {lat, lon}, by drone - while it is on its way there: from LINK LOST until it
+     * is taken as down (GONE) or heard again. F-169 keeps the rally points off the lead when the plans are made; once its
+     * drone is cut off a plan can't change, and a lead flown onto the spot later had only TRAFFIC to say so. None without
+     * a plan (its phone holds it where it is).
+     */
+    public Map<String, double[]> landingSpots() {
+        Map<String, double[]> out = new LinkedHashMap<>();
+        for (Member m : members.values()) {
+            ExitPlan pl = m.plan;
+            if (m.state != State.LOST || m.lostAt < 0 || pl == null || Double.isNaN(pl.rallyLat) || Double.isNaN(pl.rallyLon)) continue;
+            out.put(m.id, new double[]{pl.rallyLat, pl.rallyLon});
+        }
+        return out;
+    }
+
+    /**
      * F-114: DISCARD LEAD's new lead that didn't get out of the group in time - the PC stops waiting and the pilot flies it
      * out. The group takes it as out where it is, as at the end of its exit: no longer a member (its place and the exit's
      * airspace let go), the group's lead - every follower keeps clear of it as of any lead (wholly in the safe velocities,
@@ -1105,6 +1173,26 @@ public final class GroupController {
         if (m.rally != null) keptRallies.put(m.id, m.rally);
         leaving = false;
         tookOver = m.id;
+        changed = true;
+        return true;
+    }
+
+    /**
+     * 2026-12-01 (Q-80, the pilot: "Ask first, then send it home (RTL) and mark it"): a member marked OUT OF ACTION in the
+     * air goes home by the PC's RTL - its phone takes GUIDED back over that RTL while the group still orders it. No member
+     * any more (its place and the airspace it held let go), as one gone on its way home. False: not a member, or the new
+     * lead leaving (the pilot's).
+     */
+    public boolean letGo(String id) {
+        Member m = members.get(id);
+        if (m == null || m.state == State.GONE || m.state == State.LEAVING) return false;
+        m.state = State.GONE;
+        m.goal = State.GONE;
+        m.goneBy = -1;
+        m.stages = List.of();
+        scheduler.releaseAll(m.id);
+        unblock(m.id);
+        if (m.rally != null) keptRallies.put(m.id, m.rally); // it may come down there: nobody else's
         changed = true;
         return true;
     }
@@ -1131,6 +1219,8 @@ public final class GroupController {
         double alt;
         /** Its climb column is kept clear (until it is over the group); done: down, or planned to be. */
         boolean climbing = true, done;
+        /** 2026-12-01 (Q-75): when the PC last heard it (its clock); -1: not yet. Silent: predicted ({@link #ownWayAt}). */
+        long heardAt = -1;
 
         OwnWay(String id, long since, double homeAmsl, double alt0, ExitPlan plan, double retAmsl, V2 rally, long downBy) {
             this.id = id;
@@ -1182,6 +1272,7 @@ public final class GroupController {
         }
         OwnWay w = new OwnWay(m.id, now, m.homeAmsl, r.altAmsl(), pl, ret, rally, downBy);
         w.heard(r.pos(), r.altAmsl(), r.vel(), p.brakeMs2());
+        w.heardAt = r.heardAt(); // 2026-12-01 (Q-75)
         ownWay.put(m.id, w);
         m.state = State.GONE;
         m.goal = State.GONE;
@@ -1208,6 +1299,9 @@ public final class GroupController {
             Report r = reports.get(w.id);
             if (r != null) w.heard(r.pos(), r.altAmsl(), r.vel(), p.brakeMs2());
             for (Other o : others) if (o.id().equals(w.id)) w.heard(o.pos(), o.altAmsl(), o.vel(), p.brakeMs2());
+            // 2026-12-01 (Q-75): when it was last heard - silent, it is predicted as a cut-off drone is (unheard)
+            if (r != null) w.heardAt = Math.max(w.heardAt, r.heardAt());
+            for (Other o : others) if (o.id().equals(w.id)) w.heardAt = Math.max(w.heardAt, o.heardAt() >= 0 ? o.heardAt() : now);
             if (!w.done && (now > w.downBy || now - w.since > 5000 && w.alt < w.homeAmsl + 1 && w.vel.length() < 0.5)) w.done = true;
             if (!w.climbing) continue;
             boolean home = !Double.isNaN(w.retAmsl) && w.alt >= w.retAmsl - REACHED_V_M && w.vel.length() > 3; // up, on its way
@@ -1935,6 +2029,8 @@ public final class GroupController {
             landPlaces(reports);
             return;
         }
+        lookAhead(now, lead, others); // 2026-12-01 (Q-76, review): the lead's next 10 s, for the joins' ways
+        rechooseWays();
         // the conflict guard's tracks
         List<ConflictPredictor.Track> tracks = new ArrayList<>();
         if (lead != null) tracks.add(new ConflictPredictor.Track(leadId == null ? "lead" : leadId, lead.pos().e(), lead.pos().n(), lead.altAmsl(),
@@ -2007,6 +2103,20 @@ public final class GroupController {
                     m.pendingRelease = Set.of();
                 }
                 int next = m.stage + 1;
+                if (next < m.stages.size() && m.state == State.APPROACH && m.downStage > 0 && next >= m.downStage - 1 && leadNear(m, next)) {
+                    // 2026-12-01 (Q-76, the coordinator's review): the lead (or a drone nobody here flies), now or along its
+                    // next 10 s, near its low point, its way down there or its way in under the wedge - it waits where it
+                    // is (in its approach layer over its low point, or at the floor) until that is clear
+                    scheduler.forgetWait(m.id);
+                    continue;
+                }
+                if (next < m.stages.size() && hurry && inWedge(m, next)) {
+                    // 2026-12-01 (Q-77): the group must follow fast - it waits where its stage ended (a place, its column's
+                    // top, a shaft's foot, under its place: holding what it holds there) until the group slows; its wait
+                    // counted from then
+                    scheduler.forgetWait(m.id);
+                    continue;
+                }
                 if (next < m.stages.size()) {
                     int prio = m.state == State.LEAVING ? TransitScheduler.PRIO_LEAD : m.state == State.LANDING ? TransitScheduler.PRIO_LANDING
                             : m.state == State.APPROACH ? TransitScheduler.PRIO_TRANSIT : TransitScheduler.PRIO_WAITING;
@@ -2053,6 +2163,7 @@ public final class GroupController {
                 changed = true;
             }
         }
+        for (Member m : members.values()) leadGuard(m); // 2026-12-01 (Q-76, review): on its way down, the lead near under it
         // fly the granted stages
         for (Member m : members.values()) {
             boolean mover = m.state == State.MOVING || m.state == State.APPROACH || m.state == State.LEAVING || m.state == State.LANDING;
@@ -2125,6 +2236,170 @@ public final class GroupController {
     /** Q-98 (2026-11-26): on a move of its own - between places, joining, leaving, landing - not in its place. */
     private static boolean onAMove(Member m) {
         return m.state == State.MOVING || m.state == State.APPROACH || m.state == State.LEAVING || m.state == State.LANDING;
+    }
+
+    /**
+     * 2026-12-01 (Q-77, the pilot's "follow"): the group must follow faster than the moves' cap (AirParams.moveCapMs) -
+     * its own wanted speed (the leash's catch-up, a give-way) over the cap by {@link #HURRY_ON_MS}, and on until it is
+     * under the cap and {@link #HURRY_OFF_MS}: moves inside the wedge wait, following comes first.
+     */
+    private boolean hurry;
+    /** 2026-12-01 (Q-77): over the moves' cap by this, m/s, the group must follow fast; under it and this, it has slowed. */
+    static final double HURRY_ON_MS = 1.5, HURRY_OFF_MS = 0.5;
+
+    /**
+     * 2026-12-01 (Q-77): a stage of a move inside the wedge - the wave, a re-order, a join from its floor layer on (in under
+     * its place and up). Not a join's way in, nor its way down outside the wedge (Q-76's low point): those go on.
+     */
+    private static boolean inWedge(Member m, int stage) {
+        if (m.state == State.MOVING) return true;
+        return m.state == State.APPROACH && m.downStage >= 0 && stage > m.downStage;
+    }
+
+    /** 2026-12-01 (Q-77): flying a stage it was granted, not yet at its end (where it may wait). */
+    private boolean midStage(Member m, Report r) {
+        return m.stage >= 0 && m.stage < m.stages.size() && !stageDone(m, r);
+    }
+
+    /**
+     * 2026-12-01 (Q-77): this member's move holds the group to the moves' cap (AC-39) this tick. Landing at 3 % and a new
+     * lead's way out: always, as before. While the group must follow fast ({@link #hurry}) only a move inside the wedge
+     * still flying the stage it had - until it is at that stage's end, where it waits; a join's way in and down outside
+     * the wedge then never. Before, every move, a reserve's way in from 1 km too.
+     */
+    private boolean capsGroup(Member m, Report r) {
+        return switch (m.state) {
+            case LEAVING, LANDING -> true;
+            case MOVING -> !hurry || midStage(m, r);
+            case APPROACH -> m.stage >= 0 && (!hurry || inWedge(m, m.stage) && midStage(m, r));
+            default -> false;
+        };
+    }
+
+    // ------------------------------------------------------------------ 2026-12-01 (Q-76, review): the lead and a join's way
+
+    /**
+     * 2026-12-01 (Q-76, the coordinator's review: "make the lead part of the proof"): where the lead - ours, another
+     * group's - and every drone nobody here flies (an old lead, one on its own way home) will be along its next
+     * {@link #LEAD_LOOK_S} s, straight on at its velocity, every {@link #LEAD_LOOK_STEP_S} s: {e, n} in the wedge's frame
+     * as it moves now (the group's own velocity taken off), its height over the base. A join's low point and way in
+     * are picked clear of them ({@link #pickWay}), and its way down and in waits while one comes near ({@link #leadNear},
+     * {@link #leadGuard}). Before, a reserve beside the wedge was kept from the lead only by ORCA and the lead's own
+     * avoidance (8 m) - the BACK shaft it came down before stood on the hull, where the lead never is.
+     */
+    private final List<double[]> threats = new ArrayList<>();
+    /** 2026-12-01 (Q-76, review): how far ahead the lead's way is looked at, and its step, s. */
+    static final double LEAD_LOOK_S = 10, LEAD_LOOK_STEP_S = 0.5;
+    /**
+     * 2026-12-01 (Q-76, review): a join's way waits while a {@link #threats} point is within this many protection radii
+     * sideways and {@link #LEAD_GUARD_STEPS} height steps of it; its low point is picked this and one radius more clear.
+     */
+    static final double LEAD_GUARD_RADII = 2, LEAD_GUARD_STEPS = 2;
+
+    private void lookAhead(long now, Report lead, List<Other> others) {
+        threats.clear();
+        if (lead != null && !lead.landed()) { // silent: where it was heard, still (it holds, then climbs there)
+            boolean fresh = now - lead.heardAt() <= SILENT_MS;
+            track(lead.pos(), fresh ? lead.vel() : V2.ZERO, lead.altAmsl(), fresh ? lead.vu() : 0);
+        }
+        for (Other o : others) track(o.pos(), o.vel(), o.altAmsl(), 0);
+    }
+
+    private void track(V2 pos, V2 v, double altAmsl, double vu) {
+        V2 rel = v.minus(vel);
+        for (double t = 0; t <= LEAD_LOOK_S + 1e-9; t += LEAD_LOOK_STEP_S) {
+            V2 at = toLocal(pos.plus(rel.times(t)));
+            threats.add(new double[]{at.e(), at.n(), altAmsl + vu * t - baseAmsl});
+        }
+    }
+
+    /** The nearest sideways a threat comes to the way from a through pts while within the height steps; infinite: none. */
+    private double threatM(Wedge.Point from, List<Wedge.Point> pts) {
+        double best = Double.POSITIVE_INFINITY, up = LEAD_GUARD_STEPS * p.layerM();
+        Wedge.Point a = from;
+        for (Wedge.Point b : pts.isEmpty() ? List.of(from) : pts) {
+            for (double[] q : threats) best = Math.min(best, Wedge.sideways(a, b, new V2(q[0], q[1]), q[2], up));
+            a = b;
+        }
+        return best;
+    }
+
+    /** The whole way of a join by this way: over its low point, down there and in - from over the low point. */
+    private double wayThreatM(Member m, double approachRel, Wedge.Shaft way) {
+        List<Wedge.Stage> st = wedge.join(m.target, moveF(m), approachRel, way);
+        List<Wedge.Point> pts = new ArrayList<>();
+        for (Wedge.Stage s : st) pts.addAll(s.points());
+        return threatM(st.get(0).points().get(0), pts);
+    }
+
+    /**
+     * 2026-12-01 (Q-76, the coordinator's review: "pick each reserve's low point and side away from the lead"): the way a
+     * join takes - its place's first {@link Wedge#ways} whose whole way is clear of the lead's next 10 s by
+     * {@link #LEAD_GUARD_RADII} + 1 radii; none, the first clear by {@link #LEAD_GUARD_RADII}; none, the one it has (it
+     * waits). One it has keeps it while clear by {@link #LEAD_GUARD_RADII} (no swapping to and fro).
+     */
+    private Wedge.Shaft pickWay(Member m, double approachRel, Wedge.Shaft has) {
+        double guard = LEAD_GUARD_RADII * p.radiusM();
+        if (has != null && wayThreatM(m, approachRel, has) >= guard) return has;
+        List<Wedge.Shaft> ways = Wedge.ways(m.target);
+        for (double clear : new double[]{guard + p.radiusM(), guard}) {
+            for (Wedge.Shaft w : ways) if (wayThreatM(m, approachRel, w) >= clear) return w;
+        }
+        return has != null ? has : ways.get(0);
+    }
+
+    /** 2026-12-01 (Q-76, review): joins not yet granted their way down take another way when the lead comes near theirs. */
+    private void rechooseWays() {
+        for (Member m : members.values()) {
+            if (m.state != State.APPROACH || m.stages.isEmpty() || m.downStage <= 0 || m.stage >= m.downStage || m.joinShaft == null) continue;
+            double approachRel = m.stages.get(m.downStage - 1).points().get(0).alt();
+            Wedge.Shaft w = pickWay(m, approachRel, m.joinShaft);
+            if (w == m.joinShaft) continue;
+            List<Wedge.Stage> st = new ArrayList<>(m.stages.subList(0, m.downStage - 1));
+            st.addAll(wedge.join(m.target, moveF(m), approachRel, w));
+            m.stages = st;
+            m.joinShaft = w;
+            if (m.stage == m.downStage - 1) m.point = 0; // over its low point, holding nothing: over the new one
+        }
+    }
+
+    /**
+     * 2026-12-01 (Q-76, review): the stage a join asks for next comes within {@link #LEAD_GUARD_RADII} radii sideways and
+     * {@link #LEAD_GUARD_STEPS} height steps of the lead's next 10 s - over its low point (that point), its way down there
+     * (the column), its way in (the floor leg and the climb), from where it is.
+     */
+    private boolean leadNear(Member m, int next) {
+        List<Wedge.Point> pts = m.stages.get(next).points();
+        if (pts.isEmpty()) return false;
+        double guard = LEAD_GUARD_RADII * p.radiusM();
+        if (next == m.downStage - 1) return threatM(pts.get(0), List.of()) < guard;
+        return threatM(new Wedge.Point(toLocal(m.lastPos), m.lastAlt - baseAmsl), pts) < guard;
+    }
+
+    /**
+     * 2026-12-01 (Q-76, review): on its way down outside the wedge (granted), the lead's next 10 s near its column: under
+     * it, back up to its approach layer over its low point and hold there until clear (orders); over it or level, on
+     * down - away from it either way, and the floor leg waits at the floor (leadNear). Once backing up, until clear.
+     */
+    private void leadGuard(Member m) {
+        if (m.state != State.APPROACH || m.downStage <= 0 || m.stage != m.downStage || m.stage >= m.stages.size()) {
+            m.backUp = false;
+            return;
+        }
+        List<Wedge.Point> col = m.stages.get(m.stage).points();
+        Wedge.Point top = col.get(0), foot = col.get(col.size() - 1);
+        double guard = LEAD_GUARD_RADII * p.radiusM(), up = LEAD_GUARD_STEPS * p.layerM(), here = m.lastAlt - baseAmsl;
+        double[] near = null;
+        double best = guard;
+        for (double[] q : threats) {
+            double d = Wedge.sideways(top, foot, new V2(q[0], q[1]), q[2], up);
+            if (d < best) {
+                best = d;
+                near = q;
+            }
+        }
+        if (near == null) m.backUp = false;
+        else if (!m.backUp) m.backUp = near[2] < here;
     }
 
     /** F-185: its hold and climb where it was planned, fixed in the world (a join planned far from the wedge). */
@@ -2235,11 +2510,14 @@ public final class GroupController {
             near.add("climb:" + m.id);
             s.add(new Wedge.Stage(near, List.of(new Wedge.Point(up, climbTo)), false, false));
         }
-        // AC-5 / Q-46 (phase A's join): it waits beside BACK in its own approach layer, holding nothing; down the BACK
-        // shaft to the under-layer, forward under the keel and straight up into its place - granted only with the place
+        // AC-5 / Q-46 (phase A's join): it waits in its own approach layer, holding nothing; down to the under-layer and
+        // straight up into its place - granted only with the place. 2026-12-01 (Q-76): over its low point outside the
+        // wedge, down there and in low under its place (Wedge.join); before, beside BACK, down the BACK shaft, along the keel
         m.downStage = s.size() + 1;
-        m.joinShaft = Wedge.Shaft.BACK;
-        s.addAll(wedge.join(m.target, moveF(m), climbTo));
+        // 2026-12-01 (Q-76): in low by one of its place's ways - its own side or BACK - no shaft; the coordinator's review:
+        // the one clear of the lead's next 10 s (pickWay)
+        m.joinShaft = pickWay(m, climbTo, null);
+        s.addAll(wedge.join(m.target, moveF(m), climbTo, m.joinShaft));
         m.stages = s;
         m.stage = -1;
         m.point = 0;
@@ -2306,6 +2584,10 @@ public final class GroupController {
             }
         }
         if (rel.dist(wedge.waitPoint(span)) < near) out.add(Wedge.shaftRes(Wedge.Shaft.BACK));
+        // 2026-12-01 (Q-76): the spots outside the wedge where reserves come down to the floor layer
+        for (int n = 1; n <= span + 2; n++) {
+            for (Wedge.Shaft w : Wedge.ways(n)) if (rel.dist(wedge.lowPoint(n, span, w)) < near) out.add(Wedge.lowRes(n));
+        }
         V2 point = wedge.at(1);
         if (V2.segDist(rel, point, point.plus(new V2(0, p.keepOutM() + p.radiusM()))) < near) out.add(Wedge.FWD);
         out.removeIf(res -> {
@@ -2578,6 +2860,8 @@ public final class GroupController {
                     } else if (granted) {
                         Wedge.Stage s = m.stages.get(m.stage);
                         pt = s.points().isEmpty() ? m.holdAt : s.points().get(Math.min(m.point, s.points().size() - 1));
+                        // 2026-12-01 (Q-76, review): back up its column to its approach layer while the lead is near under it
+                        if (m.backUp && !s.points().isEmpty()) pt = s.points().get(0);
                     } else {
                         pt = m.holdAt;
                     }
@@ -2620,7 +2904,8 @@ public final class GroupController {
                 // drift with the group, hold the layer: nobody else moves (AC-20)
                 flags &= ~GroupOrder.FLAG_LAND;
             }
-            wants.add(new Want(m, flags, off, alt, Math.min(cap, TOP_MS), ff.capped(TOP_MS), leg)); // F-185: never over its top
+            double k = fast(m); // 2026-12-01 (Q-101): DEMO's joining reserve at its own doubled speed (1: as real)
+            wants.add(new Want(m, flags, off, alt, Math.min(cap * k, TOP_MS * k), ff.capped(TOP_MS), leg)); // F-185: never over its top
         }
         Map<String, V2> safe = safeVelocities(now, wants, reports, lead, leadFresh, others, wind);
         for (Want w : wants) {
@@ -2628,7 +2913,7 @@ public final class GroupController {
             V2 v = safe.get(m.id), off = w.off();
             int flags = w.flags();
             if (v != null) { // its own safe velocity: its place now, a moment ahead along it
-                v = v.capped(TOP_MS); // F-185: whatever the safe velocities made of it
+                v = v.capped(TOP_MS * fast(m)); // F-185: whatever the safe velocities made of it (Q-101: DEMO's joiner's doubled)
                 off = placeNow(m, reports.get(m.id), now, centre.plus(w.off()), w.ff()).minus(centre).plus(v.times(ORDER_LEAD_S)); // 2026-11-26: now, not its report's time
                 flags = v.length() < 0.05 ? flags | GroupOrder.FLAG_STOPPED : flags & ~GroupOrder.FLAG_STOPPED;
             } else {
@@ -2718,7 +3003,8 @@ public final class GroupController {
         boolean asked = m.ownAsked != null && m.ownAskedAt >= 0 && now - m.ownAskedAt <= SPEED_UP_FRESH_MS;
         double from = asked ? m.ownAsked.dot(leg) : r.vel().minus(ff).dot(leg);
         double dt = asked ? Math.max(0, now - m.ownAskedAt) / 1000.0 : SPEED_UP_FIRST_S;
-        double most = Math.max(0, from) + p.accelMs2() * dt;
+        double k = fast(m); // 2026-12-01 (Q-101): DEMO's joining reserve speeds up k^2 as hard (1: as real)
+        double most = Math.max(0, from) + p.accelMs2() * k * k * dt;
         return along <= most ? toPlace : toPlace.minus(leg.times(along - most));
     }
 
@@ -2801,13 +3087,17 @@ public final class GroupController {
             if (r == null || r.landed() || (w.flags() & GroupOrder.FLAG_LAND) != 0 || !r.following()) continue;
             if (w.m().state == State.LEAVING && w.m().lostAt >= 0) continue; // silent: not flown by anyone here
             V2 target = centre.plus(w.off());
-            V2 toPlace = target.minus(placeNow(w.m(), r, now, target, w.ff())).times(PLACE_GAIN);
+            // 2026-12-01 (Q-101): DEMO's joining reserve's own way at k times the real speed and gain - its join as if
+            // played k times as fast (k = fast: 1 as real, and for every drone not joining)
+            double k = fast(w.m());
+            V2 toPlace = target.minus(placeNow(w.m(), r, now, target, w.ff())).times(PLACE_GAIN * k);
             // Q-98 (2026-11-26): a mover's own way braked in time - no faster than it stops at the group's own acceleration
             // (accelMs2, under ArduPilot's 4 m/s/s) over what is left of it. The gain alone asks a braking of 0.6 v: 6
             // m/s/s from the moves' 10 m/s; at 12, with ArduPilot's braking, the wave ran 10 m off its way (F-194's test).
             // 2026-11-30 (Q-98's follow-up): kept at 12 - a move's last metres close since the model flies what it is
             // asked (VirtualCopter: the place error measured before its target moves on)
-            if (onAMove(w.m())) toPlace = toPlace.capped(Math.sqrt(2 * p.accelMs2() * toPlace.length() / PLACE_GAIN));
+            // (Q-101: k^2 the acceleration for DEMO's joining reserve - at each distance left k times the real speed)
+            if (onAMove(w.m())) toPlace = toPlace.capped(k * Math.sqrt(2 * p.accelMs2() * toPlace.length() / (PLACE_GAIN * k)));
             if (w.leg() != null && onAMove(w.m())) toPlace = spedUpInTime(w.m(), r, toPlace, w.ff(), w.leg(), now); // 2026-11-26 (lab-1710)
             V2 pref = w.ff().plus(toPlace).capped(Math.max(w.cap(), 0.5)); // 2026-11-26: from where it is now
             // near 3 %: its FC may land it where it is any moment (BATT_FS_CRT_ACT): shown as coming down already, so
@@ -2822,6 +3112,7 @@ public final class GroupController {
             // that much faster than the group's top, or it trails its place all through a turn at the catch-up's speed
             double top = Math.min(TOP_MS, p.catchUpMs() + Math.max(0, w.ff().length() - vel.length())); // F-185: never over its top
             if (wayIn(mm)) top = Math.min(TOP_MS, Math.max(top, p.wayInMs())); // Q-98: its way in at its own speed
+            top *= k; // 2026-12-01 (Q-101): DEMO's joining reserve, twice its top (1: as real)
             double maxV = nearCritical(mm) && mm.state != State.LANDING ? Math.min(top, NEAR_CRITICAL_MS) : top;
             agents.add(new Orca.Agent(w.m().id, r.pos(), r.altAmsl(), r.vel(), vu, pref.capped(maxV), maxV, true, 0, firm, r.vu() < -FALLING_MS));
             flown.add(w.m().id);
@@ -3416,7 +3707,57 @@ public final class GroupController {
             }
             if (at != null) out.put(m.id, at);
         }
+        // 2026-12-01 (Q-75, the pilot: "predict"): one on ArduPilot's own way home (F-171) no longer heard, where its RTL
+        // has it (ownWayAt). Before, nowhere: GroupLink's TRAFFIC had it where it was last heard for 10 s, then not at all,
+        // and the lead's ADS-B targets never had it
+        for (OwnWay w : ownWay.values()) {
+            if (w.done || w.heardAt < 0 || now - w.heardAt <= SILENT_MS || out.containsKey(w.id)) continue;
+            double[] at = ownWayAt(w, now);
+            if (at != null) out.put(w.id, at);
+        }
         return out;
+    }
+
+    /**
+     * 2026-12-01 (Q-75, the pilot: "predict"): where a drone on ArduPilot's own way home (F-171) is now, the PC no longer
+     * hearing it - as a cut-off follower is predicted ({@link #predicted}: climb, home, land), without its hold: its RTL
+     * began when it was let go. From where it was last heard: its brake to its column while it climbs there to its last
+     * plan's return height (RTL_CONE_SLOPE 0), the way to its rally point at RTL_SPEED (from rest to rest at the drones'
+     * acceleration), down at LAND_SPEED. Heard at its return height or over it: on its way home from there, at that
+     * height. No plan known: where its brake stops it, at its height. {e, n, altAmsl, ve, vn, vu}; null once down.
+     */
+    private double[] ownWayAt(OwnWay w, long now) {
+        double s = Math.max(0, (now - w.heardAt) / 1000.0), a = p.brakeMs2(), up = FleetSpeeds.CLIMB_MS;
+        V2 at = w.pos;
+        double alt = w.alt, ret = w.retAmsl;
+        if (Double.isNaN(ret) || alt < ret - REACHED_V_M) { // still to climb
+            double sp = w.vel.length(), tb = sp / a, climbS = Double.isNaN(ret) ? 0 : (ret - alt) / up;
+            V2 u = w.vel.unit();
+            if (Double.isNaN(ret) || w.rally == null || s < Math.max(tb, climbS)) {
+                double tt = Math.min(s, tb), v = Math.max(0, sp - a * s);
+                V2 x = at.plus(u.times(sp * tt - a * tt * tt / 2));
+                boolean climbs = !Double.isNaN(ret) && s < climbS;
+                double h = Double.isNaN(ret) ? alt : alt + up * Math.min(s, climbS);
+                return new double[]{x.e(), x.n(), h, u.e() * v, u.n() * v, climbs ? up : 0};
+            }
+            s -= Math.max(tb, climbS);
+            at = at.plus(u.times(sp * sp / (2 * a)));
+            alt = ret;
+        }
+        if (w.rally == null) return new double[]{at.e(), at.n(), alt, 0, 0, 0};
+        // home: from rest up to RTL_SPEED and down to rest at its rally point, at the drones' acceleration
+        V2 way = w.rally.minus(at), dir = way.unit();
+        double len = way.length(), vp = Math.min(FleetSpeeds.RTL_MS, Math.sqrt(a * len)), ta = vp / a;
+        double tc = vp < 1e-9 ? 0 : (len - vp * vp / a) / vp, home = 2 * ta + tc;
+        if (s < home) {
+            double r = home - s;
+            double d = s < ta ? a * s * s / 2 : s < ta + tc ? vp * vp / (2 * a) + vp * (s - ta) : len - a * r * r / 2;
+            double v = s < ta ? a * s : s < ta + tc ? vp : a * r;
+            V2 x = at.plus(dir.times(d));
+            return new double[]{x.e(), x.n(), alt, dir.e() * v, dir.n() * v, 0};
+        }
+        double h = alt - LAND_MS * (s - home);
+        return h <= w.homeAmsl + 0.5 ? null : new double[]{w.rally.e(), w.rally.n(), h, 0, 0, -LAND_MS};
     }
 
     /** TRAFFIC for the pilot (AC-8): drones near the lead, heard ones and cut-off ones where their plans have them. */
@@ -3470,16 +3811,17 @@ public final class GroupController {
                 }
             }
         }
-        // 2026-12-01 (Q-110): off until the pilot says - it takes an old lead out of the mode DISCARD LEAD left it in (E3)
+        // 2026-12-01 (Q-110, the pilot: "on"): it takes an old lead out of the mode DISCARD LEAD left it in (E3); it ends in GUIDED
         if (CLEAR_OLD_LEADS) clearForLead(out, others, events);
         return out;
     }
 
     /**
      * 2026-12-01 (seeds 130, 145, 152; Q-110): send an old lead hovering in the lead's way aside ({@link #clearForLead}).
-     * Off: E3 says an old lead keeps the mode it was left in, and this moves it in GUIDED - the pilot's call.
+     * 2026-12-01 (Q-110, the pilot: "on"): on. E3 says an old lead keeps the mode it was left in; this moves it aside in
+     * GUIDED and it stays in GUIDED there. Before, off until the pilot said.
      */
-    static final boolean CLEAR_OLD_LEADS = false;
+    static final boolean CLEAR_OLD_LEADS = true;
 
     /** 2026-12-01 (seeds 130, 145, 152): how far ahead the lead's way is looked at for an old lead in it, s (ArduPlan's AVD_W_TIME). */
     static final int LEAD_CLEAR_LOOK_S = 10;
