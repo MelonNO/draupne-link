@@ -24,7 +24,8 @@
 .PARAMETER Port
   The Pi's ssh port when not 22.
 .PARAMETER DryRun
-  Prints the commands and runs install.sh with --dry-run on the Pi: nothing changes there.
+  Prints the commands and runs install.sh with --dry-run on the Pi: it says what it would do and changes nothing
+  (the archive is still copied to ~/draupne-rover-upload, which is removed again afterwards).
 .PARAMETER AskSudo
   sudo on the Pi asks for a password: the install step gets a terminal (ssh -t) so it can be typed.
 
@@ -124,12 +125,11 @@ try {
     if ($rc -ne 0) { throw "install.sh failed on the Pi (exit $rc); the upload stays in ~/draupne-rover-upload" }
 
     # ---- 5. tidy up
-    if (-not $DryRun) {
-        $tidy = $sshOpts + @($target.Ssh, 'rm -rf ~/draupne-rover-upload')
-        & $ssh @tidy
-    }
+    $tidy = $sshOpts + @($target.Ssh, 'rm -rf ~/draupne-rover-upload')
+    & $ssh @tidy
     Write-Host ""
-    Write-Host "DEPLOYED build $($props['build']) to $($target.Ssh)" -ForegroundColor Green
+    if ($DryRun) { Write-Host "DRY RUN done: nothing installed on $($target.Ssh)" -ForegroundColor Green }
+    else { Write-Host "DEPLOYED build $($props['build']) to $($target.Ssh)" -ForegroundColor Green }
     exit 0
 } catch {
     Write-Host ""

@@ -41,6 +41,14 @@ Test-That 'bad -Pi: exit 1' ($r.Code -eq 1)
 Test-That 'bad -Pi: says why' ($r.Text -match '-Pi must be')
 Test-That 'bad -Pi: nothing sent' (-not (Test-Path (Join-Path $work 'home\ssh-calls.txt')))
 
+Write-Host "== deploy -DryRun installs nothing"
+$r = Invoke-Tool 'deploy.ps1' @('-Pi', 'pilot@rover-test', '-NoBuild', '-DryRun')
+Test-That 'dry run: exit 0' ($r.Code -eq 0)
+Test-That 'dry run: says so' ($r.Text -match 'DRY RUN done')
+Test-That 'dry run: install.sh got --dry-run' ((Get-Content (Join-Path $work 'home\ssh-calls.txt') | Where-Object { $_ -match 'install\.sh .* --dry-run$' }).Count -eq 1)
+Test-That 'dry run: nothing under /opt' (-not (Test-Path (Join-Path $work 'root\opt\draupne-rover\releases')))
+Test-That 'dry run: upload folder removed' (-not (Test-Path (Join-Path $work 'home\draupne-rover-upload')))
+
 Write-Host "== deploy: build, check, copy, install, tidy up"
 $a = @('-Pi', 'pilot@rover-test')
 if ($NoBuild) { $a += '-NoBuild' }

@@ -132,6 +132,7 @@ unpack_release() {
     [[ -n "$BUNDLE" && -f "$BUNDLE" ]] || die "no program archive (draupne-rover-<version>.tar.gz) given or next to $HERE"
     say "Program archive: $BUNDLE"
     act mkdir -p "$OPT/releases"
+    act chmod 755 "$OPT" "$OPT/releases" # the service user must get in, whatever root's umask
     # first into a temporary folder: what it is (VERSION), the templates read from there (SRC)
     UNPACK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/draupne-rover-unpack.XXXXXX")"
     local tmp="$UNPACK_TMP"
@@ -180,7 +181,9 @@ apt_install() { # package -> 0 when installed (offline: a warning, 1)
         manifest_add "package $pkg"
         return 0
     fi
-    local apt=(env DEBIAN_FRONTEND=noninteractive apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+    # (waits up to 2 min for apt's lock: a desktop's updater may hold it)
+    local apt=(env DEBIAN_FRONTEND=noninteractive apt-get -y -q -o DPkg::Lock::Timeout=120
+        -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
     if timeout 900 "${apt[@]}" install --no-install-recommends "$pkg" \
         || { timeout 300 "${apt[@]}" update && timeout 900 "${apt[@]}" install --no-install-recommends "$pkg"; }; then
         manifest_add "package $pkg"
@@ -224,6 +227,7 @@ install_bundled_jre() {
     act rm -rf "$OPT/jre.new" "$OPT/jre.old"
     act mkdir -p "$OPT/jre.new"
     act tar --no-same-owner -xzf "$JRE" -C "$OPT/jre.new" --strip-components=1
+    act chmod -R u=rwX,go=rX "$OPT/jre.new"
     if ((!DRY)); then
         [[ -f "$OPT/jre.new/bin/java" ]] || die "the Java runtime archive has no bin/java"
         if ((!FAKE)); then "$OPT/jre.new/bin/java" -version >/dev/null 2>&1 || die "the unpacked Java runtime does not run on this machine ($(uname -m))"; fi
@@ -291,7 +295,9 @@ setup_state_and_conf() {
 
 setup_unit() {
     local groups=() g
-    for g in dialout video; do group_exists "$g" && groups+=("$g"); done
+    for g in dialout video; do
+        if group_exists "$g"; then groups+=("$g"); fi
+    done
     local template unit
     template="$(cat "$SRC/$SERVICE.service")"
     unit="${template//@USER@/$USER_NAME}"
