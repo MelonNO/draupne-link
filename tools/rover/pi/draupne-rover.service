@@ -1,0 +1,26 @@
+# DRAUPNE Link rover program. Written by /opt/draupne-rover/current/install.sh - changes here are overwritten by the
+# next install; settings go in /etc/draupne-rover.conf.
+[Unit]
+Description=DRAUPNE Link rover program
+Wants=network-online.target
+After=network-online.target tailscaled.service
+# never give up restarting (the default stops after 5 starts in 10 s)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+# the Pixhawk's serial port and the camera, without a new login after install.sh added the groups
+SupplementaryGroups=dialout video
+WorkingDirectory=/var/lib/draupne-rover
+Environment=DRAUPNE_ROVER_CONF=/etc/draupne-rover.conf
+ExecStart=/opt/draupne-rover/current/bin/rover-pi --state /var/lib/draupne-rover
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=draupne-rover
+
+[Install]
+WantedBy=multi-user.target

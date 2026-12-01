@@ -1,0 +1,453 @@
+#!/usr/bin/env bash
+# DRAUPNE Link rover: installs (or updates) the rover program on this Pi as the service draupne-rover.
+# Runs ON the Pi, as root (sudo). Safe to run again: it only changes what is not as it should be.
+#
+#   sudo ./install.sh --user <login> [--bundle draupne-rover-<ver>.tar.gz] [--jre draupne-rover-jre-<ver>.tar.gz]
+#                                     (--jre only as a fallback: Java normally comes from apt, openjdk-21-jre-headless)
+#   sudo ./install.sh --rollback          back to the release before the current one
+#   sudo ./install.sh --status            what is installed, the service, the last log lines
+#   ./install.sh --dry-run ...            says what it would do, changes nothing
+#
+# Without --bundle the newest program archive next to this script is taken.
+# What it changes on the Pi (uninstall.sh takes exactly these back, from /opt/draupne-rover/install.manifest):
+#   /opt/draupne-rover/releases/<build>, current -> releases/<build>, previous -> the one before, jre/
+#   /var/lib/draupne-rover               the program's own folder (owned by the service user)
+#   /etc/draupne-rover.conf              settings, made with defaults when absent, never overwritten
+#   /etc/systemd/system/draupne-rover.service   enabled, restarted when anything changed
+#   /etc/udev/rules.d/70-draupne-rover-modemmanager.rules   only when ModemManager is installed
+#   the service user into the group dialout (when not in it yet); the packages openjdk-21-jre-headless (when there is
+#   no Java 21) and ffmpeg (when missing); with --jre: /opt/draupne-rover/jre, a bundled Temurin runtime
+#
+# Test switch (never on the Pi): --root <dir> puts every path under <dir> and only prints system commands.
+set -euo pipefail
+
+SERVICE=draupne-rover
+UDEV_NAME=70-draupne-rover-modemmanager.rules
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+
+DRY=0      # --dry-run: print every change instead of making it
+FAKE=0     # --root: file changes under ROOT, system commands only printed
+ROOT=""
+CHANGED=0  # anything that needs the service restarted
+WARNINGS=()
+
+say() { printf '%s\n' "$*"; }
+warn() { printf 'WARNING: %s\n' "$*" >&2; WARNINGS+=("$*"); }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+# a change to files: printed in --dry-run
+act() {
+    if ((DRY)); then say "  would: $*"; else "$@"; fi
+}
+# a change to the system (services, packages, users, ownership): printed in --dry-run and --root
+sys() {
+    if ((DRY || FAKE)); then say "  would: $*"; else "$@"; fi
+}
+
+usage() {
+    sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+set_paths() {
+    OPT="$ROOT/opt/draupne-rover"
+    STATE="$ROOT/var/lib/draupne-rover"
+    CONF="$ROOT/etc/draupne-rover.conf"
+    UNIT="$ROOT/etc/systemd/system/$SERVICE.service"
+    UDEV="$ROOT/etc/udev/rules.d/$UDEV_NAME"
+    MANIFEST="$OPT/install.manifest"
+}
+
+# ------------------------------------------------------------------ what the system has (stand-ins under --root)
+have_cmd() { command -v "$1" >/dev/null 2>&1; }
+have_ffmpeg() {
+    if ((FAKE)); then [[ "${TEST_HAVE_FFMPEG:-1}" == 1 ]]; else have_cmd ffmpeg; fi
+}
+have_modemmanager() {
+    if ((FAKE)); then [[ "${TEST_HAVE_MM:-0}" == 1 ]]; return; fi
+    have_cmd systemctl && systemctl list-unit-files ModemManager.service 2>/dev/null | grep -q '^ModemManager\.service'
+}
+group_exists() {
+    if ((FAKE)); then return 0; fi
+    getent group "$1" >/dev/null 2>&1
+}
+user_in_group() { # user group
+    if ((FAKE)); then [[ "${TEST_IN_DIALOUT:-0}" == 1 ]]; return; fi
+    id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qx "$2"
+}
+
+# ------------------------------------------------------------------ the manifest: what install.sh added
+manifest_has() { [[ -f "$MANIFEST" ]] && grep -qxF -- "$1" "$MANIFEST"; }
+manifest_add() {
+    manifest_has "$1" && return 0
+    if ((DRY)); then say "  would note in the manifest: $1"; return 0; fi
+    mkdir -p "$(dirname "$MANIFEST")"
+    printf '%s\n' "$1" >> "$MANIFEST"
+}
+
+# a file written only when its content differs; returns 0 when it changed
+put_file() { # path mode content
+    local path="$1" mode="$2" content="$3"
+    if [[ -f "$path" ]] && [[ "$(cat "$path")" == "$content" ]]; then return 1; fi
+    if ((DRY)); then say "  would write $path"; return 0; fi
+    mkdir -p "$(dirname "$path")"
+    printf '%s\n' "$content" > "$path.new"
+    chmod "$mode" "$path.new"
+    mv -f "$path.new" "$path"
+    return 0
+}
+
+# atomically points link at target (relative)
+point() { # link target
+    local link="$1" target="$2"
+    if [[ -L "$link" && "$(readlink "$link")" == "$target" ]]; then return 0; fi
+    act ln -sfn "$target" "$link.new"
+    act mv -fT "$link.new" "$link"
+}
+
+kv() { # file key -> value of key=value
+    sed -n "s/^$2=//p" "$1" | head -n 1 | tr -d '\r'
+}
+
+# ------------------------------------------------------------------ steps
+check_user() {
+    [[ -n "$USER_NAME" ]] || die "no service user: pass --user <login> (the Pi's login user)"
+    [[ "$USER_NAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "not a user name: $USER_NAME"
+    [[ "$USER_NAME" != root ]] || die "the service must not run as root: pass --user <login>"
+    if ((!FAKE)); then id -u "$USER_NAME" >/dev/null 2>&1 || die "no such user on this Pi: $USER_NAME"; fi
+}
+
+find_archive() { # pattern-prefix exclude -> newest matching file next to this script
+    local prefix="$1" exclude="$2" f newest=""
+    for f in "$HERE"/"$prefix"*.tar.gz; do
+        [[ -f "$f" ]] || continue
+        [[ -n "$exclude" && "$(basename "$f")" == $exclude* ]] && continue
+        if [[ -z "$newest" || "$f" -nt "$newest" ]]; then newest="$f"; fi
+    done
+    printf '%s' "$newest"
+}
+
+# unpacks the program archive into releases/<build>; sets NEW_BUILD and NEW_REL
+unpack_release() {
+    [[ -n "$BUNDLE" ]] || BUNDLE="$(find_archive draupne-rover- draupne-rover-jre-)"
+    [[ -n "$BUNDLE" && -f "$BUNDLE" ]] || die "no program archive (draupne-rover-<version>.tar.gz) given or next to $HERE"
+    say "Program archive: $BUNDLE"
+    act mkdir -p "$OPT/releases"
+    local tmp
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/draupne-rover-unpack.XXXXXX")"
+    trap 'rm -rf "$tmp"' RETURN
+    tar -xzf "$BUNDLE" -C "$tmp" --strip-components=1 || die "the program archive is damaged: $BUNDLE"
+    [[ -f "$tmp/VERSION" && -x "$tmp/bin/rover-pi" ]] || die "not a rover program archive (no VERSION or bin/rover-pi): $BUNDLE"
+    compgen -G "$tmp/lib/*.jar" >/dev/null || die "the program archive has no lib/*.jar: $BUNDLE"
+    if grep -lq $'\r' "$tmp/bin/rover-pi" "$tmp"/*.sh 2>/dev/null; then die "the archive's scripts have Windows line ends (CR): rebuild it"; fi
+    NEW_BUILD="$(kv "$tmp/VERSION" BUILD)"
+    [[ "$NEW_BUILD" =~ ^[A-Za-z0-9._+-]+$ ]] || die "bad BUILD in the archive's VERSION: '$NEW_BUILD'"
+    NEW_REL="$OPT/releases/$NEW_BUILD"
+    WANT_JRE="$(kv "$tmp/VERSION" JRE_VERSION)"
+    WANT_JRE_SHA="$(kv "$tmp/VERSION" JRE_SHA256)"
+    if [[ -f "$NEW_REL/.complete" ]]; then
+        say "Release $NEW_BUILD is already unpacked."
+        return 0
+    fi
+    say "Unpacking release $NEW_BUILD"
+    local incoming="$OPT/releases/.incoming-$NEW_BUILD"
+    act rm -rf "$incoming"
+    act cp -a "$tmp" "$incoming"
+    act touch "$incoming/.complete"
+    act rm -rf "$NEW_REL"
+    act mv -T "$incoming" "$NEW_REL"
+    CHANGED=1
+}
+
+java_major() { # the major version of the java given, or nothing
+    "$1" -version 2>&1 | awk -F'"' '/version/ {split($2, v, "."); print (v[1] == "1" ? v[2] : v[1]); exit}'
+}
+system_java_ok() {
+    if ((FAKE)); then [[ "${TEST_HAVE_JAVA:-1}" == 1 ]]; return; fi
+    have_cmd java || return 1
+    local m
+    m="$(java_major java || true)"
+    [[ "$m" =~ ^[0-9]+$ && "$m" -ge 21 ]]
+}
+
+apt_install() { # package -> 0 when installed (offline: a warning, 1)
+    local pkg="$1"
+    say "Installing $pkg (apt) ..."
+    if ((DRY || FAKE)); then
+        say "  would: apt-get install -y --no-install-recommends $pkg"
+        manifest_add "package $pkg"
+        return 0
+    fi
+    local apt=(env DEBIAN_FRONTEND=noninteractive apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+    if timeout 900 "${apt[@]}" install --no-install-recommends "$pkg" \
+        || { timeout 300 "${apt[@]}" update && timeout 900 "${apt[@]}" install --no-install-recommends "$pkg"; }; then
+        manifest_add "package $pkg"
+        say "$pkg installed."
+        return 0
+    fi
+    return 1
+}
+
+# Java 21: the system's (apt, gets Debian's security updates); the bundled Temurin runtime only when its archive is
+# given (deploy.ps1 -WithJre) - it is then unpacked into /opt/draupne-rover/jre when missing or of another version, and
+# the launcher takes it only while the system has no Java 21
+install_java() {
+    if [[ -n "$JRE" ]]; then install_bundled_jre; fi
+    if system_java_ok; then
+        say "Java: the system's java is 21 or newer."
+    elif [[ -x "$OPT/jre/bin/java" ]] || { ((DRY)) && [[ -n "$JRE" ]]; }; then
+        say "Java: the bundled runtime in $OPT/jre (the system has no Java 21)."
+    elif apt_install openjdk-21-jre-headless; then
+        CHANGED=1
+    else
+        die "no Java 21: apt could not install openjdk-21-jre-headless (offline?) and no runtime archive was given (deploy.ps1 -WithJre)"
+    fi
+}
+
+install_bundled_jre() {
+    local have=""
+    [[ -f "$OPT/jre/.draupne-jre" ]] && have="$(kv "$OPT/jre/.draupne-jre" VERSION)"
+    if [[ -n "$WANT_JRE" && "$have" == "$WANT_JRE" ]]; then
+        say "Bundled Java runtime $have is installed."
+        return 0
+    fi
+    [[ -f "$JRE" ]] || die "no such Java runtime archive: $JRE"
+    say "Java runtime archive: $JRE"
+    local sum
+    sum="$(sha256sum "$JRE" | awk '{print $1}')"
+    if [[ -n "$WANT_JRE_SHA" && "$sum" != "$WANT_JRE_SHA" ]]; then
+        die "the Java runtime archive's SHA-256 is $sum, the release expects $WANT_JRE_SHA - damaged or the wrong file"
+    fi
+    say "Unpacking Java runtime ${WANT_JRE:-?} (SHA-256 checked)"
+    act rm -rf "$OPT/jre.new" "$OPT/jre.old"
+    act mkdir -p "$OPT/jre.new"
+    act tar -xzf "$JRE" -C "$OPT/jre.new" --strip-components=1
+    if ((!DRY)); then
+        [[ -x "$OPT/jre.new/bin/java" ]] || die "the Java runtime archive has no bin/java"
+        if ((!FAKE)); then "$OPT/jre.new/bin/java" -version >/dev/null 2>&1 || die "the unpacked Java runtime does not run on this machine ($(uname -m))"; fi
+        printf 'VERSION=%s\nSHA256=%s\n' "${WANT_JRE:-unknown}" "$sum" > "$OPT/jre.new/.draupne-jre"
+    fi
+    if [[ -d "$OPT/jre" ]]; then act mv -T "$OPT/jre" "$OPT/jre.old"; fi
+    act mv -T "$OPT/jre.new" "$OPT/jre"
+    act rm -rf "$OPT/jre.old"
+    CHANGED=1
+}
+
+install_ffmpeg() {
+    if have_ffmpeg; then say "ffmpeg is installed."; return 0; fi
+    apt_install ffmpeg         || warn "ffmpeg could not be installed (offline?): no camera until 'sudo apt-get install ffmpeg'"
+}
+
+setup_groups() {
+    if ! group_exists dialout; then warn "no group dialout on this system"; return 0; fi
+    if user_in_group "$USER_NAME" dialout; then
+        say "$USER_NAME is in the group dialout."
+    else
+        say "Adding $USER_NAME to the group dialout (the Pixhawk's serial port)"
+        sys usermod -aG dialout "$USER_NAME"
+        manifest_add "group dialout $USER_NAME"
+    fi
+}
+
+setup_modemmanager() {
+    if ! have_modemmanager; then
+        say "ModemManager is not installed: nothing to keep off the Pixhawk's port."
+        return 0
+    fi
+    local rules
+    rules="$(cat "$NEW_REL/$UDEV_NAME" 2>/dev/null || cat "$HERE/$UDEV_NAME")"
+    if put_file "$UDEV" 644 "$rules"; then
+        say "ModemManager told to leave flight controllers' USB ports alone: $UDEV"
+        manifest_add "file $UDEV_NAME"
+        sys udevadm control --reload-rules
+        sys udevadm trigger --action=change --subsystem-match=tty
+    else
+        say "ModemManager rule in place."
+        manifest_add "file $UDEV_NAME"
+    fi
+}
+
+setup_state_and_conf() {
+    if [[ ! -d "$STATE" ]]; then
+        say "Making the program's folder $STATE"
+        act mkdir -p "$STATE"
+        manifest_add "dir state"
+    fi
+    sys chown "$USER_NAME:" "$STATE"
+    act chmod 750 "$STATE"
+    if [[ -e "$CONF" ]]; then
+        say "Settings: $CONF (kept as it is)"
+    else
+        say "Settings: making $CONF with the defaults"
+        local defaults
+        defaults="$(cat "$NEW_REL/draupne-rover.conf" 2>/dev/null || cat "$HERE/draupne-rover.conf")"
+        put_file "$CONF" 644 "$defaults" || true
+        manifest_add "file conf"
+        CHANGED=1
+    fi
+}
+
+setup_unit() {
+    local groups=() g
+    for g in dialout video; do group_exists "$g" && groups+=("$g"); done
+    local template unit
+    template="$(cat "$NEW_REL/$SERVICE.service" 2>/dev/null || cat "$HERE/$SERVICE.service")"
+    unit="${template//@USER@/$USER_NAME}"
+    if ((${#groups[@]})); then
+        unit="$(printf '%s\n' "$unit" | sed "s/^SupplementaryGroups=.*/SupplementaryGroups=${groups[*]}/")"
+    else
+        unit="$(printf '%s\n' "$unit" | sed '/^SupplementaryGroups=/d')"
+    fi
+    if put_file "$UNIT" 644 "$unit"; then
+        say "Service file written: $UNIT"
+        CHANGED=1
+        sys systemctl daemon-reload
+    fi
+    manifest_add "unit $SERVICE"
+    if ((FAKE || DRY)) || ! systemctl is-enabled --quiet "$SERVICE" 2>/dev/null; then
+        sys systemctl enable "$SERVICE"
+    fi
+}
+
+# current -> the new release, previous -> the one before; older releases removed
+switch_release() {
+    local cur=""
+    [[ -L "$OPT/current" ]] && cur="$(readlink "$OPT/current")"
+    local want="releases/$NEW_BUILD"
+    if [[ "$cur" == "$want" ]]; then
+        say "Current release: $NEW_BUILD (unchanged)"
+    else
+        if [[ -n "$cur" ]]; then point "$OPT/previous" "$cur"; fi
+        point "$OPT/current" "$want"
+        say "Current release: $NEW_BUILD${cur:+ (previous: ${cur#releases/})}"
+        CHANGED=1
+    fi
+    prune_releases
+}
+
+prune_releases() {
+    local keep_cur="" keep_prev="" d name
+    [[ -L "$OPT/current" ]] && keep_cur="$(readlink "$OPT/current")"
+    [[ -L "$OPT/previous" ]] && keep_prev="$(readlink "$OPT/previous")"
+    ((DRY)) && keep_cur="releases/$NEW_BUILD"
+    for d in "$OPT"/releases/* "$OPT"/releases/.incoming-*; do
+        [[ -d "$d" ]] || continue
+        name="releases/$(basename "$d")"
+        [[ "$name" == "$keep_cur" || "$name" == "$keep_prev" ]] && continue
+        say "Removing old release $(basename "$d")"
+        act rm -rf "$d"
+    done
+}
+
+restart_service() {
+    if ((CHANGED)); then
+        say "Restarting $SERVICE"
+        sys systemctl restart "$SERVICE"
+    elif ((FAKE || DRY)) || ! systemctl is-active --quiet "$SERVICE"; then
+        say "Starting $SERVICE"
+        sys systemctl start "$SERVICE"
+    else
+        say "Nothing changed: $SERVICE left running."
+    fi
+}
+
+# the service's state and its last log lines; returns 3 when it is not running after a few seconds
+report() {
+    if ((DRY || FAKE)); then say "  would: systemctl status $SERVICE; journalctl -u $SERVICE -n 20"; return 0; fi
+    local i
+    for i in 1 2 3 4 5 6; do
+        systemctl is-active --quiet "$SERVICE" && break
+        sleep 1
+    done
+    sleep 2
+    say ""
+    say "---- systemctl status $SERVICE"
+    systemctl --no-pager --lines=0 status "$SERVICE" || true
+    say ""
+    say "---- the last 20 log lines"
+    journalctl -u "$SERVICE" -n 20 --no-pager -o short-iso || true
+    say ""
+    if systemctl is-active --quiet "$SERVICE"; then
+        say "OK: $SERVICE is running ($(readlink "$OPT/current" 2>/dev/null | sed 's#releases/##'))."
+        return 0
+    fi
+    say "NOT RUNNING: $SERVICE is $(systemctl is-active "$SERVICE" 2>/dev/null || true) - see the log above."
+    return 3
+}
+
+rollback() {
+    [[ -L "$OPT/previous" ]] || die "no previous release to go back to"
+    local cur prev
+    cur="$(readlink "$OPT/current" 2>/dev/null || true)"
+    prev="$(readlink "$OPT/previous")"
+    [[ -f "$OPT/$prev/.complete" ]] || die "the previous release $prev is incomplete"
+    say "Rolling back: ${cur#releases/} -> ${prev#releases/}"
+    point "$OPT/current" "$prev"
+    [[ -n "$cur" ]] && point "$OPT/previous" "$cur"
+    sys systemctl restart "$SERVICE"
+}
+
+status() {
+    say "Installed in $OPT:"
+    say "  current:  $(readlink "$OPT/current" 2>/dev/null | sed 's#releases/##' || echo none)"
+    say "  previous: $(readlink "$OPT/previous" 2>/dev/null | sed 's#releases/##' || echo none)"
+    say "  java:     $( [[ -f "$OPT/jre/.draupne-jre" ]] && kv "$OPT/jre/.draupne-jre" VERSION || echo 'none bundled')"
+    say "  settings: $CONF"
+}
+
+main() {
+    local mode=install
+    USER_NAME="${SUDO_USER:-}"
+    BUNDLE=""
+    JRE=""
+    while (($#)); do
+        case "$1" in
+            --user) USER_NAME="${2:?--user needs a name}"; shift 2 ;;
+            --bundle) BUNDLE="${2:?--bundle needs a file}"; shift 2 ;;
+            --jre) JRE="${2:?--jre needs a file}"; shift 2 ;;
+            --rollback) mode=rollback; shift ;;
+            --status) mode=status; shift ;;
+            --dry-run) DRY=1; shift ;;
+            --root) FAKE=1; ROOT="$(mkdir -p "${2:?--root needs a folder}" && cd "$2" && pwd)"; shift 2 ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown argument: $1 (--help)" ;;
+        esac
+    done
+    set_paths
+    if ((!DRY && !FAKE)) && [[ "$(id -u)" != 0 ]]; then die "run it as root: sudo $0 ..."; fi
+    ((DRY)) && say "DRY RUN: nothing is changed."
+    ((FAKE)) && say "TEST ROOT $ROOT: files there, system commands only printed."
+
+    # one install at a time
+    if ((!DRY)) && have_cmd flock; then
+        mkdir -p "$OPT"
+        exec 9>"$OPT/.lock"
+        flock -w 60 9 || die "another install.sh is running"
+    fi
+
+    case "$mode" in
+        rollback) rollback; report; return ;;
+        status) status; ((FAKE || DRY)) || report || true; return 0 ;;
+    esac
+
+    check_user
+    unpack_release
+    if ((DRY)) && [[ ! -d "$NEW_REL" ]]; then NEW_REL="$(dirname "$BUNDLE")"; fi # nothing unpacked: read the templates from beside it
+    install_java
+    install_ffmpeg
+    setup_groups
+    setup_modemmanager
+    setup_state_and_conf
+    setup_unit
+    switch_release
+    restart_service
+    local rc=0
+    report || rc=$?
+    if ((${#WARNINGS[@]})); then
+        say ""
+        say "Warnings:"
+        printf '  - %s\n' "${WARNINGS[@]}"
+    fi
+    return "$rc"
+}
+
+main "$@"

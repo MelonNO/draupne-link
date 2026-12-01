@@ -551,3 +551,180 @@ tasks.register('sitlFleet', JavaExec) {
     }
     args a
 }
+
+// >>> ROVER E2: the rover's Pi program packed for the Pi, and the PC test build beside the installed app ---------------
+// (docs/rover/PI-INSTALL.md; tools/rover). Only adds tasks: nothing above changes.
+//   gradlew roverBundle  -> build/rover/draupne-rover-<version>.tar.gz: the app's jar + the jars the headless rover
+//                           program needs (lib/), bin/rover-pi, install.sh, uninstall.sh, the service, the default
+//                           settings, the ModemManager rule, VERSION. No LWJGL, no Windows natives, no ffmpeg natives
+//                           (the Pi runs the system's ffmpeg program). Offline: needs no download.
+//   gradlew roverJre     -> build/rover/draupne-rover-jre-<ver>.tar.gz: the pinned Temurin JRE for linux aarch64,
+//                           fetched once into %LOCALAPPDATA%\DraupneRover\bundle and checked by SHA-256. Only a fallback:
+//                           the Pi normally uses Debian's openjdk-21-jre-headless (deploy.ps1 -WithJre sends this one).
+//   gradlew runRover     -> the PC app from this source tree like `run`, with its own settings, logs, documents and
+//                           videos under %LOCALAPPDATA%\DraupneRoverTest, so the installed DRAUPNE Link is not touched.
+def roverMain = 'de.droiddrone.rover.pi.RoverPi'
+def roverLibs = ['jSerialComm', 'gson'] // runtime jars the Pi program gets besides the app's own jar (pure Java or linux natives inside)
+def roverJreVersion = '21.0.13.1+2' // Eclipse Temurin JRE, linux aarch64 (api.adoptium.net), released 2026-11-17
+def roverJreFile = 'OpenJDK21U-jre_aarch64_linux_hotspot_21.0.13.1_2.tar.gz'
+def roverJreUrl = 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/' + roverJreFile
+def roverJreSha256 = '52bc58323d9266538a6361a3cf8365fc1186dd9510d7f33f623681c4aabb7e72'
+def roverJreArchive = "draupne-rover-jre-${roverJreVersion.replace('+', '_')}.tar.gz"
+def roverOut = layout.buildDirectory.dir('rover').get().asFile
+def roverStageDir = new File(roverOut, "stage/draupne-rover-${version}")
+def roverCache = new File(System.getenv('LOCALAPPDATA') ?: layout.buildDirectory.get().asFile.path, 'DraupneRover/bundle')
+def roverSha256 = { File f ->
+    def md = java.security.MessageDigest.getInstance('SHA-256')
+    f.withInputStream { s -> byte[] buf = new byte[1 << 16]; int n; while ((n = s.read(buf)) > 0) md.update(buf, 0, n) }
+    md.digest().encodeHex().toString()
+}
+
+// the app's classes as the Pi gets them: the jar without the desktop's 3D models, fonts and sounds (6 MB less over 4G)
+def roverJarExcludes = ['model/**', 'fonts/**', 'sound/**']
+tasks.register('roverJar', Jar) {
+    group = 'rover'
+    description = "The app's classes for the rover's Pi (the jar without the desktop's models, fonts and sounds)"
+    from sourceSets.main.output
+    exclude roverJarExcludes
+    archiveFileName = "draupne-link-${version}-rover.jar"
+    destinationDirectory = new File(roverOut, 'jar')
+    manifest {
+        attributes 'Implementation-Title': 'DRAUPNE Link rover', 'Implementation-Version': project.version
+    }
+}
+
+tasks.register('roverStage', Sync) {
+    group = 'rover'
+    description = "Lays out the rover's Pi program in build/rover/stage (roverBundle packs it)"
+    into roverStageDir
+    from(tasks.named('roverJar')) { into 'lib' }
+    from({ configurations.runtimeClasspath.files.findAll { f -> roverLibs.any { f.name.startsWith(it + '-') } } }) { into 'lib' }
+    // the Pi's scripts with Linux line ends whatever git or an editor did to them on Windows
+    from('tools/rover/pi') {
+        include 'rover-pi'
+        into 'bin'
+        filter(org.apache.tools.ant.filters.FixCrLfFilter, eol: org.apache.tools.ant.filters.FixCrLfFilter.CrLf.newInstance('lf'))
+    }
+    from('tools/rover/pi') {
+        include 'install.sh', 'uninstall.sh', 'draupne-rover.service', 'draupne-rover.conf', '*.rules'
+        filter(org.apache.tools.ant.filters.FixCrLfFilter, eol: org.apache.tools.ant.filters.FixCrLfFilter.CrLf.newInstance('lf'))
+    }
+    outputs.upToDateWhen { false } // VERSION carries the build's time
+    doLast {
+        def libs = new File(roverStageDir, 'lib').list().sort()
+        roverLibs.each { want ->
+            if (!libs.any { it.startsWith(want + '-') }) throw new GradleException("roverStage: no ${want} jar in the runtime classpath")
+        }
+        if (libs.any { it.toLowerCase().contains('lwjgl') || it.toLowerCase().contains('windows') || it.startsWith('ffmpeg') || it.startsWith('javacpp') }) {
+            throw new GradleException("roverStage: a desktop or Windows jar got into lib/: ${libs}")
+        }
+        def now = java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC)
+        def commit = 'unknown'
+        try {
+            def p = ['git', '-C', projectDir.path, 'rev-parse', '--short=8', 'HEAD'].execute()
+            def head = p.text.trim()
+            def dirty = ['git', '-C', projectDir.path, 'status', '--porcelain', '--untracked-files=no'].execute().text.trim()
+            if (head) commit = head + (dirty ? '+changes' : '')
+        } catch (Exception ignored) {
+        }
+        def build = "${version}-${now.format(java.time.format.DateTimeFormatter.ofPattern('yyyyMMdd-HHmmss'))}"
+        new File(roverStageDir, 'VERSION').setText([
+                "VERSION=${version}",
+                "BUILD=${build}",
+                "BUILT_UTC=${now.format(java.time.format.DateTimeFormatter.ISO_INSTANT)}",
+                "COMMIT=${commit}",
+                "MAIN=${roverMain}",
+                "LIBS=${libs.join(' ')}",
+                "JRE_VERSION=${roverJreVersion}",
+                "JRE_ARCHIVE=${roverJreArchive}",
+                "JRE_SHA256=${roverJreSha256}",
+        ].join('\n') + '\n', 'UTF-8')
+        // nothing for Linux may keep a Windows line end
+        fileTree(roverStageDir) { exclude 'lib/**' }.each { f ->
+            if (f.bytes.contains((byte) 13)) throw new GradleException("roverStage: ${f} has a CR (Windows line end)")
+        }
+        logger.lifecycle("roverStage: build ${build}, lib: ${libs.join(', ')}")
+    }
+}
+
+tasks.register('roverBundle', Tar) {
+    group = 'rover'
+    description = "The rover's Pi program: build/rover/draupne-rover-<version>.tar.gz (docs/rover/PI-INSTALL.md)"
+    dependsOn tasks.named('roverStage')
+    from(new File(roverOut, 'stage')) {
+        include "draupne-rover-${version}/**"
+        exclude "draupne-rover-${version}/bin/rover-pi", "draupne-rover-${version}/*.sh"
+        filePermissions { unix('rw-r--r--') }
+        dirPermissions { unix('rwxr-xr-x') }
+    }
+    from(new File(roverOut, 'stage')) {
+        include "draupne-rover-${version}/bin/rover-pi", "draupne-rover-${version}/*.sh"
+        filePermissions { unix('rwxr-xr-x') }
+    }
+    archiveFileName = "draupne-rover-${version}.tar.gz"
+    destinationDirectory = roverOut
+    compression = Compression.GZIP
+    outputs.upToDateWhen { false }
+    doLast {
+        def build = new File(roverStageDir, 'VERSION').readLines('UTF-8').find { it.startsWith('BUILD=') }.substring(6)
+        def archive = archiveFile.get().asFile
+        // for deploy.ps1: what to send
+        new File(roverOut, 'bundle.properties').setText("build=${build}\nprogram=${archive.name}\njre=${roverJreArchive}\n", 'UTF-8')
+        logger.lifecycle("roverBundle: ${archive} (${String.format('%.1f', archive.length() / 1048576.0)} MB), build ${build}")
+    }
+}
+
+tasks.register('roverJre') {
+    group = 'rover'
+    description = "The pinned Temurin JRE for the Pi (linux aarch64): build/rover/${roverJreArchive}, fetched once, SHA-256 checked"
+    def out = new File(roverOut, roverJreArchive)
+    outputs.file out
+    doLast {
+        def cached = new File(roverCache, "jre/${roverJreFile}")
+        if (!cached.isFile() || roverSha256(cached) != roverJreSha256) {
+            cached.parentFile.mkdirs()
+            def part = new File(cached.path + '.part')
+            logger.lifecycle("roverJre: downloading ${roverJreUrl}")
+            def client = java.net.http.HttpClient.newBuilder().followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
+                    .connectTimeout(java.time.Duration.ofSeconds(30)).build()
+            def response = client.send(java.net.http.HttpRequest.newBuilder(URI.create(roverJreUrl))
+                    .timeout(java.time.Duration.ofMinutes(15)).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofFile(part.toPath()))
+            if (response.statusCode() != 200) throw new GradleException("roverJre: HTTP ${response.statusCode()} from ${roverJreUrl}")
+            def got = roverSha256(part)
+            if (got != roverJreSha256) {
+                part.delete()
+                throw new GradleException("roverJre: SHA-256 of the download is ${got}, pinned ${roverJreSha256}")
+            }
+            java.nio.file.Files.move(part.toPath(), cached.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        if (!out.isFile() || out.length() != cached.length() || roverSha256(out) != roverJreSha256) {
+            out.parentFile.mkdirs()
+            java.nio.file.Files.copy(cached.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        logger.lifecycle("roverJre: ${out} (Temurin ${roverJreVersion}, SHA-256 ${roverJreSha256})")
+    }
+}
+
+// The PC app from this source tree beside the installed DRAUPNE Link: as `run`, but its settings folder, logs and tile
+// cache (-Ddraupne.appData) and its Documents / Videos (user.home) in %LOCALAPPDATA%\DraupneRoverTest. The ffmpeg
+// natives' cache stays the real one (not unpacked again). draupne.mark is read by nothing yet: for a "ROVER TEST" title.
+tasks.register('runRover', JavaExec) {
+    group = 'rover'
+    description = 'Starts the PC app from this source tree with its own settings in LOCALAPPDATA/DraupneRoverTest (ROVER TEST)'
+    def testHome = new File(System.getenv('LOCALAPPDATA') ?: layout.buildDirectory.get().asFile.path, 'DraupneRoverTest')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = application.mainClass
+    standardInput = System.in
+    workingDir = rootProject.projectDir
+    systemProperty 'draupne.appData', testHome.path
+    systemProperty 'user.home', new File(testHome, 'home').path
+    systemProperty 'org.bytedeco.javacpp.cachedir', "${System.getProperty('user.home')}/.javacpp/cache"
+    systemProperty 'draupne.mark', 'ROVER TEST'
+    if (project.hasProperty('roverArgs')) args(project.property('roverArgs').toString().split(' ').findAll { it })
+    doFirst {
+        new File(testHome, 'home').mkdirs()
+        logger.lifecycle("runRover: ROVER TEST copy, settings in ${testHome}")
+    }
+}
+// <<< ROVER E2 ---------------------------------------------------------------------------------------------------------
