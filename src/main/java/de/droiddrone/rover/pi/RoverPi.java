@@ -1,72 +1,616 @@
 package de.droiddrone.rover.pi;
 
+import com.MAVLink.MAVLinkPacket;
+import com.MAVLink.common.msg_command_ack;
+import de.droiddrone.common.FcCommand;
+import de.droiddrone.common.FleetProtocol;
+import de.droiddrone.common.MavTunnel;
+import de.droiddrone.common.TailscaleOnly;
+import de.droiddrone.pc.setup.ardu.MavSession;
+import de.droiddrone.rover.RoverRules;
+import de.droiddrone.rover.RoverWire;
+
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.Reader;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /**
- * PLACEHOLDER - replaced by agent A's class at merge. Only here so the Pi's install path (tools/rover, gradle
- * roverBundle) can be tried before the real rover program exists.
- *
- * <p>Prints its arguments, checks what the real program will need on the Pi (the state folder writable, the serial
- * port readable, jSerialComm's native library loading), then a heartbeat line every 10 s until stopped. Opens no port,
- * sends nothing. Plain Java, no AWT.
+ * The rover's Raspberry Pi program: in place of a drone's phone, between DRAUPNE Link (the PC, over Tailscale) and the
+ * rover's Pixhawk (ArduRover, over USB). Headless, plain Java - started on the Pi as
+ * <pre>
+ * java -cp draupne.jar de.droiddrone.rover.pi.RoverPi --fc serial:/dev/serial/by-id/&lt;pixhawk-if00&gt; --state /var/lib/draupne-rover
+ * </pre>
+ * Options (each also as a line of {@code <state>/rover.properties}, the command line wins):
+ * <ul>
+ *   <li>{@code --fc serial:<device>[:baud] | udp:<listenPort> | tcp:<host>:<port>} (property {@code fc})</li>
+ *   <li>{@code --bind <address>} - default: the Pi's own Tailscale address (waited for); property {@code bind}</li>
+ *   <li>{@code --port <n>} - default 6286, the phone's; property {@code port}</li>
+ *   <li>{@code --key <link key>} - the pilot's link key, as on the PC; property {@code key} (required)</li>
+ *   <li>{@code --name <name>} - the name the PCs show until the master PC names it; property {@code name}</li>
+ *   <li>{@code --arm-index <n>} - the ARM switch's index in the PC's stick frame (4 = AUX1, the default); property
+ *       {@code armIndex}</li>
+ *   <li>{@code --state <dir>} - the state folder (the lock, the name, rover.properties); default {@code ./rover-state}</li>
+ * </ul>
+ * In-process (tests, the PC's virtual rover): {@code new RoverPi(options, wire).start()} ... {@code close()}.
+ * <p>
+ * Any PC on the tailnet with the link key may find, watch and pilot the rover; the Pi keeps no PC's address (PiLink:
+ * the phone's session and take-over rules, in memory). Only a session that said ROVER_SET SET_HELLO drives it
+ * (sticks, ARM, modes, the tunnel, ROVER_SET, camera aim); any other is a watcher. ARM never changes the mode: armed in
+ * HOLD, the rover stays in HOLD until the PC sends a mode.
  */
-public final class RoverPi {
-    private RoverPi() {}
+public final class RoverPi implements AutoCloseable {
+    /** The phone app level this program speaks (the PC's pc-build gates) and its own number: "2.3.0-pc.67-rover.1". */
+    public static final int PHONE_LEVEL = 67, ROVER_SW = 1;
+    public static final String VERSION = "2.3.0-pc." + PHONE_LEVEL + "-rover." + ROVER_SW;
+    public static final String DEVICE = "DRAUPNE Rover Pi";
+    static final long TICK_MS = 20, STATE_MS = 200, TELEMETRY_MS = 100;
+    static final String NAME_FILE = "rover-name";
+    /** MAV_CMD_MISSION_START, PREFLIGHT_CALIBRATION, DO_REPOSITION: the FcCommands' MAVLink numbers (for their answers). */
+    static final int CMD_MISSION_START = 300, CMD_PREFLIGHT_CALIBRATION = 241, CMD_DO_REPOSITION = 192;
 
-    public static void main(String[] args) throws InterruptedException {
-        say("RoverPi PLACEHOLDER started (not the real rover program). Args: " + String.join(" ", args));
-        say("Java " + System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + ") on "
-                + System.getProperty("os.name") + " " + System.getProperty("os.arch")
-                + ", headless=" + System.getProperty("java.awt.headless"));
-        String state = value(args, "--state");
-        if (state != null) {
-            Path dir = Path.of(state);
-            say("State folder " + dir + ": " + (Files.isDirectory(dir) && Files.isWritable(dir) ? "writable" : "NOT writable"));
-        }
-        String fc = value(args, "--fc");
-        if (fc != null && fc.startsWith("serial:")) {
-            String dev = fc.substring("serial:".length());
-            int comma = dev.indexOf(',');
-            if (comma >= 0) dev = dev.substring(0, comma);
-            Path p = Path.of(dev);
-            say("Flight controller port " + p + ": " + (!Files.exists(p) ? "not there (Pixhawk unplugged?)"
-                    : Files.isReadable(p) && Files.isWritable(p) ? "readable and writable" : "NO ACCESS (dialout group?)"));
-        }
-        listSerialPorts();
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> say("RoverPi placeholder stopping"), "stop"));
-        long n = 0;
-        while (true) {
-            Thread.sleep(10_000);
-            say("RoverPi placeholder heartbeat " + (++n));
-        }
-    }
+    /** What the Pi runs with. */
+    public static final class Options {
+        public String fc;
+        /** null: the Pi's Tailscale address. */
+        public InetAddress bind;
+        public int port = PiLink.DEFAULT_PORT;
+        public String key;
+        public String name = "";
+        public int armIndex = 4;
+        public Path stateDir = Path.of("rover-state");
 
-    /** jSerialComm's native part for this machine (linux-aarch64 on the Pi) loaded: the real program needs it. */
-    private static void listSerialPorts() {
-        try {
-            com.fazecast.jSerialComm.SerialPort[] ports = com.fazecast.jSerialComm.SerialPort.getCommPorts();
-            StringBuilder sb = new StringBuilder("jSerialComm " + com.fazecast.jSerialComm.SerialPort.getVersion()
-                    + " loaded, serial ports: " + ports.length);
-            for (com.fazecast.jSerialComm.SerialPort p : ports) {
-                sb.append("\n  ").append(p.getSystemPortPath()).append(" - ").append(p.getDescriptivePortName());
+        /** From the command line, over {@code <state>/rover.properties}. */
+        public static Options parse(String[] args) throws IOException {
+            java.util.Map<String, String> a = new java.util.HashMap<>();
+            for (int i = 0; i < args.length; i++) {
+                String k = args[i];
+                if (!k.startsWith("--") || i + 1 >= args.length) throw new IllegalArgumentException("unknown option " + k);
+                a.put(k.substring(2), args[++i]);
             }
-            say(sb.toString());
-        } catch (Throwable t) {
-            say("jSerialComm could NOT load: " + t);
+            Options o = new Options();
+            if (a.containsKey("state")) o.stateDir = Path.of(a.get("state"));
+            Properties p = new Properties();
+            Path file = o.stateDir.resolve("rover.properties");
+            if (Files.exists(file)) {
+                try (Reader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                    p.load(r);
+                }
+            }
+            for (String k : List.of("fc", "bind", "port", "key", "name", "arm-index")) {
+                String prop = k.equals("arm-index") ? "armIndex" : k;
+                if (!a.containsKey(k) && p.getProperty(prop) != null) a.put(k, p.getProperty(prop).trim());
+            }
+            for (String k : a.keySet()) {
+                if (!Set.of("fc", "bind", "port", "key", "name", "arm-index", "state").contains(k)) {
+                    throw new IllegalArgumentException("unknown option --" + k);
+                }
+            }
+            o.fc = a.get("fc");
+            if (a.containsKey("bind")) o.bind = InetAddress.getByName(a.get("bind"));
+            if (a.containsKey("port")) o.port = Integer.parseInt(a.get("port"));
+            o.key = a.get("key");
+            if (a.containsKey("name")) o.name = a.get("name");
+            if (a.containsKey("arm-index")) o.armIndex = Integer.parseInt(a.get("arm-index"));
+            return o;
         }
     }
 
-    private static String value(String[] args, String name) {
-        for (int i = 0; i + 1 < args.length; i++) {
-            if (name.equals(args[i])) return args[i + 1];
-        }
-        return null;
+    private final Options options;
+    private final RoverLock lock;
+    private final FcLink fc;
+    private final PiLink link;
+    private final RoverLinkLoss linkLoss = new RoverLinkLoss();
+    private final RoverSticks sticks;
+    private final PiTelemetry telemetry;
+    private volatile AuxPort auxPort = AuxPort.NONE;
+    private final List<Consumer<RoverWire.State>> stateFillers = new CopyOnWriteArrayList<>();
+    private final Set<Integer> awaitingAck = ConcurrentHashMap.newKeySet();
+    private volatile String name;
+    private volatile long tunnelUsedAt = Long.MIN_VALUE / 2;
+    private volatile boolean open = true;
+    private Thread ticker, stickThread;
+    // ROVER_SET: the last one's sequence and answer (under this)
+    private int lastSetSeq = -1, lastSetResult = RoverWire.RESULT_NONE;
+
+    /** With the wire from the options' --fc. */
+    public RoverPi(Options o) throws IOException {
+        this(o, FcWires.open(o.fc));
     }
 
-    private static void say(String line) {
-        System.out.println(Instant.now() + " " + line);
-        System.out.flush();
+    /** With a wire of the caller's (tests: a made-up Pixhawk). */
+    public RoverPi(Options o, MavSession.Wire wire) throws IOException {
+        this.options = o;
+        lock = new RoverLock(o.stateDir);
+        name = readName(o);
+        fc = new FcLink(wire, lock);
+        sticks = new RoverSticks(fc, linkLoss, o.armIndex);
+        telemetry = new PiTelemetry(fc, VERSION);
+        InetAddress bind = o.bind;
+        boolean tailscaleOnly = false;
+        if (bind == null) {
+            bind = tailscaleAddress();
+            if (bind == null) throw new IOException("no Tailscale address on this Pi (is tailscale up?)");
+            tailscaleOnly = true;
+        }
+        link = new PiLink(bind, o.port, o.key, tailscaleOnly);
+        link.fcInfo(fc::fcInfo).disarmed(fc::disarmedKnown).sticks(new PiLink.Sticks() {
+            @Override
+            public void frame(short[] channels, int count, long nowMs) {
+                sticks.frame(channels, count, nowMs);
+            }
+
+            @Override
+            public void newSession() {
+                sticks.newSession();
+            }
+        }).names(new Names());
+        link.on(FcCommand.PACKET, this::fcCommand);
+        link.on(MavTunnel.PACKET, this::tunnelFromPc);
+        link.on(RoverWire.ROVER_SET, this::roverSet);
+        fc.rawFrames(this::tunnelToPc);
+        fc.onMessage(msg_command_ack.MAVLINK_MSG_ID_COMMAND_ACK, this::commandAck);
+    }
+
+    public synchronized RoverPi start() {
+        if (ticker != null) return this;
+        fc.start();
+        link.start();
+        stickThread = new Thread(this::stickLoop, "roverPiSticks");
+        stickThread.setDaemon(true);
+        stickThread.setPriority(Thread.MAX_PRIORITY);
+        stickThread.start();
+        ticker = new Thread(this::tickLoop, "roverPiTick");
+        ticker.setDaemon(true);
+        ticker.start();
+        return this;
+    }
+
+    // ------------------------------------------------------------------ for the other parts (camera, aux) and tests
+
+    public FcPort fc() {
+        return fc;
+    }
+
+    public FcLink fcLink() {
+        return fc;
+    }
+
+    public PiLink link() {
+        return link;
+    }
+
+    public RoverSticks sticks() {
+        return sticks;
+    }
+
+    public RoverLinkLoss linkLoss() {
+        return linkLoss;
+    }
+
+    public RoverLock lock() {
+        return lock;
+    }
+
+    public PiTelemetry telemetry() {
+        return telemetry;
+    }
+
+    /** The switched outputs' ROVER_SET items 0..3 (agent F). */
+    public void auxPort(AuxPort p) {
+        auxPort = p == null ? AuxPort.NONE : p;
+    }
+
+    /** The override frame's other channels (agent F). */
+    public void auxChannels(AuxChannels a) {
+        sticks.aux(a);
+    }
+
+    /** The interlock (agent F). */
+    public void throttleGate(ThrottleGate g) {
+        sticks.gate(g);
+    }
+
+    /** Called for every ROVER_STATE before it goes (on the tick thread): the camera's and the outputs' parts fill theirs. */
+    public void addStateFiller(Consumer<RoverWire.State> f) {
+        if (f != null) stateFillers.add(f);
+    }
+
+    public String name() {
+        return name;
+    }
+
+    // ------------------------------------------------------------------ the tick
+
+    /**
+     * The override frames' own thread, 50 times a round of {@link #TICK_MS}: the link-loss rule and the steady frame -
+     * nothing else (no PC link, no file, no log): a gap of more than 0.5 s in the frames stops the rover (its
+     * RC_FS_TIMEOUT), RoverSticks counts the late ones. The rule counts the silence from the Pi's start while no stick
+     * frame has come since: a Pi started anew under an armed rover (it restarted on the way) stops it too - the Pi's
+     * override frames hold the rover's sticks from the start, so no radio of its own drives it meanwhile.
+     */
+    private void stickLoop() {
+        final long startedAt = FcLink.now();
+        while (open) {
+            long now = FcLink.now();
+            try {
+                long lastFrame = sticks.lastFrameAt();
+                boolean wasActive = linkLoss.active();
+                if (linkLoss.tick(now, lastFrame == 0 ? startedAt : lastFrame, fc.armed(), fc.mode())) fc.setMode(RoverRules.MODE_HOLD);
+                if (linkLoss.active() && !wasActive) sticks.sendNow(now); // neutral with the HOLD, not up to a repeat later
+                else sticks.tick(now);
+            } catch (RuntimeException e) {
+                // the next round
+            }
+            try {
+                Thread.sleep(TICK_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    /** The PC's side: telemetry, the phone state record, ROVER_STATE. */
+    private void tickLoop() {
+        long stateAt = 0, telemetryAt = 0, phoneStateAt = 0;
+        while (open) {
+            long now = FcLink.now();
+            try {
+                if (now - phoneStateAt >= 1000) {
+                    phoneStateAt = now;
+                    telemetry.queuePhoneState(sticks.mapKnown(), link.lastRcSeq(), fc.lastWriteAt() == 0 ? -1 : now - fc.lastWriteAt());
+                }
+                if (now - telemetryAt >= TELEMETRY_MS) {
+                    telemetryAt = now;
+                    for (byte[] t : telemetry.drain()) link.sendTelemetry(t);
+                }
+                if (now - stateAt >= STATE_MS) {
+                    stateAt = now;
+                    sendState();
+                }
+            } catch (RuntimeException e) {
+                // the next tick
+            }
+            try {
+                Thread.sleep(TICK_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    /** ROVER_STATE as it is now. */
+    public RoverWire.State state() {
+        long now = FcLink.now();
+        RoverWire.State s = new RoverWire.State();
+        if (lock.locked()) s.flags |= RoverWire.FLAG_LOCKED;
+        if (fc.alive()) s.flags |= RoverWire.FLAG_FC_LINK;
+        if (fc.armed()) s.flags |= RoverWire.FLAG_ARMED;
+        if (sticks.throttleBlocked()) s.flags |= RoverWire.FLAG_THROTTLE_BLOCKED;
+        s.throttleLimitPct = sticks.limitPct();
+        for (int i = 0; i < 6; i++) s.servoUs[i] = fc.servoUs(i + 1);
+        synchronized (this) {
+            s.lastSetSeq = Math.max(0, lastSetSeq);
+            s.lastSetResult = lastSetResult;
+        }
+        s.piTempC = piTempC();
+        long at = sticks.lastFrameAt();
+        s.stickAgeMs = at == 0 ? 0xFFFF : (int) Math.min(0xFFFE, Math.max(0, now - at));
+        s.roverSw = ROVER_SW;
+        for (Consumer<RoverWire.State> f : stateFillers) {
+            try {
+                f.accept(s);
+            } catch (RuntimeException ignored) {
+                // its own problem
+            }
+        }
+        return s;
+    }
+
+    private void sendState() {
+        link.sendToPilot(RoverWire.ROVER_STATE, state().encode());
+    }
+
+    private static int piTempC() {
+        try {
+            Path t = Path.of("/sys/class/thermal/thermal_zone0/temp");
+            if (!Files.isReadable(t)) return 0;
+            return (int) Math.round(Integer.parseInt(Files.readString(t).trim()) / 1000.0);
+        } catch (IOException | RuntimeException e) {
+            return 0;
+        }
+    }
+
+    // ------------------------------------------------------------------ the pilot's packets
+
+    /** ROVER_SET: set one thing; a repeat of the last seq is answered from its result (not done again). */
+    private void roverSet(byte[] d, int off, int len) {
+        RoverWire.Set s = RoverWire.Set.decode(d, off, len);
+        if (s == null) return;
+        if (s.item == RoverWire.SET_HELLO) {
+            // the session's PC knows rovers (value: its RoverWire.VERSION); 0 is no such PC
+            if (s.value >= 1) link.hello();
+            synchronized (this) {
+                lastSetSeq = s.seq;
+                lastSetResult = s.value >= 1 ? RoverWire.RESULT_DONE : RoverWire.RESULT_UNKNOWN_ITEM;
+            }
+            sendState();
+            return;
+        }
+        if (!link.roverAware()) return; // a watcher sets nothing
+        synchronized (this) {
+            if (s.seq == lastSetSeq && lastSetResult != RoverWire.RESULT_WORKING) {
+                sendState();
+                return;
+            }
+        }
+        int result = set(s.item, s.value);
+        synchronized (this) {
+            lastSetSeq = s.seq;
+            lastSetResult = result;
+        }
+        sendState(); // the answer at once, not up to 200 ms later
+    }
+
+    int set(int item, int value) {
+        switch (item) {
+            case RoverWire.SET_THROTTLE_LIMIT -> {
+                sticks.limitPct(value);
+                return RoverWire.RESULT_DONE;
+            }
+            case RoverWire.SET_LOCK -> {
+                if (fc.armed()) return RoverWire.RESULT_REFUSED_ARMED;
+                boolean ok = lock.set(value != 0);
+                return ok || value != 0 ? RoverWire.RESULT_DONE : RoverWire.RESULT_REFUSED_LOCKED;
+            }
+            default -> {
+                if (item >= 0 && item < RoverWire.AUX_COUNT) {
+                    try {
+                        return auxPort.set(item, value, FcLink.now());
+                    } catch (RuntimeException e) {
+                        return RoverWire.RESULT_UNKNOWN_ITEM;
+                    }
+                }
+                return RoverWire.RESULT_UNKNOWN_ITEM;
+            }
+        }
+    }
+
+    /** The PC's mode bar and route buttons (FcCommand), as the phone's Mavlink.command - with ArduRover's modes. */
+    private void fcCommand(byte[] d, int off, int len) {
+        if (!link.roverAware()) return; // PiLink keeps them from a watcher already; never a copter's mode numbers
+        FcCommand k = FcCommand.read(d, d.length);
+        if (k == null) return;
+        switch (k.kind) {
+            case FcCommand.MODE -> {
+                if (!sticks.modeAllowed(k.mode, FcLink.now())) {
+                    answer(FcLink.CMD_DO_SET_MODE, FcPort.RESULT_DENIED); // a stick mode with the sticks off centre
+                    return;
+                }
+                linkLoss.pilotPickedMode();
+                mode(k.mode, FcLink.CMD_DO_SET_MODE);
+            }
+            case FcCommand.MISSION_START -> {
+                linkLoss.pilotPickedMode();
+                if (mode(RoverRules.MODE_AUTO, FcLink.CMD_DO_SET_MODE)) {
+                    awaitingAck.add(CMD_MISSION_START);
+                    if (!fc.commandNoWait(CMD_MISSION_START, 0, 0, 0, 0, 0, 0, 0)) answer(CMD_MISSION_START, refusedResult());
+                }
+            }
+            case FcCommand.PAUSE -> mode(RoverRules.MODE_HOLD, FcLink.CMD_DO_SET_MODE);
+            case FcCommand.CONTINUE -> {
+                linkLoss.pilotPickedMode();
+                mode(RoverRules.MODE_AUTO, FcLink.CMD_DO_SET_MODE);
+            }
+            case FcCommand.GO_LOOK -> answer(CMD_DO_REPOSITION, FcPort.RESULT_UNSUPPORTED);
+            case FcCommand.BARO_CAL -> answer(CMD_PREFLIGHT_CALIBRATION, FcPort.RESULT_UNSUPPORTED);
+            default -> {
+            }
+        }
+    }
+
+    private boolean mode(int mode, int command) {
+        if (!fc.alive()) {
+            answer(command, FcCommand.NO_FC);
+            return false;
+        }
+        awaitingAck.add(command);
+        if (fc.setMode(mode)) return true;
+        awaitingAck.remove(command);
+        answer(command, refusedResult());
+        return false;
+    }
+
+    /** A command the lock (or a gone wire) kept from the Pixhawk: DENIED, as the PC shows a refused command. */
+    private int refusedResult() {
+        return fc.alive() ? FcPort.RESULT_DENIED : FcCommand.NO_FC;
+    }
+
+    private void answer(int command, int result) {
+        telemetry.queueRecord(FcCommand.ACK_RECORD, FcCommand.ack(command, result));
+    }
+
+    private void commandAck(MAVLinkPacket p) {
+        msg_command_ack a = new msg_command_ack(p);
+        if (a.result == FcPort.RESULT_IN_PROGRESS) return;
+        if (awaitingAck.remove(a.command)) answer(a.command, a.result);
+    }
+
+    /** The PC's MAVLink frames for the Pixhawk: MavTunnel's filter, then FcLink's lock. */
+    private void tunnelFromPc(byte[] d, int off, int len) {
+        if (!link.roverAware()) return;
+        tunnelUsedAt = FcLink.now();
+        boolean disarmed = fc.disarmedKnown();
+        MavTunnel.split(d, off, len, (f, o, l) -> {
+            if (MavTunnel.toFc(f, o, l, disarmed)) fc.sendFrame(f, o, l);
+        });
+    }
+
+    /** The Pixhawk's frames the tunnel passes, to the PC while it uses the tunnel. */
+    private void tunnelToPc(byte[] frame) {
+        if (FcLink.now() - tunnelUsedAt > MavTunnel.OPEN_MS) return;
+        if (!MavTunnel.toPc(MavTunnel.msgId(frame, 0, frame.length))) return;
+        link.sendToPilot(MavTunnel.PACKET, frame);
+    }
+
+    // ------------------------------------------------------------------ names
+
+    private static String readName(Options o) {
+        try {
+            Path f = o.stateDir.resolve(NAME_FILE);
+            if (Files.exists(f)) {
+                String n = Files.readString(f, StandardCharsets.UTF_8).trim();
+                if (PiLink.nameForm(n)) return n;
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // the option's
+        }
+        return o.name == null ? "" : o.name;
+    }
+
+    private final class Names implements PiLink.NameSource {
+        @Override
+        public String name() {
+            return name;
+        }
+
+        @Override
+        public String device() {
+            return DEVICE;
+        }
+
+        @Override
+        public String version() {
+            return VERSION;
+        }
+
+        /** As the phone's Udp.answerName: the position block, the status block, the flight block. */
+        @Override
+        public void writeBlocks(DataOutputStream out) throws IOException {
+            double[] pos = telemetry.position();
+            out.writeByte(1);
+            out.writeByte(pos == null ? 0 : 1);
+            out.writeInt(pos == null ? 0 : (int) Math.round(pos[0] * 1e7));
+            out.writeInt(pos == null ? 0 : (int) Math.round(pos[1] * 1e7));
+            out.writeShort(pos == null ? 0 : (int) Math.min(65535, pos[2] / 1000));
+            out.writeByte(fc.alive() ? (fc.armed() ? 1 : 0) : 2);
+            java.net.InetSocketAddress pilot = link.pilot();
+            out.writeByte(pilot != null ? 1 : 0);
+            byte[] a = pilot == null ? new byte[0] : pilot.getAddress().getAddress();
+            out.writeByte(a.length);
+            out.write(a);
+            out.writeByte(0); // power mode: normal (a Pi has no standby or sleep)
+            new FleetProtocol.Status(FleetProtocol.UNKNOWN, false, FleetProtocol.UNKNOWN, FleetProtocol.UNKNOWN, FleetProtocol.UNKNOWN,
+                    Short.MIN_VALUE, 0, 0, 0).writeTo(out);
+            new FleetProtocol.Flight(telemetry.headingDeg(), fc.alive() ? fc.mode() : -1).writeTo(out);
+        }
+
+        @Override
+        public void assign(String n) {
+            name = n;
+            try {
+                Files.createDirectories(options.stateDir);
+                Files.writeString(options.stateDir.resolve(NAME_FILE), n, StandardCharsets.UTF_8);
+            } catch (IOException | RuntimeException ignored) {
+                // kept in memory: named again after a restart
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Tailscale
+
+    /** The Pi's own Tailscale address (interface tailscale0, or a tunN), as TailscaleOnly finds the phone's; null: none. */
+    static InetAddress tailscaleAddress() {
+        List<TailscaleOnly.Seen> seen = new ArrayList<>();
+        try {
+            for (NetworkInterface i : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!i.isUp()) continue;
+                boolean vpn = i.getName().startsWith("tailscale") || TailscaleOnly.vpnName(i.getName());
+                for (InetAddress a : Collections.list(i.getInetAddresses())) seen.add(new TailscaleOnly.Seen(i.getName(), vpn, a));
+            }
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+        return TailscaleOnly.own(seen);
+    }
+
+    @Override
+    public void close() {
+        if (!open) return;
+        open = false;
+        Thread t = ticker, st = stickThread;
+        if (t != null) t.interrupt();
+        if (st != null) {
+            st.interrupt();
+            try {
+                st.join(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        try {
+            sticks.stop(); // a last neutral frame: the rover stops now, not after its failsafe's timeout
+        } catch (RuntimeException ignored) {
+            // closing anyway
+        }
+        link.close();
+        fc.close();
+    }
+
+    // ------------------------------------------------------------------ main
+
+    public static void main(String[] args) throws Exception {
+        Options o;
+        try {
+            o = Options.parse(args);
+            if (o.fc == null) throw new IllegalArgumentException("--fc is required");
+            if (o.key == null || o.key.isEmpty()) throw new IllegalArgumentException("--key is required (or key= in rover.properties)");
+        } catch (IllegalArgumentException e) {
+            System.err.println("RoverPi: " + e.getMessage());
+            System.err.println("usage: RoverPi --fc serial:<device>[:baud]|udp:<port>|tcp:<host>:<port> --key <link key>"
+                    + " [--bind <address>] [--port 6286] [--name <name>] [--arm-index 4] [--state <dir>]");
+            System.exit(2);
+            return;
+        }
+        if (o.bind == null) {
+            long saidAt = 0;
+            while (tailscaleAddress() == null) { // Tailscale comes up after this program at boot
+                long now = System.currentTimeMillis();
+                if (now - saidAt > 10_000) {
+                    saidAt = now;
+                    System.out.println("RoverPi: waiting for Tailscale");
+                }
+                Thread.sleep(500);
+            }
+        }
+        RoverPi pi = new RoverPi(o).start();
+        Runtime.getRuntime().addShutdownHook(new Thread(pi::close, "roverPiShutdown"));
+        System.out.println("RoverPi " + VERSION + " on " + pi.link().localAddress() + ", flight controller " + o.fc
+                + (pi.lock().locked() ? ", LOCKED" : ", unlocked"));
+        long saidAt = 0;
+        while (true) { // a line a minute: what the service log shows
+            Thread.sleep(1000);
+            long now = System.currentTimeMillis();
+            if (now - saidAt >= 60_000) {
+                saidAt = now;
+                FcLink f = pi.fcLink();
+                System.out.println("RoverPi: fc " + (f.alive() ? "up, mode " + RoverRules.modeName(f.mode()) + (f.armed() ? ", ARMED" : "") : "DOWN")
+                        + ", pilot " + (pi.link().inSession() ? "connected" : "none") + (pi.lock().locked() ? ", LOCKED" : "")
+                        + ", refused by lock " + f.refusedByLock() + ", worst override gap " + pi.sticks().takeWorstGapMs()
+                        + " ms, late frames " + pi.sticks().lateFrames());
+            }
+        }
     }
 }
