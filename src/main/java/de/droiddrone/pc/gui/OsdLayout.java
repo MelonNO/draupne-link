@@ -84,6 +84,25 @@ final class OsdLayout {
         return placements.get(e).on();
     }
 
+    /**
+     * Rover work: what a ground vehicle's OSD leaves out - the aircraft symbol and horizon, height and climb, the group
+     * and formation marks, launch views, air traffic, HOME NOW's flight time and the throttle in % (1500 is a rover's stop).
+     */
+    static final java.util.Set<OsdElement> FLYING_ONLY = java.util.EnumSet.of(OsdElement.CROSSHAIR, OsdElement.HORIZON,
+            OsdElement.ALTITUDE, OsdElement.VARIO, OsdElement.FLOOR, OsdElement.GROUP, OsdElement.FORMATION,
+            OsdElement.LANDING, OsdElement.LEAD_DOWN, OsdElement.RESERVES, OsdElement.MINI_VIEWS, OsdElement.TRAFFIC,
+            OsdElement.HOME_NOW, OsdElement.THROTTLE);
+
+    /** Rover work: this layout for a ground vehicle - the flying-only elements off, the rest as the pilot set them. */
+    static OsdLayout forGround(OsdLayout layout) {
+        Map<OsdElement, Placement> map = new EnumMap<>(layout.placements);
+        for (OsdElement e : FLYING_ONLY) {
+            Placement p = map.get(e);
+            if (p != null) map.put(e, new Placement(false, p.x(), p.y()));
+        }
+        return new OsdLayout(map);
+    }
+
     /** This layout with one element changed (kept on if it can't be turned off, kept in place if it can't move). */
     OsdLayout with(OsdElement e, Placement p) {
         Map<OsdElement, Placement> map = new EnumMap<>(placements);

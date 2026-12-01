@@ -52,6 +52,29 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
     private VideoMark markLayer;
     private volatile boolean osdEnabled = true;
     private volatile OsdLayout osdLayout = OsdLayout.defaults();
+    /**
+     * Rover: the connected vehicle drives (its OSD without the flying elements, RoverOsd's line on the picture) and its
+     * ROVER_STATE (null: none yet). Nothing for a drone.
+     */
+    private volatile java.util.function.BooleanSupplier roverGround = () -> false;
+    private volatile Supplier<de.droiddrone.rover.RoverWire.State> roverState = () -> null;
+
+    private OsdLayout groundFrom, groundMade;
+
+    /** Rover: the layout without the flying elements, made again only when the pilot's layout changes (Swing thread). */
+    private OsdLayout groundLayout(OsdLayout layout) {
+        if (layout != groundFrom) {
+            groundFrom = layout;
+            groundMade = OsdLayout.forGround(layout);
+        }
+        return groundMade;
+    }
+
+    /** Rover: where the vehicle's kind and its rover state come from (MainWindow, per connection). */
+    void setRover(java.util.function.BooleanSupplier ground, Supplier<de.droiddrone.rover.RoverWire.State> state) {
+        roverGround = ground == null ? () -> false : ground;
+        roverState = state == null ? () -> null : state;
+    }
     /** When the newest picture was handed over, and the smoothed wait until Swing painted it (shown in the stats). */
     private volatile long presentedNs;
     /** When the newest picture was handed over (System.currentTimeMillis); 0 = none yet. */
@@ -263,7 +286,9 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
         if (data != null && data.connected()) {
             osd.setDisplayMs(displayMs);
             osd.setPictureFlip(mirror != upsideDown, upsideDown); // the motion boxes turn with the picture
-            osd.paint(g, (w - ow) / 2, (h - oh) / 2, ow, oh, data, osdLayout);
+            boolean ground = roverGround.getAsBoolean();
+            osd.paint(g, (w - ow) / 2, (h - oh) / 2, ow, oh, data, ground ? groundLayout(osdLayout) : osdLayout);
+            if (ground) paintRoverLine(g, pictureRect, roverState.get());
         } else {
             paintStats(g);
         }
@@ -336,6 +361,19 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
     long msSinceStreamStart() {
         long at = streamStartedAt;
         return at == 0 ? -1 : System.currentTimeMillis() - at;
+    }
+
+    /** Rover: RoverOsd's line (camera, zoom, diffs, gear, lights, THROTTLE BLOCKED, LOCKED), low in the picture's middle. */
+    static void paintRoverLine(Graphics2D g, Rectangle picture, de.droiddrone.rover.RoverWire.State s) {
+        int h = Math.max(22, Math.min(34, picture.height / 24));
+        int x = picture.x + picture.width / 2 - h * 8, y = picture.y + (int) (picture.height * 0.80);
+        Graphics2D r = (Graphics2D) g.create();
+        try {
+            Theme.smooth(r);
+            RoverOsd.paint(r, s, Math.max(picture.x + 4, x), y, h);
+        } finally {
+            r.dispose();
+        }
     }
 
     /** The detection areas drawn over the picture (1.0.58). */

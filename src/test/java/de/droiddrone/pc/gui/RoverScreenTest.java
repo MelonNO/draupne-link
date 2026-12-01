@@ -1,0 +1,98 @@
+package de.droiddrone.pc.gui;
+
+import de.droiddrone.common.FcCommand;
+import de.droiddrone.pc.ArduVehicle;
+import de.droiddrone.pc.GuidedHandBack;
+import de.droiddrone.rover.RoverRules;
+import de.droiddrone.rover.RoverWire;
+import org.junit.jupiter.api.Test;
+
+import java.awt.Rectangle;
+import java.awt.image.BufferedImage;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * The screen wired to the vehicle rules for a rover: the mode bar's MAN as GO, the ARM gate on the rover's channel, the
+ * guided hand-back's mode, the OSD without the flying elements and with the rover's line, the map's wheels. Headless.
+ */
+class RoverScreenTest {
+    @Test
+    void theModeBarsManualIsGoOnlyForARover() {
+        assertTrue(MainWindow.isRoverManual(FcCommand.mode(RoverRules.MODE_MANUAL), true));
+        assertFalse(MainWindow.isRoverManual(FcCommand.mode(RoverRules.MODE_MANUAL), false), "a copter's mode 0 as before");
+        assertFalse(MainWindow.isRoverManual(FcCommand.mode(RoverRules.MODE_HOLD), true), "STP goes straight");
+        assertFalse(MainWindow.isRoverManual(null, true));
+    }
+
+    /** 8: in a fresh settings folder no ARM AUX is saved - the default AUX1 is the rover's channel already. */
+    @Test
+    void theArmGateSitsOnTheRoversChannel() {
+        int fresh = de.droiddrone.pc.setup.ModeSwitch.parseArmAux(null);
+        assertEquals(MainWindow.ROVER_ARM_INDEX, 3 + fresh, "fresh settings: the gate is on AUX1 already");
+        assertFalse(MainWindow.roverArmGateMissing(fresh));
+        assertTrue(MainWindow.roverArmGateMissing(0), "ARM \"off\": no gate - one is put on AUX1 for a rover");
+        assertTrue(MainWindow.roverArmGateMissing(2), "another ARM AUX: moved to AUX1 for a rover");
+        assertEquals(4, MainWindow.ROVER_ARM_INDEX, "the rover's Pi reads ARM at frame index 4 by default");
+    }
+
+    @Test
+    void aRoverTakenOverInGuidedIsHandedBackToHold() {
+        assertEquals(RoverRules.MODE_HOLD, new GuidedHandBack(ArduVehicle.ROVER).sendMode());
+        assertEquals(de.droiddrone.pc.ArduModes.POSHOLD, new GuidedHandBack(ArduVehicle.COPTER).sendMode());
+    }
+
+    @Test
+    void aRoversOsdLeavesOutTheFlyingElements() {
+        OsdLayout all = OsdLayout.defaults();
+        OsdLayout ground = OsdLayout.forGround(all);
+        for (OsdElement e : OsdLayout.FLYING_ONLY) assertFalse(ground.isOn(e), e + " off for a rover");
+        for (OsdElement e : new OsdElement[]{OsdElement.SPEED, OsdElement.HEADING, OsdElement.BATTERY, OsdElement.FLIGHT_MODE,
+                OsdElement.ARMED, OsdElement.WARNINGS, OsdElement.HOME}) {
+            assertEquals(all.isOn(e), ground.isOn(e), e + " as the pilot set it");
+        }
+        assertTrue(all.isOn(OsdElement.HORIZON), "the pilot's own layout untouched");
+    }
+
+    @Test
+    void theRoverLineIsDrawnOnThePicture() {
+        BufferedImage img = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = img.createGraphics();
+        try {
+            VideoView.paintRoverLine(g, new Rectangle(0, 0, 1280, 720), null);
+            RoverWire.State s = new RoverWire.State();
+            s.flags = RoverWire.FLAG_THROTTLE_BLOCKED | RoverWire.FLAG_GIMBAL;
+            s.aux[RoverWire.GEAR] = RoverWire.POS_BETWEEN;
+            s.zoomX10 = 30;
+            VideoView.paintRoverLine(g, new Rectangle(0, 0, 1280, 720), s);
+            VideoView.paintRoverLine(g, new Rectangle(0, 0, 200, 120), s); // a small view: no exception
+        } finally {
+            g.dispose();
+        }
+        int lit = 0;
+        for (int y = 560; y < 620; y++) for (int x = 0; x < 1280; x += 2) if (img.getRGB(x, y) != 0xFF000000) lit++;
+        assertTrue(lit > 200, "drawn low in the picture: " + lit);
+    }
+
+    @Test
+    void roversGetWheelsOnTheMapAndTheirOwnModeChips() {
+        MapView.NetDrone rover = new MapView.NetDrone("RoverAlpha", 60, 10, "", MapView.Kind.values()[0], false, null, null,
+                Double.NaN, false, false, false);
+        MapView.NetDrone drone = new MapView.NetDrone("MobileAlpha", 60, 10, "", MapView.Kind.values()[0], false, null, null,
+                Double.NaN, false, false, false);
+        assertTrue(rover.ground());
+        assertFalse(drone.ground());
+        assertEquals(DroneIcons.AP_LOITER, DroneIcons.apCodeOf(RoverRules.MODE_HOLD, true), "a rover's HOLD holds");
+        assertEquals(DroneIcons.AP_NONE, DroneIcons.apCodeOf(RoverRules.MODE_MANUAL, true), "driven: no chip");
+        BufferedImage img = new BufferedImage(60, 60, BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = img.createGraphics();
+        try {
+            DroneIcons.paintGroundMark(g, 30, 20, 1, Theme.OK);
+        } finally {
+            g.dispose();
+        }
+        int drawn = 0;
+        for (int y = 0; y < 60; y++) for (int x = 0; x < 60; x++) if ((img.getRGB(x, y) >>> 24) != 0) drawn++;
+        assertTrue(drawn > 20);
+    }
+}
