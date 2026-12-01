@@ -91,7 +91,7 @@ class RoverPiPartsTest {
         assertEquals(1500, f[2], "RC3 front diff idle");
         assertEquals(1500, f[3], "RC4 rear diff idle: the yaw channel's centre");
         assertEquals(1500, f[5], "RC6 gear idle");
-        assertEquals(0xFFFF, f[4], "RC5 lights: not asked yet, left alone");
+        assertEquals(1100, f[4], "RC5 lights: off from the first frame (the pass-through output reads 0 until driven)");
         assertEquals(0xFFFF, f[6]);
         assertEquals(0xFFFF, f[7], "RC8, the mode channel: never");
         RoverWire.State s = pi.state();
