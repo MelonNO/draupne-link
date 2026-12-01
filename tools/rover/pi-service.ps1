@@ -8,13 +8,14 @@
   status: the service, the installed builds, the last 20 log lines; exit 3 when it is not running.
   rollback: back to the previous release (install.sh --rollback) and restarted.
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File tools\rover\pi-service.ps1 -Pi pilot@rover-pi -Action restart
+  powershell -ExecutionPolicy Bypass -File tools\rover\pi-service.ps1 -Pi <user>@<pi> -Action restart
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Pi,
     [Parameter(Mandatory = $true)][ValidateSet('start', 'stop', 'restart', 'status', 'rollback')][string]$Action,
     [string]$Key,
-    [int]$Port = 0
+    [int]$Port = 0,
+    [switch]$AskSudo # sudo on the Pi asks for a password: a terminal so it can be typed
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'rover-common.ps1')
@@ -31,6 +32,10 @@ try {
         'rollback' { $remote = 'sudo -n bash /opt/draupne-rover/current/install.sh --rollback' }
         'stop' { $remote = 'sudo -n systemctl stop draupne-rover && systemctl --no-pager --lines=0 status draupne-rover; systemctl is-active --quiet draupne-rover && exit 1; exit 0' }
         default { $remote = "sudo -n systemctl $Action draupne-rover && sleep 3 && { $status; }" }
+    }
+    if ($AskSudo) {
+        $remote = $remote.Replace('sudo -n ', 'sudo ')
+        $opts = @('-t') + $opts
     }
     $sshArgs = $opts + @($target.Ssh, $remote)
     & $ssh @sshArgs

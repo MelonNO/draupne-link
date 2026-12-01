@@ -10,7 +10,7 @@
 .PARAMETER Boot
   Only this boot's lines (since the Pi last started).
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File tools\rover\pi-logs.ps1 -Pi pilot@rover-pi -Follow
+  powershell -ExecutionPolicy Bypass -File tools\rover\pi-logs.ps1 -Pi <user>@<pi> -Follow
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Pi,

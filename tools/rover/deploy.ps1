@@ -3,8 +3,8 @@
   Builds the rover's Pi program and installs it on the Pi: copies the archive with scp, runs install.sh over ssh.
 
 .DESCRIPTION
-  Needs key login to the Pi (no password: BatchMode) and sudo without a password for that user on the Pi (Raspberry
-  Pi OS's first user has it). Exits non-zero on any failure. docs/rover/PI-INSTALL.md.
+  Needs key login to the Pi (no password: BatchMode), and sudo without a password for that user on the Pi (Raspberry
+  Pi OS's first user has it) - or -AskSudo. Exits non-zero on any failure. docs/rover/PI-INSTALL.md.
 
   Steps: gradlew roverBundle (and roverJre with -WithJre); a check of the Pi (ssh, sudo, its machine type, which
   Java runtime it already has); scp to ~/draupne-rover-upload on the Pi; sudo install.sh there; the service's status
@@ -25,9 +25,11 @@
   The Pi's ssh port when not 22.
 .PARAMETER DryRun
   Prints the commands and runs install.sh with --dry-run on the Pi: nothing changes there.
+.PARAMETER AskSudo
+  sudo on the Pi asks for a password: the install step gets a terminal (ssh -t) so it can be typed.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File tools\rover\deploy.ps1 -Pi pilot@rover-pi
+  powershell -ExecutionPolicy Bypass -File tools\rover\deploy.ps1 -Pi <user>@<pi>
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Pi,
@@ -36,7 +38,8 @@ param(
     [switch]$NoJre,
     [switch]$NoBuild,
     [int]$Port = 0,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$AskSudo
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'rover-common.ps1')
@@ -76,7 +79,8 @@ try {
     # ---- 2. the Pi: reachable, sudo without a password, its machine, its Java runtime
     Write-RoverStep "Checking $($target.Ssh)"
     # (no double quotes in commands for the Pi: Windows PowerShell 5.1 does not pass them on to ssh intact)
-    $check = 'set -e; if ! sudo -n true 2>/dev/null; then echo NOSUDO; exit 0; fi; ' +
+    $sudo = if ($AskSudo) { 'sudo' } else { 'sudo -n' }
+    $check = $(if ($AskSudo) { 'set -e; ' } else { 'set -e; if ! sudo -n true 2>/dev/null; then echo NOSUDO; exit 0; fi; ' }) +
         'echo ARCH=$(uname -m); ' +
         'echo JRE=$(sed -n s/^VERSION=//p /opt/draupne-rover/jre/.draupne-jre 2>/dev/null); ' +
         'echo JAVA=$(command -v java >/dev/null && java -version 2>&1 | head -n 1); ' +
@@ -86,7 +90,7 @@ try {
     if ($DryRun) { Show-RoverCommand $ssh $sshArgs }
     $answer = & $ssh @sshArgs
     if ($LASTEXITCODE -ne 0) { throw "cannot reach $($target.Ssh) with ssh (exit $LASTEXITCODE): is the Pi on, in Tailscale, and does key login work? (ssh $($target.Ssh))" }
-    if ($answer -contains 'NOSUDO') { throw "sudo on the Pi asks for a password for $($target.User): allow it without one (sudo visudo -f /etc/sudoers.d/draupne-rover) or run install.sh there by hand" }
+    if ($answer -contains 'NOSUDO') { throw "sudo on the Pi asks for a password for $($target.User): run again with -AskSudo (and type it), or allow it without one" }
     $info = @{}
     foreach ($line in $answer) { if ($line -match '^([A-Z]+)=(.*)$') { $info[$Matches[1]] = $Matches[2] } }
     Write-Host "Pi: $($info['ARCH']), java: $(if ($info['JAVA']) { $info['JAVA'] } else { 'none' }), installed build: $(if ($info['CURRENT']) { $info['CURRENT'] -replace '^releases/', '' } else { 'none' })"
@@ -108,10 +112,11 @@ try {
 
     # ---- 4. install
     Write-RoverStep "Installing on the Pi (install.sh)"
-    $remote = "sudo -n bash ~/draupne-rover-upload/install.sh --user $($target.User) --bundle ~/draupne-rover-upload/$($props['program'])"
+    $remote = "$sudo bash ~/draupne-rover-upload/install.sh --user $($target.User) --bundle ~/draupne-rover-upload/$($props['program'])"
     if ($sendJre) { $remote += " --jre ~/draupne-rover-upload/$($props['jre'])" }
     if ($DryRun) { $remote += ' --dry-run' }
     $sshArgs = $sshOpts + @($target.Ssh, $remote)
+    if ($AskSudo) { $sshArgs = @('-t') + $sshArgs } # a terminal for sudo's password prompt
     if ($DryRun) { Show-RoverCommand $ssh $sshArgs }
     & $ssh @sshArgs
     $rc = $LASTEXITCODE
