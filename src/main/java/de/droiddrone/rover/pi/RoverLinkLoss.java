@@ -8,8 +8,9 @@ import de.droiddrone.rover.RoverRules;
  * steering and throttle go out at neutral ({@link #active}) and the rover is told HOLD; HOLD is asked again every
  * {@link ArduLinkLossRule#RETRY_MS} (the phone's retry) until its heartbeat shows it.
  * <ul>
- *   <li>Only while the Pixhawk says ARMED (a disarmed rover goes nowhere), and only once a stick frame has come since
- *       the Pi started (a rover driven by its own radio is none of the Pi's business), as ArduLinkLossRule.</li>
+ *   <li>Only while the Pixhawk says ARMED (a disarmed rover goes nowhere). The caller says when the last frame came;
+ *       0 (never) is no loss. RoverPi gives its own start while no frame has come: its override frames hold the
+ *       rover's sticks from the start, so an armed rover without a pilot is stopped all the same.</li>
  *   <li>Frames back: the sticks are the pilot's again, but the mode stays HOLD - the rover does not drive off by
  *       itself; the pilot picks a mode (the PC's mode command). {@link #latched} says HOLD was the Pi's until then.</li>
  *   <li>HOLD shown, then another mode while the frames are still away: ArduPilot's own failsafe chose it (the Pi sends

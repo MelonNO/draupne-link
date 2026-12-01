@@ -53,7 +53,7 @@ public final class FcLink implements FcPort, AutoCloseable {
     /** Without AUTOPILOT_VERSION this long after the first heartbeat, the FC info says version 0.0.0. */
     static final long VERSION_WAIT_MS = 5000;
     static final int MAV_TYPE_GCS = 6, MAV_AUTOPILOT_INVALID = 8, MAV_STATE_ACTIVE = 4, MAV_AUTOPILOT_ARDUPILOTMEGA = 3;
-    static final int TARGET_COMPONENT = 1;
+    static final int TARGET_COMPONENT = 1, AUTOPILOT_COMPID = 1;
     static final int CMD_SET_MESSAGE_INTERVAL = 511, CMD_REQUEST_MESSAGE = 512, CMD_DO_SET_MODE = 176,
             CMD_COMPONENT_ARM_DISARM = 400;
 
@@ -430,7 +430,7 @@ public final class FcLink implements FcPort, AutoCloseable {
     /** One message from the wire (tests feed it directly too). */
     void take(MAVLinkPacket p) {
         Consumer<byte[]> raw = rawFrames;
-        if (raw != null && p.sysid == fcSysId) {
+        if (raw != null && p.sysid == fcSysId && p.compid == fcCompId) {
             p.incompatFlags &= ~1; // the signature is not passed on
             raw.accept(p.encodePacket());
         }
@@ -438,6 +438,12 @@ public final class FcLink implements FcPort, AutoCloseable {
         if (p.msgid == msg_heartbeat.MAVLINK_MSG_ID_HEARTBEAT) {
             msg_heartbeat h = new msg_heartbeat(p);
             if (!de.droiddrone.common.MavlinkSniff.isFlightController(h.type, h.autopilot)) return;
+            // the autopilot itself is component 1 (MAV_COMP_ID_AUTOPILOT1): a gimbal or camera of the same system that
+            // calls itself ArduPilot must never become "the Pixhawk" (its armed word, its mode, its MAV_TYPE)
+            if (p.compid != AUTOPILOT_COMPID) {
+                if (p.sysid == fcSysId) callListeners(p);
+                return;
+            }
             if (fcSysId > 0 && p.sysid != fcSysId && alive()) return; // another autopilot while ours speaks
             boolean first = fcSysId != p.sysid;
             fcSysId = p.sysid;
@@ -453,6 +459,9 @@ public final class FcLink implements FcPort, AutoCloseable {
             if (first) for (String name : paramsWanted) if (!params.containsKey(name)) askParam(name);
         } else if (fcSysId < 0 || p.sysid != fcSysId) {
             return; // not our Pixhawk's
+        } else if (p.compid != fcCompId) {
+            callListeners(p); // another component of the rover (its gimbal): for the parts that listen, not the Pi's state
+            return;
         }
         streamSeenAt.put(p.msgid, now());
         switch (p.msgid) {
@@ -491,6 +500,10 @@ public final class FcLink implements FcPort, AutoCloseable {
             }
         }
         for (Consumer<MAVLinkPacket> l : everyMessage) call(l, p);
+        callListeners(p);
+    }
+
+    private void callListeners(MAVLinkPacket p) {
         List<Consumer<MAVLinkPacket>> ls = listeners.get(p.msgid);
         if (ls != null) for (Consumer<MAVLinkPacket> l : ls) call(l, p);
     }

@@ -171,7 +171,8 @@ class RoverPiLoopbackTest {
     void lockedTheSticksNeverReachThePixhawk() throws Exception {
         up(false);
         rover.armed = true;
-        Waits.waitFor(() -> pi.fcLink().alive() && pi.sticks().mapKnown(), 5000, "the Pixhawk");
+        Waits.waitFor(() -> pi.fcLink().alive() && pi.sticks().mapKnown() && pc.getFcInfo() != null
+                && pc.getTelemetry().getPhonePcBuild() == RoverPi.PHONE_LEVEL, 8000, "the Pixhawk, known at the PC");
         radio = new short[]{1700, 1500, 1500, 1600, 1000, 1000, 1000, 1000};
         startSticks();
         Waits.waitFor(() -> pi.sticks().frames() > 20, 5000, "the pilot's frames at the Pi");

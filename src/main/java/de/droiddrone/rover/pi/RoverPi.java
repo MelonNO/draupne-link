@@ -225,13 +225,25 @@ public final class RoverPi implements AutoCloseable {
 
     // ------------------------------------------------------------------ the tick
 
+    /**
+     * 50 times a second: the link-loss rule, the steady override frame, telemetry, ROVER_STATE. The rule counts the
+     * silence from the Pi's start while no stick frame has come since: a Pi started anew under an armed rover (it
+     * restarted on the way) stops it too - the Pi's override frames hold the rover's sticks from the start, so no
+     * radio of its own drives it meanwhile.
+     */
     private void tickLoop() {
-        long stateAt = 0, telemetryAt = 0;
+        long stateAt = 0, telemetryAt = 0, phoneStateAt = 0;
+        final long startedAt = FcLink.now();
         while (open) {
             long now = FcLink.now();
             try {
-                if (linkLoss.tick(now, sticks.lastFrameAt(), fc.armed(), fc.mode())) fc.setMode(RoverRules.MODE_HOLD);
+                long lastFrame = sticks.lastFrameAt();
+                if (linkLoss.tick(now, lastFrame == 0 ? startedAt : lastFrame, fc.armed(), fc.mode())) fc.setMode(RoverRules.MODE_HOLD);
                 sticks.tick(now);
+                if (now - phoneStateAt >= 1000) {
+                    phoneStateAt = now;
+                    telemetry.queuePhoneState(sticks.mapKnown(), link.lastRcSeq(), fc.lastWriteAt() == 0 ? -1 : now - fc.lastWriteAt());
+                }
                 if (now - telemetryAt >= TELEMETRY_MS) {
                     telemetryAt = now;
                     for (byte[] t : telemetry.drain()) link.sendTelemetry(t);

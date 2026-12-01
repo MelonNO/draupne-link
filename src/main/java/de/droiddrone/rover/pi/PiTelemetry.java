@@ -95,6 +95,24 @@ public final class PiTelemetry {
         queue(code, w);
     }
 
+    /** The phone's state record (FcTelemetry.PHONE_STATE), as a phone sends it: [flags u8][last RC seq u8][RC write age u16][RC in to out u16]. */
+    static final short PHONE_STATE = 0x40F4;
+
+    /**
+     * The phone's state record: bit 0 the Pixhawk's stick map (RCMAP_ROLL / RCMAP_THROTTLE) is known, the last stick
+     * frame's sequence (low byte, 255 none), how long since the Pi last wrote to the Pixhawk (65535 never).
+     */
+    public void queuePhoneState(boolean mapKnown, int lastRcSeq, long writeAgeMs) {
+        if (fc.fcInfo() == null) return;
+        int age = writeAgeMs < 0 ? 65535 : (int) Math.min(65534, writeAgeMs);
+        byte[] r = {(byte) (PHONE_STATE >> 8), (byte) PHONE_STATE, (byte) (mapKnown ? 1 : 0), (byte) (lastRcSeq < 0 ? 255 : lastRcSeq & 0xff),
+                (byte) (age >> 8), (byte) age, (byte) 0xff, (byte) 0xff};
+        synchronized (queue) {
+            if (queue.size() >= MAX_QUEUED) queue.remove(0);
+            queue.add(r);
+        }
+    }
+
     /** One message from the Pixhawk (FcLink's reader thread). */
     void take(MAVLinkPacket p) {
         long now = FcLink.now();

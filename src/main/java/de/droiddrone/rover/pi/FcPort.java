@@ -70,7 +70,10 @@ public interface FcPort {
     /** COMMAND_LONG without waiting; its COMMAND_ACK comes to the listeners of message 77. False: not sent. */
     boolean commandNoWait(int command, float p1, float p2, float p3, float p4, float p5, float p6, float p7);
 
-    /** Every message of this id from the Pixhawk (its own system only), on the reader thread. */
+    /**
+     * Every message of this id from the rover's MAVLink system - the autopilot's and its other components' (a gimbal's
+     * GIMBAL_DEVICE_ATTITUDE_STATUS), on the reader thread. Check {@code p.compid} where it matters.
+     */
     void onMessage(int msgId, Consumer<MAVLinkPacket> listener);
 
     void removeListener(int msgId, Consumer<MAVLinkPacket> listener);

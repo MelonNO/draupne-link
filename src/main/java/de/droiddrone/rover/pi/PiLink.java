@@ -181,6 +181,11 @@ public final class PiLink implements AutoCloseable {
         return pilotHeardAt;
     }
 
+    /** The sequence of the last stick frame taken, -1: none or one without. */
+    public int lastRcSeq() {
+        return rcPath.lastSeq();
+    }
+
     /** The newest stick frame's lateness as RcPath measured it, ms (-1 none). */
     public int stickLagMs() {
         return rcPath.lagMs();
