@@ -821,3 +821,14 @@ tasks.register('runRover', JavaExec) {
     }
 }
 // <<< ROVER E2 ---------------------------------------------------------------------------------------------------------
+
+// rover: the stand run against the real rover on its stand (RoverStandRun, test sources only, never shipped):
+// gradlew roverStand -Pargs="--pi <address> --port 6286 --key-file <file with key=> --steps connect,unlock,... --log stand.log"
+tasks.register('roverStand', JavaExec) {
+    group = 'bench'
+    description = 'The rover stand run: the real PC classes drive the rover step by step (RoverStandRun)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'de.droiddrone.rover.pi.stand.RoverStandRun'
+    standardInput = System.in
+    args((project.findProperty('args') ?: '').toString().split(' ').findAll { !it.isEmpty() })
+}
