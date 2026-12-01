@@ -273,6 +273,49 @@ class PiVideoSenderTest {
     }
 
     @Test
+    void frameTimesAsThePhonesWhenAskedFor() throws Exception {
+        List<AnnexB.AccessUnit> aus = pictures(3, 30);
+        List<byte[]> out = Collections.synchronizedList(new ArrayList<>());
+        try (PiVideoSender s = new PiVideoSender(out::add)) {
+            s.start();
+            assertTrue(s.handle(new byte[]{PacketIds.VIDEO_PROFILE, 8}, 2));
+            // a Ping [10][toEndPoint][time i64]: noted, and left to the link
+            byte[] ping = new byte[10];
+            ping[0] = UdpCommon.Ping;
+            Bytes.putInt(ping, 2, 0x0102);
+            Bytes.putInt(ping, 6, 0x0A0B0C0D);
+            assertFalse(s.handle(ping, ping.length));
+            feed(s, aus.subList(0, 1));
+            waitFor(() -> s.framesSent() == 1, 2000, "sent");
+            s.setCameraDelayMs(120);
+            feed(s, aus.subList(1, 2));
+            waitFor(() -> s.framesSent() == 2, 2000, "sent");
+            List<byte[]> times = new ArrayList<>();
+            int firstFrameTimeAt = -1, firstFragmentAt = -1;
+            for (int i = 0; i < out.size(); i++) {
+                byte[] d = out.get(i);
+                if (d[0] == PacketIds.FRAME_TIME) {
+                    times.add(d);
+                    if (firstFrameTimeAt < 0) firstFrameTimeAt = i;
+                }
+                if (d[0] == UdpCommon.KeyFrame && firstFragmentAt < 0) firstFragmentAt = i;
+            }
+            assertEquals(2, times.size());
+            assertTrue(firstFrameTimeAt < firstFragmentAt, "ahead of the frame's first packet");
+            for (byte[] d : times) assertEquals(11, d.length, "ControlLink.FRAME_TIME_BYTES");
+            // as ControlLink reads it
+            byte[] a = times.get(0), b = times.get(1);
+            assertEquals(1, ((a[1] & 0xff) << 8) | (a[2] & 0xff));
+            assertEquals(0xFFFF, ((a[3] & 0xff) << 8) | (a[4] & 0xff), "no camera delay known: no age");
+            assertEquals(0x0A0B0C0DL, Bytes.readInt(a, 5) & 0xFFFFFFFFL, "the Ping's stamp, low half");
+            int hold = ((a[9] & 0xff) << 8) | (a[10] & 0xff);
+            assertTrue(hold < 5000, "held " + hold + " ms");
+            int age = ((b[3] & 0xff) << 8) | (b[4] & 0xff);
+            assertTrue(age >= 120 && age < 1000, "the camera's 120 ms and the Pi's hold: " + age);
+        }
+    }
+
+    @Test
     void aFullMailboxSkipsToTheNextKeyFrame() throws Exception {
         List<AnnexB.AccessUnit> aus = pictures(30, 10);
         CountingOut out = new CountingOut();

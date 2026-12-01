@@ -121,6 +121,9 @@ Delay each stage adds (this PC; the Pi not measured yet):
 | PiVideoSender: waiting for the picture before it | avg 0.1 ms, max 8 ms (behind a key frame) |
 | PiVideoSender: pacing, first to last packet | plain 6 kB picture about 11 ms (the phone's rule: 4x the bitrate, at least 4 Mbit/s, at most half a frame time); key frame at most one frame time. `setPacing(false, false)` sends each picture as one burst |
 
+FRAME_TIME (the PC's glass-to-glass figure) goes as the phone's when asked; the picture's age in it is only known once
+the camera's own delay is measured on the rover and set (`PiVideoSender.setCameraDelayMs`), until then the PC shows no figure.
+
 What a passed-through stream can't do: a key frame can't be forced (KEY_FRAME_REQUEST resends the parameter sets and
 the PC waits for the camera's next key frame, up to 2 s), the PC's bitrate requests are ignored, and the PC's "H.264
 please" in bad coverage mode is ignored. Set the camera's own bitrate for the link.

@@ -1,5 +1,7 @@
 package de.droiddrone.rover.pi.video;
 
+import de.droiddrone.common.Bytes;
+import de.droiddrone.common.CaptureClock;
 import de.droiddrone.common.Fec;
 import de.droiddrone.common.FecSender;
 import de.droiddrone.common.PacketIds;
@@ -23,7 +25,8 @@ import java.util.concurrent.locks.LockSupport;
  * <p>What a passed-through stream cannot do: a key frame can't be forced (KEY_FRAME_REQUEST resends the config and
  * notes the wait - the camera's own key-frame interval decides, {@link #keyFrameIntervalMs()}), the bitrate can't be
  * set (SET_BITRATE / ChangeBitRate are counted and ignored) and the codec is the camera's (the profile's "H.264 please"
- * is ignored; the config packet says which one comes, and the PC decodes that).
+ * is ignored; the config packet says which one comes, and the PC decodes that). FRAME_TIME goes as the phone's when
+ * the profile asks; its picture age is only known with {@link #setCameraDelayMs}.
  *
  * <p>Threads: {@link #accessUnit} on the source's reader thread (never blocks: a mailbox); the packets leave on this
  * sender's own thread, paced as the phone paces them; the control calls from the link's thread.
@@ -68,6 +71,9 @@ public final class PiVideoSender implements AutoCloseable {
     private volatile boolean front;
     private volatile int defaultWidth = 1280, defaultHeight = 720;
     private volatile boolean paceKey = true, pacePlain = true;
+    /** The camera's own delay, capture to its stream's output, ms; -1 = not known (FRAME_TIME says "unknown"). */
+    private volatile int cameraDelayMs = -1;
+    private final CaptureClock.PingEcho pingEcho = new CaptureClock.PingEcho();
 
     // sender thread state
     private final FecSender fec = new FecSender();
@@ -141,11 +147,22 @@ public final class PiVideoSender implements AutoCloseable {
             waiting.clear();
             waitKey = true;
             restartNumbering = true;
+            pingEcho.restart(); // a new session: its PC's clock may be another
             streaming = true;
             configWanted = true;
             state = "waiting for a key frame";
             lock.notifyAll();
         }
+    }
+
+    /**
+     * The camera's own delay from capture to the first byte of a picture reaching the Pi, ms (to be measured on the
+     * rover: a clock filmed and shown side by side). With it, FRAME_TIME (asked for by profile bit 8) carries that
+     * plus the Pi's own hold, and the PC shows a glass-to-glass figure; without it (-1, the default) FRAME_TIME says
+     * "not known" and the PC shows none - a figure without the camera's part would read too low.
+     */
+    public void setCameraDelayMs(int ms) {
+        cameraDelayMs = ms;
     }
 
     /** The session ended (Disconnect, link lost): nothing more is sent. */
@@ -174,7 +191,7 @@ public final class PiVideoSender implements AutoCloseable {
         wake();
     }
 
-    /** VIDEO_PROFILE's flags: 1 key frames twice, 2 parity per group, 4 H.264 wanted (ignored), 8 frame times (not sent), 16 RS parity understood. */
+    /** VIDEO_PROFILE's flags: 1 key frames twice, 2 parity per group, 4 H.264 wanted (ignored), 8 frame times, 16 RS parity understood. */
     public void setProfile(int flags) {
         profileFlags = flags & 0xFF;
     }
@@ -207,12 +224,18 @@ public final class PiVideoSender implements AutoCloseable {
     }
 
     /**
-     * A packet from the PC, whole as it came (with its number if numbered): the video ones are acted on.
-     * @return true if it was one of them
+     * A packet from the PC, whole as it came (with its number if numbered): the video ones are acted on. A Ping is
+     * noted for FRAME_TIME and left to the link (false).
+     * @return true if it was a video packet
      */
     public boolean handle(byte[] d, int len) {
         if (d == null || len < 1) return false;
         byte name = d[0];
+        if (name == UdpCommon.Ping) {
+            // [10][toEndPoint u8][time i64]: its stamp's low half, as the phone's Udp.receiverRun notes it
+            if (len >= 10) pingEcho.received(Bytes.readInt(d, 6) & 0xFFFFFFFFL, System.nanoTime());
+            return false;
+        }
         int p = UdpCommon.isPacketNumbered(name) ? 3 : 1;
         switch (name) {
             case UdpCommon.StartVideo -> start();
@@ -457,6 +480,7 @@ public final class PiVideoSender implements AutoCloseable {
         boolean twice = (flags & 1) != 0, groups = (flags & 2) != 0, rsOk = (flags & 16) != 0;
         int rs = rsOk && twice ? (au.keyFrame ? rsKey : rsPlain) : 0;
         int copies = au.keyFrame && twice && rs == 0 ? 2 : 1;
+        if ((flags & 8) != 0) sendFrameTime(frameNum, au);
         for (int c = 0; c < copies && streaming; c++) {
             if (c > 0 && newerKeyFrameWaiting()) break; // as the phone: no second copy once a newer key frame waits
             sendFragments(au.keyFrame ? UdpCommon.KeyFrame : UdpCommon.VideoFrame, data, au.keyFrame, frameNum,
@@ -471,6 +495,29 @@ public final class PiVideoSender implements AutoCloseable {
         sendMsMax = Math.max(sendMsMax, sendMs);
         state = "streaming " + (codec == AnnexB.Codec.H265 ? "H.265 " : "H.264 ") + width + "x" + height + " " + fpsIn + " fps "
                 + kbpsIn + " kbit/s";
+    }
+
+    /**
+     * FRAME_TIME [0x53][frameNum i16][captureToSendMs u16][pingEcho u32][pingHoldMs u16] right ahead of the frame's
+     * first packet, as the phone's Udp.sendFrameTime: the picture's age (the camera's delay, when known, and the Pi's
+     * hold since its first byte came) and the last Ping taken.
+     */
+    private void sendFrameTime(int num, AnnexB.AccessUnit au) {
+        long now = System.nanoTime();
+        int cam = cameraDelayMs;
+        int age = cam < 0 ? CaptureClock.UNKNOWN : (int) Math.min(CaptureClock.MAX_MS, cam + Math.max(0, now - au.firstByteNs) / 1_000_000L);
+        long ping = pingEcho.at(now);
+        int hold = CaptureClock.PingEcho.holdMs(ping);
+        byte[] d = new byte[11];
+        d[0] = PacketIds.FRAME_TIME;
+        d[1] = (byte) (num >> 8);
+        d[2] = (byte) num;
+        d[3] = (byte) (age >> 8);
+        d[4] = (byte) age;
+        Bytes.putInt(d, 5, (int) CaptureClock.PingEcho.echo(ping));
+        d[9] = (byte) (hold >> 8);
+        d[10] = (byte) hold;
+        out.send(d);
     }
 
     private boolean newerKeyFrameWaiting() {
