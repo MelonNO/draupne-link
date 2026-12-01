@@ -146,6 +146,16 @@ class RoverDrivingTest {
     }
 
     @Test
+    void radioPickedWithOnlyThePadSelectedSendsNothing() {
+        pick = RoverDriving.Pick.RADIO;
+        pads.state = PadState.rest().with(PadState.RIGHT_TRIGGER, 1f);
+        RoverDriving.Out o = driving.poll(new Joystick.State(new float[6], new boolean[14]), PAD);
+        assertNotNull(o, "not handed to the radio's mapping");
+        assertNull(o.frame());
+        assertNull(driving.poll(RADIO_STATE, RADIO), "a real radio selected: as before");
+    }
+
+    @Test
     void theRoversStateReachesTheSetsThroughDriving() {
         RoverWire.State s = DriveInputTest.state(false, false);
         driving.drive().onRoverState(s);

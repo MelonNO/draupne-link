@@ -10,7 +10,8 @@ import java.util.function.Supplier;
  * connection; nothing at all for a vehicle that flies (the radio's input goes on exactly as before).
  * <p>
  * The choice ({@link #PICK_KEY}): AUTO (the default) - a radio (a joystick GLFW does not call a gamepad) is there: the
- * radio; else the pad. PAD - the pad, never the radio (the pad gone: no sticks). RADIO - the radio as for a drone.
+ * radio; else the pad. PAD - the pad, never the radio (the pad gone: no sticks). RADIO - the radio as for a drone (a pad
+ * selected as the radio sends nothing: its raw axes are no radio's).
  * A change of controller while sticks go out leaves {@link #SWITCH_GAP_MS} without frames first, so the RC session
  * takes the new one only by its start rule (sticks at rest), never as a quick resume.
  */
@@ -92,7 +93,8 @@ public final class RoverDriving {
             short[] last = drive.tick(null); // the pad not driving: its last aim stops, its sticks centred once if it was
             drive.service();
             if (last != null) return new Out(last);
-            return now < gapUntil ? NO_FRAME : null;
+            // a pad selected as the radio is never read as one for a rover: its raw axes through a radio's mapping
+            return now < gapUntil || selectedIsPad ? NO_FRAME : null;
         }
         hadInput = r != null;
         short[] frame = drive.tick(r);
