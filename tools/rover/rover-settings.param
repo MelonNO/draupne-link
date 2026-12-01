@@ -1,0 +1,93 @@
+# The rover's Pixhawk 6X (ArduRover 4.7.3): what the SITL experiments of 2026-12-01 say to set.
+# Proof for every line: docs/rover/SITL-FINDINGS.md (the letter in brackets is its section).
+# Format: NAME VALUE (Mission Planner and MAVProxy both load it). Parameter names are 4.7's.
+#
+# ============================================================================================================
+# LIST 1 - WRITE THESE. Safe to write as they are; none depends on the rover's wiring.
+# Lines marked "(unchanged)" are already so on the Pixhawk (read 2026-12-01) - written again so the file is the
+# whole safety set in one place.
+# ============================================================================================================
+
+# Pi dies: steering + throttle input dropped to neutral 0.5 s after the last override (measured 0.53-0.56 s, output fully neutral 0.84-0.91 s; today 1.0 / 1.3 s) [c]
+RC_FS_TIMEOUT 0.5
+# Pi dies: latched in HOLD 1.0 s after that (measured 1.52 s after the last override; today 2.5 s). Documented range 1-100 [c]
+FS_TIMEOUT 1.0
+# The RC failsafe IS the Pi-dies stop with no receiver: without it nothing stops the rover when overrides stop (unchanged) [a, c]
+FS_THR_ENABLE 1
+FS_THR_VALUE 910
+# The failsafe action: HOLD (unchanged) [c]
+FS_ACTION 2
+# The GCS failsafe as a back-up (fires 3 s after the RC one; overrides count as GCS traffic) (unchanged) [c]
+FS_GCS_ENABLE 1
+FS_GCS_TIMEOUT 2
+# Failsafe does nothing more while already in HOLD (unchanged) [c]
+FS_OPTIONS 0
+# Overrides from system 255 only - the Pi speaks as 255; anything else is ignored silently (unchanged) [b]
+MAV_GCS_SYSID 255
+MAV_GCS_SYSID_HI 0
+# Overrides kept 1 s; does not change the stop time with no receiver (0.5 / 1 / 3 s measured alike). 0 would disable overrides! (unchanged) [c]
+RC_OVERRIDE_TIME 1.0
+# Bit 5: ArduRover refuses to arm unless throttle is centred ("Throttle (RC2) is not neutral"); 0 armed and drove off at 1650 (unchanged) [f]
+RC_OPTIONS 32
+# No stick-gesture arming: with 2, full steering for 3.1 s armed / disarmed through overrides (unchanged) [e]
+ARMING_RUDDER 0
+# All pre-arm checks on; none needs skipping for a receiver-less rover (unchanged) [a]
+ARMING_SKIPCHK 0
+# Arms in MANUAL / HOLD without a GPS fix (indoors); HOLD works without a position (unchanged) [a]
+ARMING_NEED_LOC 0
+# A stray RC8 (MODE_CH) override can only select HOLD, never MANUAL (with 0 an RC8 override left HOLD for MANUAL in 0.43 s) [j]
+MODE1 4
+MODE2 4
+MODE3 4
+MODE4 4
+MODE5 4
+MODE6 4
+
+# ============================================================================================================
+# LIST 2 - READ AND CHECK, DO NOT BLINDLY WRITE. These depend on the real wiring and parts. The values are what
+# the Pixhawk had on 2026-12-01; check each is still right, change only what the rover's wiring says.
+# They are commented out on purpose: loading this file never writes them.
+# ============================================================================================================
+
+# Outputs: 1 steering, 2 throttle (SITL could not mirror output 2: its model drives on output 3) [model note]
+# SERVO1_FUNCTION 26
+# SERVO2_FUNCTION 70
+# SERVO1_MIN / SERVO1_MAX / SERVO1_TRIM / SERVO1_REVERSED and the same for SERVO2: end points and direction of the real servo and ESC
+# Diffs and gear: Lua script outputs; DO_SET_SERVO is REFUSED on them - drive them by a 1900 pulse of ~150 ms on RC3 / RC4 / RC6, then 1500 [g]
+# SERVO3_FUNCTION 94
+# SERVO4_FUNCTION 95
+# SERVO6_FUNCTION 96
+# Lights: RCIN5 pass-through - follows RC5, holds its last value when the Pi dies, no pulses (0) before RC5 is ever sent [g]
+# SERVO5_FUNCTION 55
+# SERVO7_FUNCTION 56
+# SERVO8_FUNCTION 56
+# Pass-through outputs on RC failsafe: 0 = hold the last value (the lights stay as they were) [g]
+# SERVO_RC_FS_MSK 0
+# Stick channels: the Pi sends steering on 1 and THROTTLE ON 2; RC4 (yaw) and RC7 (pitch) are arming-checked for neutral [a, f, j]
+# RCMAP_ROLL 1
+# RCMAP_THROTTLE 2
+# RCMAP_PITCH 7
+# RCMAP_YAW 4
+# RC1..RC4 MIN/MAX/TRIM 1101/1901/1500: pass the calibration checks (min < 1300, max > 1700); the Pi's full stick = 1101 / 1901 [a]
+# Mode channel 8: the Pi never sends channel 8 [j]
+# MODE_CH 8
+# Boots in MANUAL, then its own RC failsafe puts it in HOLD 1.5 s later (no receiver) [a]
+# INITIAL_MODE 0
+# Disarmed outputs: throttle at trim (1500) [g]
+# ARMING_REQUIRE 1
+# Throttle ramp: the last 0.3 s of the Pi-dies stop is this slew limit (100 %/s); 0 = no ramp - a gearbox decision, not tried [c]
+# MOT_SLEWRATE 100
+# MOT_PWM_TYPE 0
+# FRAME_CLASS 1
+# Mount: 8 = Siyi. If the Siyi does not answer, "PreArm: Mount: not healthy" BLOCKS ARMING; fix the cable / its SERIALn_PROTOCOL 8, do not skip the check [a, i]
+# MNT1_TYPE 8
+# Camera: 0 = no photos through ArduPilot (IMAGE_START_CAPTURE refused); for the Siyi that would be CAM1_TYPE 4 - untested [i]
+# CAM1_TYPE 0
+# Scripting must stay on for the diff / gear script [g]
+# SCR_ENABLE 1
+# Battery monitor and its scaling: SITL used its own simulated battery [h]
+# BATT_MONITOR 21
+# Safety switch: SITL has none; with a switch required and not pressed the outputs stay off [not tested]
+# BRD_SAFETY_DEFLT
+# BRD_SAFETYOPTION
+# The Pi's port: SERIALn_PROTOCOL 2 (MAVLink 2) on the port the Pi uses (USB = SERIAL0); telemetry rates are asked by the Pi with SET_MESSAGE_INTERVAL, MAVn_* defaults 1 Hz [h]

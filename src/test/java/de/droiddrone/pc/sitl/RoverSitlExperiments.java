@@ -58,6 +58,10 @@ class RoverSitlExperiments {
             "SERVO_RC_FS_MSK 0",
             "SIM_RC_FAIL 1");
 
+    /** The Pixhawk's values with tools/rover/rover-settings.param's list 1 written over them. */
+    static final List<String> RECOMMENDED = with(PIXHAWK, "RC_FS_TIMEOUT 0.5", "FS_TIMEOUT 1.0",
+            "MODE1 4", "MODE2 4", "MODE3 4", "MODE4 4", "MODE5 4", "MODE6 4");
+
     /** The Pixhawk's values with its mount type as it is (8, Siyi) - and no Siyi on SITL's serial ports. */
     static final List<String> PIXHAWK_MOUNT = with(PIXHAWK, "MNT1_TYPE 8");
 
@@ -663,6 +667,105 @@ class RoverSitlExperiments {
             r.pi.die();
             r.sleep(5000);
             r.w.log("Pi silent 5 s: out11 " + before + " -> " + r.w.servo[10] + ", out5 " + r.w.servo[4] + ", " + r.w.rcIn(6));
+        }
+    }
+
+    // ------------------------------------------------------------------ j. the mode channel and the toggle channels
+
+    /**
+     * MODE_CH 8 with MODE1..6 all MANUAL: does an override on channel 8 take the rover out of HOLD? And the toggle
+     * channels the Lua script watches (3, 4, 6) - RC4 is RCMAP_YAW: left high, does it block arming?
+     */
+    @Test
+    void j_modeChannelAndToggleChannels() throws Exception {
+        try (Run r = new Run("j-mode-channel", PIXHAWK)) {
+            r.sitl.awaitReady(90_000);
+            r.pi.revive();
+            r.w.log("pre-arm checks pass: " + r.sitl.awaitPreArm(60_000));
+            r.mode(4);
+            r.sleep(500);
+            r.arm(true);
+            r.sleep(500);
+            r.w.log("armed in HOLD: " + r.w.armed + " mode " + r.w.mode);
+            r.w.mark();
+            r.pi.extra[7] = 1500;
+            r.sleep(1500);
+            r.w.log("ch8 override 1500 (first value ever): mode " + r.w.mode);
+            r.mode(4);
+            r.sleep(500);
+            r.pi.extra[7] = 1900;
+            r.sleep(1500);
+            r.w.log("ch8 override 1900 (switch moved): mode " + r.w.mode);
+            r.mode(4);
+            r.sleep(500);
+            r.pi.extra[7] = 1900;
+            r.sleep(1500);
+            r.w.log("ch8 1900 still sent, HOLD asked again: mode " + r.w.mode);
+            r.pi.extra[7] = -1;
+            r.arm(false);
+            r.sleep(500);
+            // RC4 (yaw) high, then released with 0
+            r.pi.extra[3] = 1900;
+            r.pi.sendOverride();
+            r.sleep(150);
+            r.pi.extra[3] = 0;
+            r.sleep(1000);
+            r.w.log("ch4 pulse ended with 0: " + r.w.rcIn(6));
+            r.mode(0);
+            r.arm(true);
+            r.sleep(500);
+            r.w.log("armed " + r.fc.armedFlag());
+            if (r.fc.armedFlag()) r.arm(false);
+            r.pi.extra[3] = 1500;
+            r.sleep(800);
+            r.w.log("ch4 back to 1500: " + r.w.rcIn(6));
+            r.arm(true);
+            r.sleep(500);
+            r.w.log("armed " + r.fc.armedFlag());
+            // RC6 high while armed and driving: anything?
+            r.pi.extra[5] = 1900;
+            r.sleep(800);
+            r.w.log("ch6 1900 while armed: mode " + r.w.mode + " armed " + r.w.armed + " " + r.w.rcIn(6));
+            r.pi.extra[5] = 1500;
+            r.arm(false);
+        }
+    }
+
+    /** The recommended values: drives as before, a stray ch8 now selects HOLD, MANUAL still works, the Pi-dies stop. */
+    @Test
+    void j2_recommendedValues() throws Exception {
+        try (Run r = new Run("j2-recommended-values", RECOMMENDED)) {
+            r.sitl.awaitReady(90_000);
+            r.armManual();
+            r.w.log("armed " + r.fc.armedFlag() + " mode " + r.w.mode);
+            r.pi.throttle = 1650;
+            r.w.await(() -> r.w.speed > 2.0, 10_000);
+            r.w.log("driving " + r.w.speed);
+            r.w.mark();
+            r.pi.extra[7] = 1500;
+            long t = r.w.await(() -> r.w.mode == 4, 3000);
+            r.w.log("ch8 1500 sent while driving: HOLD after " + t + " ms, " + r.w.outputs(2));
+            r.pi.throttle = 1500;
+            r.sleep(1000);
+            r.mode(0);
+            r.sleep(1500);
+            r.w.log("MANUAL asked with ch8 still 1500: mode " + r.w.mode);
+            r.pi.extra[7] = -1;
+            r.pi.throttle = 1650;
+            r.w.await(() -> r.w.speed > 2.0, 10_000);
+            r.sleep(1000);
+            r.w.log("driving again " + r.w.speed + " " + r.w.outputs(2));
+            r.w.mark();
+            r.pi.die();
+            r.w.log("Pi dies");
+            long tn = r.w.await(() -> Math.abs(r.w.servo[1] - 1500) <= 5, 4000);
+            long th = r.w.await(() -> r.w.mode == 4, 4000);
+            r.w.log("RESULT j2: throttle output 1500 after " + tn + " ms, HOLD after " + th + " ms");
+            r.pi.revive();
+            r.pi.throttle = 1500;
+            r.sleep(1500);
+            r.w.log("Pi back: mode " + r.w.mode);
+            r.arm(false);
         }
     }
 
