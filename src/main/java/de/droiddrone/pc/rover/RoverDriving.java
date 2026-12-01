@@ -1,0 +1,128 @@
+package de.droiddrone.pc.rover;
+
+import de.droiddrone.pc.Joystick;
+
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+
+/**
+ * Which controller drives a rover - the pad or the radio - and the pad's part of each poll of JoystickService. One per
+ * connection; nothing at all for a vehicle that flies (the radio's input goes on exactly as before).
+ * <p>
+ * The choice ({@link #PICK_KEY}): AUTO (the default) - a radio (a joystick GLFW does not call a gamepad) is there: the
+ * radio; else the pad. PAD - the pad, never the radio (the pad gone: no sticks). RADIO - the radio as for a drone.
+ * A change of controller while sticks go out leaves {@link #SWITCH_GAP_MS} without frames first, so the RC session
+ * takes the new one only by its start rule (sticks at rest), never as a quick resume.
+ */
+public final class RoverDriving {
+    public static final String PICK_KEY = "rover.input";
+
+    public enum Pick {
+        AUTO, PAD, RADIO;
+
+        /** The saved choice; AUTO when missing or unknown. */
+        public static Pick parse(String saved) {
+            if (saved != null) for (Pick p : values()) if (p.name().equalsIgnoreCase(saved.trim())) return p;
+            return AUTO;
+        }
+    }
+
+    /** Which controller drives. */
+    public enum Use { PAD, RADIO }
+
+    /** No frames this long when the controller changes: longer than the RC session's quick resume (2 s). */
+    public static final long SWITCH_GAP_MS = 2500;
+
+    /** What a poll gives the RC session when the pad's side decides: a frame, or none (frame null). */
+    public record Out(short[] frame) {}
+
+    private static final Out NO_FRAME = new Out(null);
+
+    private final RoverLinkPort port;
+    private final DriveInput drive;
+    private final GamepadInput pad;
+    private final Supplier<Pick> pick;
+    private final LongSupplier clock;
+    private Use using;
+    private long gapUntil;
+
+    public RoverDriving(RoverLinkPort port, DriveInput drive, GamepadInput pad, Supplier<Pick> pick, LongSupplier clock) {
+        this.port = port;
+        this.drive = drive;
+        this.pad = pad;
+        this.pick = pick == null ? () -> Pick.AUTO : pick;
+        this.clock = clock;
+    }
+
+    /** Pure: who drives, by the choice and what is plugged in. */
+    public static Use decide(Pick pick, boolean padPresent, boolean radioPresent) {
+        return switch (pick == null ? Pick.AUTO : pick) {
+            case PAD -> Use.PAD;
+            case RADIO -> Use.RADIO;
+            case AUTO -> radioPresent || !padPresent ? Use.RADIO : Use.PAD;
+        };
+    }
+
+    /**
+     * Each poll, on the joystick thread. Null: not the pad's - the radio's state goes to the RC session as before. Else
+     * the pad's frame for the session, or none (Out.frame null: the session hears "no input" and stops the sticks).
+     * @param radioState JoystickService's reading of its selected device (null: none)
+     * @param selected   JoystickService's selected device (null: none)
+     */
+    public Out poll(Joystick.State radioState, Joystick.Info selected) {
+        long now = clock.getAsLong();
+        if (!port.isGroundVehicle()) {
+            drive.service();
+            using = null;
+            return null;
+        }
+        PadReading r = pad.poll(selected, now);
+        boolean selectedIsPad = selected != null && pad.isPad(selected);
+        boolean radioPresent = radioState != null && selected != null && !selectedIsPad;
+        Pick p = pick.get();
+        // AUTO keeps the pad while it is the one in use and only blips: its loss is the pad's (no frames), not the radio's turn
+        boolean padThere = pad.present() || using == Use.PAD && p == Pick.AUTO && !radioPresent;
+        Use want = decide(p, padThere, radioPresent);
+        if (want != using) {
+            if (using != null && hadInput) gapUntil = now + SWITCH_GAP_MS; // the old one may have had sticks going out
+            using = want;
+        }
+        if (want == Use.RADIO) {
+            hadInput = radioPresent;
+            short[] last = drive.tick(null); // the pad not driving: its last aim stops, its sticks centred once if it was
+            drive.service();
+            if (last != null) return new Out(last);
+            return now < gapUntil ? NO_FRAME : null;
+        }
+        hadInput = r != null;
+        short[] frame = drive.tick(r);
+        if (frame != null && r == null) return new Out(frame); // the pad gone: the centred frame goes, gap or not
+        return now < gapUntil ? NO_FRAME : new Out(frame);
+    }
+
+    /** The controller in use had input at the last poll. */
+    private boolean hadInput;
+
+    /** Who drives now (null: not a rover, or not decided yet). */
+    public Use using() {
+        return using;
+    }
+
+    public DriveInput drive() {
+        return drive;
+    }
+
+    /** A pad is there now, and its name. */
+    public boolean padPresent() {
+        return pad.present();
+    }
+
+    public String padName() {
+        return pad.name();
+    }
+
+    /** The link to this rover (the screen asks it whether the vehicle drives). */
+    public RoverLinkPort port() {
+        return port;
+    }
+}
