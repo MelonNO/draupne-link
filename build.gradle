@@ -101,6 +101,8 @@ tasks.withType(Test).configureEach {
 
 // The test bench's tags (docs/TESTING.md): run by the bench tasks further down, never by `test`.
 def benchTags = ['benchself', 'explore', 'ui', 'badlink', 'edge', 'soak', 'night', 'emulator', 'sitl', 'finding', 'ardusitl', 'lab']
+// the rover's ArduRover SITL gate and experiments (gradlew roverSitl): never run by `test`
+benchTags += ['roversitl']
 // >>> R4, the hardware rig: its two tags are the bench's too - never run by `test`, perfTest, quarantineTest or CI
 benchTags += ['hw', 'hwphone']
 // <<< R4
@@ -534,6 +536,37 @@ tasks.register('fleetSitl', Test) {
     include '**/sitl/**'
     maxParallelForks = 1
     systemProperty 'bench.build', layout.buildDirectory.get().asFile.path // the SITL lab's phone app (build/flight-bench)
+}
+
+// rover: ArduRover SITL (ArduPilot's Windows build in %LOCALAPPDATA%\DraupneRover\sitl\rover, or DRAUPNE_ROVER_SITL):
+// the rover gate (RoverSitlGateTest) and the experiments behind docs/rover/SITL-FINDINGS.md (RoverSitlExperiments, one
+// at a time with --tests). Instance 40 (TCP 6160), away from the Copter lab. Real time; skipped without the build.
+tasks.register('roverSitl', Test) {
+    group = 'bench'
+    description = 'The rover gate and experiments against ArduRover SITL (tag roversitl)'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'roversitl' }
+    include '**/sitl/**'
+    maxParallelForks = 1
+    outputs.upToDateWhen { false }
+    testLogging { events 'passed', 'failed', 'skipped'; exceptionFormat 'full'; showStandardStreams = true }
+    // -ProverParallel=n: n experiments side by side, each its own SITL instance (40 - 47); default one at a time
+    def par = (project.findProperty('roverParallel') ?: '1').toString()
+    systemProperty 'junit.jupiter.execution.parallel.enabled', par == '1' ? 'false' : 'true'
+    systemProperty 'junit.jupiter.execution.parallel.mode.default', 'concurrent'
+    systemProperty 'junit.jupiter.execution.parallel.config.strategy', 'fixed'
+    systemProperty 'junit.jupiter.execution.parallel.config.fixed.parallelism', par
+}
+
+// rover: one simulated rover until Enter or tools/rover/rover-sitl.ps1 stop (RoverSitlMain); -Pinstance= (default 40)
+tasks.register('roverSitlRun', JavaExec) {
+    group = 'bench'
+    description = 'One ArduRover SITL rover for trying the Pi program and the PC against (tools/rover/rover-sitl.ps1)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'de.droiddrone.pc.sitl.RoverSitlMain'
+    standardInput = System.in
+    args((project.findProperty('instance') ?: '40').toString())
 }
 
 // fleet: the SITL lab for trying and flying DRAUPNE Link by hand (sitl-fleet.ps1): -Psettings=<file>, and for one run
