@@ -38,6 +38,13 @@ import java.util.function.LongSupplier;
  * ArduPilot drone (or one not known yet) with the radio's ARM on, READING FC lasts until the state is known - the give-up
  * sent ARM on to a drone whose state nobody knew, and ArduPilot armed on it. ARMED then: live, ARM as the radio has it
  * (or kept on: the ARM latch); DISARMED: the ARM gate holds it (on from the start).
+ * <p>
+ * Rover work (2026-12-01): on a ground vehicle ({@link ArduVehicle#ROVER}) "throttle low" is FULL REVERSE. Its safe
+ * sticks are the centre: steering (the frame's roll) and throttle both within RoverRules.CENTRE_BAND_US of 1500 - to
+ * start, to arm (the ARM gate) and for the idle sticks. While a link that says it is a rover hasn't said what its FC is
+ * ({@link ArduVehicle#resolve} null) no sticks go out at all (READING FC). And nothing of Copter's modes: no GPS RESCUE
+ * RTL, no mode kept or sent by command for the mode switch - its channel goes out as the radio has it. A drone's link
+ * is COPTER from its first frame: everything as before.
  */
 public class RcSession {
     /** Throttle must be at or below this before RC output starts, so a link-up never spins motors unexpectedly. */
@@ -166,6 +173,38 @@ public class RcSession {
         armBlocked = () -> link.getTelemetry().isPhoneInstalling(MonoClock.ms());
         // 2026-12-01 (Q-87): a phone app before F-191's fix (or one not known yet) gets no "ignore" - as before Q-4
         phoneKeepsMode = () -> phoneKeepsMode(link.getTelemetry().getPhonePcBuild());
+        vehicle = link::vehicle; // rover work: what the link drives or flies (null: a rover's, not known yet)
+    }
+
+    /** Rover work: what the link drives or flies now; null: not known yet (a rover hint only). Tests: COPTER. */
+    private volatile java.util.function.Supplier<ArduVehicle> vehicle = () -> ArduVehicle.COPTER;
+    /** The vehicle as the last frame judged it (null: not known). */
+    private volatile ArduVehicle vehicleNow = ArduVehicle.COPTER;
+
+    /** Rover work: where the vehicle's kind comes from (the app: ControlLink.vehicle); null result: not known yet. */
+    public void setVehicle(java.util.function.Supplier<ArduVehicle> v) {
+        vehicle = v == null ? () -> ArduVehicle.COPTER : v;
+    }
+
+    /** Rover work: the vehicle as the last frame judged it; null: not known yet. */
+    public ArduVehicle vehicleNow() {
+        return vehicleNow;
+    }
+
+    /** The last frame's vehicle drives on the ground (the centre rules). */
+    private boolean groundNow() {
+        ArduVehicle v = vehicleNow;
+        return v != null && v.ground();
+    }
+
+    /** Copter's modes apply (GPS RESCUE's RTL, the mode switch's hold and commands): a copter known, as before. */
+    private boolean copterModes() {
+        return vehicleNow == ArduVehicle.COPTER;
+    }
+
+    /** The safe sticks to start with: a copter's throttle at the bottom, a ground vehicle's centre. */
+    private boolean sticksSafe(short[] ch, boolean ground) {
+        return ArduVehicle.sticksSafe(ch, ground, THROTTLE_SAFE_MAX);
     }
 
     /**
@@ -401,10 +440,15 @@ public class RcSession {
      * arm - ARM may have moved since Drone setup read it.
      */
     static short[] idleSticks(short[] frame, ArmSwitch arm) {
+        return idleSticks(frame, arm, false);
+    }
+
+    /** As above; ground (rover work): the throttle centred (1500) too - low is full reverse on a ground vehicle. */
+    static short[] idleSticks(short[] frame, ArmSwitch arm, boolean ground) {
         if (arm == null) return null; // where ARM is isn't known yet: nothing sent rather than a guess
         short[] out = frame.length > arm.channel() ? frame.clone() : java.util.Arrays.copyOf(frame, arm.channel() + 1);
         for (int i = 0; i < 3; i++) out[i] = (short) RcMapper.MID_CHANNEL_LEVEL;
-        out[PcConfig.THROTTLE_INDEX] = (short) RcMapper.MIN_CHANNEL_LEVEL;
+        out[PcConfig.THROTTLE_INDEX] = (short) ArduVehicle.restingThrottle(ground);
         for (int v : new int[]{RcMapper.MIN_CHANNEL_LEVEL, RcMapper.MAX_CHANNEL_LEVEL, RcMapper.MID_CHANNEL_LEVEL}) {
             out[arm.channel()] = (short) v;
             if (!arm.on(out)) break;
@@ -414,7 +458,7 @@ public class RcSession {
 
     /** The radio's frame passes the arm gate: throttle low, the arm switch known and off (idle sticks need it, H1). */
     private boolean passesArmGate(short[] frame) {
-        return frame[PcConfig.THROTTLE_INDEX] <= THROTTLE_SAFE_MAX && armSwitch != null && !armSwitch.on(frame);
+        return sticksSafe(frame, groundNow()) && armSwitch != null && !armSwitch.on(frame);
     }
 
     /** This frame beeps: BEEPER held (for under BEEPER_MAX_MS), set up and free, and the FC freshly DISARMED. */
@@ -635,6 +679,7 @@ public class RcSession {
      * STABILIZE ({@link #byCommand}).
      */
     public int pilotModeNow() {
+        if (vehicle.get() != ArduVehicle.COPTER) return -1; // rover work: Copter's numbers only for a copter
         if (rescueOnNow && rescueMovedAt >= modeSwitch.movedAt()) return de.droiddrone.pc.ArduModes.RTL;
         if (modeKeptNow(fcArmedNow.getAsBoolean() || clock.getAsLong() < handedOverUntil)) return de.droiddrone.pc.ArduModes.LOITER;
         return byCommand(modeSwitch.settledMode());
@@ -663,6 +708,7 @@ public class RcSession {
     private void rescue(short[] ch, boolean fcArmed, boolean fcDisarmed, long now) {
         java.util.function.IntConsumer m = rescueMode;
         int i = rescueIndex;
+        if (!copterModes()) return; // rover work: GPS RESCUE sends Copter's RTL - nothing on a rover (not rover-correct yet)
         if (m == null || ch == null || i < 4 || i >= ch.length || !armGateOn.getAsBoolean()) return;
         boolean on = ch[i] > ArmThrottleGate.ON_ABOVE_US;
         rescueOnNow = on;
@@ -728,6 +774,10 @@ public class RcSession {
      * before it isn't known, and a drone whose switch nobody moved gets no mode of it.
      */
     private void rescueAfterModeOut(short[] out, boolean fcArmed, boolean fcDisarmed, long now) {
+        if (!copterModes()) { // rover work: no Copter mode by command
+            rescuePending = -1;
+            return;
+        }
         int i = modeSwitchAt;
         if (out != null && i >= 4 && i < out.length) {
             short v = out[i];
@@ -875,7 +925,8 @@ public class RcSession {
     /** ARM is held off (throttle up, PREARM off, or on from the start) - the words for the pilot; null: not held. */
     public String armHeldWhy() {
         ArmThrottleGate g = armGate;
-        return g == null || !g.held() ? null : g.heldForSwitch() ? ARM_HELD_SWITCH : g.heldForPrearm() ? ARM_HELD_PREARM : ARM_HELD;
+        return g == null || !g.held() ? null : g.heldForSwitch() ? ARM_HELD_SWITCH : g.heldForPrearm() ? ARM_HELD_PREARM
+                : g.heldForSticks() ? ARM_HELD_CENTRE : ARM_HELD;
     }
 
     public static final String ARM_HELD = "THROTTLE WAS UP: ARM OFF, THROTTLE DOWN, ARM AGAIN";
@@ -891,6 +942,9 @@ public class RcSession {
         String held = armHeldWhy();
         return held != null ? held : armLatchWhy();
     }
+
+    /** Rover work: the ARM gate held ARM on a ground vehicle because the sticks were not centred. */
+    public static final String ARM_HELD_CENTRE = "STICKS NOT CENTRED: ARM OFF, CENTRE STICKS, ARM AGAIN";
 
     /** The radio's ARM switch is on (an ArduPilot drone's AUX, as the gate reads it). */
     public boolean isArduArmSwitchOn() {
@@ -928,6 +982,11 @@ public class RcSession {
 
     private void onFrame(Joystick.State state, short[] channels) {
         long now = clock.getAsLong();
+        // rover work: what the link drives or flies, judged once a frame (null: a rover's link, its FC not known yet)
+        ArduVehicle vehicleKind = vehicle.get();
+        vehicleNow = vehicleKind;
+        boolean ground = vehicleKind != null && vehicleKind.ground();
+        boolean vehicleUnknown = vehicleKind == null;
         int beeperAt = beeperChannelNow(); // 2026-12-01 (Q-81): an ArduPilot drone's Lost Copter Sound AUX, else AUX14
         boolean beep = channels != null && beepNow(now, beeperAt);
         beeping = beep;
@@ -946,9 +1005,13 @@ public class RcSession {
             // is not held OFF for that word: OFF would disarm it in the air
             boolean mayFly = !gateDisarmed && now < handedOverUntil;
             // S6 (review 2026-11-25): the FC's ARMED too - only that, or the switch off, ends a hold (not a telemetry gap)
-            if (gate.apply(channels, PcConfig.THROTTLE_INDEX, THROTTLE_SAFE_MAX, gateDisarmed, fcArmedNow.getAsBoolean(), mayFly))
+            // rover work: a ground vehicle's ARM needs the sticks centred - and so does one whose kind isn't known yet (only
+            // a rover's link is ever that)
+            if (gate.apply(channels, PcConfig.THROTTLE_INDEX, THROTTLE_SAFE_MAX, gateDisarmed, fcArmedNow.getAsBoolean(), mayFly,
+                    ground || vehicleUnknown))
                 events.accept(gate.heldForSwitch() ? "ARM refused: the ARM switch was already on. ARM off, then ARM."
                         : gate.heldForPrearm() ? "ARM refused: PREARM is off. ARM off, PREARM on, then ARM."
+                        : gate.heldForSticks() ? "ARM refused: sticks not centred. ARM off, centre the sticks, then ARM."
                         : "ARM refused: throttle not at the bottom. ARM off, throttle down, then ARM.");
         }
         lastChannels = channels;
@@ -993,6 +1056,12 @@ public class RcSession {
             rcEnabled = false;
             lostAt = 0;
         }
+        if (vehicleUnknown && rcEnabled) {
+            // rover work: a rover's link whose FC isn't known (yet, or any more): no sticks - its Pi stops it (HOLD)
+            events.accept("Vehicle kind not known - RC output off until it is.");
+            rcEnabled = false;
+            lostAt = 0;
+        }
         if (channels == null) {
             if (rcEnabled) {
                 events.accept("Joystick lost or mapping incomplete - RC output stopped.");
@@ -1006,7 +1075,11 @@ public class RcSession {
             // S1 (review 2026-11-25): a blip resumes with ARM kept on as it was (it was let go in the blip, and ARM went
             // out OFF: a disarm in the air); any other start decides it anew below
             if (!blip) armLatch = false;
-            if (blip) {
+            if (vehicleUnknown) {
+                // rover work: a link that says it is a rover, its FC not known yet - which stick is safe isn't known
+                // either: nothing goes out until it is (READING FC)
+                reading = true;
+            } else if (blip) {
                 rcEnabled = true;
                 events.accept("Joystick back after " + (now - lostAt) + " ms - RC output resumed.");
             } else if (fcArmed) {
@@ -1042,9 +1115,11 @@ public class RcSession {
                 // the throttle alone, sent ARM on to a drone whose state wasn't known, and ArduPilot armed on it. Its
                 // first word decides: ARMED (taken over in the air) goes live as above, DISARMED goes to the ARM gate
                 reading = true;
-            } else if (channels[PcConfig.THROTTLE_INDEX] <= THROTTLE_SAFE_MAX && (armSwitch == null || !armSwitch.on(channels))) {
+            } else if (sticksSafe(channels, ground) && (armSwitch == null || !armSwitch.on(channels))) {
+                // rover work: a ground vehicle's sticks start centred (low throttle is full reverse); a copter's as before
                 rcEnabled = true;
-                events.accept(armSwitch == null ? "Throttle low - RC output enabled." : "Throttle low, arm switch off - RC output enabled.");
+                events.accept(ground ? "Sticks centred - RC output enabled."
+                        : armSwitch == null ? "Throttle low - RC output enabled." : "Throttle low, arm switch off - RC output enabled.");
                 keepModeAtStart(false);
             }
             if (rcEnabled || !blip) lostAt = 0;
@@ -1053,7 +1128,7 @@ public class RcSession {
         watchLoss(channels, now, unheard, fcArmed, fcDisarmed);
         // only while the radio itself is at rest (throttle low, ARM off): an idle frame can't carry a live switch then
         if (channels != null && passesArmGate(channels) && (idleSentAt == 0 || now - idleSentAt >= IDLE_STICKS_EVERY_MS)) {
-            short[] idle = idleSticks(withBeeper(channels, beeperChannel, false), armSwitch);
+            short[] idle = idleSticks(withBeeper(channels, beeperChannel, false), armSwitch, ground);
             if (idle != null && link.sendIdleSticks(idle)) idleSentAt = now;
         }
         if (rcEnabled && frozenHolds(now)) return;
@@ -1106,7 +1181,7 @@ public class RcSession {
         // no arm switch known: the throttle alone, as at the start - and once a watch (a throttle resting at the limit
         // would stop and start them tick by tick)
         boolean couldArm = armSwitch != null ? armSwitch.on(channels)
-                : !lossStopped && channels[PcConfig.THROTTLE_INDEX] > THROTTLE_SAFE_MAX;
+                : !lossStopped && !sticksSafe(channels, groundNow()); // rover work: out of the centre on a ground vehicle
         if (fcDisarmed && rcEnabled && couldArm) {
             if (now - lossWatchSince < FC_ARMED_FRESH_MS) return; // may be the last status before the loss: wait
             if (now - disarmedSince < DISARMED_CONFIRM_MS) return; // one status alone stops nothing: the next one too
@@ -1161,9 +1236,11 @@ public class RcSession {
         if (armBlocked.getAsBoolean()) return "PHONE UPDATING";
         if (readingFc) return "READING FC";
         if (armSwitch != null && armSwitch.isUnknown(ch)) return "ARM SWITCH NOT SENT";
-        boolean throttle = ch[PcConfig.THROTTLE_INDEX] > THROTTLE_SAFE_MAX;
+        boolean ground = groundNow();
+        boolean throttle = !sticksSafe(ch, ground);
         boolean arm = armSwitch != null && armSwitch.on(ch);
-        return throttle && arm ? "THROTTLE DOWN, ARM OFF" : arm ? "ARM SWITCH OFF" : "THROTTLE DOWN";
+        String sticks = ground ? "CENTRE STICKS" : "THROTTLE DOWN"; // rover work: low throttle is full reverse on a rover
+        return throttle && arm ? sticks + ", ARM OFF" : arm ? "ARM SWITCH OFF" : sticks;
     }
 
     /**
@@ -1257,7 +1334,8 @@ public class RcSession {
         // 2026-11-25 (test day, AG-REVIEW): a move since this session began (waiting for the FC's state) is the pilot's
         // mode already - F-118 stops the new lead's way out for it - so nothing is kept over it. F-215 (2026-11-26): once
         // it stands at a mode HOLD_ENDS_AT has; still on its way, or at ACRO or STABILIZE, kept as any take-over in the air
-        boolean keep = armed && modeSwitchAt >= 4 && !pilotsModeStands();
+        // rover work: never on a rover - the hold ends with a Copter mode by command
+        boolean keep = armed && modeSwitchAt >= 4 && !pilotsModeStands() && copterModes();
         // 2026-12-01 (Q-87): a phone app too old to pass "ignore" on would lose every stick frame - as before Q-4 then
         if (keep && !phoneKeepsMode.getAsBoolean()) {
             keep = false;
@@ -1318,6 +1396,10 @@ public class RcSession {
      */
     private short[] withModeSwitch(short[] ch, boolean fcArmed, boolean fcDisarmed, long now) {
         if (ch == null) return null;
+        if (!copterModes()) { // rover work: the mode channel as the radio has it - no Copter mode by command, no "ignore"
+            modeKept = false;
+            return ch;
+        }
         if (modeKept && fcDisarmed) modeKept = false; // landed: the next arming is the switch's
         int i = modeSwitchAt;
         if (i < 4 || i >= ch.length) return ch;
@@ -1381,6 +1463,7 @@ public class RcSession {
 
     /** F-215: a mode to the FC for the mode switch (setModeCommand's, else GPS RESCUE's); nothing without either. */
     private void toFc(int mode) {
+        if (!copterModes()) return; // rover work: Copter's numbers only for a copter
         java.util.function.IntConsumer c = modeCommand;
         if (c == null) c = rescueMode;
         if (c != null && mode >= 0) c.accept(mode);

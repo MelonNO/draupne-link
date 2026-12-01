@@ -2228,6 +2228,10 @@ public class ControlLink {
         if (telemetry.getPhonePcBuild() < FC_COMMAND_MIN_PC_BUILD) return false;
         FcInfo fc = fcInfo;
         if (fc == null || fc.getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT) return false;
+        if (!vehicleForCommands().tunnelAllowed(frames)) { // rover work: nothing that moves a rover or changes its mode
+            refusedForGround("MAVLink command");
+            return false;
+        }
         try {
             UdpPacketData p = new UdpPacketData(de.droiddrone.common.MavTunnel.PACKET);
             p.daos.write(frames, 0, frames.length);
@@ -2244,6 +2248,10 @@ public class ControlLink {
      * only. One datagram (IP fragments it over 4G); the caller sends it again until the phone's status names the block.
      */
     public boolean sendMissionBlock(byte[] packet) {
+        if (vehicleForCommands().ground()) { // rover work: routes are Copter's (heights, takeoff, landing) - not for a rover yet
+            refusedForGround("Route");
+            return false;
+        }
         return sendTunnelLike(packet);
     }
 
@@ -2284,20 +2292,27 @@ public class ControlLink {
         if (telemetry.getPhonePcBuild() < FC_COMMAND_MIN_PC_BUILD) return false;
         FcInfo fc = fcInfo;
         if (fc == null || fc.getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT) return false;
+        ArduVehicle v = vehicleForCommands();
+        if (!v.commandAllowed(command)) { // rover work: a Copter number never goes to a rover
+            de.droiddrone.common.FcCommand k = de.droiddrone.common.FcCommand.read(command, command.length);
+            refusedForGround(k != null && k.kind == de.droiddrone.common.FcCommand.MODE ? "Mode number " + k.mode
+                    : "Command " + describe(command, v));
+            return false;
+        }
         try {
             for (int i = 0; i < 2; i++) socket.send(new DatagramPacket(command, command.length, remoteIp, remotePort));
-            log("Command to the FC: " + describe(command));
+            log("Command to the FC: " + describe(command, v));
             return true;
         } catch (IOException e) {
             return false;
         }
     }
 
-    private static String describe(byte[] c) {
+    private static String describe(byte[] c, ArduVehicle v) {
         de.droiddrone.common.FcCommand k = de.droiddrone.common.FcCommand.read(c, c.length);
         if (k == null) return "?";
         return switch (k.kind) {
-            case de.droiddrone.common.FcCommand.MODE -> ArduModes.name(k.mode, 0);
+            case de.droiddrone.common.FcCommand.MODE -> v.ground() ? v.modeName(k.mode) : ArduModes.name(k.mode, 0);
             case de.droiddrone.common.FcCommand.MISSION_START -> "START";
             case de.droiddrone.common.FcCommand.PAUSE -> "PAUSE";
             case de.droiddrone.common.FcCommand.CONTINUE -> "CONTINUE";
@@ -2621,6 +2636,45 @@ public class ControlLink {
 
     public FcInfo getFcInfo() {
         return fcInfo;
+    }
+
+    // ------------------------------------------------------------------ rover work (2026-12-01)
+
+    /** Whoever connected says the far end is a rover (its name is a rover's: Names.Kind.ROVER). */
+    private volatile boolean roverNamed;
+
+    /** Rover work: the far end's name is a rover's (Connection / MainWindow, when it connects by name). */
+    public void setRoverNamed(boolean rover) {
+        roverNamed = rover;
+    }
+
+    /** Rover work: something says the far end is a rover's Pi - its version ("-rover.M") or its name. */
+    public boolean roverHint() {
+        return roverNamed || telemetry.isRoverApp();
+    }
+
+    /**
+     * Rover work: what this link drives or flies (ArduVehicle.resolve: the FC's MAV_TYPE, else the rover hint); null:
+     * a rover's link whose FC isn't known yet. A drone's link with nothing known yet: COPTER, as before.
+     */
+    public ArduVehicle vehicle() {
+        return ArduVehicle.resolve(fcInfo, roverHint());
+    }
+
+    /** What commands are judged by: the vehicle, or ROVER's rules while a rover's isn't known (the stricter). */
+    ArduVehicle vehicleForCommands() {
+        ArduVehicle v = vehicle();
+        return v == null ? ArduVehicle.ROVER : v;
+    }
+
+    /** When a refusal for a ground vehicle was last logged: one line a second at most. */
+    private volatile long groundRefusedSaidAt;
+
+    private void refusedForGround(String what) {
+        long now = MonoClock.ms();
+        if (now - groundRefusedSaidAt < 1000) return;
+        groundRefusedSaidAt = now;
+        log("Rover: " + what + " not sent - not for a ground vehicle.");
     }
 
     public long getRcFramesSent() {

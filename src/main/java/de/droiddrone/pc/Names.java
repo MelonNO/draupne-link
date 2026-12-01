@@ -24,7 +24,7 @@ import java.util.function.Consumer;
  * The packets, on the link port, each starting with the link key (another key: dropped without a word):
  * <pre>
  * NAME_QUERY  [0x73][key UTF]                                             who are you?
- * NAME_REPLY  [0x74][key UTF][kind u8: 0 phone, 1 PC][name UTF][device UTF][version UTF]   (name "" = none yet)
+ * NAME_REPLY  [0x74][key UTF][kind u8: 0 phone, 1 PC, 2 rover][name UTF][device UTF][version UTF]   (name "" = none yet)
  * NAME_ASSIGN [0x75][key UTF][name UTF]                                   the master PC names a phone
  * </pre>
  */
@@ -43,12 +43,31 @@ public final class Names {
     private static final String PREFIX = "name.";
 
     public enum Kind {
-        PHONE("Mobile"), PC("PC");
+        /**
+         * ROVER (rover work, 2026-12-01): a ground vehicle's Pi, which speaks the phone's protocol - RoverAlpha ...; its
+         * reply's kind byte is 2. A PC from before drops a reply of a kind it doesn't know (never filed), by design.
+         */
+        PHONE("Mobile"), PC("PC"), ROVER("Rover");
 
         public final String prefix;
 
         Kind(String prefix) {
             this.prefix = prefix;
+        }
+
+        /** The kind byte of a NAME_REPLY. */
+        public int wire() {
+            return this == PHONE ? 0 : this == PC ? 1 : 2;
+        }
+
+        /** The kind of a NAME_REPLY's byte; null for one this PC doesn't know (the reply is dropped). */
+        public static Kind ofWire(int b) {
+            return b == 0 ? PHONE : b == 1 ? PC : b == 2 ? ROVER : null;
+        }
+
+        /** A vehicle this PC can connect to: a phone's drone or a rover (not a PC). */
+        public boolean vehicle() {
+            return this != PC;
         }
 
         public String name(int letter) {
@@ -421,7 +440,7 @@ public final class Names {
      */
     public static byte[] reply(String key, Kind kind, String name, String device, String version, String stanag) {
         return packet(NAME_REPLY, key, out -> {
-            out.writeByte(kind == Kind.PHONE ? 0 : 1);
+            out.writeByte(kind == null ? 1 : kind.wire());
             out.writeUTF(nz(name));
             out.writeUTF(nz(device));
             out.writeUTF(nz(version));
@@ -464,7 +483,7 @@ public final class Names {
             in.readUTF();
             int kind = in.readUnsignedByte();
             String name = in.readUTF(), device = in.readUTF(), version = in.readUTF();
-            Kind k = kind == 0 ? Kind.PHONE : kind == 1 ? Kind.PC : null;
+            Kind k = Kind.ofWire(kind); // 2: a rover (an older PC drops it here)
             if (k == null || !name.isEmpty() && !isValidName(name, k)) return null; // not a DRAUPNE name: never filed
             int[] power = {POWER_UNKNOWN};
             boolean[] flown = {false};
