@@ -203,7 +203,7 @@ class RoverPiMoreTest {
         assertEquals("serial:/dev/ttyACM0:921600", o.fc);
         assertEquals("RoverDelta", o.name);
         assertEquals(5, o.armIndex);
-        assertEquals(PiLink.DEFAULT_PORT, o.port);
+        assertEquals(new RoverPi.Options().port, o.port, "the phone's port by default");
         assertEquals(LOOP, o.bind);
         assertThrows(IllegalArgumentException.class, () -> RoverPi.Options.parse(new String[]{"--nonsense", "1"}));
         assertThrows(IllegalArgumentException.class, () -> FcWires.open("serial:"));
