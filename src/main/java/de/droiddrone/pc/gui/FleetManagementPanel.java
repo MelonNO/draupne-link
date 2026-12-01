@@ -842,7 +842,10 @@ final class FleetManagementPanel extends JPanel {
         // SAFE TO AUTOLAUNCH, LOW BATTERY, CHECK-IN OVERDUE or LISTENING, VIRTUAL
         double s = signScale(h);
         DroneIcons.paintSign(g, FleetCards.sign(c), SIGN_CX, cy, s, Double.NaN, FleetCards.signColor(c));
-        if (c.ground()) DroneIcons.paintGroundMark(g, SIGN_CX, cy, s, FleetCards.signColor(c)); // rover work: wheels under it
+        if (c.ground()) { // rover work: wheels under it, in the sign's colour (signColor null: the sign's own)
+            java.awt.Color gc = FleetCards.signColor(c);
+            DroneIcons.paintGroundMark(g, SIGN_CX, cy, s, gc != null ? gc : FleetCards.sign(c).color());
+        }
         if (c.blind()) { // 1.0.64: overwatching, seeing nothing - the eye crossed out
             AffineTransform saved = g.getTransform();
             g.translate(SIGN_CX, cy);

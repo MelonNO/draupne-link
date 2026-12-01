@@ -95,6 +95,27 @@ class RoverScreenTest {
         assertEquals("PC", NameMapDialog.kindWord(de.droiddrone.pc.Names.Kind.PC));
     }
 
+    /**
+     * Found by the bench's rover walk (2026-12-02): a rover's FLEET row threw on every paint - its sign's colour is
+     * "the sign's own" (null) and the wheels were drawn in that null.
+     */
+    @Test
+    void aRoversFleetRowPaints() {
+        for (MapView.Kind kind : new MapView.Kind[]{MapView.Kind.STANDBY, MapView.Kind.ACTIVE, MapView.Kind.UNKNOWN}) {
+            FleetCards.Card rover = new FleetCards.Card("RoverAlpha", true, kind, kind.name(), Double.NaN, 0, -1, false, -1, 0, 2000,
+                    3, 1, 9, 0, 0, FleetCards.NO_TEMP, FleetCards.NO_TEMP, null, null, -1, false);
+            assertTrue(rover.ground());
+            BufferedImage img = new BufferedImage(420, 40, BufferedImage.TYPE_INT_ARGB);
+            java.awt.Graphics2D g = img.createGraphics();
+            try {
+                FleetManagementPanel.paintRow(g, rover, 420, 40, false);
+                FleetManagementPanel.paintRow(g, rover, 420, 40, true);
+            } finally {
+                g.dispose();
+            }
+        }
+    }
+
     @Test
     void roversGetWheelsOnTheMapAndTheirOwnModeChips() {
         MapView.NetDrone rover = new MapView.NetDrone("RoverAlpha", 60, 10, "", MapView.Kind.values()[0], false, null, null,
