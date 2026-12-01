@@ -31,9 +31,9 @@ import java.util.concurrent.Executors;
 public class ApkShare implements AutoCloseable {
     // ---- RELEASE PIN: the phone app this PC app hands out. At every release that ships a new phone app, set both
     // ---- to it: its versionName and the SHA-256 flight-app/build.ps1 printed (the flight-VERSION release's APK).
-    public static final String VERSION = bench(0, "2.3.0-pc.64");
+    public static final String VERSION = bench(0, "2.3.0-pc.66-beta");
     /** SHA-256 of the APK built by flight-app/build.ps1 and attached to the flight-VERSION release. */
-    public static final String APK_SHA256 = bench(1, "b0b9c56f0eb7d15ef79690fd7368a179d620cdb91268104df3048843e4449235");
+    public static final String APK_SHA256 = bench(1, "d21bbc3d4b4384cb095b0c5259138cbdfe59094a0c7003fd95a1222bbfbe2c4b");
     // ---- end of the pin
     public static final String APK_NAME = "DRAUPNE-Flight-" + VERSION + ".apk";
     public static final String APK_URL = bench(2, "https://github.com/MelonNO/draupne-link/releases/download/flight-" + VERSION + "/" + APK_NAME);
