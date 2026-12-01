@@ -107,6 +107,8 @@ benchTags += ['roversitl']
 benchTags += ['hw', 'hwphone']
 // rover work: the rover walk (bench/ui/RoverWalkScenario) - its own task, never in `test` or benchUi
 benchTags += ['roverwalk']
+// rover work: the read-only smoke against the REAL rover (pc/gui/RoverRealSmoke) - only ever by benchRoverReal
+benchTags += ['roverreal']
 // <<< R4
 
 test {
@@ -208,6 +210,41 @@ benchTask('benchUi', 'ui & !finding', "The Windows app's scenarios: buttons pres
 // rover work (2026-12-02): the whole app walked against a virtual rover (the Pi program and a made-up ArduRover on loopback)
 benchTask('benchRover', 'roverwalk', "The rover walk: the pilot's steps against a virtual rover, a made-up Xbox pad, no radio").configure {
     systemProperty 'sun.net.maxDatagramSockets', '1000'
+}
+// rover work (2026-12-02): the read-only smoke against the REAL rover on the tailnet - the app as runRover starts it, its own
+// settings folder (-ProverHome=<folder>, or env ROVER_HOME, or -Ddraupne.appData given to Gradle; default as runRover's),
+// the real name service and the real pad (untouched). ROVER_NAME (default Rover), ROVER_WAIT_S (default 60). Never in
+// test, benchUi or benchRover. Its report (steps, two pictures) in build/rover-real.
+tasks.register('benchRoverReal', Test) {
+    group = 'bench'
+    description = 'Read-only smoke against the real rover: find it, PILOT UAV, video, panel, disconnect (RoverRealSmoke)'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'roverreal' }
+    include '**/RoverRealSmoke.class'
+    outputs.upToDateWhen { false }
+    def realHome = project.hasProperty('roverHome') ? file(project.property('roverHome'))
+            : System.getenv('ROVER_HOME') ? file(System.getenv('ROVER_HOME'))
+            : System.getProperty('draupne.appData') ? file(System.getProperty('draupne.appData'))
+            : new File(System.getenv('LOCALAPPDATA') ?: layout.buildDirectory.get().asFile.path, 'DraupneRoverTest')
+    def realReport = layout.buildDirectory.dir('rover-real').get().asFile
+    systemProperty 'draupne.appData', realHome.path
+    systemProperty 'user.home', new File(realHome, 'home').path
+    systemProperty 'org.bytedeco.javacpp.cachedir', "${System.getProperty('user.home')}/.javacpp/cache"
+    systemProperty 'draupne.mark', 'ROVER TEST'
+    systemProperty 'rover.name', System.getenv('ROVER_NAME') ?: (project.findProperty('roverName') ?: 'Rover')
+    systemProperty 'rover.waitS', System.getenv('ROVER_WAIT_S') ?: (project.findProperty('roverWaitS') ?: '60')
+    systemProperty 'rover.report', realReport.path
+    systemProperty 'junit.jupiter.execution.timeout.default', '5 m'
+    maxHeapSize = '2g'
+    reports.junitXml.outputLocation = new File(realReport, 'results')
+    reports.html.outputLocation = new File(realReport, 'results-html')
+    testLogging { events 'passed', 'failed', 'skipped'; showStandardStreams = true }
+    doFirst {
+        new File(realHome, 'home').mkdirs()
+        realReport.mkdirs()
+        logger.lifecycle("benchRoverReal: settings in ${realHome}, report in ${realReport}")
+    }
 }
 benchTask('benchLink', 'badlink & !finding', 'The bad-link table: each kind of bad network against each thing the pilot does')
 benchTask('benchEdge', 'edge & !finding', 'Edge cases: kills, broken files, odd names, clocks, many phones')
