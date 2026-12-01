@@ -45,6 +45,11 @@ import java.util.function.Consumer;
  *   <li>{@code --state <dir>} - the state folder (the lock, the name, rover.properties); default {@code ./rover-state}</li>
  * </ul>
  * In-process (tests, the PC's virtual rover): {@code new RoverPi(options, wire).start()} ... {@code close()}.
+ * <p>
+ * Any PC on the tailnet with the link key may find, watch and pilot the rover; the Pi keeps no PC's address (PiLink:
+ * the phone's session and take-over rules, in memory). Only a session that said ROVER_SET SET_HELLO drives it
+ * (sticks, ARM, modes, the tunnel, ROVER_SET, camera aim); any other is a watcher. ARM never changes the mode: armed in
+ * HOLD, the rover stays in HOLD until the PC sends a mode.
  */
 public final class RoverPi implements AutoCloseable {
     /** The phone app level this program speaks (the PC's pc-build gates) and its own number: "2.3.0-pc.67-rover.1". */
