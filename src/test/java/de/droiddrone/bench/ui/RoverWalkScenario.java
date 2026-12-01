@@ -177,7 +177,8 @@ class RoverWalkScenario {
                 for (int ch = 3; ch <= 18; ch++) {
                     int v = f[ch - 1];
                     boolean output = ch >= 3 && ch <= 6; // the switched outputs' channels: their rest value
-                    rig.check(v == 0xFFFF || v == 0 || output && (v == 1500 || v == 1000), "RC" + ch + " left alone or at an output's rest: " + v);
+                    rig.check(v == 0xFFFF || v == 0 || output && (v == 1500 || v == 1000) || ch == 5 && v == 1100,
+                            "RC" + ch + " left alone, at an output's rest, or lights off (1100, sent from the first frame): " + v);
                 }
 
                 // 7. front diff: X; the true position after the read-back, THROTTLE BLOCKED while it settles
