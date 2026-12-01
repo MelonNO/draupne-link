@@ -648,7 +648,8 @@ final class FleetManagementPanel extends JPanel {
 
     /** A mode button's look: grey text for the mode it is in, yellow for a queued one, red for the rest. */
     private static void mark(JButton b, FleetCards.Card c, int mode) {
-        b.setEnabled(c != null);
+        // rover work: a rover has none of a phone's power modes (standby, deep sleep, overwatch) - off for its card
+        b.setEnabled(c != null && !(c.ground() && mode >= 0));
         b.setBackground(Theme.BG);
         // 2026-11-26 (F-218): a drone with no phone app (the lab's fleet-only drones) - PILOTED and every mode grey, the
         // reason on them; still pressable, as every button here (2026-11-10): a press shakes and says it
@@ -794,7 +795,8 @@ final class FleetManagementPanel extends JPanel {
         private void outOfActionMenu(java.awt.event.MouseEvent e) {
             FleetCards.Card c = card;
             String choice = c == null ? null : outOfActionChoice(c.kind());
-            java.util.List<javax.swing.JMenuItem> fleet = actions.fleetItems(phone); // fleet G1: FOLLOW GROUP
+            // fleet G1: FOLLOW GROUP - never for a rover (rover work: no fleet orders to a ground vehicle)
+            java.util.List<javax.swing.JMenuItem> fleet = c != null && c.ground() ? java.util.List.of() : actions.fleetItems(phone);
             if (choice == null && fleet.isEmpty()) return;
             javax.swing.JPopupMenu menu = TacticalCombo.menu();
             menu.setBackground(Theme.PANEL_2);
