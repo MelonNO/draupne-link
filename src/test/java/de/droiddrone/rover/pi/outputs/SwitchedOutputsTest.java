@@ -257,11 +257,27 @@ class SwitchedOutputsTest {
         intoPress(s, FRONT_DIFF, 20);
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1), "a repeat is the same request");
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 0), "the opposite waits its turn");
+        assertEquals(RESULT_WORKING, s.runUntilResult(FRONT_DIFF, 3000) == RESULT_DONE ? s.so.result(FRONT_DIFF) : -1,
+                "the first one done, the latest still working");
         s.runFor(8000);
         assertEquals(2, s.toggleCount(3));
         assertEquals(RoverOutputsSim.MIN, s.output[3]);
         assertEquals(RESULT_DONE, s.so.result(FRONT_DIFF));
         assertEquals(2, s.countResults(FRONT_DIFF));
+    }
+
+    @Test
+    void theLatestRequestsAnswerStaysWhenAnOlderOneEnds() {
+        RoverOutputsSim s = booted(50);
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
+        intoPress(s, REAR_DIFF, 20);
+        s.speedMs = 3;
+        assertEquals(RESULT_REFUSED_SPEED, s.request(REAR_DIFF, 0));
+        assertEquals(RESULT_REFUSED_SPEED, s.so.result(REAR_DIFF));
+        s.runFor(3000);
+        assertEquals(RESULT_DONE, s.lastResult(REAR_DIFF), "the running one still finished and reported");
+        assertEquals(RESULT_REFUSED_SPEED, s.so.result(REAR_DIFF), "the latest answer is kept");
+        assertEquals(RoverOutputsSim.MAX, s.output[4]);
     }
 
     @ParameterizedTest

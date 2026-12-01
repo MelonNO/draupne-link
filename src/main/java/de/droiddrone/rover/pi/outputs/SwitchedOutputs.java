@@ -117,7 +117,10 @@ public final class SwitchedOutputs {
     // ---- presses
     private final ArrayDeque<Job> queue = new ArrayDeque<>();
     private Job active;
+    /** The answer to the LATEST request of each output (what ROVER_STATE's lastSetResult shows). */
     private final int[] results = new int[AUX_COUNT];
+    /** The job of each output's latest request while it runs; an older job finishing does not change results[]. */
+    private final Job[] latest = new Job[AUX_COUNT];
     /** Per toggled channel: zero frames since the last high one, and when the first of them was sent. */
     private final int[] zeroFrames = new int[AUX_COUNT];
     private final long[] firstZeroMs = new long[AUX_COUNT], lastZeroMs = new long[AUX_COUNT];
@@ -231,11 +234,7 @@ public final class SwitchedOutputs {
                 if (active.phase == Phase.PRESS) markChange(nowMs);
                 finish(active, result);
             }
-            while (!queue.isEmpty()) {
-                Job j = queue.pollFirst();
-                results[j.item] = result;
-                report(j, result);
-            }
+            while (!queue.isEmpty()) finish(queue.peekFirst(), result);
             advance(nowMs);
             ev = drain();
         }
@@ -247,8 +246,10 @@ public final class SwitchedOutputs {
     /**
      * The value to send on {@code rcChannel} in the override frame being built now: {@link OutputsConfig#pressUs}
      * while a press is on, the lights value once lights were asked for, else {@link OutputsConfig#idleUs} (0 =
-     * released) for a diff or gear channel and 0 for lights. 0 for channels this class does not own. Call it for every frame, for every channel except steering and throttle, and send what it
-     * returns: the press timing counts these calls.
+     * released) for a diff or gear channel and 0 for lights. 0 for channels this class does not own.
+     *
+     * <p>Call it once per frame for every channel except steering and throttle, only for frames that are really sent,
+     * with a monotonic clock, and send exactly what it returns: the press and release timing count these calls.
      */
     public int channelUs(int rcChannel, long nowMs) {
         List<Runnable> ev;
@@ -290,7 +291,10 @@ public final class SwitchedOutputs {
         return POS_BETWEEN;
     }
 
-    /** The latest result of an output: RESULT_WORKING while queued or running, RESULT_NONE before any request. */
+    /**
+     * The answer to the latest request of an output: RESULT_WORKING while it is queued or running, then its final
+     * result; RESULT_NONE before any request. An older request finishing later does not change it.
+     */
     public synchronized int result(int item) {
         return item < 0 || item >= AUX_COUNT ? RESULT_UNKNOWN_ITEM : results[item];
     }
@@ -312,10 +316,6 @@ public final class SwitchedOutputs {
 
     synchronized boolean fresh(long nowMs) {
         return anyReading && nowMs - lastReadingMs <= cfg.staleMs;
-    }
-
-    synchronized int rawUs(int item) {
-        return lastUs[item];
     }
 
     synchronized boolean everChanged() {
@@ -373,29 +373,36 @@ public final class SwitchedOutputs {
         boolean sameActive = active != null && active.item == item;
         if (sameActive && active.want == wantOn) {
             if (queued != null) queue.remove(queued); // a later opposite wish is overruled by this repeat
-            results[item] = RESULT_WORKING;
-            return RESULT_WORKING;
+            return answer(item, RESULT_WORKING, active);
         }
         int refuse = refusal();
         if (refuse == RESULT_NONE && !sameActive) {
             int pos = position(item, nowMs);
             if (pos == want) {
                 if (queued != null) queue.remove(queued);
-                results[item] = RESULT_DONE;
-                return RESULT_DONE;
+                return answer(item, RESULT_DONE, null);
             }
             if (pos != POS_OFF && pos != POS_ON) refuse = RESULT_NO_FC;
         }
         if (refuse != RESULT_NONE) {
             if (queued != null) queue.remove(queued); // the newest wish was refused: no older one goes ahead
-            if (!sameActive) results[item] = refuse;
-            return refuse;
+            return answer(item, refuse, null);
         }
-        if (queued != null) queued.want = wantOn;
-        else queue.addLast(new Job(item, wantOn));
-        if (!sameActive) results[item] = RESULT_WORKING;
+        if (queued != null) {
+            queued.want = wantOn;
+        } else {
+            queued = new Job(item, wantOn);
+            queue.addLast(queued);
+        }
+        answer(item, RESULT_WORKING, queued);
         advance(nowMs);
         return RESULT_WORKING;
+    }
+
+    private int answer(int item, int result, Job job) {
+        results[item] = result;
+        latest[item] = job;
+        return result;
     }
 
     private int requestLights(int wantOn, long nowMs) {
@@ -503,7 +510,7 @@ public final class SwitchedOutputs {
     private boolean finish(Job j, int result) {
         if (j == active) active = null;
         else queue.remove(j);
-        results[j.item] = result;
+        if (latest[j.item] == j) answer(j.item, result, null);
         report(j, result);
         return true;
     }
