@@ -122,6 +122,12 @@ public final class RoverSitl implements AutoCloseable {
      */
     public static RoverSitl start(int n, List<String> moreDefaults, double speedup, List<String> sitlOptions,
                                   java.util.Map<String, String> luaScripts) throws IOException, InterruptedException {
+        return start(n, moreDefaults, speedup, sitlOptions, luaScripts, 0);
+    }
+
+    /** As above, the rover standing at home facing headingDeg (true). */
+    public static RoverSitl start(int n, List<String> moreDefaults, double speedup, List<String> sitlOptions,
+                                  java.util.Map<String, String> luaScripts, int headingDeg) throws IOException, InterruptedException {
         Path bin = home();
         if (bin == null) throw new IOException("ArduRover SITL not installed (" + ENV + ")");
         int port = consolePort(n);
@@ -146,7 +152,7 @@ public final class RoverSitl implements AutoCloseable {
         lines.addAll(moreDefaults);
         Files.writeString(defaults, String.join("\n", lines) + "\n");
         List<String> cmd = new ArrayList<>(List.of(bin.resolve("ArduRover.elf").toString(), "--model", "rover",
-                "--home", LAT + "," + LON + "," + ALT + ",0", "-I" + n, "--speedup", String.valueOf(speedup),
+                "--home", LAT + "," + LON + "," + ALT + "," + headingDeg, "-I" + n, "--speedup", String.valueOf(speedup),
                 "--defaults", defaults.toString(), "-w"));
         cmd.addAll(sitlOptions);
         Process p = new ProcessBuilder(cmd).directory(dir.toFile()).redirectErrorStream(true)

@@ -23,15 +23,15 @@ import java.util.TreeMap;
 @Tag("roversitl")
 class RoverSitlExperiments {
     static final int N = RoverSitl.DEFAULT_INSTANCE;
-    /** Experiments may run side by side (gradlew roverSitl -ProverParallel=3): each takes the next of instances 40 - 47. */
+    /** Experiments may run side by side (gradlew roverSitl -ProverParallel=3): each takes the next of instances 40 - 43. */
     private static final java.util.concurrent.atomic.AtomicInteger NEXT = new java.util.concurrent.atomic.AtomicInteger();
 
     static synchronized int instance() {
-        for (int i = 0; i < 8; i++) {
-            int n = N + NEXT.getAndIncrement() % 8;
+        for (int i = 0; i < 4; i++) {
+            int n = N + NEXT.getAndIncrement() % 4;
             if (!RoverSitl.portTaken(RoverSitl.consolePort(n))) return n;
         }
-        throw new IllegalStateException("instances 40 - 47 all busy");
+        throw new IllegalStateException("instances 40 - 43 all busy");
     }
     static final Path RESULTS = Path.of(System.getenv().getOrDefault("LOCALAPPDATA", "."), "DraupneRover", "sitl", "results");
 
@@ -92,7 +92,11 @@ class RoverSitlExperiments {
         }
 
         Run(String name, List<String> defaults, List<String> sitlOptions, Map<String, String> lua) throws Exception {
-            sitl = RoverSitl.start(instance(), defaults, 1.0, sitlOptions, lua);
+            this(name, defaults, sitlOptions, lua, 0);
+        }
+
+        Run(String name, List<String> defaults, List<String> sitlOptions, Map<String, String> lua, int headingDeg) throws Exception {
+            sitl = RoverSitl.start(instance(), defaults, 1.0, sitlOptions, lua, headingDeg);
             fc = sitl.fc;
             w = new RoverWatch(fc, RESULTS.resolve(name + ".log"));
             w.log("started " + name + ": ArduRover SITL instance " + sitl.instance + ", pid " + sitl.pid() + ", defaults " + defaults);

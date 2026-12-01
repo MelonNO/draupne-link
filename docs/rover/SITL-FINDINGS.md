@@ -259,6 +259,126 @@ What it showed:
   dropped immediately (throttle output 1500 at 0.40 s, the slew ramp), HOLD at 1.59 s (`FS_TIMEOUT`). Any throttle
   value below 910 is a stop, never full reverse.
 
+## Compass (round 2, 2026-12-02): "PreArm: Compass not calibrated" on the real rover
+
+The real rover: COMPASS_OFS_X/Y/Z all 0, COMPASS_DEV_ID set, COMPASS_USE 1, COMPASS_EXTERNAL 1, indoors, no GPS fix,
+a disturbed field. Read in the source at the **Rover-4.7.3** tag (libraries/AP_Arming/AP_Arming.cpp and .h,
+Rover/AP_Arming_Rover.cpp, Rover/ekf_check.cpp, libraries/AP_Compass/AP_Compass.cpp and AP_Compass_Calibration.cpp,
+libraries/GCS_MAVLink/GCS_Common.cpp) and tried in the 4.7.3 simulator (`RoverCompassExperiments`, logs `m*.log`).
+
+**How it was reproduced:** SITL's three compasses cut to one (`COMPASS_USE2 0`, `COMPASS_USE3 0`) and
+`COMPASS_OFS_X/Y/Z 0` written as stored values right after boot (SITL sets its own COMPASS_OFS defaults to its simulated
+sensor error after the defaults file, so a defaults-file 0 does not stick). "Disturbed" = the simulated sensor given an
+error of its own of `SIM_MAG1_OFS_X/Y/Z 300 / -400 / 1500` mGauss (field ~1.6 G instead of ~0.5 G).
+
+### 1. ARMING_SKIPCHK: each bit, and the value that skips only the compass
+
+`AP_Arming.h`, `enum class Check`; a check runs only when `(ARMING_SKIPCHK & bit) == 0`. Bit 0 (value 1) was "ALL"
+and is unused; -1 skips every non-mandatory check.
+
+| bit | value | check | bit | value | check |
+|---|---|---|---|---|---|
+| 1 | 2 | Barometer | 11 | 2048 | Hardware safety switch |
+| **2** | **4** | **Compass** | 12 | 4096 | GPS configuration |
+| 3 | 8 | GPS lock | 13 | 8192 | System |
+| 4 | 16 | INS (accels, gyros) | 14 | 16384 | Mission |
+| 5 | 32 | Parameters | 15 | 32768 | Rangefinder |
+| 6 | 64 | RC channels | 16 | 65536 | Camera (also the mount) |
+| 7 | 128 | Board voltage | 17 | 131072 | AuxAuth |
+| 8 | 256 | Battery level | 18 | 262144 | Visual odometry |
+| 9 | 512 | Airspeed (Plane only) | 19 | 524288 | FFT |
+| 10 | 1024 | Logging | 20 | 1048576 | OSD (in the enum, not in the bitmask text) |
+
+**`ARMING_SKIPCHK 4` skips only the compass checks**: "Compass not calibrated", "Compass N not healthy", "Compass offsets
+too high", "Check mag field", "Compasses inconsistent", and the field-vs-earth-model check. It does not skip
+"Compass calibration running" and "Compass calibrated requires reboot". "Compass not calibrated" itself is
+`Compass::configured()`, checked on a rover only while `COMPASS_LEARN 0`: it fails when the offsets are all zero, or
+when the stored COMPASS_DEV_ID differs from the detected one.
+
+**Proof (m1, no GPS):** "PreArm: Compass not calibrated" and "Arm: Compass not calibrated" (ARM refused, result 4) ->
+`ARMING_SKIPCHK 4` set -> pre-arm passed, ARM in MANUAL accepted (Pi at 1500/1500), drove (outputs 1661/1660), HOLD
+stopped it. The other checks still worked: throttle 1650 -> "Arm: Throttle (RC2) is not neutral"; steering 1800 ->
+"Arm: Roll (RC1) is not neutral"; Pi silent -> "Arm: Radio failsafe on".
+
+### 2. Compass check skipped, COMPASS_USE 1, a bad compass
+
+- **No GPS (m2, disturbed + uncalibrated, `ARMING_SKIPCHK 4`):** pre-arm passed, armed in MANUAL, drove, HOLD worked.
+  Nothing else blocked: the EKF aligned its yaw to the bad compass ("EKF3 IMU0 MAG0 initial yaw alignment complete")
+  and no "not using configured AHRS type" / "EKF3 waiting" appeared - those AHRS checks run on a rover only for modes
+  that need a position (`AP_Arming_Rover::gps_checks` returns early in MANUAL/HOLD with `ARMING_NEED_LOC 0`). The heading
+  was wrong: **250 deg shown, true 0**.
+- **Outdoors with GPS (m3, m3h: disturbed, uncalibrated, `ARMING_SKIPCHK 4`):** **no new refusal when the fix comes**
+  - pre-arm passed with a 3D fix, armed in MANUAL, drove, HOLD. But the heading stayed wrong: facing 120 deg true it
+  showed **221.6 deg** at rest and ~90 deg off after a 4 s drive; the EKF went into its EKF failsafe during the drive
+  and out again ("EKF failsafe cleared") with no message and no action - Rover acts on the EKF failsafe only in modes
+  that need a position (`Rover/ekf_check.cpp`). With `ARMING_SKIPCHK 0` the only refusal was "Compass not calibrated".
+- Uncalibrated but NOT disturbed (m3b, GPS): armed, drove; heading 6 deg off.
+
+### 3. The compass off instead (COMPASS_USE 0)
+
+With `COMPASS_USE 0` the compass checks pass by themselves (`compass_checks` returns at "compass use is disabled"),
+so **ARMING_SKIPCHK stays 0 - every check stays on**.
+
+| run | GPS | EK3_SRC1_YAW | pre-arm, ARM in MANUAL, drive, HOLD | heading before moving (true) | heading when driving |
+|---|---|---|---|---|---|
+| m4, m4h | no | 1 | all pass | **0.0 (0 / 120)** | gyro only: stays wrong by the start error |
+| m5, m5h | yes | 1 | all pass | **0.0 (0 / 120)** | "EKF3 yaw aligned to GPS velocity" **1.2 s after it starts driving**, then right (ATTITUDE 31.9 / GLOBAL_POSITION_INT 50.5 shown, true about 30) |
+| m6 | no | 8 (GSF) | all pass | 0.0 (0) | gyro only |
+| m7 | yes | 8 (GSF) | all pass | 0.0 (0) | no alignment text within 4 s |
+
+`COMPASS_ENABLE 0` was not tried: it switches the sensor off altogether (reboot needed) and nothing is gained over
+`COMPASS_USE 0`. EK3_SRC1_YAW 8 brought nothing over 1 here: with the compass unused the EKF aligned to the GPS
+velocity by itself.
+
+**Recommendation for tonight and the first drive: `COMPASS_USE 0`** (one value; ARMING_SKIPCHK stays 0,
+EK3_SRC1_YAW stays 1). It arms in MANUAL and HOLD with or without GPS, every other check stays on, and outdoors the
+heading becomes right about a second after the rover starts moving with a fix. **The map arrow points north (0 deg)
+until then, whatever the rover's real heading** - say so to the owner. The alternative (`ARMING_SKIPCHK 4`) also arms,
+but keeps a wrong heading on the map (~100 deg off in the simulator) indoors and outdoors and silences every compass
+check. **Undo after calibration:** `COMPASS_USE 1`, then the calibration (5.), then check that the pre-arm list is clean
+and the heading is right.
+
+### 4. "PreArm: Gyros inconsistent" after the simple accelerometer calibration
+
+Source (`AP_Arming::ins_gyros_consistent`): with more than one gyro, any gyro more than **5 deg/s** off the primary
+fails, and after they agree again the check needs **10 s of continuous agreement** before it passes. So any disturbance
+- a re-initialisation, the vehicle being touched or shaken, IMUs warming up - shows "Gyros inconsistent" for at least
+10 s and it **clears by itself** when the gyros agree. In the simulator (m8) MAV_CMD_PREFLIGHT_CALIBRATION param5 = 4
+was accepted after 2.6 s ("Initialising ArduPilot") and the pre-arm passed 1 s later - the simulator did not show
+"Gyros inconsistent" after the calibration; it shows it for the first ~20-23 s after every boot, then never again.
+If the real board still says it after a minute on a still stand, a gyro really disagrees (or the IMU heater is still
+warming the board): not something to skip.
+
+### 5. Compass calibration without turning the rover: MAV_CMD_FIXED_MAG_CAL_YAW (42006)
+
+Source (`GCS_MAVLINK::handle_command_fixed_mag_cal_yaw`, `Compass::mag_cal_fixed_yaw`), COMMAND_LONG or COMMAND_INT:
+**param1 = the rover's true heading in degrees** (0 = north, 90 = east), **param2 = compass mask (0 = all)**,
+**param3 / param4 = latitude / longitude in degrees, 0 / 0 = take the position from the AHRS or a 3D GPS fix**. It
+takes the earth's field for that place from the built-in model, turns it by the given heading and the current
+roll/pitch, and saves `COMPASS_OFS = expected - measured` (diagonals 1, off-diagonals 0). Accepted on Rover 4.7.3. No
+reboot needed.
+
+| run | what | ack | COMPASS_OFS_X/Y/Z after | then |
+|---|---|---|---|---|
+| m9 | GPS fix, facing 0, heading 0 given | **0 ACCEPTED** | 0/0/0 -> **4.8 / 13.3 / -18.0** (the simulated sensor's true error 5 / 13 / -18) | "Compass not calibrated" gone, armed, heading 2.4 (true 0) |
+| m9 | the same, heading **90 given (wrong by 90)** | 0 ACCEPTED | -134.7 / -149.5 / -17.9 | **"PreArm: Check mag field (xy diff:162>100)" blocks arming**, heading wrong |
+| m9 | heading 0 again, lat/lon given | 0 ACCEPTED | 4.8 / 13.7 / -17.9 | right again |
+| m10 | no GPS, lat/lon 0 | **4 FAILED**, "Mag: no position available" | - | |
+| m10 | no GPS, lat/lon given, disturbed sensor | 0 ACCEPTED | 299.8 / -399.7 / 1500.1 (the exact simulated error) | pre-arm passed, armed |
+| m11 | facing 120, **COMPASS_USE 0**, heading 120 given | **0 ACCEPTED but nothing changed** (offsets stayed 0) | 0 / 0 / 0 | the compass not in use is skipped |
+| m11 | `COMPASS_USE 1` first, then heading 120 | 0 ACCEPTED | 4.7 / 13.4 / -17.9 | pre-arm passed, heading 120.0 (true 120), armed |
+
+**The morning's one step:** outdoors, away from steel and cars, the rover standing level and still: (1) `COMPASS_USE 1`
+(if it was set to 0 tonight); (2) the owner says the heading the rover's nose points at, true north based (a phone
+compass shows magnetic north: add the local declination - `COMPASS_DEC`, in radians, once the Pixhawk has had a fix -
+or take the heading from the map); (3) send `MAV_CMD_FIXED_MAG_CAL_YAW`
+param1 = that heading, param2 = 0, param3 = 0, param4 = 0 with a 3D fix - or param3/4 = the place's latitude /
+longitude without one; (4) read COMPASS_OFS_X/Y/Z back (non-zero) and run the pre-arm checks: a clean list and the map
+arrow pointing where the nose points. Limits: an offset longer than `COMPASS_OFFS_MAX` (1800) gives "Compass offsets too
+high", so a field of ~20000 measured indoors cannot be calibrated away - do it outdoors; a heading given more than
+roughly 40-60 deg wrong is caught by "Check mag field (xy diff ...)" (`ARMING_MAGTHRESH 100`) once there is a position;
+smaller errors are not caught and leave the heading off by about that much.
+
 ## What the Pi must do (from the above)
 
 1. Speak as system id 255 (`MAV_GCS_SYSID`); heartbeat 1 Hz; overrides 20 Hz: ch1 steering, **ch2 throttle**, every
