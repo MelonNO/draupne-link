@@ -103,7 +103,7 @@ final class RoverPanel extends JPanel {
     }
 
     /** Each tick of the window: this connection's rover (null: none); shown only for a ground vehicle. */
-    void update(RoverDriving d) {
+    void follow(RoverDriving d) {
         driving = d;
         boolean ground = d != null && d.port().isGroundVehicle();
         if (ground != isVisible()) setVisible(ground);
