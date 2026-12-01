@@ -5,10 +5,11 @@
 # Its own arguments go to the program after the ones from the conf file.
 #
 # Conf keys (key=value, # comments; empty values are left out):
-#   FC=serial:<device>       -> --fc serial:<device>   the Pixhawk. A device with * or ? is a pattern: its first match,
+#   FC=serial:<device>[:baud] -> --fc ...              the Pixhawk. A device with * or ? is a pattern: its first match,
 #                               else /dev/ttyACM0 (the default pattern is /dev/serial/by-id/usb-ArduPilot_*-if00)
-#   CAMERA_URL=              -> --camera <value>
+#   CAMERA_URL=              -> --camera <value>    (only when the rover program knows --camera: it refuses unknown options)
 #   NAME=                    -> --name <value>
+# The link key is not here (this file is readable by all): key= in <state>/rover.properties (tools/rover/pi-linkkey.ps1).
 #   ARGS=                    more program arguments, split at spaces
 #   WAIT_TAILSCALE=60        seconds to wait for an address on tailscale0 before starting (0: do not wait); without
 #                            one the launcher ends with an error and systemd starts it again 2 s later
@@ -81,11 +82,13 @@ tmp="${TMPDIR:-/tmp}"
 if [[ -n "$state" ]] && mkdir -p "$state/tmp" 2>/dev/null; then tmp="$state/tmp"; fi
 
 # ---- the Pixhawk: serial:<device>[,<more>]; a device with * or ? is a pattern
-resolve_fc() { # value -> value with the device pattern resolved
+resolve_fc() { # value -> value with the device pattern resolved; serial:<device>[:<baud>] (the rover program's form)
     local v="$1" kind="" dev rest="" m
     if [[ "$v" == serial:* ]]; then kind="serial:"; v="${v#serial:}"; else [[ "$v" == /dev/* ]] || { printf '%s' "$1"; return; }; fi
-    dev="${v%%,*}"
-    [[ "$v" == *,* ]] && rest=",${v#*,}"
+    dev="$v"
+    # a baud rate after the device (by-path names have colons of their own: only a last ":<digits>" on a path that is
+    # not there as it is)
+    if [[ ! -e "$dev" && "$dev" =~ ^(.+):([0-9]+)$ ]]; then dev="${BASH_REMATCH[1]}"; rest=":${BASH_REMATCH[2]}"; fi
     if [[ "$dev" == *[*?]* ]]; then
         m="$(compgen -G "$dev" | LC_ALL=C sort | head -n 1 || true)"
         if [[ -n "$m" ]]; then

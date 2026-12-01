@@ -76,6 +76,27 @@ Test-That 'install refused (root): deploy exit 1' ($r.Code -eq 1)
 Test-That 'install refused: says DEPLOY FAILED' ($r.Text -match 'DEPLOY FAILED')
 Test-That 'install refused: upload kept' (Test-Path (Join-Path $work 'home\draupne-rover-upload'))
 
+Write-Host "== pi-linkkey: the key from the PC's settings, on stdin, replacing only the key line"
+$props = Join-Path $work 'root\var\lib\draupne-rover\rover.properties'
+Test-That 'install made rover.properties without a key' ((Test-Path $props) -and -not ((Get-Content $props) -match '^key='))
+$pcSettings = Join-Path $work 'pc-settings.properties'
+Set-Content -Path $pcSettings -Value @('rcRate=50', 'key=TESTKEY-one_1', 'port=6286') -Encoding ASCII
+$r = Invoke-Tool 'pi-linkkey.ps1' @('-Pi', 'pilot@rover-test', '-Settings', $pcSettings)
+Test-That 'pi-linkkey: exit 0' ($r.Code -eq 0)
+$lines = Get-Content $props
+Test-That 'pi-linkkey: key written' (($lines | Where-Object { $_ -ceq 'key=TESTKEY-one_1' }).Count -eq 1)
+Test-That 'pi-linkkey: comments kept' (($lines | Where-Object { $_ -like '# key*' }).Count -eq 1)
+Test-That 'pi-linkkey: no CR in the file' (-not ([IO.File]::ReadAllText($props).Contains("`r")))
+Test-That 'pi-linkkey: key never on a command line' (-not ((Get-Content (Join-Path $work 'home\ssh-calls.txt') -Raw).Contains('TESTKEY')))
+Test-That 'pi-linkkey: key never printed' (-not $r.Text.Contains('TESTKEY'))
+Set-Content -Path $pcSettings -Value @('key = TESTKEY-two_2') -Encoding ASCII
+$r = Invoke-Tool 'pi-linkkey.ps1' @('-Pi', 'pilot@rover-test', '-Settings', $pcSettings)
+$lines = Get-Content $props
+Test-That 'pi-linkkey again: the one key line replaced' ((@($lines | Where-Object { $_ -match '^key' }).Count -eq 1) -and ($lines -contains 'key=TESTKEY-two_2'))
+Set-Content -Path $pcSettings -Value @('rcRate=50') -Encoding ASCII
+$r = Invoke-Tool 'pi-linkkey.ps1' @('-Pi', 'pilot@rover-test', '-Settings', $pcSettings)
+Test-That 'pi-linkkey: no key on the PC refused' ($r.Code -eq 1 -and $r.Text -match 'no key=')
+
 Write-Host "== pi-service / pi-logs reach the Pi's shell intact (no systemd here: they must report failure)"
 $r = Invoke-Tool 'pi-service.ps1' @('-Pi', 'pilot@rover-test', '-Action', 'status')
 Test-That 'pi-service status: NOT RUNNING, exit 3' ($r.Code -eq 3 -and $r.Text -match 'NOT RUNNING')

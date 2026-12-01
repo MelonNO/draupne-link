@@ -281,6 +281,18 @@ setup_state_and_conf() {
     fi
     sys chown "$USER_NAME:" "$STATE"
     act chmod 750 "$STATE"
+    # the rover program's own settings beside its state: the link key goes here, readable by the service user only
+    local props="$STATE/rover.properties"
+    if [[ ! -e "$props" ]]; then
+        say "Making $props (for the link key: tools/rover/pi-linkkey.ps1)"
+        put_file "$props" 600 "# DRAUPNE Link rover program, read at each start (its command line wins). Readable by $USER_NAME only.
+# key   the pilot's link key, as on the PC - tools/rover/pi-linkkey.ps1 on the PC writes it from the PC's settings
+#key=" || true
+        sys chown "$USER_NAME:" "$props"
+    fi
+    if ((!DRY && !FAKE)) && [[ -f "$props" ]] && ! grep -q '^[[:space:]]*key[[:space:]]*[=:][[:space:]]*[^[:space:]]' "$props"; then
+        warn "no link key in $props: the rover program will not start until it has one (tools/rover/pi-linkkey.ps1 -Pi ...)"
+    fi
     if [[ -e "$CONF" ]]; then
         say "Settings: $CONF (kept as it is)"
     else

@@ -564,7 +564,7 @@ tasks.register('sitlFleet', JavaExec) {
 //   gradlew runRover     -> the PC app from this source tree like `run`, with its own settings, logs, documents and
 //                           videos under %LOCALAPPDATA%\DraupneRoverTest, so the installed DRAUPNE Link is not touched.
 def roverMain = 'de.droiddrone.rover.pi.RoverPi'
-def roverLibs = ['jSerialComm', 'gson'] // runtime jars the Pi program gets besides the app's own jar (pure Java or linux natives inside)
+def roverLibs = ['jSerialComm'] // runtime jars the Pi program gets besides the app's own classes (roverCheck says when one is missing)
 def roverJreVersion = '21.0.13.1+2' // Eclipse Temurin JRE, linux aarch64 (api.adoptium.net), released 2026-11-17
 def roverJreFile = 'OpenJDK21U-jre_aarch64_linux_hotspot_21.0.13.1_2.tar.gz'
 def roverJreUrl = 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/' + roverJreFile
