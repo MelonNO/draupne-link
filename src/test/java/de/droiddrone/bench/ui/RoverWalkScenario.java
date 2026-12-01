@@ -134,6 +134,8 @@ class RoverWalkScenario {
                 rig.check(bar.equals(List.of("MAN", "STP")), "the mode bar is a rover's, MAN and STP only (no LAND / RTL / GO): " + bar);
                 rig.check(!Ui.edt(() -> RoverWalkAccess.horizonOn(main)), "no artificial horizon on a rover's OSD");
                 rig.check(!ui.has("GUIDED POINT") && !ui.has("AUTOLAUNCH"), "no GUIDED POINT or AUTOLAUNCH offered");
+                until(ui, "the LINK card without DEEP SLEEP and OVERWATCH", 3000, () -> !shownIn(ui, main, "DEEP SLEEP") && !shownIn(ui, main, "OVERWATCH"));
+                rig.check(!shownIn(ui, main, "DEEP SLEEP") && !shownIn(ui, main, "OVERWATCH"), "no phone sleep modes on the LINK card for a rover");
                 ui.shot("connected: LOCKED");
                 step(rig, "rover panel shown, LOCKED; mode bar " + bar + "; OSD without horizon");
 
@@ -158,6 +160,7 @@ class RoverWalkScenario {
                 pad.state = PadState.rest();
                 until(ui, "ARMED - MANUAL", 8000, () -> "ARMED - MANUAL".equals(Ui.edt(() -> RoverWalkAccess.state(main))));
                 rig.check(r.armed() && r.mode() == 0, "the Pixhawk armed and in MANUAL: armed " + r.armed() + " mode " + r.mode());
+                rig.check(ui.sees("RC OUTPUT: LIVE (PAD)"), "the controller card says the pad drives");
                 ui.shot("ARMED - MANUAL");
                 step(rig, "Menu 1 s at rest: ARM, then GO by itself -> ARMED - MANUAL");
 
@@ -259,6 +262,11 @@ class RoverWalkScenario {
                 // the film has the same lines
             }
         }
+    }
+
+    /** A control with these words is showing in this window (not another window's, not a hidden one). */
+    static boolean shownIn(Ui ui, Window w, String words) {
+        return ui.all(words).stream().anyMatch(c -> Ui.edt(() -> c.isShowing() && javax.swing.SwingUtilities.getWindowAncestor(c) == w));
     }
 
     /** The trigger axis (GLFW: -1 out .. 1 in) that PadMapper reads as this share of full throttle. */
