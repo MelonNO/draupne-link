@@ -774,6 +774,13 @@ tasks.register('runRover', JavaExec) {
     systemProperty 'user.home', new File(testHome, 'home').path
     systemProperty 'org.bytedeco.javacpp.cachedir', "${System.getProperty('user.home')}/.javacpp/cache"
     systemProperty 'draupne.mark', 'ROVER TEST'
+    // the same for the JVMs this copy starts itself (TOOLS > Virtual fleet, Reset setup's restart, the STANAG encoders:
+    // AppPaths.appCommand passes no -D on) - without it they would use the installed app's settings and folders
+    environment 'JAVA_TOOL_OPTIONS', [
+            "-Ddraupne.appData=\"${testHome.path}\"",
+            "-Duser.home=\"${new File(testHome, 'home').path}\"",
+            "-Dorg.bytedeco.javacpp.cachedir=\"${System.getProperty('user.home')}/.javacpp/cache\"",
+            '-Ddraupne.mark="ROVER TEST"'].join(' ')
     if (project.hasProperty('roverArgs')) args(project.property('roverArgs').toString().split(' ').findAll { it })
     doFirst {
         new File(testHome, 'home').mkdirs()
