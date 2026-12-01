@@ -44,3 +44,16 @@ function Show-RoverCommand([string]$Exe, [string[]]$Arguments) {
     $shown = ($Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
     Write-Host "    $([IO.Path]::GetFileName($Exe)) $shown" -ForegroundColor DarkGray
 }
+
+# For commands run on the Pi: finds the rover's install by its service file and sets M (user | system), U (--user or
+# nothing, for systemctl), R (the install root), ST (the state folder), and two functions: rsc (systemctl to change the
+# service: --user, or sudo -n) and rlog (the service's journal; in user mode the user's journal, or - a volatile journal
+# keeps no per-user files - the system journal's lines of that user service). Prints NOTINSTALLED and ends 4 without one.
+# (no double quotes: Windows PowerShell 5.1 does not pass them on to ssh intact)
+$RoverPiPrelude = 'if [ -f ~/.config/systemd/user/draupne-rover.service ]; then M=user; U=--user; R=~/draupne-rover; ST=~/draupne-rover/state; ' +
+    'elif [ -f /etc/systemd/system/draupne-rover.service ]; then M=system; U=; R=/opt/draupne-rover; ST=/var/lib/draupne-rover; ' +
+    'else echo NOTINSTALLED; exit 4; fi; ' +
+    'rsc() { if [ $M = user ]; then systemctl --user $@; else sudo -n systemctl $@; fi; }; ' +
+    'rlog() { if [ $M = user ]; then if journalctl --user -u draupne-rover -n 1 --no-pager -q 2>/dev/null | grep -q .; ' +
+    'then journalctl --user -u draupne-rover $@; else journalctl _SYSTEMD_USER_UNIT=draupne-rover.service $@; fi; ' +
+    'elif sudo -n true 2>/dev/null; then sudo -n journalctl -u draupne-rover $@; else journalctl -u draupne-rover $@; fi; }; '

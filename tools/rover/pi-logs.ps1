@@ -27,14 +27,16 @@ try {
     $ssh = Find-RoverTool 'ssh'
     $opts = Get-RoverSshOptions -Key $Key -Port $Port
     if ($Lines -lt 1) { $Lines = 200 }
-    # the journal needs sudo or the groups adm / systemd-journal: sudo when it asks for no password
-    $j = "journalctl -u draupne-rover -n $Lines --no-pager -o short-iso"
+    # rlog (rover-common.ps1's prelude): the user journal in user mode, else the system journal (sudo when it asks for
+    # no password, else the groups adm / systemd-journal)
+    $j = "-n $Lines --no-pager -o short-iso"
     if ($Boot) { $j += ' -b' }
     if ($Follow) { $j += ' -f' }
-    $remote = "if sudo -n true 2>/dev/null; then sudo -n $j; else $j; fi"
+    $remote = $RoverPiPrelude + "echo -- draupne-rover, `$M mode; rlog $j"
     if ($Follow) { $opts = @('-t') + $opts } # Ctrl+C then ends journalctl on the Pi too
     $sshArgs = $opts + @($target.Ssh, $remote)
     & $ssh @sshArgs
+    if ($LASTEXITCODE -eq 4) { throw "no draupne-rover service on the Pi (neither user nor system mode): deploy first" }
     if ($LASTEXITCODE -ne 0 -and -not $Follow) { throw "ssh or journalctl failed (exit $LASTEXITCODE)" }
     exit 0
 } catch {
