@@ -37,7 +37,7 @@ import de.droiddrone.rover.RoverRules;
  */
 public final class RoverSticks {
     /** A frame is sent at least this often (ms) while the Pi runs. */
-    public static final long REPEAT_MS = 100;
+    public static final long REPEAT_MS = 80;
     /** Frames closer together than this are not sent (the Pixhawk's serial line, 115200 baud). */
     public static final long MIN_GAP_MS = 10;
     /** The ARM channel counts as on above this (the PC's ArmThrottleGate.ON_ABOVE_US). */
