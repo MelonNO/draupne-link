@@ -74,6 +74,9 @@ public final class OutputsConfig {
         c.outputs[RoverWire.REAR_DIFF] = new Output(4, 4, 1100, 1900);
         c.outputs[RoverWire.GEAR] = new Output(6, 6, 1100, 1900);
         c.outputs[RoverWire.LIGHTS] = new Output(5, 5, 1100, 1900);
+        // Measured on the real rover (ArduRover 4.7.3, no receiver, 2 Dec): a channel "released" with 0 keeps reading
+        // its last override (1900), so the script never re-arms and the next press is ignored. An explicit 1000 works.
+        c.idleUs = 1000;
         return c;
     }
 
