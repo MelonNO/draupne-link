@@ -74,6 +74,27 @@ class RoverScreenTest {
         assertTrue(lit > 200, "drawn low in the picture: " + lit);
     }
 
+    /** 4: a rover is in the pilot's list beside the phones, connectable with one click; never a spectator's target. */
+    @Test
+    void roversAreOfferedAndConnectableLikeAPhone() throws Exception {
+        de.droiddrone.pc.Names names = new de.droiddrone.pc.Names(de.droiddrone.pc.PcConfig.defaults(), m -> { });
+        names.seen(new de.droiddrone.pc.Names.Reply(de.droiddrone.pc.Names.Kind.PHONE, "MobileAlpha", "Phone", "2.3.0-pc.67"), "127.0.0.71", "");
+        names.seen(new de.droiddrone.pc.Names.Reply(de.droiddrone.pc.Names.Kind.ROVER, "RoverAlpha", "Pi", "2.3.0-rover.1"), "127.0.0.72", "");
+        names.seen(new de.droiddrone.pc.Names.Reply(de.droiddrone.pc.Names.Kind.PC, "PCBravo", "Desktop", "1.0.74"), "127.0.0.73", "");
+        java.util.List<String> pilot = MainWindow.pilotTargets(names, de.droiddrone.pc.Names.Kind.PHONE).stream()
+                .map(de.droiddrone.pc.Names.Entry::name).toList();
+        assertEquals(java.util.List.of("MobileAlpha", "RoverAlpha"), pilot);
+        java.util.List<String> watch = MainWindow.pilotTargets(names, de.droiddrone.pc.Names.Kind.PC).stream()
+                .map(de.droiddrone.pc.Names.Entry::name).toList();
+        assertEquals(java.util.List.of("PCBravo"), watch);
+        assertTrue(MainWindow.connectable(de.droiddrone.pc.Names.Kind.ROVER, false));
+        assertTrue(MainWindow.connectable(de.droiddrone.pc.Names.Kind.PHONE, false));
+        assertFalse(MainWindow.connectable(de.droiddrone.pc.Names.Kind.ROVER, true), "WATCH is for pilot PCs");
+        assertEquals("rover", NameMapDialog.kindWord(de.droiddrone.pc.Names.Kind.ROVER));
+        assertEquals("phone", NameMapDialog.kindWord(de.droiddrone.pc.Names.Kind.PHONE));
+        assertEquals("PC", NameMapDialog.kindWord(de.droiddrone.pc.Names.Kind.PC));
+    }
+
     @Test
     void roversGetWheelsOnTheMapAndTheirOwnModeChips() {
         MapView.NetDrone rover = new MapView.NetDrone("RoverAlpha", 60, 10, "", MapView.Kind.values()[0], false, null, null,

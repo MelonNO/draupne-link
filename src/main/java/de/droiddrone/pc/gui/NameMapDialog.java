@@ -172,6 +172,11 @@ final class NameMapDialog extends JDialog {
         super.dispose();
     }
 
+    /** The WHAT column: phone, rover (rover work) or PC. */
+    static String kindWord(Names.Kind kind) {
+        return kind == Names.Kind.PHONE ? "phone" : kind == Names.Kind.ROVER ? "rover" : "PC";
+    }
+
     /** RENAME (1.0.37): the selected phone gets a free Mobile name; the phone is told, the map and the LINK card follow. */
     private void renameSelected() {
         int row = table.getSelectedRow();
@@ -261,7 +266,7 @@ final class NameMapDialog extends JDialog {
         long now = System.currentTimeMillis();
         model.setRowCount(0);
         for (Names.Entry e : all) {
-            model.addRow(new Object[]{e.name(), e.kind() == Names.Kind.PHONE ? "phone" : "PC", e.ip() == null ? "" : e.ip(),
+            model.addRow(new Object[]{e.name(), kindWord(e.kind()), e.ip() == null ? "" : e.ip(),
                     e.device() == null ? "" : AsText.label(e.device()), e.host() == null ? "" : AsText.label(e.host()),
                     e.online() ? "online" : Names.agoText(e.lastSeen(), now)});
         }

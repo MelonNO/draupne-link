@@ -777,6 +777,18 @@ public class MainWindow extends JFrame {
                 + ControlLink.FC_COMMAND_MIN_PC_BUILD + " or newer).");
         return sent;
     });
+    /** Rover work: what the list offers to connect to - a pilot's phones and rovers, a spectator's pilot PCs. */
+    static List<Names.Entry> pilotTargets(Names names, Names.Kind kind) {
+        List<Names.Entry> list = new ArrayList<>(names.list(kind));
+        if (kind == Names.Kind.PHONE) list.addAll(names.list(Names.Kind.ROVER));
+        return list;
+    }
+
+    /** Rover work: a device of this kind can be connected to - a phone or a rover to pilot, a PC to watch. */
+    static boolean connectable(Names.Kind kind, boolean watch) {
+        return watch ? kind == Names.Kind.PC : kind == Names.Kind.PHONE || kind == Names.Kind.ROVER;
+    }
+
     /** Rover: this mode command is MANUAL for a ground vehicle (the mode bar's MAN), which goes as GO. */
     static boolean isRoverManual(byte[] command, boolean ground) {
         de.droiddrone.common.FcCommand k = command == null ? null : de.droiddrone.common.FcCommand.read(command, command.length);
@@ -2514,7 +2526,7 @@ public class MainWindow extends JFrame {
         Names.Kind kind = watch ? Names.Kind.PC : Names.Kind.PHONE;
         phoneLabel.setText(watch ? "PILOT PC" : "PHONE");
         String chosen = config.getString(Names.PHONE_NAME_KEY);
-        List<Names.Entry> list = names.list(kind);
+        List<Names.Entry> list = pilotTargets(names, kind);
         if (kind == Names.Kind.PC) list.removeIf(e -> e.name().equalsIgnoreCase(nameService.ownName()));
         // an OUT OF ACTION drone isn't offered (1.0.52, the pilot) - but the chosen one stays, marked, until the pilot
         // picks another (1.0.71, the test bench's F-007: it left the list, which then showed the next drone, while
@@ -2561,7 +2573,8 @@ public class MainWindow extends JFrame {
                         : "A PC running DRAUPNE Link on your Tailscale network shows up here by itself.")
                 : e.isVirtual() ? "VIRTUAL DRONE - the virtual fleet on this PC, not a real drone. " + (e.online() ? e.detail() + "  -  " + e.ip() : "Not running now.")
                 : e.online() ? e.detail() + "  -  " + e.ip()
-                : e.name() + " was last seen " + Names.agoText(e.lastSeen(), now) + (kind == Names.Kind.PHONE ? ": open DRAUPNE Flight on it." : ".");
+                : e.name() + " was last seen " + Names.agoText(e.lastSeen(), now) + (e.kind() == Names.Kind.ROVER ? ": power the rover."
+                        : kind == Names.Kind.PHONE ? ": open DRAUPNE Flight on it." : ".");
         phoneHint.setText(hintHtml(hint));
     }
 
@@ -2598,7 +2611,7 @@ public class MainWindow extends JFrame {
         int i = phoneCombo.getSelectedIndex();
         if (i < 0 || i >= phoneList.size()) return;
         Names.Entry e = phoneList.get(i);
-        if (mapWindow != null && e.kind() == Names.Kind.PHONE) mapWindow.selectFleet(e.name()); // FLEET follows (2026-11-10)
+        if (mapWindow != null && connectable(e.kind(), false)) mapWindow.selectFleet(e.name()); // FLEET follows (2026-11-10)
         if (!e.name().equalsIgnoreCase(config.getString(Names.PHONE_NAME_KEY)) || !String.valueOf(e.ip()).equals(config.getIp())) {
             save(Map.of(Names.PHONE_NAME_KEY, e.name(), IP_KEY, e.ip() == null ? "" : e.ip()));
             if (connection == null && e.kind() == Names.Kind.PHONE) videoView.setUpsideDown(upsideDownFor(e.name()));
@@ -2751,9 +2764,9 @@ public class MainWindow extends JFrame {
         }
         boolean watch = ROLE_SPECTATOR.equals(roleCombo.getSelectedItem());
         Names.Entry target = names.get(config.getString(Names.PHONE_NAME_KEY));
-        if (target == null || target.kind() != (watch ? Names.Kind.PC : Names.Kind.PHONE) || target.ip() == null || target.ip().isEmpty()) {
+        if (target == null || !connectable(target.kind(), watch) || target.ip() == null || target.ip().isEmpty()) {
             Dialogs.message(this, watch ? "Pick the pilot PC first (it needs DRAUPNE Link running)."
-                    : "Pick the phone first (it needs DRAUPNE Flight open, on Tailscale).", "Cannot connect", JOptionPane.WARNING_MESSAGE);
+                    : "Pick the phone or rover first (on Tailscale).", "Cannot connect", JOptionPane.WARNING_MESSAGE);
             return;
         }
         if (refuseDuplicate(target)) return;
