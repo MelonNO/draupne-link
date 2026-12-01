@@ -46,6 +46,8 @@ class RoverPiLoopbackTest {
         o.port = 0;
         o.key = config.getKey();
         o.stateDir = state;
+        o.outputs = null; // the switched outputs: RoverPiPartsTest
+        java.nio.file.Files.writeString(state.resolve(RoverPi.LIMIT_FILE), "100"); // full travel: the tests' figures
         o.name = "RoverAlpha";
         pi = new RoverPi(o, rover).start();
         pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
@@ -122,11 +124,22 @@ class RoverPiLoopbackTest {
             int[] all = FakeArduRover.fields(o);
             for (int c = 3; c <= 18; c++) assertEquals(0xFFFF, all[c - 1], "channel " + c + " left alone");
         }
-        // the mode bar: LOITER (no stick mode: taken with the sticks off centre), its answer back to the PC
+        // the mode bar: LOITER refused (no self-driving in this build), MANUAL refused off centre, taken centred
         assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_LOITER)));
-        Waits.waitFor(() -> rover.mode == RoverRules.MODE_LOITER, 3000, "the mode set");
+        Waits.waitFor(() -> pc.getTelemetry().getLastCommandAck() != null && pc.getTelemetry().getLastCommandAck().command() == 176
+                && pc.getTelemetry().getLastCommandAck().result() == 2, 3000, "LOITER DENIED at the PC");
+        rover.mode = RoverRules.MODE_HOLD;
+        assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL)));
+        Thread.sleep(400);
+        assertEquals(RoverRules.MODE_HOLD, rover.mode, "MANUAL refused with the throttle at 1600");
+        radio = new short[]{1500, 1500, 1500, 1500, 1000, 1500, 1500, 1500};
+        Thread.sleep(200);
+        assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL)));
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_MANUAL, 3000, "MANUAL with the sticks centred");
         Waits.waitFor(() -> pc.getTelemetry().getLastCommandAck() != null && pc.getTelemetry().getLastCommandAck().command() == 176
                 && pc.getTelemetry().getLastCommandAck().result() == 0, 3000, "DO_SET_MODE's answer at the PC");
+        radio = new short[]{1700, 1950, 1990, 1600, 1000, 2000, 2000, 2000};
+        Waits.waitFor(() -> rover.lastOverride().chan2_raw == 1600, 2000, "driving again");
 
         // the link lost: the pilot's frames stop
         stopSticks();
@@ -181,7 +194,7 @@ class RoverPiLoopbackTest {
         radio = new short[]{1700, 1500, 1500, 1600, 1000, 1000, 1000, 1000};
         startSticks();
         Waits.waitFor(() -> pi.sticks().frames() > 20, 5000, "the pilot's frames at the Pi");
-        assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_LOITER)));
+        assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_HOLD)));
         Thread.sleep(500);
         assertTrue(rover.overrides().isEmpty());
         assertTrue(rover.commands(176).isEmpty());

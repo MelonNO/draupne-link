@@ -238,7 +238,7 @@ class RoverSticksTest {
         Thread.sleep(300);
         assertEquals(0, arms(1).size());
         assertTrue(rover.overrides().isEmpty());
-        assertTrue(fc.refusedByLock() >= 2);
+        assertTrue(fc.refusedByLock() >= 1, "the ARM refused (no frame is even built while locked)");
     }
 
     @Test
