@@ -157,6 +157,10 @@ public final class RoverSticks {
         int[] f;
         synchronized (this) {
             if (sentAt != 0 && now - sentAt < (onlyIfDue ? REPEAT_MS : MIN_GAP_MS)) return;
+            if (fc.lock().locked() && !stopped) { // nothing would go out: no frame built (the outputs count real frames)
+                sentOkAt = 0;
+                return;
+            }
             f = fields(now);
             if (f == null) {
                 sentOkAt = 0; // nothing may go out (map unknown): no gap to count from here
@@ -194,14 +198,14 @@ public final class RoverSticks {
     }
 
     /**
-     * The Pi's own guard on a mode the PC asks: a mode the sticks drive (MANUAL, ACRO, STEERING, SIMPLE) only with
-     * the newest frame centred - switching HOLD to MANUAL with the throttle off centre moves the rover within 89 ms.
-     * No fresh frame: neutral goes out, the mode may be set.
+     * The Pi's own guard on a mode the PC asks: a mode the sticks drive (MANUAL, ACRO, STEERING, SIMPLE) only while
+     * the pilot's frames arrive, the newest centred - switching HOLD to MANUAL with the throttle off centre moves the
+     * rover within 89 ms, and with no frames coming the pad may come back with a trigger pressed.
      */
     public synchronized boolean modeAllowed(int mode, long now) {
         if (!STICK_MODES.contains(mode)) return true;
-        boolean fresh = frameAt != 0 && now - frameAt < RoverRules.LINK_LOST_MS;
-        return !fresh || RoverRules.safeToArm(steerUs, throttleUs);
+        boolean fresh = frameAt != 0 && now - frameAt < RoverRules.LINK_LOST_MS && !linkLoss.active();
+        return fresh && RoverRules.safeToArm(steerUs, throttleUs);
     }
 
     /** The longest gap between two override frames sent, ms, since start (or the last call of takeWorstGapMs). */

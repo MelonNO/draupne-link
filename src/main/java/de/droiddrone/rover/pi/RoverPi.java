@@ -42,7 +42,13 @@ import java.util.function.Consumer;
  *   <li>{@code --name <name>} - the name the PCs show until the master PC names it; property {@code name}</li>
  *   <li>{@code --arm-index <n>} - the ARM switch's index in the PC's stick frame (4 = AUX1, the default); property
  *       {@code armIndex}</li>
- *   <li>{@code --state <dir>} - the state folder (the lock, the name, rover.properties); default {@code ./rover-state}</li>
+ *   <li>{@code --state <dir>} - the state folder (the lock, the name, the throttle limit, rover.properties); default
+ *       {@code ./rover-state}</li>
+ *   <li>{@code --camera <rtsp url>} - the camera's stream (property {@code camera}; empty or absent: no video part) and
+ *       {@code --ffmpeg <path>} (property {@code ffmpeg}, default "ffmpeg")</li>
+ *   <li>{@code --outputs on|off} - the switched outputs (diff locks, gear, lights; OutputsConfig.defaults()), on by
+ *       default; refused at run time (logged, aux unknown, throttle blocked) if an output's RC channel is the
+ *       steering's or the throttle's</li>
  * </ul>
  * In-process (tests, the PC's virtual rover): {@code new RoverPi(options, wire).start()} ... {@code close()}.
  * <p>
@@ -71,6 +77,12 @@ public final class RoverPi implements AutoCloseable {
         public String name = "";
         public int armIndex = 4;
         public Path stateDir = Path.of("rover-state");
+        /** The camera's stream (RTSP URL, from the Pi's conf); null: no video part. */
+        public String camera;
+        /** ffmpeg for the video part ("ffmpeg" on the PATH by default). */
+        public String ffmpeg;
+        /** The switched outputs (diff locks, gear, lights); null: no outputs part ({@code --outputs off}). */
+        public de.droiddrone.rover.pi.outputs.OutputsConfig outputs = de.droiddrone.rover.pi.outputs.OutputsConfig.defaults();
 
         /** From the command line, over {@code <state>/rover.properties}. */
         public static Options parse(String[] args) throws IOException {
@@ -89,12 +101,12 @@ public final class RoverPi implements AutoCloseable {
                     p.load(r);
                 }
             }
-            for (String k : List.of("fc", "bind", "port", "key", "name", "arm-index")) {
+            for (String k : List.of("fc", "bind", "port", "key", "name", "arm-index", "camera", "ffmpeg", "outputs")) {
                 String prop = k.equals("arm-index") ? "armIndex" : k;
                 if (!a.containsKey(k) && p.getProperty(prop) != null) a.put(k, p.getProperty(prop).trim());
             }
             for (String k : a.keySet()) {
-                if (!Set.of("fc", "bind", "port", "key", "name", "arm-index", "state").contains(k)) {
+                if (!Set.of("fc", "bind", "port", "key", "name", "arm-index", "state", "camera", "ffmpeg", "outputs").contains(k)) {
                     throw new IllegalArgumentException("unknown option --" + k);
                 }
             }
@@ -104,6 +116,14 @@ public final class RoverPi implements AutoCloseable {
             o.key = a.get("key");
             if (a.containsKey("name")) o.name = a.get("name");
             if (a.containsKey("arm-index")) o.armIndex = Integer.parseInt(a.get("arm-index"));
+            String cam = a.get("camera");
+            if (cam != null && !cam.isBlank()) o.camera = cam.trim();
+            if (a.containsKey("ffmpeg")) o.ffmpeg = a.get("ffmpeg");
+            String out = a.get("outputs");
+            if (out != null) {
+                if (out.equals("off")) o.outputs = null;
+                else if (!out.equals("on")) throw new IllegalArgumentException("--outputs on|off");
+            }
             return o;
         }
     }
@@ -123,7 +143,29 @@ public final class RoverPi implements AutoCloseable {
     private volatile boolean open = true;
     private Thread ticker, stickThread;
     // ROVER_SET: the last one's sequence and answer (under this)
-    private int lastSetSeq = -1, lastSetResult = RoverWire.RESULT_NONE;
+    private int lastSetSeq = -1, lastSetResult = RoverWire.RESULT_NONE, lastSetItem = -1;
+    /** The throttle limit kept in the state folder (percent; 40 when no file). */
+    static final String LIMIT_FILE = "rover-throttle-limit";
+    static final int DEFAULT_LIMIT_PCT = 40;
+    /** The parts the Pi joins (each may be absent: no camera configured, no outputs, no mount on the Pixhawk). */
+    private final de.droiddrone.rover.pi.video.PiVideo video;
+    private final FcMavPort mavPort;
+    private final de.droiddrone.rover.pi.cam.GimbalControl.Options gimbalOptions = new de.droiddrone.rover.pi.cam.GimbalControl.Options();
+    private final de.droiddrone.rover.pi.cam.GimbalControl gimbal;
+    /** The switched outputs as configured (null: no outputs part); started once the Pixhawk's stick map is read. */
+    private final de.droiddrone.rover.pi.outputs.OutputsConfig outputsConfig;
+    private volatile de.droiddrone.rover.pi.outputs.SwitchedOutputs outputs;
+    private volatile de.droiddrone.rover.pi.outputs.ThrottleInterlock interlock;
+    static final String RCMAP_YAW = "RCMAP_YAW", RCMAP_PITCH = "RCMAP_PITCH";
+    /** The outputs part refused to run: an output's RC channel is the steering's or the throttle's (null: it runs or isn't there). */
+    private volatile String outputsRefused;
+    private final java.util.concurrent.ExecutorService slow = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "roverPiSlow");
+        t.setDaemon(true);
+        return t;
+    });
+    static final String MNT_TYPE = "MNT1_TYPE", MNT_YAW_MIN = "MNT1_YAW_MIN", MNT_YAW_MAX = "MNT1_YAW_MAX",
+            MNT_PITCH_MIN = "MNT1_PITCH_MIN", MNT_PITCH_MAX = "MNT1_PITCH_MAX";
 
     /** With the wire from the options' --fc. */
     public RoverPi(Options o) throws IOException {
@@ -162,6 +204,156 @@ public final class RoverPi implements AutoCloseable {
         link.on(RoverWire.ROVER_SET, this::roverSet);
         fc.rawFrames(this::tunnelToPc);
         fc.onMessage(msg_command_ack.MAVLINK_MSG_ID_COMMAND_ACK, this::commandAck);
+        sticks.limitPct(readLimit(o.stateDir));
+
+        // the switched outputs (agent F): their channels in every frame, the interlock as the throttle gate
+        outputsConfig = o.outputs == null ? null : o.outputs.copy();
+        if (outputsConfig != null) {
+            fc.requestParam(RCMAP_YAW);
+            fc.requestParam(RCMAP_PITCH);
+            fc.onMessage(com.MAVLink.common.msg_servo_output_raw.MAVLINK_MSG_ID_SERVO_OUTPUT_RAW, this::servoOutput);
+            sticks.aux(this::auxChannel);
+            sticks.gate(this::throttleAllowed);
+            auxPort = this::auxSet;
+        }
+        // the camera's aim and zoom (agent D): through FcLink's choke point (the lock), only with a mount on the Pixhawk
+        mavPort = new FcMavPort(fc);
+        gimbalOptions.yawMinDeg = -80;
+        gimbalOptions.yawMaxDeg = 80;
+        gimbalOptions.pitchMinDeg = -90;
+        gimbalOptions.pitchMaxDeg = 25;
+        gimbal = new de.droiddrone.rover.pi.cam.GimbalControl(mavPort, gimbalOptions);
+        for (String p : List.of(MNT_TYPE, MNT_YAW_MIN, MNT_YAW_MAX, MNT_PITCH_MIN, MNT_PITCH_MAX)) fc.requestParam(p);
+        link.on(RoverWire.ROVER_AIM, (d, off, len) -> {
+            RoverWire.Aim a = RoverWire.Aim.decode(d, off, len);
+            if (a != null && mountThere()) gimbal.onAim(a);
+        });
+        addStateFiller(st -> {
+            if (mountThere()) gimbal.fill(st);
+        });
+        // the video (agent D): from the camera's RTSP stream to every session, a watcher's too
+        if (o.camera != null) {
+            de.droiddrone.rover.pi.video.RtspSource.Options v = new de.droiddrone.rover.pi.video.RtspSource.Options();
+            v.url = o.camera;
+            if (o.ffmpeg != null && !o.ffmpeg.isBlank()) v.ffmpeg = o.ffmpeg;
+            v.log = line -> {
+            };
+            video = new de.droiddrone.rover.pi.video.PiVideo(v, link::sendPacket);
+            link.onEveryPacket((d, off, len) -> video.handle(d, d.length));
+            link.onSessionEnd(video::sessionEnded);
+            addStateFiller(st -> {
+                if (video.cameraStreaming()) st.flags |= RoverWire.FLAG_CAMERA;
+            });
+        } else {
+            video = null;
+        }
+    }
+
+    /** A line for the Pi's log (the service's journal): what was refused and why, never per frame. */
+    static void log(String line) {
+        System.out.println("RoverPi: " + line);
+    }
+
+    // ------------------------------------------------------------------ the outputs part
+
+    private boolean outputsRunning() {
+        return outputs != null && outputsRefused == null;
+    }
+
+    /**
+     * Starts the outputs part once the Pixhawk's stick map is read - never when an output's RC channel is the
+     * steering's or the throttle's (logged; aux unknown, throttle blocked). An output on the yaw or pitch channel
+     * (RCMAP_YAW / RCMAP_PITCH; the rear diff is on RC4 = yaw on the rover) rests at 1500, not at the configured idle:
+     * ArduRover refuses to arm with that channel off its centre ("Arm: Yaw (RC4) is not neutral", measured in SITL with
+     * 1000), and 1500 is below the script's 1600 re-arm all the same.
+     */
+    private void checkOutputs() {
+        if (outputsConfig == null || outputs != null || outputsRefused != null || !sticks.mapKnown()) return;
+        Float s = fc.param(RoverSticks.RCMAP_ROLL), t = fc.param(RoverSticks.RCMAP_THROTTLE), y = fc.param(RCMAP_YAW),
+                p = fc.param(RCMAP_PITCH);
+        if (s == null || t == null || y == null || p == null) return;
+        int sc = Math.round(s), tc = Math.round(t), yc = Math.round(y), pc = Math.round(p);
+        de.droiddrone.rover.pi.outputs.OutputsConfig c = outputsConfig.copy();
+        boolean onYawOrPitch = false;
+        for (de.droiddrone.rover.pi.outputs.OutputsConfig.Output out : c.outputs) {
+            if (out == null) continue;
+            if (out.rcChannel == sc || out.rcChannel == tc) {
+                outputsRefused = "an output's RC channel is the steering's (" + sc + ") or the throttle's (" + tc + ")";
+                log("outputs part NOT started: " + outputsRefused + " - aux unknown, throttle blocked");
+                return;
+            }
+            if (out.rcChannel == yc || out.rcChannel == pc) onYawOrPitch = true;
+        }
+        if (onYawOrPitch && c.idleUs != 0 && Math.abs(c.idleUs - RoverRules.NEUTRAL_US) > RoverRules.CENTRE_BAND_US) {
+            log("outputs: idle " + c.idleUs + " -> 1500 (an output is on the yaw channel " + yc + " or the pitch channel " + pc
+                    + ": ArduRover arms only with them centred)");
+            c.idleUs = RoverRules.NEUTRAL_US;
+        }
+        try {
+            de.droiddrone.rover.pi.outputs.SwitchedOutputs so = new de.droiddrone.rover.pi.outputs.SwitchedOutputs(c, (item, wantOn, result) ->
+                    log("output " + item + " -> " + (wantOn == 1 ? "on" : "off") + ": result " + result));
+            interlock = new de.droiddrone.rover.pi.outputs.ThrottleInterlock(so);
+            outputs = so;
+        } catch (IllegalArgumentException e) {
+            outputsRefused = "its settings: " + e.getMessage();
+            log("outputs part NOT started: " + outputsRefused + " - aux unknown, throttle blocked");
+        }
+    }
+
+    private int auxChannel(int rcChannel) {
+        if (!outputsRunning() || rcChannel > 8) return AuxChannels.LEAVE;
+        return outputs.channelUs(rcChannel, FcLink.now());
+    }
+
+    private boolean throttleAllowed(long now) {
+        if (outputsConfig == null) return true;
+        de.droiddrone.rover.pi.outputs.SwitchedOutputs so = outputs;
+        if (so == null || outputsRefused != null) return false; // configured but not running: blocked
+        so.onConditions(fc.groundSpeedMs(), fc.armed(), lock.locked(), fc.alive(), now);
+        return interlock.throttleAllowed(now);
+    }
+
+    /** Why throttle is held now, for the log and the tests: "free", the interlock's reason, or why the outputs part isn't running. */
+    public String throttleWhy() {
+        if (outputsConfig == null) return "free (no outputs part)";
+        if (outputsRefused != null) return "outputs part refused: " + outputsRefused;
+        de.droiddrone.rover.pi.outputs.ThrottleInterlock i = interlock;
+        if (outputs == null || i == null) return "outputs part not started yet (the stick map not read)";
+        return i.check(FcLink.now()).toString();
+    }
+
+    private int auxSet(int item, int value, long now) {
+        if (!outputsRunning()) return RoverWire.RESULT_UNKNOWN_ITEM;
+        return outputs.request(item, value != 0 ? 1 : 0, fc.groundSpeedMs(), fc.armed(), lock.locked(), fc.alive(), now);
+    }
+
+    private void servoOutput(com.MAVLink.MAVLinkPacket p) {
+        de.droiddrone.rover.pi.outputs.SwitchedOutputs outputs = this.outputs;
+        if (outputs == null || p.compid != 1) return;
+        com.MAVLink.common.msg_servo_output_raw m = new com.MAVLink.common.msg_servo_output_raw(p);
+        if (m.port != 0) return;
+        outputs.onServoOutput(new int[]{m.servo1_raw, m.servo2_raw, m.servo3_raw, m.servo4_raw, m.servo5_raw, m.servo6_raw,
+                m.servo7_raw, m.servo8_raw, m.servo9_raw, m.servo10_raw, m.servo11_raw, m.servo12_raw, m.servo13_raw,
+                m.servo14_raw, m.servo15_raw, m.servo16_raw}, FcLink.now());
+    }
+
+    /** A mount on the Pixhawk (MNT1_TYPE read and not 0): only then the camera part sends anything. */
+    private boolean mountThere() {
+        Float t = fc.param(MNT_TYPE);
+        return t != null && t >= 0.5f;
+    }
+
+    static int readLimit(Path stateDir) {
+        try {
+            Path f = stateDir.resolve(LIMIT_FILE);
+            if (Files.exists(f)) {
+                int v = Integer.parseInt(Files.readString(f, StandardCharsets.UTF_8).trim());
+                return Math.max(5, Math.min(100, v));
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // the default
+        }
+        return DEFAULT_LIMIT_PCT;
     }
 
     public synchronized RoverPi start() {
@@ -175,6 +367,10 @@ public final class RoverPi implements AutoCloseable {
         ticker = new Thread(this::tickLoop, "roverPiTick");
         ticker.setDaemon(true);
         ticker.start();
+        gimbal.start();
+        if (video != null) video.start();
+        log("parts: outputs " + (outputsConfig == null ? "off" : "on (once the stick map is read)") + ", camera " + (video == null ? "none" : "on")
+                + ", gimbal when the Pixhawk has a mount, throttle limit " + sticks.limitPct() + " %");
         return this;
     }
 
@@ -264,10 +460,32 @@ public final class RoverPi implements AutoCloseable {
 
     /** The PC's side: telemetry, the phone state record, ROVER_STATE. */
     private void tickLoop() {
-        long stateAt = 0, telemetryAt = 0, phoneStateAt = 0;
+        long stateAt = 0, telemetryAt = 0, phoneStateAt = 0, partsAt = 0;
+        boolean wasAlive = false, wasLocked = lock.locked(), mountUp = false;
         while (open) {
             long now = FcLink.now();
             try {
+                if (now - partsAt >= 100) {
+                    partsAt = now;
+                    boolean alive = fc.alive(), locked = lock.locked();
+                    checkOutputs();
+                    if (outputsRunning()) outputs.onConditions(fc.groundSpeedMs(), fc.armed(), locked, alive, now);
+                    // the camera part: limits as read, and the look-forward (MAVLink targeting) at every link up - and
+                    // when the lock goes off (locked, the lock refused it); the look-forward moves the camera
+                    if (mountThere()) {
+                        Float y0 = fc.param(MNT_YAW_MIN), y1 = fc.param(MNT_YAW_MAX), p0 = fc.param(MNT_PITCH_MIN), p1 = fc.param(MNT_PITCH_MAX);
+                        gimbal.setLimits(y0 == null ? -80 : y0, y1 == null ? 80 : y1, p0 == null ? -90 : p0, p1 == null ? 25 : p1);
+                        gimbalOptions.targetSystem = Math.max(1, fc.fcSysId());
+                        if (alive && (!mountUp || wasLocked && !locked)) {
+                            mountUp = true;
+                            gimbal.fcLinkUp();
+                        }
+                    }
+                    if (!alive && wasAlive) mountUp = false;
+                    if (locked && !wasLocked) gimbal.stopNow();
+                    wasAlive = alive;
+                    wasLocked = locked;
+                }
                 if (now - phoneStateAt >= 1000) {
                     phoneStateAt = now;
                     telemetry.queuePhoneState(sticks.mapKnown(), link.lastRcSeq(), fc.lastWriteAt() == 0 ? -1 : now - fc.lastWriteAt());
@@ -304,7 +522,12 @@ public final class RoverPi implements AutoCloseable {
         synchronized (this) {
             s.lastSetSeq = Math.max(0, lastSetSeq);
             s.lastSetResult = lastSetResult;
+            // a switched output's request goes on after its first answer: its result as it is now
+            if (lastSetResult == RoverWire.RESULT_WORKING && lastSetItem >= 0 && lastSetItem < RoverWire.AUX_COUNT && outputsRunning()) {
+                s.lastSetResult = outputs.result(lastSetItem);
+            }
         }
+        if (outputsConfig != null) for (int i = 0; i < RoverWire.AUX_COUNT; i++) s.aux[i] = outputsRunning() ? outputs.position(i, now) : RoverWire.POS_UNKNOWN;
         s.piTempC = piTempC();
         long at = sticks.lastFrameAt();
         s.stickAgeMs = at == 0 ? 0xFFFF : (int) Math.min(0xFFFE, Math.max(0, now - at));
@@ -351,23 +574,61 @@ public final class RoverPi implements AutoCloseable {
         }
         if (!link.roverAware()) return; // a watcher sets nothing
         synchronized (this) {
-            if (s.seq == lastSetSeq && lastSetResult != RoverWire.RESULT_WORKING) {
+            if (s.seq == lastSetSeq) { // a repeat: answered from the result, never done again (a new request is a new seq)
                 sendState();
                 return;
             }
-        }
-        int result = set(s.item, s.value);
-        synchronized (this) {
             lastSetSeq = s.seq;
-            lastSetResult = result;
+            lastSetItem = s.item;
+            lastSetResult = RoverWire.RESULT_WORKING;
         }
+        int result = s.item == RoverWire.SET_DISARM ? disarm(s.seq) : set(s.item, s.value);
+        synchronized (this) {
+            if (lastSetSeq == s.seq) lastSetResult = result;
+        }
+        if (result != RoverWire.RESULT_DONE && result != RoverWire.RESULT_WORKING) log("ROVER_SET item " + s.item + " value " + s.value + ": result " + result);
         sendState(); // the answer at once, not up to 200 ms later
+    }
+
+    /**
+     * SET_DISARM: the plain disarm (COMPONENT_ARM_DISARM 0, never forced; the lock lets it pass), answered WORKING, then
+     * DONE when the Pixhawk acknowledges it or its heartbeat says disarmed within 2 s, DID_NOT_MOVE if it stays armed.
+     */
+    private int disarm(int seq) {
+        if (!fc.alive()) return RoverWire.RESULT_NO_FC;
+        slow.execute(() -> {
+            int r;
+            try {
+                int ack = fc.command(FcLink.CMD_COMPONENT_ARM_DISARM, 0, 0, 0, 0, 0, 0, 0, 2000);
+                long end = FcLink.now() + 2000;
+                while (ack != FcPort.RESULT_ACCEPTED && fc.armed() && FcLink.now() < end) Thread.sleep(50);
+                r = ack == FcPort.RESULT_ACCEPTED || fc.disarmedKnown() ? RoverWire.RESULT_DONE
+                        : fc.alive() ? RoverWire.RESULT_DID_NOT_MOVE : RoverWire.RESULT_NO_FC;
+            } catch (InterruptedException e) {
+                return;
+            }
+            synchronized (RoverPi.this) {
+                if (lastSetSeq == seq) lastSetResult = r;
+            }
+            if (r != RoverWire.RESULT_DONE) log("DISARM asked by the PC: result " + r);
+            sendState();
+        });
+        return RoverWire.RESULT_WORKING;
     }
 
     int set(int item, int value) {
         switch (item) {
             case RoverWire.SET_THROTTLE_LIMIT -> {
                 sticks.limitPct(value);
+                int kept = sticks.limitPct();
+                slow.execute(() -> { // the file off the session thread
+                    try {
+                        Files.createDirectories(options.stateDir);
+                        Files.writeString(options.stateDir.resolve(LIMIT_FILE), String.valueOf(kept), StandardCharsets.UTF_8);
+                    } catch (IOException | RuntimeException e) {
+                        log("throttle limit not kept in the state folder: " + e);
+                    }
+                });
                 return RoverWire.RESULT_DONE;
             }
             case RoverWire.SET_LOCK -> {
@@ -395,29 +656,76 @@ public final class RoverPi implements AutoCloseable {
         if (k == null) return;
         switch (k.kind) {
             case FcCommand.MODE -> {
-                if (!sticks.modeAllowed(k.mode, FcLink.now())) {
-                    answer(FcLink.CMD_DO_SET_MODE, FcPort.RESULT_DENIED); // a stick mode with the sticks off centre
+                String why = modeRefused(k.mode);
+                if (why != null) {
+                    answer(FcLink.CMD_DO_SET_MODE, FcPort.RESULT_DENIED);
+                    log("mode " + RoverRules.modeName(k.mode) + " from the PC refused: " + why);
                     return;
                 }
-                linkLoss.pilotPickedMode();
+                if (!linkLoss.active()) linkLoss.pilotPickedMode(); // frames away: the rule's HOLD stays the rule's
                 mode(k.mode, FcLink.CMD_DO_SET_MODE);
             }
-            case FcCommand.MISSION_START -> {
-                linkLoss.pilotPickedMode();
-                if (mode(RoverRules.MODE_AUTO, FcLink.CMD_DO_SET_MODE)) {
-                    awaitingAck.add(CMD_MISSION_START);
-                    if (!fc.commandNoWait(CMD_MISSION_START, 0, 0, 0, 0, 0, 0, 0)) answer(CMD_MISSION_START, refusedResult());
-                }
+            case FcCommand.MISSION_START, FcCommand.CONTINUE -> {
+                answer(FcLink.CMD_DO_SET_MODE, FcPort.RESULT_DENIED);
+                log("AUTO (route) from the PC refused: no self-driving in this build");
             }
             case FcCommand.PAUSE -> mode(RoverRules.MODE_HOLD, FcLink.CMD_DO_SET_MODE);
-            case FcCommand.CONTINUE -> {
-                linkLoss.pilotPickedMode();
-                mode(RoverRules.MODE_AUTO, FcLink.CMD_DO_SET_MODE);
-            }
             case FcCommand.GO_LOOK -> answer(CMD_DO_REPOSITION, FcPort.RESULT_UNSUPPORTED);
             case FcCommand.BARO_CAL -> answer(CMD_PREFLIGHT_CALIBRATION, FcPort.RESULT_UNSUPPORTED);
             default -> {
             }
+        }
+    }
+
+    /**
+     * This build's modes: HOLD always; MANUAL only while the pilot's centred frames are arriving (RoverSticks.modeAllowed:
+     * HOLD to MANUAL with the throttle off centre moves the rover within 89 ms); nothing that drives itself (AUTO,
+     * GUIDED, RTL, SMART_RTL, LOITER, FOLLOW, ...) and no other stick mode. Null: allowed, else why not.
+     */
+    String modeRefused(int mode) {
+        if (mode == RoverRules.MODE_HOLD) return null;
+        if (mode != RoverRules.MODE_MANUAL) return "only MANUAL and HOLD in this build";
+        if (!sticks.modeAllowed(mode, FcLink.now())) return "the sticks are not centred, or no fresh frame comes";
+        return null;
+    }
+
+    /**
+     * A mode in a frame of the PC's MAVLink tunnel (COMMAND_LONG / COMMAND_INT DO_SET_MODE, SET_MODE): the same rule as
+     * the mode command; and nothing that starts self-driving (MISSION_START, DO_PAUSE_CONTINUE, DO_REPOSITION,
+     * DO_CHANGE_SPEED, a guided target). Null: may pass.
+     */
+    String tunnelRefused(byte[] f, int off, int len) {
+        int id = MavTunnel.msgId(f, off, len);
+        if (id == 86) return "a guided target";
+        if (id != 75 && id != 76) return null;
+        com.MAVLink.Parser parser = new com.MAVLink.Parser();
+        com.MAVLink.MAVLinkPacket p = null;
+        for (int i = off; i < off + len && p == null; i++) p = parser.mavlink_parse_char(f[i] & 0xff);
+        if (p == null) return "unreadable";
+        p = FcLink.padded(p);
+        int command;
+        float p1, p2;
+        if (id == 76) {
+            com.MAVLink.common.msg_command_long c = new com.MAVLink.common.msg_command_long(p);
+            command = c.command;
+            p1 = c.param1;
+            p2 = c.param2;
+        } else {
+            com.MAVLink.common.msg_command_int c = new com.MAVLink.common.msg_command_int(p);
+            command = c.command;
+            p1 = c.param1;
+            p2 = c.param2;
+        }
+        switch (command) {
+            case 176:
+                return modeRefused(Math.round(p2));
+            case 300:
+            case 193:
+            case 192:
+            case 178:
+                return "command " + command + ": no self-driving in this build";
+            default:
+                return null;
         }
     }
 
@@ -454,7 +762,13 @@ public final class RoverPi implements AutoCloseable {
         tunnelUsedAt = FcLink.now();
         boolean disarmed = fc.disarmedKnown();
         MavTunnel.split(d, off, len, (f, o, l) -> {
-            if (MavTunnel.toFc(f, o, l, disarmed)) fc.sendFrame(f, o, l);
+            if (!MavTunnel.toFc(f, o, l, disarmed)) return;
+            String why = tunnelRefused(f, o, l);
+            if (why != null) {
+                log("a tunnel frame from the PC refused: " + why);
+                return;
+            }
+            fc.sendFrame(f, o, l);
         });
     }
 
@@ -565,6 +879,14 @@ public final class RoverPi implements AutoCloseable {
         } catch (RuntimeException ignored) {
             // closing anyway
         }
+        try {
+            gimbal.close();
+            mavPort.close();
+            if (video != null) video.close();
+        } catch (RuntimeException ignored) {
+            // closing anyway
+        }
+        slow.shutdownNow();
         link.close();
         fc.close();
     }

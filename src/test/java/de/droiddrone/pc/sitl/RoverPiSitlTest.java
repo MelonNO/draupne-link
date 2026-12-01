@@ -1,0 +1,423 @@
+package de.droiddrone.pc.sitl;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.MAVLink.MAVLinkPacket;
+import com.MAVLink.common.msg_rc_channels;
+import com.MAVLink.common.msg_servo_output_raw;
+import com.MAVLink.minimal.msg_heartbeat;
+import de.droiddrone.common.FcCommand;
+import de.droiddrone.pc.ControlLink;
+import de.droiddrone.pc.PcConfig;
+import de.droiddrone.pc.setup.ardu.MavSession;
+import de.droiddrone.rover.RoverRules;
+import de.droiddrone.rover.RoverWire;
+import de.droiddrone.rover.pi.FcWires;
+import de.droiddrone.rover.pi.outputs.OutputsConfig;
+
+import java.lang.reflect.Field;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
+
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The whole Pi side on real ArduRover (SITL, {@link RoverSitl}, instances 44 - 47): the Pi program
+ * ({@link de.droiddrone.rover.pi.RoverPi}) in-process on the simulator's SERIAL1 (TCP), driven by the PC's own link
+ * (ControlLink, with the rover hello sent from its socket as the PC's rover support will), the simulator watched on its
+ * SERIAL0. Loaded with the real Pixhawk's values and the two failsafe times the real one has now (RC_FS_TIMEOUT 0.5,
+ * FS_TIMEOUT 1.0; {@link RoverSitlExperiments#RECOMMENDED}). Throttle is RC channel 2; SITL's model drives from output 3,
+ * so the throttle output watched is output 3. Times are printed ("SITL:" lines).
+ * gradlew roverSitl --tests '*RoverPiSitlTest*' (tag roversitl, never in the normal suite). A few minutes.
+ */
+@Tag("roversitl")
+class RoverPiSitlTest {
+    static final InetAddress LOOP = InetAddress.getLoopbackAddress();
+    @TempDir
+    Path state;
+    private final List<String> texts = new CopyOnWriteArrayList<>();
+    /** What the simulator says, as it says it (its SERIAL0). */
+    private volatile int rc1, rc2, rc4, out1, out3, out9, out10, out11, out12, mode = -1;
+    private volatile boolean armed;
+    private final List<long[]> rc2Seen = new CopyOnWriteArrayList<>(); // {time, rc2}
+    private int seq = 100;
+
+    static int freeInstance() {
+        for (int n = 44; n <= 47; n++) if (!RoverSitl.portTaken(RoverSitl.consolePort(n))) return n;
+        throw new IllegalStateException("instances 44 - 47 all busy");
+    }
+
+    private void watch(RoverSitl sitl) throws Exception {
+        MavSession fc = sitl.fc;
+        fc.onText(texts::add);
+        fc.onPacket(this::seen);
+        fc.stream(0, 10);
+        fc.stream(65, 20);
+        fc.stream(36, 20);
+        fc.stream(1, 2);
+    }
+
+    private void seen(MAVLinkPacket p) {
+        long now = System.nanoTime() / 1_000_000L;
+        switch (p.msgid) {
+            case 0 -> {
+                msg_heartbeat h = new msg_heartbeat(p);
+                if (h.type != 6) {
+                    mode = (int) h.custom_mode;
+                    armed = (h.base_mode & 128) != 0;
+                }
+            }
+            case 65 -> {
+                msg_rc_channels r = new msg_rc_channels(p);
+                rc1 = r.chan1_raw;
+                rc2 = r.chan2_raw;
+                rc4 = r.chan4_raw;
+                rc2Seen.add(new long[]{now, rc2});
+            }
+            case 36 -> {
+                msg_servo_output_raw s = new msg_servo_output_raw(p);
+                if (s.port == 0) {
+                    out1 = s.servo1_raw;
+                    out3 = s.servo3_raw;
+                    out9 = s.servo9_raw;
+                    out10 = s.servo10_raw;
+                    out11 = s.servo11_raw;
+                    out12 = s.servo12_raw;
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    static long now() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
+    private void until(BooleanSupplier ok, long ms, String what) throws InterruptedException {
+        long end = now() + ms;
+        while (now() < end) {
+            if (ok.getAsBoolean()) return;
+            Thread.sleep(20);
+        }
+        fail("waited " + ms + " ms for: " + what + " - ArduRover said: " + texts.subList(Math.max(0, texts.size() - 12), texts.size()));
+    }
+
+    /** How long until ok, ms (polled every 10 ms), or fails. */
+    private long timeUntil(long from, BooleanSupplier ok, long ms, String what) throws InterruptedException {
+        long end = from + ms;
+        while (now() < end) {
+            if (ok.getAsBoolean()) return now() - from;
+            Thread.sleep(10);
+        }
+        fail("waited " + ms + " ms for: " + what + " - ArduRover said: " + texts.subList(Math.max(0, texts.size() - 12), texts.size()));
+        return -1;
+    }
+
+    // ------------------------------------------------------------------ the PC
+
+    /** A rover packet from the PC link's own socket (the PC's rover support sends these from ControlLink). */
+    static void fromPc(ControlLink pc, int piPort, byte id, byte[] payload) throws Exception {
+        Field f = ControlLink.class.getDeclaredField("socket");
+        f.setAccessible(true);
+        DatagramSocket s = (DatagramSocket) f.get(pc);
+        byte[] d = new byte[payload.length + 1];
+        d[0] = id;
+        System.arraycopy(payload, 0, d, 1, payload.length);
+        s.send(new DatagramPacket(d, d.length, new InetSocketAddress(LOOP, piPort)));
+    }
+
+    private void set(ControlLink pc, de.droiddrone.rover.pi.RoverPi pi, int item, int value, BooleanSupplier done) throws Exception {
+        int s = seq++;
+        for (int i = 0; i < 30; i++) {
+            fromPc(pc, pi.link().localPort(), RoverWire.ROVER_SET, new RoverWire.Set(s, item, value).encode());
+            Thread.sleep(100);
+            if (done.getAsBoolean()) return;
+        }
+        fail("ROVER_SET " + item + " " + value + " not taken");
+    }
+
+    private volatile short[] radio;
+    private volatile boolean radioOn;
+
+    private Thread radio(ControlLink pc) {
+        radioOn = true;
+        Thread t = new Thread(() -> {
+            while (radioOn) {
+                short[] f = radio;
+                if (f != null) pc.sendRc(f);
+                try {
+                    Thread.sleep(20);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "sitlRadio");
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
+
+    static short[] frame(int steer, int throttle, int arm) {
+        return new short[]{(short) steer, 1500, 1500, (short) throttle, (short) arm, 1500, 1500, 1500};
+    }
+
+    private static void say(String line) {
+        System.out.println("SITL: " + line);
+    }
+
+    private de.droiddrone.rover.pi.RoverPi.Options options(PcConfig config, RoverSitl sitl) {
+        de.droiddrone.rover.pi.RoverPi.Options o = new de.droiddrone.rover.pi.RoverPi.Options();
+        o.bind = LOOP;
+        o.port = 0;
+        o.key = config.getKey();
+        o.stateDir = state;
+        o.fc = "tcp:" + LOOP.getHostAddress() + ":" + RoverSitl.serial1Port(sitl.instance);
+        o.outputs = null; // SITL's throttle is output 3, the real front diff's: the outputs part has its own test (g)
+        return o;
+    }
+
+    // ------------------------------------------------------------------ a - f
+
+    @Test
+    void thePiOnArduRoverLockArmModesDriveLinkLossReleasedAppDeadPi() throws Exception {
+        Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
+        PcConfig config = PcConfig.defaults();
+        try (RoverSitl sitl = RoverSitl.start(freeInstance(), RoverSitlExperiments.RECOMMENDED)) {
+            watch(sitl);
+            de.droiddrone.rover.pi.RoverPi.Options o = options(config, sitl);
+            MavSession.Wire wire = FcWires.open(o.fc);
+            de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o, wire).start();
+            ControlLink pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
+            ControlLink released = null;
+            try {
+                pc.start();
+                until(() -> pc.getState() == ControlLink.State.READY && pc.getFcInfo() != null, 20_000, "the PC's link READY");
+                assertEquals(RoverRules.MAV_TYPE_GROUND_ROVER, pc.getFcInfo().getPlatformType());
+                for (int i = 0; i < 30 && !pi.link().roverAware(); i++) {
+                    fromPc(pc, pi.link().localPort(), RoverWire.ROVER_SET, new RoverWire.Set(seq++, RoverWire.SET_HELLO, RoverWire.VERSION).encode());
+                    Thread.sleep(100);
+                }
+                assertTrue(pi.link().roverAware(), "the hello");
+                until(() -> pi.sticks().mapKnown(), 10_000, "RCMAP and RCn_REVERSED read from ArduRover");
+                say("map read: RCMAP_ROLL " + pi.fcLink().param("RCMAP_ROLL") + ", RCMAP_THROTTLE " + pi.fcLink().param("RCMAP_THROTTLE"));
+
+                // a. locked (no lock file): nothing reaches the simulator; the PC's frames come and go nowhere
+                radio = frame(1700, 1650, 1000);
+                Thread t = radio(pc);
+                until(() -> rc2Seen.size() > 5, 5000, "RC_CHANNELS from the simulator");
+                Thread.sleep(2000);
+                assertTrue(pi.lock().locked());
+                assertTrue(pi.state().has(RoverWire.FLAG_LOCKED));
+                assertEquals(0, pi.sticks().overridesSent(), "no override sent while locked");
+                assertTrue(rc1 == 0 && rc2 == 0, "the simulator saw no override: rc1 " + rc1 + " rc2 " + rc2);
+                assertEquals(RoverRules.MODE_HOLD, mode, "HOLD from its own RC failsafe at boot");
+                set(pc, pi, RoverWire.SET_LOCK, 0, () -> !pi.lock().locked());
+                radio = frame(1500, 1500, 1000);
+                until(() -> rc1 == 1500 && rc2 == 1500, 3000, "neutral overrides once unlocked");
+                say("a. locked: 0 overrides; unlocked: neutral at the simulator");
+                assertTrue(sitl.awaitPreArm(90_000), "pre-arm: " + texts);
+
+                // b. ARM refused off centre, taken centred; armed in HOLD stays in HOLD; MANUAL refused off centre
+                radio = frame(1500, 1620, 1000);
+                Thread.sleep(300);
+                radio = frame(1500, 1620, 2000);
+                Thread.sleep(1500);
+                assertFalse(armed, "ARM with the throttle off centre");
+                radio = frame(1700, 1500, 1000);
+                Thread.sleep(300);
+                radio = frame(1700, 1500, 2000);
+                Thread.sleep(1500);
+                assertFalse(armed, "ARM with the steering off centre");
+                assertTrue(pi.sticks().armRefusedOffCentre() >= 2);
+                radio = frame(1500, 1500, 1000);
+                Thread.sleep(300);
+                long armAt = now();
+                radio = frame(1500, 1500, 2000);
+                long armMs = timeUntil(armAt, () -> armed, 3000, "armed");
+                say("b. ARM refused off centre twice; centred: armed after " + armMs + " ms");
+                Thread.sleep(1500);
+                assertEquals(RoverRules.MODE_HOLD, mode, "armed in HOLD stays in HOLD");
+                radio = frame(1500, 1620, 2000);
+                Thread.sleep(300);
+                pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL));
+                Thread.sleep(1000);
+                assertEquals(RoverRules.MODE_HOLD, mode, "MANUAL refused with the throttle off centre");
+                radio = frame(1500, 1500, 2000);
+                Thread.sleep(300);
+                pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL));
+                until(() -> mode == RoverRules.MODE_MANUAL, 3000, "MANUAL with the sticks centred");
+                say("b. armed in HOLD stayed HOLD; MANUAL refused off centre, taken centred");
+
+                // c. throttle 1650 at 40 % (the first limit): 1560 on RC2; the throttle output rises; steering follows
+                assertEquals(40, pi.sticks().limitPct());
+                radio = frame(1700, 1650, 2000);
+                until(() -> rc2 == 1560, 3000, "RC2 1560 (1650 at 40 %)");
+                until(() -> out3 > 1520, 5000, "the throttle output rising (output 3)");
+                until(() -> rc1 == 1700 && Math.abs(out1 - 1500) > 50, 3000, "steering output following");
+                say("c. 1650 at 40 %: RC2 " + rc2 + ", throttle output " + out3 + ", steering RC1 " + rc1 + " output " + out1);
+                set(pc, pi, RoverWire.SET_THROTTLE_LIMIT, 100, () -> pi.sticks().limitPct() == 100);
+                until(() -> rc2 == 1650, 3000, "RC2 1650 at 100 %");
+
+                // d. the PC stops its frames: neutral + HOLD within 1.5 s; frames back: still HOLD
+                radioOn = false;
+                t.join(1000);
+                long stop = now();
+                long neutralMs = timeUntil(stop, () -> rc2 == 1500, 3000, "RC2 neutral");
+                long holdMs = timeUntil(stop, () -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
+                say("d. frames stopped: RC2 1500 after " + neutralMs + " ms, HOLD after " + holdMs + " ms");
+                assertTrue(neutralMs <= 1500 && holdMs <= 1500, "neutral " + neutralMs + " ms, HOLD " + holdMs + " ms");
+                radio = frame(1500, 1500, 2000);
+                t = radio(pc);
+                Thread.sleep(2000);
+                assertEquals(RoverRules.MODE_HOLD, mode, "frames back: still HOLD");
+                pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL));
+                until(() -> mode == RoverRules.MODE_MANUAL, 3000, "MANUAL again");
+
+                // f. a released app (no hello) on this PC: throttle 1000 at 50 Hz, its own Connects - while the pilot is heard
+                released = new ControlLink(config, LOOP, pi.link().localPort(), 0);
+                released.start();
+                ControlLink rel = released;
+                int sessions = pi.link().sessions();
+                int pilotPort = pi.link().pilot().getPort();
+                long fEnd = now() + 4000;
+                rc2Seen.clear();
+                while (now() < fEnd) {
+                    rel.sendRc(frame(1000, 1000, 1000));
+                    Thread.sleep(20);
+                }
+                assertEquals(sessions, pi.link().sessions(), "no take-over while the pilot is heard");
+                assertEquals(pilotPort, pi.link().pilot().getPort());
+                assertTrue(pi.link().roverAware());
+                long low = rc2Seen.stream().filter(r -> r[1] < 1500).count();
+                assertEquals(0, low, "RC2 below 1500 at the simulator while the released app sent 1000");
+                assertEquals(RoverRules.MODE_MANUAL, mode);
+                say("f. released app: " + rc2Seen.size() + " RC readings, none below 1500; the pilot kept the session");
+                released.close();
+                released = null;
+
+                // e. the Pi dies while driving (the wire cut, no neutral frame): ArduRover's own failsafe
+                radio = frame(1500, 1650, 2000);
+                until(() -> rc2 == 1650 && out3 > 1550, 5000, "driving at 1650");
+                Thread.sleep(1000);
+                long dead = now();
+                wire.close(); // nothing more reaches the simulator: no shutdown path, no last frame
+                long outNeutralMs = timeUntil(dead, () -> Math.abs(out3 - 1500) <= 10, 4000, "the throttle output neutral");
+                long deadHoldMs = timeUntil(dead, () -> mode == RoverRules.MODE_HOLD, 4000, "HOLD by ArduRover itself");
+                say("e. the Pi dead while driving: throttle output 1500 after " + outNeutralMs + " ms, HOLD after " + deadHoldMs + " ms");
+                assertTrue(deadHoldMs < 2500, "HOLD " + deadHoldMs + " ms");
+                radioOn = false;
+            } finally {
+                radioOn = false;
+                if (released != null) released.close();
+                pc.close();
+                pi.close();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ g. the outputs and the interlock
+
+    /** A stand-in for the rover's script: Script1-3 (94-96) toggle 1100 / 1900 on each rise of RC3 / RC4 / RC6 above 1800. */
+    static final String TOGGLES_LUA = """
+            local ch = {3, 4, 6}
+            local fn = {94, 95, 96}
+            local last = {false, false, false}
+            local on = {false, false, false}
+            function update()
+              for i = 1, 3 do
+                local pwm = rc:get_pwm(ch[i])
+                local high = (pwm ~= nil) and (pwm > 1800)
+                if high and not last[i] then
+                  on[i] = not on[i]
+                  gcs:send_text(6, string.format("lua: RC%d toggled %s", ch[i], on[i] and "on" or "off"))
+                end
+                last[i] = high
+                SRV_Channels:set_output_pwm(fn[i], on[i] and 1900 or 1100)
+              end
+              return update, 20
+            end
+            return update, 1000
+            """;
+
+    @Test
+    void theOutputsAndTheInterlockOnArduRover() throws Exception {
+        Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
+        PcConfig config = PcConfig.defaults();
+        List<String> params = RoverSitlExperiments.with(RoverSitlExperiments.RECOMMENDED,
+                "SERVO4_FUNCTION 0", "SERVO6_FUNCTION 0", "SERVO5_FUNCTION 0", "SERVO7_FUNCTION 0", "SERVO8_FUNCTION 0",
+                "SERVO9_FUNCTION 94", "SERVO10_FUNCTION 95", "SERVO11_FUNCTION 96", "SERVO12_FUNCTION 55");
+        try (RoverSitl sitl = RoverSitl.start(freeInstance(), params, 1.0, List.of(), Map.of("toggles.lua", TOGGLES_LUA))) {
+            watch(sitl);
+            de.droiddrone.rover.pi.RoverPi.Options o = options(config, sitl);
+            // the real channels (RC 3, 4, 6 toggles, RC 5 lights), read back on outputs 9 - 12 here
+            OutputsConfig c = OutputsConfig.defaults();
+            c.outputs[RoverWire.FRONT_DIFF] = new OutputsConfig.Output(3, 9, 1100, 1900);
+            c.outputs[RoverWire.REAR_DIFF] = new OutputsConfig.Output(4, 10, 1100, 1900);
+            c.outputs[RoverWire.GEAR] = new OutputsConfig.Output(6, 11, 1100, 1900);
+            c.outputs[RoverWire.LIGHTS] = new OutputsConfig.Output(5, 12, 1100, 1900);
+            o.outputs = c;
+            Files.writeString(state.resolve("rover-lock"), "unlocked");
+            de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o).start();
+            ControlLink pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
+            try {
+                pc.start();
+                until(() -> pc.getState() == ControlLink.State.READY && pc.getFcInfo() != null, 20_000, "READY");
+                for (int i = 0; i < 30 && !pi.link().roverAware(); i++) {
+                    fromPc(pc, pi.link().localPort(), RoverWire.ROVER_SET, new RoverWire.Set(seq++, RoverWire.SET_HELLO, RoverWire.VERSION).encode());
+                    Thread.sleep(100);
+                }
+                set(pc, pi, RoverWire.SET_THROTTLE_LIMIT, 100, () -> pi.sticks().limitPct() == 100);
+                radio = frame(1500, 1500, 1000);
+                Thread t = radio(pc);
+                until(() -> out9 == 1100 && out10 == 1100 && out11 == 1100, 15_000, "the script's outputs at their off end");
+                until(() -> !pi.sticks().throttleBlocked(), 5000, "throttle free with every output at an end");
+                say("g. outputs at their ends: aux " + java.util.Arrays.toString(pi.state().aux) + ", RC4 (yaw, the rear diff) reads " + rc4);
+                // the rear diff's idle value is on the rover's yaw channel (RCMAP_YAW 4): can ArduRover arm with it?
+                boolean preArm = sitl.awaitPreArm(45_000);
+                radio = frame(1500, 1500, 2000);
+                Thread.sleep(2500);
+                say("g. pre-arm " + (preArm ? "passed" : "NOT passed") + "; ARM with RC4 at " + rc4 + ": " + (armed ? "armed" : "NOT armed - "
+                        + texts.subList(Math.max(0, texts.size() - 6), texts.size())));
+                assertTrue(armed, "armed with the outputs' channels at rest (RC4, the yaw channel, at 1500): " + texts.subList(Math.max(0, texts.size() - 4), texts.size()));
+                assertEquals(1500, rc4, "the rear diff's idle on the yaw channel: its centre");
+                radio = frame(1500, 1650, 2000);
+                Thread.sleep(500);
+                // the front diff on: throttle held while it switches and for the settle time after
+                set(pc, pi, RoverWire.FRONT_DIFF, 1, () -> pi.state().lastSetSeq == seq - 1);
+                long asked = now();
+                long blockedMs = timeUntil(asked, () -> pi.sticks().throttleBlocked(), 2000, "throttle blocked on the request");
+                long onMs = timeUntil(asked, () -> out9 == 1900, 5000, "front diff output at its on end");
+                long freeMs = timeUntil(asked, () -> !pi.sticks().throttleBlocked(), 8000, "throttle free again");
+                say("g. FRONT_DIFF on: throttle held after " + blockedMs + " ms, output 9 at 1900 after " + onMs
+                        + " ms, throttle free after " + freeMs + " ms (settle " + RoverRules.AUX_SETTLE_MS + " ms)"
+                        + (armed ? ", RC2 now " + rc2 : ""));
+                assertTrue(freeMs - onMs >= RoverRules.AUX_SETTLE_MS - 300, "held for the settle time after the change");
+                until(() -> pi.state().lastSetResult == RoverWire.RESULT_DONE, 3000, "DONE");
+                assertEquals(RoverWire.POS_ON, pi.state().aux[RoverWire.FRONT_DIFF]);
+                // the lights: a pass-through, never blocks
+                set(pc, pi, RoverWire.LIGHTS, 1, () -> pi.state().lastSetSeq == seq - 1);
+                until(() -> out12 == 1900, 3000, "lights output 1900");
+                assertFalse(pi.sticks().throttleBlocked(), "lights never block throttle");
+                say("g. lights on: output 12 " + out12);
+                radioOn = false;
+                t.join(1000);
+            } finally {
+                radioOn = false;
+                pc.close();
+                pi.close();
+            }
+        }
+    }
+}

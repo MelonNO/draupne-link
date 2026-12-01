@@ -114,6 +114,11 @@ public final class PiLink implements AutoCloseable {
     private final RcPath rcPath = new RcPath();
     private final Object sessionLock = new Object();
     private final Map<Byte, List<Handler>> handlers = new ConcurrentHashMap<>();
+    /** Every session packet, watchers' too (the video: StartVideo, key frame requests ...). */
+    private final List<Handler> everyPacket = new CopyOnWriteArrayList<>();
+    private final List<Runnable> sessionEnds = new CopyOnWriteArrayList<>();
+    /** The buffer of the last session seen up by the session thread (null: none since the last end said). */
+    private ReceiverBuffer upSession;
     private final Map<InetAddress, Long> nameAskedAt = new ConcurrentHashMap<>();
     private volatile InetAddress lastPcIp;
     private volatile int lastPcPort;
@@ -165,6 +170,27 @@ public final class PiLink implements AutoCloseable {
     /** A handler for the pilot session's packets of this id (several may listen to one id). */
     public void on(byte id, Handler h) {
         if (h != null) handlers.computeIfAbsent(id, k -> new CopyOnWriteArrayList<>()).add(h);
+    }
+
+    /**
+     * Every packet of the session, a watcher's too, whole (data[0] its id), after the link's own handling: the video
+     * part answers StartVideo, GetVideoConfig, key frame requests ... from any session. Not for the pilot-only packets
+     * ({@link #PILOT_ONLY}) of a watcher.
+     */
+    public void onEveryPacket(Handler h) {
+        if (h != null) everyPacket.add(h);
+    }
+
+    /** Called (on the session thread) when a session that was up ends: timed out, or replaced by another. */
+    public void onSessionEnd(Runnable r) {
+        if (r != null) sessionEnds.add(r);
+    }
+
+    /** A whole packet ([id][number if numbered][payload]) to the session's PC, as UdpSender sends it. False: no session. */
+    public boolean sendPacket(byte[] packet) {
+        if (packet == null || packet.length == 0 || !inSession()) return false;
+        sender.sendPacket(packet);
+        return true;
     }
 
     public synchronized PiLink start() {
@@ -384,6 +410,18 @@ public final class PiLink implements AutoCloseable {
             try {
                 ReceiverBuffer b = session;
                 SavedPacket packet;
+                boolean up = b.isConnected();
+                if (upSession != null && (upSession != b || !up)) {
+                    upSession = null;
+                    for (Runnable r : sessionEnds) {
+                        try {
+                            r.run();
+                        } catch (RuntimeException ignored) {
+                            // its own problem
+                        }
+                    }
+                }
+                if (up) upSession = b;
                 handling = b;
                 while ((packet = b.getNextPacket()) != null) sessionData(packet.data);
                 b.processTimer();
@@ -437,6 +475,13 @@ public final class PiLink implements AutoCloseable {
                 h.handle(data, off, data.length - off);
             } catch (RuntimeException ignored) {
                 // a handler's own problem
+            }
+        }
+        for (Handler h : everyPacket) {
+            try {
+                h.handle(data, 0, data.length);
+            } catch (RuntimeException ignored) {
+                // its own problem
             }
         }
     }

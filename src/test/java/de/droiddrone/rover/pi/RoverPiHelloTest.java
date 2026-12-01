@@ -45,6 +45,8 @@ class RoverPiHelloTest {
         o.port = 0;
         o.key = key;
         o.stateDir = state;
+        o.outputs = null; // the switched outputs: RoverPiPartsTest
+        java.nio.file.Files.writeString(state.resolve(RoverPi.LIMIT_FILE), "100"); // full travel: the tests' figures
         pi = new RoverPi(o, rover).start();
         Waits.waitFor(() -> pi.fcLink().alive() && pi.sticks().mapKnown(), 5000, "the Pixhawk and its map");
     }

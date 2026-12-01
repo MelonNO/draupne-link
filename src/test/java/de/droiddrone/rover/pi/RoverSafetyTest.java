@@ -38,6 +38,8 @@ class RoverSafetyTest {
         o.port = 0;
         o.key = "k";
         o.stateDir = state;
+        o.outputs = null; // the switched outputs: RoverPiPartsTest
+        java.nio.file.Files.writeString(state.resolve(RoverPi.LIMIT_FILE), "100"); // full travel: the tests' figures
         pi = new RoverPi(o, rover).start();
     }
 
@@ -171,17 +173,30 @@ class RoverSafetyTest {
         drive(1500, 1600, 1000, 300);
         assertTrue(rover.commands(176).stream().noneMatch(c -> Math.round(c.param2) == RoverRules.MODE_MANUAL), "MANUAL refused, throttle off centre");
         assertEquals(RoverRules.MODE_HOLD, rover.mode);
-        pc.raw(FcCommand.mode(RoverRules.MODE_AUTO)); // not a stick mode: the sticks don't move it there
-        Waits.waitFor(() -> rover.mode == RoverRules.MODE_AUTO, 2000, "AUTO");
+        for (int m : new int[]{RoverRules.MODE_AUTO, RoverRules.MODE_GUIDED, RoverRules.MODE_RTL, RoverRules.MODE_SMART_RTL,
+                RoverRules.MODE_LOITER, RoverRules.MODE_FOLLOW, RoverRules.MODE_ACRO, RoverRules.MODE_STEERING}) {
+            pc.raw(FcCommand.mode(m)); // no self-driving, no other stick mode in this build
+        }
+        pc.raw(FcCommand.simple(FcCommand.MISSION_START));
+        drive(1500, 1500, 1000, 400);
+        assertEquals(RoverRules.MODE_HOLD, rover.mode);
+        assertTrue(rover.commands(176).isEmpty(), "none of them reached the Pixhawk");
+        // no fresh frames: MANUAL refused even with the last frame centred (a pad back with a trigger pressed)
+        Thread.sleep(RoverRules.LINK_LOST_MS + 200);
+        pc.raw(FcCommand.mode(RoverRules.MODE_MANUAL));
+        Thread.sleep(300);
+        assertEquals(RoverRules.MODE_HOLD, rover.mode);
+        assertTrue(rover.commands(176).stream().noneMatch(c -> Math.round(c.param2) == RoverRules.MODE_MANUAL));
         pc.raw(FcCommand.mode(RoverRules.MODE_HOLD));
-        Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 2000, "HOLD");
+        drive(1500, 1500, 1000, 300);
+        Waits.waitFor(() -> rover.commands(176).stream().anyMatch(c -> Math.round(c.param2) == RoverRules.MODE_HOLD), 2000, "HOLD always");
         drive(1520, 1480, 1000, 200);
         pc.raw(FcCommand.mode(RoverRules.MODE_MANUAL));
         drive(1520, 1480, 1000, 200);
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_MANUAL, 2000, "MANUAL with the sticks centred");
         // ARM never changes the mode: armed in HOLD, it stays there (the PC sends the mode)
-        assertTrue(rover.commands(176).stream().map(c -> Math.round(c.param2)).allMatch(m -> m == RoverRules.MODE_AUTO
-                || m == RoverRules.MODE_HOLD || m == RoverRules.MODE_MANUAL));
+        assertTrue(rover.commands(176).stream().map(c -> Math.round(c.param2)).allMatch(m -> m == RoverRules.MODE_HOLD
+                || m == RoverRules.MODE_MANUAL));
     }
 
     @Test

@@ -55,6 +55,7 @@ class RoverPiMoreTest {
         o.port = 0;
         o.key = key;
         o.stateDir = state;
+        o.outputs = null; // the switched outputs: RoverPiPartsTest
         return o;
     }
 
@@ -93,9 +94,14 @@ class RoverPiMoreTest {
         Waits.waitFor(() -> back.stream().anyMatch(p -> p.msgid == msg_param_value.MAVLINK_MSG_ID_PARAM_VALUE
                 && "RCMAP_THROTTLE".equals(new msg_param_value(MavSession.pad(p)).getParam_Id().trim())), 3000, "the answer back through the tunnel");
         Waits.waitFor(() -> back.stream().anyMatch(p -> p.msgid == msg_heartbeat.MAVLINK_MSG_ID_HEARTBEAT), 3000, "the Pixhawk's heartbeat in the tunnel");
-        // a mode through the tunnel: MavTunnel lets DO_SET_MODE pass, the lock is off
+        // a mode through the tunnel: the mode rule as for the mode bar - STEERING refused, HOLD taken
         assertTrue(pc.sendTunnel(command(176, 1, RoverRules.MODE_STEERING)));
-        Waits.waitFor(() -> rover.mode == RoverRules.MODE_STEERING, 3000, "the tunnel's mode");
+        Thread.sleep(400);
+        assertEquals(RoverRules.MODE_MANUAL, rover.mode, "STEERING refused");
+        assertTrue(pc.sendTunnel(command(300, 0, 0)));
+        assertTrue(pc.sendTunnel(command(176, 1, RoverRules.MODE_HOLD)));
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 3000, "the tunnel's HOLD");
+        assertTrue(rover.commands(300).isEmpty(), "MISSION_START never through the tunnel in this build");
         // ARM through the tunnel: never (MavTunnel's filter), unlocked or not
         assertTrue(pc.sendTunnel(command(400, 1, 0)));
         Thread.sleep(400);
@@ -104,9 +110,9 @@ class RoverPiMoreTest {
         // locked: the tunnel's mode stays in the Pi
         pi.lock().set(true);
         int refused = pi.fcLink().refusedByLock();
-        assertTrue(pc.sendTunnel(command(176, 1, RoverRules.MODE_MANUAL)));
+        assertTrue(pc.sendTunnel(command(176, 1, RoverRules.MODE_HOLD)));
         Waits.waitFor(() -> pi.fcLink().refusedByLock() > refused, 3000, "refused by the lock");
-        assertEquals(RoverRules.MODE_STEERING, rover.mode);
+        assertEquals(RoverRules.MODE_HOLD, rover.mode);
     }
 
     @Test
@@ -206,6 +212,15 @@ class RoverPiMoreTest {
         assertEquals(new RoverPi.Options().port, o.port, "the phone's port by default");
         assertEquals(LOOP, o.bind);
         assertThrows(IllegalArgumentException.class, () -> RoverPi.Options.parse(new String[]{"--nonsense", "1"}));
+        assertNull(o.camera, "no camera unless configured");
+        assertNotNull(o.outputs, "the outputs part on by default");
+        RoverPi.Options v = RoverPi.Options.parse(new String[]{"--state", state.toString(), "--camera", "rtsp://camera.invalid/main",
+                "--ffmpeg", "/usr/bin/ffmpeg", "--outputs", "off"});
+        assertEquals("rtsp://camera.invalid/main", v.camera);
+        assertEquals("/usr/bin/ffmpeg", v.ffmpeg);
+        assertNull(v.outputs);
+        assertNull(RoverPi.Options.parse(new String[]{"--state", state.toString(), "--camera", ""}).camera, "an empty CAMERA_URL: no camera");
+        assertThrows(IllegalArgumentException.class, () -> RoverPi.Options.parse(new String[]{"--outputs", "maybe"}));
         assertThrows(IllegalArgumentException.class, () -> FcWires.open("serial:"));
         assertThrows(IllegalArgumentException.class, () -> FcWires.open("bluetooth:x"));
     }

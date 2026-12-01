@@ -34,6 +34,7 @@ class RoverPiPacketTest {
         o.port = 0;
         o.key = KEY;
         o.stateDir = state;
+        o.outputs = null; // the switched outputs: RoverPiPartsTest
         o.name = "RoverBravo";
         pi = new RoverPi(o, rover).start();
         Waits.waitFor(() -> pi.fcLink().alive(), 5000, "the Pixhawk");
@@ -63,7 +64,7 @@ class RoverPiPacketTest {
         assertFalse(s.has(RoverWire.FLAG_ARMED));
         assertFalse(s.has(RoverWire.FLAG_THROTTLE_BLOCKED));
         assertArrayEquals(new int[]{1500, 1500, 1100, 1900, 1000, 1500}, s.servoUs);
-        assertEquals(100, s.throttleLimitPct);
+        assertEquals(40, s.throttleLimitPct, "40 % when the state folder keeps none");
         assertEquals(0xFFFF, s.stickAgeMs, "no stick frame yet");
         assertEquals(RoverPi.ROVER_SW, s.roverSw);
         pi.addStateFiller(st -> {
@@ -83,11 +84,12 @@ class RoverPiPacketTest {
         });
         connectWithHello();
 
-        pc.set(1, RoverWire.SET_THROTTLE_LIMIT, 40);
+        pc.set(1, RoverWire.SET_THROTTLE_LIMIT, 60);
         Waits.waitFor(() -> pc.last().lastSetSeq == 1, 2000, "seq 1 answered");
         assertEquals(RoverWire.RESULT_DONE, pc.last().lastSetResult);
-        assertEquals(40, pc.last().throttleLimitPct);
-        assertEquals(40, pi.sticks().limitPct());
+        assertEquals(60, pc.last().throttleLimitPct);
+        assertEquals(60, pi.sticks().limitPct());
+        Waits.waitFor(() -> RoverPi.readLimit(state) == 60, 2000, "kept in the state folder");
 
         pc.set(2, RoverWire.SET_LOCK, 0);
         Waits.waitFor(() -> pc.last().lastSetSeq == 2, 2000, "seq 2 answered");
