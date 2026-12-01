@@ -266,6 +266,21 @@ class SwitchedOutputsTest {
         assertEquals(2, s.countResults(FRONT_DIFF));
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void aChangeOfMindBeforeThePressPressesNothing(int hz) {
+        RoverOutputsSim s = booted(hz);
+        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
+        assertEquals(RESULT_DONE, s.request(GEAR, 0), "still off, nothing was pressed");
+        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
+        assertEquals(RESULT_DONE, s.runUntilResult(GEAR, 3000));
+        s.runFor(3000);
+        assertEquals(1, s.pressCount(GEAR));
+        assertEquals(1, s.toggleCount(6));
+        assertEquals(1, s.countResults(GEAR), "the replaced one reports nothing");
+        assertFalse(s.so.busy());
+    }
+
     @Test
     void theLatestRequestsAnswerStaysWhenAnOlderOneEnds() {
         RoverOutputsSim s = booted(50);

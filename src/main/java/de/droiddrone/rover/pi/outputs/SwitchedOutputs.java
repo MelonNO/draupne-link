@@ -34,10 +34,10 @@ import java.util.List;
  * <ol>
  *   <li>is refused at once (LOCKED, NO_FC, SPEED; NO_FC also when the output reads unknown or between), or answered
  *       DONE at once when the output already reads the wanted end - nothing is touched then;</li>
- *   <li>otherwise returns WORKING and is queued. One output is pressed at a time, in request order. A second request
- *       for an output that is queued replaces the queued one (which then reports nothing); a request repeating the one
- *       being worked on returns WORKING; the opposite of the one being worked on is queued behind it and re-judged
- *       from the read-back when its turn comes (so it may end DONE without a press);</li>
+ *   <li>otherwise returns WORKING and is queued. One output is pressed at a time, in request order. A newer request
+ *       for an output replaces one not pressed yet (which then reports nothing); a request repeating the one being
+ *       worked on returns WORKING; the opposite of one already pressed is queued behind it and re-judged from the
+ *       read-back when its turn comes (so it may end DONE without a press);</li>
  *   <li>when its turn comes everything is checked again; then the channel is released at least
  *       {@link OutputsConfig#releaseGapMs} / {@link OutputsConfig#releaseFrames} frames (the script's re-arm), held at
  *       {@link OutputsConfig#pressUs} for at least {@link OutputsConfig#pressMs} AND {@link OutputsConfig#pressFrames}
@@ -374,6 +374,14 @@ public final class SwitchedOutputs {
         Job queued = null;
         for (Job q : queue) if (q.item == item) queued = q;
         boolean sameActive = active != null && active.item == item;
+        if (sameActive && active.want != wantOn && active.phase == Phase.WAIT && active.presses == 0) {
+            // nothing pressed yet: like a queued one, the newer wish takes its place (the older reports nothing)
+            if (queued != null) queue.remove(queued);
+            queued = active;
+            active = null;
+            queue.addFirst(queued);
+            sameActive = false;
+        }
         if (sameActive && active.want == wantOn) {
             if (queued != null) queue.remove(queued); // a later opposite wish is overruled by this repeat
             return answer(item, RESULT_WORKING, active);
@@ -385,6 +393,7 @@ public final class SwitchedOutputs {
                 if (queued != null) queue.remove(queued);
                 return answer(item, RESULT_DONE, null);
             }
+            // (a queued job of this output is re-judged when its turn comes; nothing has been pressed for it)
             if (pos != POS_OFF && pos != POS_ON) refuse = RESULT_NO_FC;
         }
         if (refuse != RESULT_NONE) {
