@@ -1,4 +1,4 @@
-# Rover camera: aim and zoom through the Pixhawk
+# Rover camera: aim, zoom and picture
 
 The SIYI ZR10 hangs under the rover. Its picture goes over RTSP to the Pi (`rover.pi.video`). Aim and zoom go from the
 pilot's ROVER_AIM through the Pi (`rover.pi.cam.GimbalControl`) to the Pixhawk as MAVLink. ArduRover's mount driver
@@ -92,3 +92,38 @@ zoomX10 = 10 + round(zoomLevel / 100 * 90), that is 1.0x to 10.0x. 0 means unkno
 - That the watchdog stop (zero rate) arrives within about 300 ms of pulling the PC's link.
 - How the zoom readback behaves at the ZR10's digital zoom, beyond 10x (UNVERIFIED: whether zoomLevel stays in the
   optical range).
+
+## The picture: RTSP to the PC (`rover.pi.video`)
+
+The camera's own H.265 (or H.264) is passed through untouched: no decoding or encoding on the Pi. `PiVideo` wires the
+parts: `RtspSource` runs ffmpeg, `AnnexB` cuts its output into pictures, `PiVideoSender` sends them as the phone sends
+its encoder's (VideoInitialFrame with VPS/SPS/PPS, then KeyFrame/VideoFrame fragments with the parity the PC's video
+profile asks for). The PC decodes it with no change (MEASURED on the camera's recorded stream: 187 of 187 pictures).
+
+The command RtspSource runs (try it by hand on the Pi; the camera's URL is configuration, written here as `<url>`):
+
+    /usr/bin/ffmpeg -hide_banner -nostdin -loglevel info -rtsp_transport tcp -fflags nobuffer -flags low_delay
+      -probesize 65536 -analyzeduration 500000 -i <url> -map 0:v:0 -an -sn -dn -c:v copy
+      -bsf:v dump_extra=freq=keyframe -flush_packets 1 -f rawvideo pipe:1 > /tmp/cam.raw
+
+`-f rawvideo` takes either codec, so nothing is probed first; `dump_extra` puts the parameter sets in front of every key
+frame (an RTSP camera may give them only in its SDP); `-flush_packets 1` writes each picture at once.
+
+The camera's stream (MEASURED from the recorded sample): HEVC Main 1280x720, 30 fps, about 1.5-1.8 Mbit/s, a key frame
+(IDR with VPS/SPS/PPS in-band) every 60 pictures = 2.0 s, about 66 kB; other pictures about 6 kB.
+
+Delay each stage adds (this PC; the Pi not measured yet):
+
+| Stage | Delay |
+|---|---|
+| ffmpeg: RTSP read, copy, pipe | not measured against the camera (RTSP over loopback works) |
+| AnnexB: a picture known complete | 3 ms of quiet pipe after its last byte (the guess, checked; 15 ms on this Windows PC because of its 15.6 ms timer). Without the guess: one frame interval, 33 ms |
+| PiVideoSender: waiting for the picture before it | avg 0.1 ms, max 8 ms (behind a key frame) |
+| PiVideoSender: pacing, first to last packet | plain 6 kB picture about 11 ms (the phone's rule: 4x the bitrate, at least 4 Mbit/s, at most half a frame time); key frame at most one frame time. `setPacing(false, false)` sends each picture as one burst |
+
+What a passed-through stream can't do: a key frame can't be forced (KEY_FRAME_REQUEST resends the parameter sets and
+the PC waits for the camera's next key frame, up to 2 s), the PC's bitrate requests are ignored, and the PC's "H.264
+please" in bad coverage mode is ignored. Set the camera's own bitrate for the link.
+
+Still to check on the rover: ffmpeg against the real camera on the Pi (the delay it adds, and that `dump_extra` and
+`-f rawvideo` behave there as on this PC's ffmpeg 7.1); the idle guess on the Pi (`RtspSource.wrongCuts()` must stay 0).

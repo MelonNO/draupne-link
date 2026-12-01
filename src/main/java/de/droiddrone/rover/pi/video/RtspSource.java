@@ -14,8 +14,9 @@ import java.util.regex.Pattern;
  * ffmpeg copies the video (no decoding, no encoding) to its stdout as raw Annex-B, AnnexB cuts it into pictures, and
  * they go to the sink (PiVideoSender). See {@link #command} for the exact command line.
  *
- * <p>Restarts ffmpeg with a back-off (0.5 s doubling to 5 s; never gives up) when it ends or no byte comes for
- * {@link #STALL_MS}; a stream that came back resets the back-off. Reports its state and counters. Closing kills the
+ * <p>Restarts ffmpeg with a back-off (0.5 s doubling to 5 s; never gives up) when it ends, when no byte comes for
+ * {@link #STALL_MS} while streaming, or none within {@link #CONNECT_MS} of its start; a stream that came back resets the
+ * back-off. Reports its state and counters. Closing kills the
  * process tree.
  *
  * <p>Latency of this stage: ffmpeg's RTSP read and copy (no buffering with {@code -fflags nobuffer}, flushed per
@@ -27,6 +28,8 @@ public final class RtspSource implements AutoCloseable {
 
     /** No byte from ffmpeg for this long: it is restarted. */
     public static final long STALL_MS = 2000;
+    /** The first byte of a run may take this long. */
+    public static final long CONNECT_MS = 10000;
     static final long BACKOFF_FIRST_MS = 500, BACKOFF_MAX_MS = 5000;
 
     public static final class Options {
@@ -40,6 +43,11 @@ public final class RtspSource implements AutoCloseable {
         public long idleNs = 3_000_000L;
         /** No byte for this long: ffmpeg is restarted (a routed path's jitter of several 100 ms is well inside it). */
         public long stallMs = STALL_MS;
+        /**
+         * The first byte may take this long after ffmpeg starts: RTSP's four requests and the stream's probe - over a
+         * routed path with 300 ms and more of delay that alone can pass 2 s.
+         */
+        public long connectMs = CONNECT_MS;
         /** The largest picture accepted. */
         public int maxPictureBytes = 4 << 20;
         /** More input options before -i (tests: "-re" to read a file at its own pace); none on the rover. */
@@ -61,6 +69,8 @@ public final class RtspSource implements AutoCloseable {
     private volatile long starts, bytes, pictures, keyFrames, stalls;
     private volatile int fps, kbps;
     private volatile long lastByteMs;
+    /** A byte has come in this run. */
+    private volatile boolean gotBytes;
     private volatile String lastError = "";
     /** Ffmpeg's last line that sounded like an error (why it ended). */
     private volatile String ffmpegSaid = "";
@@ -226,6 +236,7 @@ public final class RtspSource implements AutoCloseable {
         });
         parser = parse;
         lastByteMs = System.currentTimeMillis();
+        gotBytes = false;
         Thread watchdog = stallWatch(p);
         byte[] buf = new byte[256 * 1024];
         try (InputStream in = p.getInputStream()) {
@@ -236,6 +247,7 @@ public final class RtspSource implements AutoCloseable {
                     break;
                 }
                 lastByteMs = System.currentTimeMillis();
+                gotBytes = true;
                 bytes += n;
                 parse.feed(buf, 0, n);
                 if (opt.idleNs > 0 && quietFor(in, opt.idleNs)) parse.idle();
@@ -266,9 +278,10 @@ public final class RtspSource implements AutoCloseable {
             while (p.isAlive() && running) {
                 LockSupport.parkNanos(200_000_000L);
                 if (Thread.currentThread().isInterrupted()) return;
-                if (System.currentTimeMillis() - lastByteMs > opt.stallMs && p.isAlive()) {
+                long limit = gotBytes ? opt.stallMs : opt.connectMs;
+                if (System.currentTimeMillis() - lastByteMs > limit && p.isAlive()) {
                     stalls++;
-                    lastError = "no data for " + opt.stallMs + " ms";
+                    lastError = (gotBytes ? "no data for " : "no picture within ") + limit + " ms";
                     state = State.STALLED;
                     destroyTree(p);
                     return;
