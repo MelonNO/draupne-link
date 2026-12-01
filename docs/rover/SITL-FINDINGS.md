@@ -1,0 +1,285 @@
+# ArduRover in the simulator: what the rover's Pixhawk really does (2026-12-01)
+
+Every answer below was measured on ArduPilot's own ArduRover running as a program on this PC (SITL), loaded with
+the real rover's Pixhawk values (read from it on 2026-12-01), and driven over MAVLink the way the Pi drives it:
+a ground-station heartbeat once a second and RC_CHANNELS_OVERRIDE at 20 Hz from system id 255. Times are wall-clock
+milliseconds from the moment the simulated Pi stopped (or did something), taken from the rover's own messages
+(HEARTBEAT and SERVO_OUTPUT_RAW requested at 10 / 20 Hz). The raw logs are in
+`%LOCALAPPDATA%\DraupneRover\sitl\results\<experiment>.log` on the PC that ran them; the code is
+`src/test/java/de/droiddrone/pc/sitl/RoverSitlExperiments.java` (one test method per experiment).
+
+## The simulator
+
+- **Firmware:** ArduRover **V4.7.3** (git 7881f752), ArduPilot's Windows SITL build from
+  `firmware.ardupilot.org/Tools/MissionPlanner/sitl/RoverStable` (ArduRover.elf + Cygwin DLLs, the same way the
+  Copter lab got ArduCopter). The same version as the real Pixhawk 6X, so every parameter name below is the 4.7 name:
+  `MAV_GCS_SYSID` (was SYSID_MYGCS), `MAV_SYSID` (was SYSID_THISMAV), `ARMING_SKIPCHK` (replaces ARMING_CHECK, a
+  mask of checks to SKIP, 0 = all checks on), and the stream rates are `MAV1_*` .. `MAV3_*` (were SR0_* .. SR2_*).
+- **Installed in** `%LOCALAPPDATA%\DraupneRover\sitl\rover` (or `DRAUPNE_ROVER_SITL`).
+- **Model** `rover`: Ackermann steering. SITL's rover model reads its steering from output 1 and its throttle from
+  **output 3 only** (`SIM_Rover.cpp`: `input.servos[0]`, `input.servos[2]`); this cannot be remapped. So the
+  simulated rover has the real wiring on outputs 1 and 2 (`SERVO1_FUNCTION 26` GroundSteering,
+  `SERVO2_FUNCTION 70` Throttle) and **output 3 is Throttle too** (`SERVO3_FUNCTION 70`) so the model moves; on the
+  real rover output 3 is the front diff (function 94, a Lua script output). Every other output is as on the real one
+  (4 = 95, 5 = 55 RCIN5 lights, 6 = 96, 7/8 = 56).
+- **Other stand-ins:** `BATT_MONITOR 4` (SITL's simulated battery; real: 21), `SIM_RC_FAIL 1` (no RC receiver, no
+  pulses - as the real rover), `MNT1_TYPE 0` in most runs (real: 8 = Siyi; SITL has no Siyi unless one is put on a
+  serial port, see a. and i.).
+- **Start one by hand:** `powershell -File tools\rover\rover-sitl.ps1 start` (instance 40), then the Pi or a ground
+  station connects to **TCP 127.0.0.1:6162** (SERIAL1) or **6163** (SERIAL2); 6160 (SERIAL0) is held by the starter
+  (SITL ends when that connection closes). `rover-sitl.ps1 stop` / `status`. Instance n = ports 5760+10n,
+  5762+10n, 5763+10n; 40 - 47 are the rover's, away from the Copter lab's 0 - 33. Parameters are wiped every start.
+- **The gate:** `gradlew roverSitl --tests '*RoverSitlGateTest*'` (tag `roversitl`, never in the normal suite).
+  **The experiments:** `gradlew roverSitl --tests '*RoverSitlExperiments.c1*'` etc.; `-ProverParallel=4` runs several
+  side by side (each on its own instance).
+
+The real Pixhawk's values used (experiments a-j, unless a variant says otherwise): `MAV_GCS_SYSID 255`,
+`FS_GCS_TIMEOUT 2`, `ARMING_SKIPCHK 0`, `ARMING_REQUIRE 1`, `ARMING_RUDDER 0`, `ARMING_OPTIONS 0`, `ARMING_NEED_LOC 0`,
+`FS_ACTION 2`, `FS_GCS_ENABLE 1`, `FS_THR_ENABLE 1`, `FS_THR_VALUE 910`, `FS_TIMEOUT 1.5`, `FS_OPTIONS 0`,
+`FS_CRASH_CHECK 0`, `RC_OVERRIDE_TIME 1.0`, `RC_OPTIONS 32`, `RC_PROTOCOLS 1`, `RCMAP_ROLL 1`, `RCMAP_THROTTLE 2`,
+`RCMAP_PITCH 7`, `RCMAP_YAW 4`, `RC1..RC4_MIN/MAX/TRIM 1101/1901/1500`, `MODE_CH 8`, `MODE1..MODE6 0`,
+`INITIAL_MODE 0`, `SERVO_RC_FS_MSK 0`, `FRAME_CLASS 1`, `MOT_PWM_TYPE 0`, `CAM1_TYPE 0`, `SCR_ENABLE 1`, the outputs
+above. `RC_FS_TIMEOUT` was left at its default **1.0** (it was not in the list read from the Pixhawk - check it there).
+
+**Throttle is on RC channel 2** (`RCMAP_THROTTLE 2`): the Pi sends steering on channel 1 and throttle on channel 2.
+
+## a. No RC receiver: arming and driving on overrides alone
+
+What I did: booted with no receiver and no Pi, asked for the pre-arm checks (MAV_CMD_RUN_PREARM_CHECKS), tried to arm,
+asked for MANUAL; then started the Pi (heartbeat + overrides 1500/1500) and did the same; once with no GPS at all
+(`SIM_GPS1_ENABLE 0`), once with ArduRover's own defaults (`a3`).
+
+What it showed:
+- **The RC failsafe fires at boot.** "Radio Failsafe" 1.5 s after "ArduPilot Ready" (+2.7 s from start) with
+  `FS_THR_ENABLE 1` and no receiver: the rover goes from MANUAL (`INITIAL_MODE 0`) to **HOLD** by itself. That is why
+  the real rover sits in HOLD. The same with ArduRover's defaults.
+- **It does not block mode changes:** DO_SET_MODE MANUAL was accepted with no Pi and no receiver, and the rover stayed
+  in MANUAL (the failsafe acts once per event, it does not re-fire while it lasts).
+- **It blocks arming until overrides come:** "Arm: Radio failsafe on". The first override from system 255 clears it
+  within 60 ms ("Radio Failsafe Cleared"); then the RC check passes.
+- Pre-arm failures seen with the real values: `Radio failsafe on` (until overrides), `Mount: not healthy`
+  (**`MNT1_TYPE 8` with no Siyi answering blocks arming**; changing MNT1_TYPE needs a reboot to take effect - in a run
+  with SITL's simulated Siyi ZT30 on SERIAL5 the mount check passed), and in SITL only `Gyros/Accels inconsistent` for
+  the first ~23 s after boot (the simulator's IMUs settling).
+- **No change is needed to arm on overrides alone.** With the real values and the Pi sending, the rover armed by
+  command in MANUAL and drove (1650 -> 4.3 m/s). `RC1..RC4 1101/1901/1500` pass the RC calibration checks (min must
+  be below 1300, max above 1700). `ARMING_SKIPCHK 0` (all checks) is fine; nothing needs skipping.
+- **No GPS:** with no GPS at all (fix 1), pre-arm passed, it armed in MANUAL (`ARMING_NEED_LOC 0`) and drove
+  (4.3 m/s), **HOLD worked without a position** (mode 4, outputs 1500, speed falling to 0.37 m/s in 1.5 s), and the
+  Pi-dies failsafe still put it in HOLD (+2.53 s).
+- Smallest set of changes for a receiver-less rover: **none** for arming and driving. ArduRover's defaults behave the
+  same (`a3`: `FS_THR_ENABLE 1`, `RC_OPTIONS 32`, `RC_FS_TIMEOUT 1.0`, `RC_OVERRIDE_TIME 3.0`, `ARMING_RUDDER 2`,
+  `FS_GCS_ENABLE 0`, `MAV_GCS_SYSID 255` are the defaults). Keep `FS_THR_ENABLE 1`: it IS the Pi-dies stop (c.).
+
+## b. Which system id may send overrides
+
+What I did: armed in MANUAL with the Pi as system 255, then switched the Pi (heartbeats and overrides) to system 200
+with throttle 1650; after 7 s back to 255.
+
+What it showed: overrides from system 200 are **ignored silently** - RC_CHANNELS kept the old 1500, the throttle output
+stayed 1500, the rover did not move - and they do not count as RC input or as the ground station: the RC failsafe
+fired at +2.55 s (HOLD), and the GCS failsafe too ("GCS Failsafe Cleared" when 255 came back). Back as 255: throttle
+1650 at once, 4.2 m/s. **The Pi must send as system id = `MAV_GCS_SYSID` (255)** (or within `MAV_GCS_SYSID` ..
+`MAV_GCS_SYSID_HI` when HI is set above it; HI is 0 = off). ArduRover does not check the override's target system.
+
+## c. THE PI DIES
+
+What I did: armed in MANUAL, throttle override 1650 (steering 1500 or 1700), drove 1 s at speed (3.7 - 4.7 m/s), then
+stopped sending. Times from the Pi's last frame to: steering output back to 1500, throttle output back to 1500, mode
+HOLD. Each line is one run (c1 and c12 are the same values twice).
+
+| Values (the rest as the real Pixhawk) | steering + throttle input dropped | throttle output at 1500 | HOLD |
+|---|---|---|---|
+| **real Pixhawk now** (`RC_FS_TIMEOUT 1.0`, `FS_TIMEOUT 1.5`, `RC_OVERRIDE_TIME 1.0`, `FS_GCS_TIMEOUT 2`) | 1.00 / 1.04 s | 1.29 / 1.33 s | **2.52 / 2.54 s** |
+| firmware defaults `RC_OVERRIDE_TIME 3`, `FS_GCS_ENABLE 0` | 1.03 s | 1.30 s | 2.54 s |
+| `RC_OVERRIDE_TIME 0.5` | 1.00 s | 1.28 s | 2.51 s |
+| `FS_TIMEOUT 1.0` | ~1.0 s | 1.34 s | 2.03 s |
+| `FS_TIMEOUT 0.5` | 1.00 s | 1.31 s | 1.53 s |
+| `RC_FS_TIMEOUT 0.3` | 0.34 s | 0.63 s | 1.84 s |
+| `RC_FS_TIMEOUT 0.5` | 0.56 s | 0.91 s | 2.08 s |
+| **`RC_FS_TIMEOUT 0.5` + `FS_TIMEOUT 1.0`** | 0.53 s | 0.84 s | **1.52 s** |
+| `RC_FS_TIMEOUT 0.5` + `FS_TIMEOUT 0.5` | 0.59 s | 0.89 s | 1.05 s |
+
+How it works (seen in every run, and in the source of this version):
+- With no receiver, **`RC_FS_TIMEOUT` is what stops the rover**: that long after the last override the RC failsafe
+  condition is on and ArduRover **drops the pilot's steering and throttle to neutral** (output 1 to 1500 at once,
+  output 2 ramps to 1500 in ~0.3 s - the throttle slew limit `MOT_SLEWRATE 100` %/s). `RC_OVERRIDE_TIME` does not
+  matter here (0.5, 1.0 and 3.0 all gave the same times).
+- `FS_TIMEOUT` later the failsafe ACTION runs: "Radio Failsafe", overrides cleared, **mode HOLD** (`FS_ACTION 2`).
+  HOLD is the latch: the rover stays in HOLD when the Pi comes back (mode 4 after the Pi resumed, every run) - the Pi
+  or the pilot must ask for MANUAL again.
+- The GCS failsafe (`FS_GCS_TIMEOUT 2` + `FS_TIMEOUT`) would come at 3.5 s; the RC failsafe always came first, so the
+  GCS failsafe is only a back-up here.
+- The speed numbers are the simulator's coasting (no brakes in its model): it took ~3 s from 4.7 m/s to under 1 m/s
+  in every variant. In HOLD ArduRover sends the same neutral throttle as MANUAL at 1500: **HOLD does not brake
+  harder than neutral** - what the real rover does at neutral is up to its ESC (drag brake).
+- **Overrides stop, heartbeats continue (c2):** exactly as the Pi dying - input neutral at 1.07 s, output 1500 at
+  1.37 s, HOLD at 2.58 s ("Radio Failsafe"). Heartbeats do not keep it driving.
+- **Heartbeats stop, overrides continue (c3):** **nothing happens** - 8 s watched, still MANUAL, still driving. An
+  RC_CHANNELS_OVERRIDE from system 255 counts as "the ground station seen" (as a heartbeat does), so the GCS failsafe
+  never fires while overrides flow. The Pi's own rule (stop when the PC is silent, `RoverRules.LINK_LOST_MS`) is the
+  only thing that stops the rover when the PC dies but the Pi lives.
+
+**Fastest safe stop:** the motor is let go at `RC_FS_TIMEOUT` (+0.3 s ramp), and it is latched in HOLD
+`FS_TIMEOUT` later. Today: let go at 1.0 - 1.3 s, HOLD at 2.5 s.
+- **One change:** `RC_FS_TIMEOUT 0.5` - steering and throttle neutral at 0.53 - 0.56 s, throttle output fully neutral
+  at 0.84 - 0.91 s (HOLD at 2.08 s). The Pi sends 20 frames a second, so 0.5 s is 10 missed frames.
+- **Two changes for HOLD at about 1.5 s:** add `FS_TIMEOUT 1.0` -> HOLD at 1.52 s (1.54 s in `j2`) (both within the documented ranges:
+  RC_FS_TIMEOUT 0.1 - 10 s, FS_TIMEOUT 1 - 100 s). `FS_TIMEOUT 0.5` gives HOLD at 1.05 s; it works in 4.7.3 but is
+  below the documented minimum of 1. No single change brings HOLD itself under 1.5 s (`FS_TIMEOUT 0.5` alone: 1.53 s).
+
+## d. HOLD while overrides keep coming
+
+What I did: armed, HOLD, throttle override 1650 for 4 s; then MANUAL with 1650 still sent; then HOLD with steering
+1900.
+
+What it showed: in HOLD the 1650 did nothing (throttle output 1500, 0.08 m/s after 4 s); steering 1900 in HOLD did
+nothing either (output 1 at 1500). **Switching to MANUAL with 1650 held moved the throttle output 89 ms later and the
+rover passed 0.5 m/s 374 ms later.** The Pi must send neutral (1500 on channels 1 and 2) before it asks for MANUAL.
+
+## e. Stick-gesture arming
+
+What I did: disarmed in MANUAL with the Pi sending, steering held full right (1901) at throttle 1500 for 5 s, then
+full left (1101).
+
+What it showed: with `ARMING_RUDDER 2` (ArduRover's default) full right **armed it after 3.1 s** and full left
+**disarmed it after 3.1 s**, through overrides alone (the arming channel on a rover is the steering channel). With
+`ARMING_RUDDER 0` (the real Pixhawk's value) nothing happened in 5 s either way. Keep `ARMING_RUDDER 0`.
+
+## f. Arm and disarm by MAV_CMD_COMPONENT_ARM_DISARM
+
+What I did: with the Pi sending 1500/1500, asked each mode then arm (and disarm); then arming with throttle or
+steering off centre.
+
+What it showed:
+- **Accepted:** MANUAL, HOLD. **Refused** "Need Position Estimate": ACRO (Rover's SPEED), STEERING, LOITER, GUIDED
+  (here 24 s after boot, before the EKF had a position; they need one). RTL and SMART_RTL: "Mode not armable".
+  AUTO could not even be entered ("No Mission. Can't set AUTO."). Disarm by command was accepted each time.
+- **Throttle off centre is refused by ArduRover itself** while `RC_OPTIONS` has bit 5 (32, "arming check throttle",
+  the default and the real value): "Arm: Throttle (RC2) is not neutral". With `RC_OPTIONS 0` it armed with 1650 and
+  drove away at once (3.8 m/s 2 s later). Steering off centre (1800) is refused too: "Arm: Roll (RC1) is not
+  neutral" (the roll/pitch/yaw neutral check, on unless `RC_OPTIONS` bit 6). The check looks at RC1, RC2 (throttle),
+  RC4 (yaw) and RC7 (pitch) as mapped by RCMAP.
+- **A forced arm (param2 = 21196) skips all of it:** armed with 1650 held. The Pi must never send it.
+
+## g. Switched outputs
+
+What I did: outputs 9 and 10 disabled (`SERVOn_FUNCTION 0`), output 11 a Lua script output (94), output 12
+RCPassThru (1), output 5 RCIN5 pass-through (55) as on the real rover; overrides on channels 3 and 5; DO_SET_SERVO on
+each; then arm, HOLD, disarm and a silent Pi; and a stand-in Lua script (`g2`) that toggles output 11 on each rise of
+RC3 above 1800 (the real rover's script is not reproduced, only its idea).
+
+What it showed:
+- **RCIN5 pass-through (55):** output 5 follows RC5. Before anything is sent RC5 reads 0 and **output 5 sends no
+  pulses (0)**. With an override of 1900 output 5 = 1900. **When the overrides stop, output 5 holds its last value**
+  (1900 for 4 s and more, RC5 too) - also after the RC failsafe (`SERVO_RC_FS_MSK 0`) and with the Pi silent 5 s.
+  The lights stay as they were when the Pi dies.
+- **A short override pulse reaches a script:** 1900 on channel 3 for 150 ms - and even 60 ms - was seen in
+  RC_CHANNELS (1900) and by the Lua script (`rc:get_pwm(3)`, toggled 50 - 80 ms after the pulse began), and RC3 read
+  1500 again after the Pi sent 1500. Four pulses, four toggles.
+- **"Release" (0) with no receiver does not release:** a channel sent as 0 after a value keeps reading the **last
+  value** (RC3 stayed 1900 after a 1900 pulse ended with 0 - the next pulse would make no rise, no toggle; RC4 left at
+  1900 that way blocked arming: "Arm: Yaw (RC4) is not neutral"). A channel never sent reads 0. **The Pi must end
+  every pulse with its resting value (1500), never 0.**
+- **MAV_CMD_DO_SET_SERVO** on a disabled output (function 0): accepted, the PWM is set and **latched** - it stayed
+  through arming, MANUAL -> HOLD, disarming and 6 s of a silent Pi (GCS failsafe), and SERVO_OUTPUT_RAW reports it.
+  On a **Lua script output (94): refused** (result 4, "ServoRelayEvent: Channel 11 is already in use"). On an RCIN
+  pass-through (55) and RCPassThru (1): accepted, but only until the RC channel's value changes - then the
+  pass-through takes the output back (DO_SET_SERVO 5 1300, then RC5 1100: output 5 = 1100).
+- The script's output keeps its value when the Pi dies (output 11 stayed 1900, 5 s silent).
+- RC6 high while armed in MANUAL changed nothing (no RC option on it).
+
+So for the real rover (diffs and gear on script outputs 94-96): **drive them by pulsing the RC channel the script
+watches (1900 for ~150 ms, then 1500)**, as the pilot's transmitter did; DO_SET_SERVO cannot reach them. The lights
+(RCIN5 pass-through) follow RC5 directly and hold their last value.
+
+## h. Telemetry
+
+What I did: on the Pi's link (SERIAL0 here) read the stream-rate parameters, then asked SET_MESSAGE_INTERVAL for each
+message at 10 Hz and counted what came in 5 s.
+
+What it showed: the stream-rate defaults on that link are 1 Hz each (`MAV1_POSITION 1`, `MAV1_EXTRA1 1`,
+`MAV1_EXTRA2 1`, `MAV1_EXTRA3 1`, `MAV1_EXT_STAT 1`, `MAV1_RC_CHAN 1`, `MAV1_RAW_CTRL 1`, `MAV1_RAW_SENS 1`;
+4.7 names - SR0_* no longer exist). **MAV_CMD_SET_MESSAGE_INTERVAL (511) worked for every one** and gave exactly
+10.0 / s: HEARTBEAT (0), SYS_STATUS (1, battery voltage), GPS_RAW_INT (24, 9.8 / s), ATTITUDE (30, heading),
+GLOBAL_POSITION_INT (33: position, heading `hdg`, velocity), SERVO_OUTPUT_RAW (36), RC_CHANNELS (65), VFR_HUD (74,
+ground speed, heading), BATTERY_STATUS (147). 20 Hz worked too (VFR_HUD, SERVO_OUTPUT_RAW). A requested interval
+is per link and is lost when the Pixhawk restarts: the Pi asks again after every (re)connect / new heartbeat
+sequence. Asking for HEARTBEAT at 10 Hz makes mode and armed changes visible within 0.1 s.
+
+## i. Mount / camera
+
+What I did: (1) a servo mount (`MNT1_TYPE 1`, outputs 9 = Mount1Pitch 7, 10 = Mount1Yaw 6); (2) the real rover's type,
+`MNT1_TYPE 8` (Siyi), with SITL's simulated Siyi ZT30 on SERIAL5 (`--serial5=sim:siyi_zt30`, `SERIAL5_PROTOCOL 8`).
+
+What it showed:
+- With the simulated Siyi: "Mount: Siyi ZT30" found 1.4 s after boot (firmware versions reported), pre-arm passed.
+- **Accepted (COMMAND_ACK 0) on Rover 4.7.3:** COMMAND_LONG **MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW (1000)** with angles
+  (p1 pitch, p2 yaw, deg) and with **rates** (p3 pitch rate, p4 yaw rate, deg/s; angles NaN); the message
+  **GIMBAL_MANAGER_SET_PITCHYAW (287)** with angles and with rates (radians, radians/s; the other pair NaN);
+  MAV_CMD_DO_GIMBAL_MANAGER_CONFIGURE (1001); MAV_CMD_DO_MOUNT_CONTROL (205). Every angle and rate command changed
+  the simulated Siyi's reported attitude (and the servo mount's outputs; there the pitch output did not move for the
+  first -30 deg command - not chased). A rate keeps the gimbal turning after the command (the servo mount's outputs
+  kept moving 1.5 s later): the sender stops it with a new command.
+- **GIMBAL_DEVICE_ATTITUDE_STATUS (285) streams** when asked with SET_MESSAGE_INTERVAL (5.0 / s asked, 4.9 - 5.0 / s
+  came), sent by the autopilot itself (system id of the rover, component 1), flags 44 (roll lock, pitch lock, yaw in
+  vehicle frame). **GIMBAL_MANAGER_STATUS (281)** streams too (5 / s). **MOUNT_ORIENTATION (265) is gone** in 4.7
+  ("No ap_message for mavlink id (265)").
+- Angles read back from the simulated ZT30's quaternion were right for SET_PITCHYAW -10 / -40 deg (read -10.5 / -41.2)
+  but odd for other targets (a roll of +-90 appeared); I did not chase whether that is the simulator's gimbal model or
+  the decoding - check the real Siyi's readings before trusting the decoded angles.
+- IMAGE_START_CAPTURE (2000) was refused (result 4) with `CAM1_TYPE 0`: photos through ArduPilot need a camera
+  backend (for a Siyi, `CAM1_TYPE 4` "Mount") - not tried.
+
+## j. The mode channel (found on the way)
+
+`MODE_CH 8` with `MODE1..MODE6 0` (all MANUAL): **an override on channel 8 takes the rover out of HOLD into MANUAL**
+- the first ch8 value ever sent (1500) switched HOLD -> MANUAL 0.43 s later, and a later change (1500 -> 1900) did it
+again. A HOLD asked while ch8 stays still holds. So: **the Pi never sends channel 8** (UINT16_MAX = "ignore"), and
+`MODE1..MODE6 4` (HOLD) makes any stray ch8 value select HOLD instead of MANUAL.
+
+**The recommended values together (`j2`: the real values + `RC_FS_TIMEOUT 0.5`, `FS_TIMEOUT 1.0`, `MODE1..MODE6 4`):**
+armed and drove as before; a ch8 override sent while driving put it in HOLD 0.33 s later; MANUAL asked afterwards
+(ch8 unchanged) was accepted and it drove again; then the Pi died: **throttle output at 1500 after 0.86 s, HOLD after
+1.54 s**; when the Pi came back it stayed in HOLD.
+
+## k. What the Pi must never send (found on the way)
+
+What I did: driving in MANUAL at 1650 with the real values, the Pi changed what it sent (overrides kept flowing at
+20 Hz): (k1) throttle channel 2 as 0 with steering still 1500; (k2) every channel 1-8 as 0; (k3) throttle 900.
+
+What it showed:
+- **k1 - throttle "released" (0) while other channels are still sent: THE ROVER KEEPS DRIVING.** RC2 kept reading
+  1650, the throttle output stayed 1660, no failsafe, no HOLD - 10 s watched. With no receiver, "release" leaves the
+  last value in place (as in g.), and the steering override keeps the RC input "fresh", so the RC failsafe never
+  comes. **The Pi must never send 0 on channel 1 or 2**; "no input" is 1500.
+- k2 - every channel 0: the same as the Pi dying (no override counts as RC input any more): input neutral ~1.1 s,
+  throttle output 1500 at 1.38 s, HOLD at 2.57 s.
+- k3 - throttle 900 (below `FS_THR_VALUE 910`): the RC failsafe condition at once - steering and throttle input
+  dropped immediately (throttle output 1500 at 0.40 s, the slew ramp), HOLD at 1.59 s (`FS_TIMEOUT`). Any throttle
+  value below 910 is a stop, never full reverse.
+
+## What the Pi must do (from the above)
+
+1. Speak as system id 255 (`MAV_GCS_SYSID`); heartbeat 1 Hz; overrides 20 Hz: ch1 steering, **ch2 throttle**, every
+   unused channel 1-8 as 65535 (ignore) - never 0 - and **never channel 8**. **Never 0 on ch1 or ch2: a throttle
+   "released" with 0 keeps the rover driving at its last value (k1).** Clamp sticks to 1101..1901.
+2. Send 1500/1500 before arming (ArduRover refuses otherwise) and before every switch to MANUAL (it drives within
+   0.1 s otherwise). Never the forced arm (21196).
+3. Arm by MAV_CMD_COMPONENT_ARM_DISARM in MANUAL or HOLD; the rover boots into HOLD by its RC failsafe and needs
+   MANUAL asked after the first overrides.
+4. Toggle diffs / gear by a 1900 pulse of ~150 ms on the script's channel (RC3, RC4, RC6), always back to 1500.
+5. Ask its telemetry with SET_MESSAGE_INTERVAL after every connect.
+6. If the PC goes silent, the Pi itself sends neutral and HOLD - ArduRover will not notice while overrides flow.
+
+## What could NOT be determined here
+
+- The real rover's Lua script was not run (only a stand-in with the same idea): its exact thresholds, timing and what
+  it does on a script restart are untested.
+- The ESC's behaviour at neutral (coast or brake) and so the real stopping distance; SITL's model only coasts.
+- The real Siyi's angle readings and whether `CAM1_TYPE 4` gives photos / video control through ArduPilot.
+- `BATT_MONITOR 21` (the real battery monitor) and the Pixhawk 6X safety switch (`BRD_SAFETY_DEFLT`,
+  `BRD_SAFETYOPTION`; SITL has none) - check on the real board.
+- `RC_FS_TIMEOUT` on the real Pixhawk (assumed the default 1.0).
+- Timings come from SITL at real time on a loaded PC (several simulators side by side): the same values gave
+  2.52 and 2.54 s for HOLD, so they repeat to a few tens of ms; the real Pixhawk's USB link adds its own delay.
