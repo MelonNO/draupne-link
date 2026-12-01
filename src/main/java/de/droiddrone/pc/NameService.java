@@ -689,7 +689,8 @@ public final class NameService {
                 List<String> claimed = claims.computeIfAbsent(reply.name().toLowerCase(java.util.Locale.ROOT), k -> new ArrayList<>());
                 if (!claimed.contains(ip)) claimed.add(ip);
                 if (claimed.size() > 1) continue; // a second device with this name: not filed (M3) - see duplicates()
-                if (reply.kind() == Names.Kind.PHONE && reply.position() != null) {
+                // rover work: a rover's place too (the map and FLEET show it as a drone's)
+                if ((reply.kind() == Names.Kind.PHONE || reply.kind() == Names.Kind.ROVER) && reply.position() != null) {
                     // its heading as its FC says it now (2026-11-24); none said: the one its camera had asleep, kept
                     positions.put(reply.name(), keepHeading(new DronePosition(reply.name(), reply.position(), System.currentTimeMillis(),
                             reply.position().headingDeg())));

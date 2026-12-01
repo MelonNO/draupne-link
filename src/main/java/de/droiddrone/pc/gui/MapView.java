@@ -159,6 +159,11 @@ class MapView extends JComponent {
             return ap;
         }
 
+        /** Rover work: a ground vehicle (its name is a rover's: RoverAlpha ...) - wheels under its sign. */
+        boolean ground() {
+            return de.droiddrone.pc.Names.kindOf(name) == de.droiddrone.pc.Names.Kind.ROVER;
+        }
+
         /** Every badge it wears (DroneIcons.Badge bits), SAFE TO AUTOLAUNCH among them. */
         int allBadges() {
             return badges | (reserve ? DroneIcons.Badge.LAUNCH.bit() : 0);
@@ -3009,6 +3014,7 @@ class MapView extends JComponent {
             DroneIcons.Sign sign = d.sign();
             if (!sign.turns() && !Double.isNaN(d.headingDeg())) paintNetHeading(g, c, s.getX(), s.getY(), d.headingDeg());
             DroneIcons.paintSign(g, sign, s.getX(), s.getY(), 1, sign.turns() ? d.headingDeg() : Double.NaN, ownColor(d, sign));
+            if (d.ground()) DroneIcons.paintGroundMark(g, s.getX(), s.getY(), 1, ownColor(d, sign)); // rover: wheels under it
             if (d.watchesBlind()) paintBlind(g, s.getX(), s.getY());
             DroneIcons.paintBadges(g, d.allBadges(), s.getX(), s.getY(), 1); // SAFE TO AUTOLAUNCH, LOW BATTERY ...
             if (d.queued() != null) paintQueued(g, d.queued(), s.getX(), s.getY());
