@@ -76,6 +76,9 @@ public final class ArduSetupWriter {
     private final MavSession fc;
     private final Consumer<String> log;
 
+    /** Rover work: why a ground vehicle's setup is refused. */
+    public static final String GROUND_REFUSED = "A rover: this setup is for drones. Nothing written.";
+
     public ArduSetupWriter(MavSession fc, Consumer<String> log) {
         this.fc = fc;
         this.log = log == null ? s -> { } : log;
@@ -87,6 +90,9 @@ public final class ArduSetupWriter {
      */
     public Result write(List<ArduPlan.Change> plan, Path backupDir, java.time.LocalDateTime now) throws InterruptedException {
         if (fc.armed()) return new Result(null, List.of(), "The drone is armed, or hasn't said: setup only on the bench, disarmed.");
+        // rover work (2026-12-01): this plan is a copter's (Copter's mode numbers on the mode switch, its speeds, its
+        // failsafes) - nothing of it is written to a rover or a boat
+        if (de.droiddrone.rover.RoverRules.isGround(fc.mavType())) return new Result(null, List.of(), GROUND_REFUSED);
         Map<String, Float> all;
         try {
             all = fc.readAllParams(30_000);
