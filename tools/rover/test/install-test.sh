@@ -148,14 +148,14 @@ check "launcher: FC empty -> no --fc" bash -c "! grep -q -- '--fc' <<< '$cmdline
 cmdline="$(DRAUPNE_ROVER_CONF="$work/none.conf" DRAUPNE_ROVER_DRY=1 "$opt/current/bin/rover-pi" 2>&1)"
 check "launcher: no conf -> default pattern, fallback" grep -q -- '--fc serial:/dev/ttyACM0' <<< "$cmdline"
 
-echo "== the launcher really starting the placeholder (this machine's java, 12 s)"
+echo "== the launcher really starting the program (this machine's java; without a key the real one stops at once)"
 printf 'FC=serial:/dev/ttyACM0\nWAIT_TAILSCALE=0\n' > "$conf"
 set +e
 DRAUPNE_ROVER_CONF="$conf" timeout 12 "$opt/current/bin/rover-pi" --state "$work/state" > "$work/run.txt" 2>&1
 set -e
-check "placeholder started" grep -q 'RoverPi PLACEHOLDER started' "$work/run.txt"
-check "placeholder: jSerialComm loaded" grep -q 'jSerialComm .* loaded' "$work/run.txt"
-check "placeholder: heartbeat" grep -q 'heartbeat 1' "$work/run.txt"
+# (no key and no Tailscale bind here on purpose: the real program must not take this PC's link port)
+check "the program's main class ran from the installed release" grep -q 'RoverPi PLACEHOLDER started\|RoverPi: --key is required' "$work/run.txt"
+check "no class or jar missing" bash -c "! grep -q 'ClassNotFound\|NoClassDefFound\|Could not find or load main class' '$work/run.txt'"
 
 echo "== uninstall"
 bash "$repo/tools/rover/pi/uninstall.sh" --root "$root" > "$work/un.txt"
@@ -176,6 +176,55 @@ check "pre-existing conf untouched by install" grep -qx 'FC=serial:/dev/ttyAMA0'
 bash "$repo/tools/rover/pi/uninstall.sh" --root "$root" > "$work/un2.txt"
 check "pre-existing conf kept by uninstall" grep -qx 'FC=serial:/dev/ttyAMA0' "$root/etc/draupne-rover.conf"
 check "ffmpeg not removed (was there)" bash -c "! grep -q 'remove ffmpeg' '$work/un2.txt'"
+
+echo "== USER MODE: no root, the login user's own service"
+uroot="$work/root-user"
+mkdir -p "$uroot"
+uhome="$uroot/home/pilot"
+uopt="$uhome/draupne-rover"
+inst_u() { bash "$repo/tools/rover/pi/install.sh" --root "$uroot" --user-mode --user pilot "$@"; }
+TEST_LINGER=0 TEST_IN_DIALOUT=1 TEST_HAVE_MM=0 inst_u --bundle "$b1" > "$work/u1.txt"
+check "user: current -> first build" test "$(link "$uopt/current")" = "releases/$build1"
+check "user: state folder in the home" test -d "$uopt/state"
+check "user: rover.properties in the state" test -f "$uopt/state/rover.properties"
+check "user: conf in ~/.config" grep -q '^PORT=$' "$uhome/.config/draupne-rover.conf"
+uunit="$uhome/.config/systemd/user/draupne-rover.service"
+check "user: unit in ~/.config/systemd/user" test -f "$uunit"
+check "user: unit WantedBy=default.target" grep -qx 'WantedBy=default.target' "$uunit"
+check "user: unit without User= / SupplementaryGroups=" bash -c "! grep -q '^User=\|^SupplementaryGroups=' '$uunit'"
+check "user: unit restart always, every 2 s, never gives up" bash -c "grep -qx 'Restart=always' '$uunit' && grep -qx 'RestartSec=2' '$uunit' && grep -qx 'StartLimitIntervalSec=0' '$uunit'"
+check "user: unit starts the launcher in the home" grep -qx 'ExecStart=%h/draupne-rover/current/bin/rover-pi --state %h/draupne-rover/state' "$uunit"
+check "user: nothing under /opt, /etc, /var" test -z "$(ls "$uroot" | grep -v '^home$')"
+check "user: systemctl --user daemon-reload + enable" bash -c "grep -q 'would: systemctl --user daemon-reload' '$work/u1.txt' && grep -q 'would: systemctl --user enable draupne-rover' '$work/u1.txt'"
+check "user: linger turned on" grep -q 'would: loginctl enable-linger pilot' "$work/u1.txt"
+check "user: manifest has linger, no package, no group" bash -c "grep -qx 'linger pilot' '$uopt/install.manifest' && ! grep -q '^package\|^group' '$uopt/install.manifest'"
+check "user: restarted with systemctl --user" grep -q 'would: systemctl --user restart draupne-rover' "$work/u1.txt"
+check "user: no sudo, apt, usermod, udevadm anywhere" bash -c "! grep -q 'sudo \|apt-get\|usermod\|udevadm\|would: systemctl [^-]' '$work/u1.txt'"
+TEST_LINGER=1 inst_u --bundle "$b2" > "$work/u2.txt"
+check "user: second build current, first previous" bash -c "test \"\$(readlink '$uopt/current')\" = releases/9.9.1-test2 && test \"\$(readlink '$uopt/previous')\" = 'releases/$build1'"
+check "user: linger already on - left alone" bash -c "! grep -q 'enable-linger' '$work/u2.txt'"
+inst_u --rollback > "$work/u-rb.txt"
+check "user: rollback" test "$(link "$uopt/current")" = "releases/$build1"
+check "user: rollback restarts with systemctl --user" grep -q 'would: systemctl --user restart draupne-rover' "$work/u-rb.txt"
+if TEST_HAVE_JAVA=0 TEST_HAVE_FFMPEG=0 inst_u --bundle "$b3" > "$work/u-nojava.txt" 2>&1; then bad "user: no Java/ffmpeg stops"; else ok "user: no Java/ffmpeg stops"; fi
+check "user: says the exact apt line" grep -q 'sudo apt-get install -y openjdk-21-jre-headless ffmpeg' "$work/u-nojava.txt"
+check "user: still on the first build after the stop" test "$(link "$uopt/current")" = "releases/$build1"
+TEST_IN_DIALOUT=0 TEST_HAVE_MM=1 inst_u --bundle "$b3" > "$work/u-warn.txt" 2>&1
+check "user: not in dialout -> the usermod line" grep -q 'sudo usermod -aG dialout pilot' "$work/u-warn.txt"
+check "user: ModemManager -> the udev line, no rule written" bash -c "grep -q 'sudo cp .*70-draupne-rover-modemmanager.rules /etc/udev/rules.d/' '$work/u-warn.txt' && test ! -e '$uroot/etc'"
+if bash "$repo/tools/rover/pi/install.sh" --user-mode --root "$uroot" --bundle "$b3" > /dev/null 2>&1; then bad "user: no user name refused (test root)"; else ok "user: no user name refused (test root)"; fi
+# the launcher from the user layout: the conf from ~/.config, PORT passed on
+printf 'FC=serial:/dev/ttyACM0\nPORT=7001\nCAMERA_URL=\n' > "$uhome/.config/draupne-rover.conf"
+cmdline="$(HOME="$uhome" DRAUPNE_ROVER_DRY=1 "$uopt/current/bin/rover-pi" --state "$uopt/state" 2>&1)"
+check "user launcher: conf from ~/.config, --port" grep -q -- '--fc serial:/dev/ttyACM0 --port 7001 --state' <<< "$cmdline"
+check "user launcher: no --camera when CAMERA_URL is empty" bash -c "! grep -q -- '--camera' <<< '$cmdline'"
+bash "$repo/tools/rover/pi/uninstall.sh" --root "$uroot" --user-mode --user pilot --keep-state > "$work/u-un1.txt"
+check "user uninstall --keep-state: state kept" test -f "$uopt/state/rover.properties"
+check "user uninstall --keep-state: releases gone" test ! -e "$uopt/releases"
+check "user uninstall: unit gone" test ! -e "$uunit"
+check "user uninstall: systemctl --user disable" grep -q 'would: systemctl --user disable --now draupne-rover' "$work/u-un1.txt"
+check "user uninstall: linger back off" grep -q 'would: loginctl disable-linger pilot' "$work/u-un1.txt"
+check "user uninstall: no sudo, apt" bash -c "! grep -q 'sudo \|apt-get' '$work/u-un1.txt'"
 
 echo
 echo "$pass passed, $fail failed (outputs in $work)"

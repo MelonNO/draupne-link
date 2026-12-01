@@ -639,7 +639,7 @@ tasks.register('roverStage', Sync) {
         filter(org.apache.tools.ant.filters.FixCrLfFilter, eol: org.apache.tools.ant.filters.FixCrLfFilter.CrLf.newInstance('lf'))
     }
     from('tools/rover/pi') {
-        include 'install.sh', 'uninstall.sh', 'draupne-rover.service', 'draupne-rover.conf', '*.rules'
+        include 'install.sh', 'uninstall.sh', '*.service', 'draupne-rover.conf', '*.rules'
         filter(org.apache.tools.ant.filters.FixCrLfFilter, eol: org.apache.tools.ant.filters.FixCrLfFilter.CrLf.newInstance('lf'))
     }
     outputs.upToDateWhen { false } // VERSION carries the build's time

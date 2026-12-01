@@ -1,0 +1,23 @@
+# DRAUPNE Link rover program as the login user's own service (install.sh --user-mode: no root). Written by install.sh -
+# changes here are overwritten by the next install; settings go in ~/.config/draupne-rover.conf.
+# A user service cannot wait for the system's tailscaled: the launcher waits for the tailscale0 address
+# (WAIT_TAILSCALE) and Restart=always starts it again after that. Runs from boot with 'loginctl enable-linger'.
+[Unit]
+Description=DRAUPNE Link rover program (user service)
+# never give up restarting (the default stops after 5 starts in 10 s)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/draupne-rover/state
+Environment=DRAUPNE_ROVER_CONF=%h/.config/draupne-rover.conf
+ExecStart=%h/draupne-rover/current/bin/rover-pi --state %h/draupne-rover/state
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=draupne-rover
+
+[Install]
+WantedBy=default.target

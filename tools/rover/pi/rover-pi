@@ -9,13 +9,16 @@
 #                               else /dev/ttyACM0 (the default pattern is /dev/serial/by-id/usb-ArduPilot_*-if00)
 #   CAMERA_URL=              -> --camera <value>    (only when the rover program knows --camera: it refuses unknown options)
 #   NAME=                    -> --name <value>
+#   PORT=                    -> --port <value>     the link's UDP port (empty: the program's own, 6286)
 # The link key is not here (this file is readable by all): key= in <state>/rover.properties (tools/rover/pi-linkkey.ps1).
 #   ARGS=                    more program arguments, split at spaces
 #   WAIT_TAILSCALE=60        seconds to wait for an address on tailscale0 before starting (0: do not wait); without
 #                            one the launcher ends with an error and systemd starts it again 2 s later
 #   JAVA=                    a java to use (empty: the system's when 21 or newer, else the bundled one)
 #   JAVA_OPTS=               more JVM options, split at spaces
-# Environment: DRAUPNE_ROVER_CONF (another conf file), DRAUPNE_ROVER_HOME (instead of /opt/draupne-rover),
+# Works from either install: /opt/draupne-rover (system mode, conf /etc/draupne-rover.conf) or ~/draupne-rover (user
+# mode, conf ~/.config/draupne-rover.conf) - found from this script's own path.
+# Environment: DRAUPNE_ROVER_CONF (another conf file), DRAUPNE_ROVER_HOME (another install root),
 #              DRAUPNE_ROVER_DRY=1 (print the java command instead of running it, no waiting)
 set -euo pipefail
 
@@ -26,7 +29,14 @@ TS_IF=tailscale0
 self="$(readlink -f "${BASH_SOURCE[0]}")"
 release="$(cd "$(dirname "$self")/.." && pwd)"
 home="${DRAUPNE_ROVER_HOME:-$(cd "$release/../.." 2>/dev/null && pwd || echo /opt/draupne-rover)}"
-conf="${DRAUPNE_ROVER_CONF:-/etc/draupne-rover.conf}"
+# the conf: given by the unit (DRAUPNE_ROVER_CONF), else by where this install is - /opt: the system's, else the user's
+if [[ -n "${DRAUPNE_ROVER_CONF:-}" ]]; then
+    conf="$DRAUPNE_ROVER_CONF"
+elif [[ "$home" == /opt/* ]]; then
+    conf=/etc/draupne-rover.conf
+else
+    conf="${XDG_CONFIG_HOME:-$HOME/.config}/draupne-rover.conf"
+fi
 dry="${DRAUPNE_ROVER_DRY:-0}"
 
 say() { printf 'rover-pi: %s\n' "$*"; }
@@ -131,6 +141,7 @@ prog=()
 [[ -n "$fc" ]] && prog+=(--fc "$(resolve_fc "$fc")")
 [[ -n "${cfg[CAMERA_URL]:-}" ]] && prog+=(--camera "${cfg[CAMERA_URL]}")
 [[ -n "${cfg[NAME]:-}" ]] && prog+=(--name "${cfg[NAME]}")
+[[ -n "${cfg[PORT]:-}" ]] && prog+=(--port "${cfg[PORT]}")
 extra=()
 [[ -n "${cfg[ARGS]:-}" ]] && read -r -a extra <<< "${cfg[ARGS]}"
 jvm=()
