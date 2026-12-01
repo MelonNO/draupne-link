@@ -1082,6 +1082,9 @@ public class RcSession {
             } else if (blip) {
                 rcEnabled = true;
                 events.accept("Joystick back after " + (now - lostAt) + " ms - RC output resumed.");
+            } else if (fcArmed && ground && !sticksSafe(channels, true)) {
+                // rover work: an armed rover taken over goes live only with the sticks centred - a stick held back would
+                // drive it backwards at once. Withheld, its Pi holds it (HOLD): nothing in the air to starve (CENTRE STICKS)
             } else if (fcArmed) {
                 // armed and flying without sticks: every frame withheld is a frame of failsafe, and a frame with the
                 // arm switch off would disarm it in the air - the pilot's sticks as they are, now, ARM kept on if off.

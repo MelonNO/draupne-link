@@ -137,6 +137,28 @@ class RcSessionRoverTest {
         assertEquals(2000, s.lastSent()[ARM]);
     }
 
+    /** An armed rover taken over: live only once the sticks are centred (a copter's go live at once, as they are). */
+    @Test
+    void anArmedRoverTakenOverWaitsForTheCentre() {
+        ArduVehicle[] v = {ArduVehicle.ROVER};
+        RcSession s = session(v, new boolean[]{true}, new boolean[]{false});
+        for (int i = 0; i < 20; i++) tick(s, radio(0f, -1f, true)); // the stick held back: full reverse
+        assertFalse(s.isRcEnabled(), "not live in full reverse");
+        assertEquals("CENTRE STICKS", s.waitingFor());
+        tick(s, radio(0.6f, 0f, true));
+        assertFalse(s.isRcEnabled(), "steering out");
+        tick(s, radio(0f, 0f, true));
+        assertTrue(s.isRcEnabled(), "centred: live");
+        assertEquals(2000, s.lastSent()[ARM], "ARM as the radio has it");
+        tick(s, radio(0f, -1f, true));
+        assertTrue(s.isRcEnabled(), "then the pilot drives");
+
+        v[0] = ArduVehicle.COPTER; // the copter twin: live at once, as it is
+        RcSession c = session(v, new boolean[]{true}, new boolean[]{false});
+        tick(c, radio(0f, 0.5f, true));
+        assertTrue(c.isRcEnabled());
+    }
+
     /** The idle sticks of a ground vehicle rest in the centre: throttle 1500, steering 1500. */
     @Test
     void idleSticksOfARoverAreCentred() {
