@@ -25,7 +25,7 @@ final class RoverOsd extends JComponent {
     RoverOsd(Supplier<RoverWire.State> state) {
         this.state = state;
         setOpaque(false);
-        Dimension d = new Dimension(330, HEIGHT);
+        Dimension d = new Dimension(440, HEIGHT);
         setPreferredSize(d);
         setMinimumSize(d);
     }
@@ -40,8 +40,8 @@ final class RoverOsd extends JComponent {
         }
     }
 
-    /** The marks' words: front diff, rear diff, gear, lights - at the off end, the on end. */
-    static final String[][] WORDS = {{"F", "F"}, {"R", "R"}, {"LO", "HI"}, {"L", "L"}};
+    /** The marks' words: front diff, rear diff, gear, lights - at the off end, the on end, between (and unknown, with "?"). */
+    static final String[][] WORDS = {{"F", "F", "F"}, {"R", "R", "R"}, {"LO", "HI", "G"}, {"L", "L", "L"}};
 
     /**
      * Draws the line from (x, y), h high; null state: the dial and marks unknown. Returns the width used.
@@ -80,7 +80,8 @@ final class RoverOsd extends JComponent {
         cx += fm.stringWidth("00.0x") + 6;
         for (int i = 0; i < RoverWire.AUX_COUNT; i++) {
             int pos = s == null ? RoverWire.POS_UNKNOWN : s.aux[i];
-            String w = pos == RoverWire.POS_UNKNOWN ? WORDS[i][0] + "?" : pos == RoverWire.POS_ON ? WORDS[i][1] : WORDS[i][0];
+            String w = pos == RoverWire.POS_UNKNOWN ? WORDS[i][2] + "?" : pos == RoverWire.POS_ON ? WORDS[i][1]
+                    : pos == RoverWire.POS_BETWEEN ? WORDS[i][2] : WORDS[i][0];
             cx += mark(g, w, cx, y + 4, h - 8, base, pos);
         }
         if (s != null && s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) cx += flag(g, "THROTTLE BLOCKED", cx, y + 3, h - 6, base, Theme.BAD);

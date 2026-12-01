@@ -115,7 +115,8 @@ public final class GamepadInput {
 
     /** The real thing; GLFW is initialised by Joystick.init on this same thread. */
     static final class Glfw implements Source {
-        private final GLFWGamepadState buf = GLFWGamepadState.create();
+        /** Made on first read, on the joystick thread: nothing of LWJGL is touched before a ground vehicle polls. */
+        private GLFWGamepadState buf;
 
         @Override
         public List<Joystick.Info> pads() {
@@ -143,6 +144,7 @@ public final class GamepadInput {
                 }
                 if (jid < 0) return null;
             }
+            if (buf == null) buf = GLFWGamepadState.create();
             if (!glfwGetGamepadState(jid, buf)) return null;
             float[] axes = new float[PadState.AXES];
             for (int i = 0; i < axes.length; i++) axes[i] = buf.axes(i);
