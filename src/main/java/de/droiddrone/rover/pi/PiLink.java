@@ -97,8 +97,13 @@ public final class PiLink implements AutoCloseable {
 
     private final String key;
     private final DatagramSocket socket;
-    /** The live (or last) session's PC has said hello: it pilots a rover. Cleared by every new session. */
-    private volatile boolean hello;
+    /**
+     * The session whose PC said hello (its buffer): the live (or last) session's when it is this one. Bound to the
+     * session object, not a flag: a hello of an old session handled late never counts for the next one.
+     */
+    private volatile ReceiverBuffer helloSession;
+    /** The buffer whose packets the session thread is handling now. */
+    private volatile ReceiverBuffer handling;
     private final java.util.concurrent.atomic.AtomicInteger watcherFrames = new java.util.concurrent.atomic.AtomicInteger(),
             watcherPackets = new java.util.concurrent.atomic.AtomicInteger();
     private long spectatorAnsweredAt;
@@ -196,12 +201,19 @@ public final class PiLink implements AutoCloseable {
 
     /** The session's PC said hello (ROVER_SET SET_HELLO, value 1 or more): its sticks and commands count from now. */
     public void hello() {
-        if (inSession()) hello = true;
+        ReceiverBuffer b = handling;
+        if (b != null && b == session && b.isConnected()) helloSession = b;
     }
 
     /** A session is up and its PC has said hello: a rover-aware pilot. */
     public boolean roverAware() {
-        return hello && inSession();
+        return helloSaid() && inSession();
+    }
+
+    /** The live (or last) session said hello (every new session starts without). */
+    private boolean helloSaid() {
+        ReceiverBuffer h = helloSession;
+        return h != null && h == session;
     }
 
     /** Stick frames dropped because their session had not said hello, since start. */
@@ -310,7 +322,7 @@ public final class PiLink implements AutoCloseable {
                     if (v == SessionGate.Verdict.NEW_SESSION) b = newSession(b, from, port, true, now);
                 } else {
                     boolean keyedConnect = d[0] == UdpCommon.Connect && gate.keyMatches(d, len, 4);
-                    if (keyedConnect && !hello) {
+                    if (keyedConnect && !helloSaid()) {
                         gate.leadSession(now, id); // a watcher's session gives way to any PC
                     } else if (keyedConnect && gate.silentMs(now) < de.droiddrone.common.Takeover.SAME_IP_SILENT_MS) {
                         answerSpectator(d, len, from, port, true); // a rover-aware pilot heard just now: never displaced
@@ -326,7 +338,7 @@ public final class PiLink implements AutoCloseable {
                 }
             } else {
                 // the last pilot holds the Takeover rule only if it was rover-aware: a watcher's past session blocks nobody
-                boolean pilotKnown = lastPcIp != null && hello, sameAddress = from.equals(lastPcIp), samePc = sameAddress && port == lastPcPort;
+                boolean pilotKnown = lastPcIp != null && helloSaid(), sameAddress = from.equals(lastPcIp), samePc = sameAddress && port == lastPcPort;
                 SessionGate.Verdict v = gate.noSession(d, len, pilotKnown, samePc, sameAddress, disarmed, now, id);
                 if (v != SessionGate.Verdict.NEW_SESSION) {
                     if (v == SessionGate.Verdict.SPECTATOR) answerSpectator(d, len, from, port, gate.pilotAlive(disarmed.getAsBoolean(), now));
@@ -336,7 +348,7 @@ public final class PiLink implements AutoCloseable {
             }
             if (d[0] == UdpCommon.RcFrame) {
                 if (!b.isConnected()) return;
-                if (!hello) { // a watcher's sticks: never the rover's (a copter's resting throttle is full reverse)
+                if (helloSession != b) { // a watcher's sticks: never the rover's (a copter's resting throttle is full reverse)
                     watcherFrames.incrementAndGet();
                     return;
                 }
@@ -355,7 +367,6 @@ public final class PiLink implements AutoCloseable {
     private ReceiverBuffer newSession(ReceiverBuffer old, InetAddress pilot, int port, boolean samePc, long now) {
         ReceiverBuffer b = new ReceiverBuffer(sender, true, key, null);
         session = b;
-        hello = false; // every session says hello anew
         if (old != b) old.close();
         sessions++;
         lastPcIp = pilot;
@@ -373,6 +384,7 @@ public final class PiLink implements AutoCloseable {
             try {
                 ReceiverBuffer b = session;
                 SavedPacket packet;
+                handling = b;
                 while ((packet = b.getNextPacket()) != null) sessionData(packet.data);
                 b.processTimer();
                 Thread.sleep(2);
@@ -415,7 +427,7 @@ public final class PiLink implements AutoCloseable {
         } catch (IOException | RuntimeException ignored) {
             // the handlers still hear it
         }
-        if (!hello && PILOT_ONLY.contains(name)) {
+        if (!helloSaid() && PILOT_ONLY.contains(name)) {
             watcherPackets.incrementAndGet();
             return;
         }
