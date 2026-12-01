@@ -69,12 +69,15 @@ class ArduVehicleTest {
     }
 
     @Test
-    void aRoverTakesOnlyManualAndHoldByCommand() {
+    void aRoverTakesOnlyItsDrivenAndHoldingModesByCommand() {
         ArduVehicle r = ArduVehicle.ROVER;
-        assertTrue(r.commandAllowed(FcCommand.mode(RoverRules.MODE_MANUAL)));
-        assertTrue(r.commandAllowed(FcCommand.mode(RoverRules.MODE_HOLD)));
-        for (int copter : new int[]{ArduModes.LOITER, ArduModes.RTL, ArduModes.LAND, ArduModes.AUTO, ArduModes.POSHOLD,
-                ArduModes.SMART_RTL, ArduModes.BRAKE, ArduModes.ALT_HOLD}) {
+        for (int m = 0; m <= 255; m++) {
+            boolean ok = m == RoverRules.MODE_MANUAL || m == RoverRules.MODE_ACRO || m == RoverRules.MODE_STEERING
+                    || m == RoverRules.MODE_HOLD || m == RoverRules.MODE_LOITER;
+            assertEquals(ok, r.commandAllowed(FcCommand.mode(m)), "mode " + m + " (" + RoverRules.modeName(m) + ")");
+        }
+        for (int copter : new int[]{ArduModes.RTL, ArduModes.LAND, ArduModes.POSHOLD, ArduModes.SMART_RTL, ArduModes.BRAKE,
+                ArduModes.ALT_HOLD, ArduModes.AUTO_RTL, ArduModes.FOLLOW}) {
             assertFalse(r.commandAllowed(FcCommand.mode(copter)), "Copter's " + ArduModes.name(copter, 2) + " to a rover");
         }
         for (int notYet : new int[]{RoverRules.MODE_RTL, RoverRules.MODE_SMART_RTL, RoverRules.MODE_GUIDED, RoverRules.MODE_AUTO}) {
@@ -139,7 +142,11 @@ class ArduVehicleTest {
     }
 
     private static com.MAVLink.MAVLinkPacket commandLong(int command, boolean v2) {
-        return new msg_command_long(0, 0, 0, 0, 0, 0, 0, command, (short) 1, (short) 1, (short) 0, 255, 190, v2).pack();
+        return commandLong(command, 0, v2);
+    }
+
+    private static com.MAVLink.MAVLinkPacket commandLong(int command, float p2, boolean v2) {
+        return new msg_command_long(1, p2, 0, 0, 0, 0, 0, command, (short) 1, (short) 1, (short) 0, 255, 190, v2).pack();
     }
 
     @Test
@@ -149,9 +156,14 @@ class ArduVehicleTest {
         assertTrue(r.tunnelAllowed(frames(params)), "parameters go through");
         assertTrue(r.tunnelAllowed(frames(commandLong(512, true))), "REQUEST_MESSAGE goes through");
         for (boolean v2 : new boolean[]{true, false}) {
-            for (int c : new int[]{176, 192, 22, 21, 20, 300, 193, 400, 209, 183}) {
+            for (int c : new int[]{192, 22, 21, 20, 300, 193, 400, 209, 183}) {
                 assertFalse(r.tunnelAllowed(frames(params, commandLong(c, v2))), "MAV_CMD " + c + (v2 ? " v2" : " v1"));
             }
+            // DO_SET_MODE by its mode: Copter's RTL (FOLLOW here) and the rover's own RTL refused, HOLD and STEERING through
+            assertFalse(r.tunnelAllowed(frames(commandLong(176, ArduModes.RTL, v2))), "DO_SET_MODE 6" + (v2 ? " v2" : " v1"));
+            assertFalse(r.tunnelAllowed(frames(commandLong(176, RoverRules.MODE_RTL, v2))));
+            assertTrue(r.tunnelAllowed(frames(commandLong(176, RoverRules.MODE_HOLD, v2))));
+            assertTrue(r.tunnelAllowed(frames(commandLong(176, RoverRules.MODE_STEERING, v2))));
         }
         msg_command_int ci = new msg_command_int();
         ci.command = 192; // DO_REPOSITION: GUIDED POINT, GO LOOK
@@ -160,7 +172,9 @@ class ArduVehicleTest {
         msg_set_mode sm = new msg_set_mode();
         sm.custom_mode = 6;
         sm.isMavlink2 = true;
-        assertFalse(r.tunnelAllowed(frames(sm.pack())), "SET_MODE");
+        assertFalse(r.tunnelAllowed(frames(sm.pack())), "SET_MODE to FOLLOW");
+        sm.custom_mode = RoverRules.MODE_HOLD;
+        assertTrue(r.tunnelAllowed(frames(sm.pack())), "SET_MODE to HOLD");
         msg_set_position_target_global_int pt = new msg_set_position_target_global_int();
         pt.isMavlink2 = true;
         assertFalse(r.tunnelAllowed(frames(pt.pack())), "a position target");

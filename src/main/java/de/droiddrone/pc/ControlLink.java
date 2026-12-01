@@ -2730,13 +2730,24 @@ public class ControlLink {
             roverHelloSession = session;
             roverHelloSentAt = 0;
         }
-        if (roverHelloAnswered() || !roverFarEnd()) return;
+        if (!roverHello || roverHelloAnswered() || !roverFarEnd()) return;
         if (roverHelloSeq < 0) roverHelloSeq = 1 + java.util.concurrent.ThreadLocalRandom.current().nextInt(0xFFFE); // never 0
         if (roverHelloSentAt != 0 && now - roverHelloSentAt < ROVER_HELLO_EVERY_MS) return;
         if (sendRover(de.droiddrone.rover.RoverWire.ROVER_SET, new de.droiddrone.rover.RoverWire.Set(roverHelloSeq,
                 de.droiddrone.rover.RoverWire.SET_HELLO, de.droiddrone.rover.RoverWire.VERSION).encode())) {
             roverHelloSentAt = now;
         }
+    }
+
+    /** Rover work: the hello goes to a rover (the app: always). */
+    private volatile boolean roverHello = true;
+
+    /**
+     * Rover work, tests only: false - this link never says hello, as a released app (without rover support) never does;
+     * the rover then takes it as a watcher.
+     */
+    public void setRoverHello(boolean on) {
+        roverHello = on;
     }
 
     /** Rover work: the rover answered this session's hello (its ROVER_STATE named the hello's number). */

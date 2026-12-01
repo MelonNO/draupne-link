@@ -121,7 +121,7 @@ class RoverLinkEndToEndTest {
         assertEquals(1500, pi.throttleAtArm, "armed with the throttle centred");
 
         // no Copter number and nothing that moves it by command
-        for (int copter : new int[]{ArduModes.RTL, ArduModes.LOITER, ArduModes.LAND, ArduModes.AUTO, ArduModes.POSHOLD, ArduModes.SMART_RTL}) {
+        for (int copter : new int[]{ArduModes.RTL, ArduModes.LAND, ArduModes.POSHOLD, ArduModes.SMART_RTL, ArduModes.AUTO_RTL}) {
             assertFalse(link.sendFcCommand(FcCommand.mode(copter)), "Copter's " + ArduModes.name(copter, 2));
         }
         assertFalse(link.sendFcCommand(FcCommand.simple(FcCommand.MISSION_START)));

@@ -83,12 +83,15 @@ public enum ArduVehicle {
     }
 
     /**
-     * The modes this PC may send this vehicle by command (FcCommand MODE). A copter: any, as before. A rover, for now:
-     * MANUAL and HOLD only - HOME, GUIDED, AUTO, routes and the fleet's orders are not rover-correct yet and are refused.
+     * The modes this PC may send this vehicle by command (FcCommand MODE, DO_SET_MODE, SET_MODE). A copter: any, as
+     * before. A rover, for now: the ones the pilot drives in or that stop it where it is - MANUAL, ACRO, STEERING, HOLD,
+     * LOITER (the mode bar offers MANUAL and HOLD). Never one it drives off in by itself: RTL, SMART RTL, GUIDED, AUTO,
+     * FOLLOW, CIRCLE, DOCK ... - not rover-correct yet. Copter's RTL 6 is FOLLOW here and LAND 9 CIRCLE: both refused.
      */
     public boolean modeAllowed(int mode) {
         if (!ground()) return true;
-        return mode == RoverRules.MODE_MANUAL || mode == RoverRules.MODE_HOLD;
+        return mode == RoverRules.MODE_MANUAL || mode == RoverRules.MODE_ACRO || mode == RoverRules.MODE_STEERING
+                || mode == RoverRules.MODE_HOLD || mode == RoverRules.MODE_LOITER;
     }
 
     /**
@@ -108,10 +111,11 @@ public enum ArduVehicle {
             MSG_POSITION_TARGET_LOCAL = 84, MSG_POSITION_TARGET_GLOBAL = 86, MSG_COMMAND_INT = 75, MSG_COMMAND_LONG = 76;
     /**
      * MAV_CMDs that move a vehicle, arm it or change its mode: NAV_WAYPOINT, LOITER_UNLIM, RETURN_TO_LAUNCH, LAND, TAKEOFF,
-     * DO_SET_MODE, DO_CHANGE_SPEED, DO_SET_SERVO, DO_REPEAT_SERVO, DO_REPOSITION, DO_PAUSE_CONTINUE, DO_MOTOR_TEST,
-     * MISSION_START, COMPONENT_ARM_DISARM.
+     * DO_CHANGE_SPEED, DO_SET_SERVO, DO_REPEAT_SERVO, DO_REPOSITION, DO_PAUSE_CONTINUE, DO_MOTOR_TEST, MISSION_START,
+     * COMPONENT_ARM_DISARM. DO_SET_MODE (176) and SET_MODE go through to a mode {@link #modeAllowed} has.
      */
-    private static final int[] MOVING_COMMANDS = {16, 17, 20, 21, 22, 176, 178, 183, 184, 192, 193, 209, 300, 400};
+    private static final int[] MOVING_COMMANDS = {16, 17, 20, 21, 22, 178, 183, 184, 192, 193, 209, 300, 400};
+    private static final int CMD_DO_SET_MODE = 176;
 
     /**
      * Whether these MAVLink frames may go through the phone's (the Pi's) tunnel to this vehicle. A copter: all, as
@@ -144,21 +148,35 @@ public enum ArduVehicle {
             }
             if (i + total > frames.length) return false;
             switch (msgId) {
-                case MSG_SET_MODE, MSG_MANUAL_CONTROL, MSG_RC_OVERRIDE, MSG_ATTITUDE_TARGET, MSG_POSITION_TARGET_LOCAL,
+                case MSG_MANUAL_CONTROL, MSG_RC_OVERRIDE, MSG_ATTITUDE_TARGET, MSG_POSITION_TARGET_LOCAL,
                      MSG_POSITION_TARGET_GLOBAL -> {
                     return false;
+                }
+                case MSG_SET_MODE -> { // custom_mode u32 at payload offset 0
+                    if (!modeAllowed(leInt(frames, payload, len, 0))) return false;
                 }
                 case MSG_COMMAND_INT, MSG_COMMAND_LONG -> {
                     // both carry the command at payload offset 28 (u16, little end); MAVLink 2 cuts trailing zeros
                     int lo = len > 28 ? frames[payload + 28] & 0xff : 0, hi = len > 29 ? frames[payload + 29] & 0xff : 0;
                     int command = lo | hi << 8;
                     for (int c : MOVING_COMMANDS) if (c == command) return false;
+                    // DO_SET_MODE: param2 (float, offset 4) is the custom mode
+                    if (command == CMD_DO_SET_MODE && !modeAllowed(Math.round(Float.intBitsToFloat(leInt(frames, payload, len, 4))))) {
+                        return false;
+                    }
                 }
                 default -> { }
             }
             i += total;
         }
         return true;
+    }
+
+    /** A little-end int32 at off in a MAVLink payload of len bytes (the bytes past len are zeros: MAVLink 2's cut). */
+    private static int leInt(byte[] f, int payload, int len, int off) {
+        int v = 0;
+        for (int i = 3; i >= 0; i--) v = v << 8 | (off + i < len ? f[payload + off + i] & 0xff : 0);
+        return v;
     }
 
     /** Short word for the pilot: what it is. */
