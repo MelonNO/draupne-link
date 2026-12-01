@@ -64,6 +64,12 @@ public final class OutputsConfig {
     public int startTimeoutMs = 3000;
     /** Lights: how long the read-back of the pass-through may take to show the new value. */
     public int lightsVerifyMs = 1500;
+    /**
+     * Lights: true = the lights channel carries the off value from the very first frame, so the pass-through output
+     * reads "off" at once (measured: output 5 stays 0 until RC5 is first sent, and an output reading unknown is never
+     * toggled from the PC). False = released (0) until the first request.
+     */
+    public boolean lightsStartOff = true;
     /** A reading within this of an end counts as that end. */
     public int endBandUs = RoverRules.AUX_END_BAND_US;
 
@@ -99,6 +105,7 @@ public final class OutputsConfig {
         c.staleMs = staleMs;
         c.startTimeoutMs = startTimeoutMs;
         c.lightsVerifyMs = lightsVerifyMs;
+        c.lightsStartOff = lightsStartOff;
         c.endBandUs = endBandUs;
         return c;
     }

@@ -52,10 +52,12 @@ import java.util.List;
  * "Released" is {@link OutputsConfig#idleUs}: 0 (the override let go) by default, or an explicit low value.
  *
  * <h2>Lights</h2>
- * A pass-through: from the first request on, the wanted end's value goes out on the lights channel in every frame
- * (before that the channel is released, 0). DONE when the read-back shows it, DID_NOT_MOVE / NO_FC after
+ * A pass-through: the wanted end's value goes out on the lights channel in every frame - the off value from the first
+ * frame on ({@link OutputsConfig#lightsStartOff}, else released (0) until the first request). A request is accepted
+ * whatever the read-back says, unknown included: DONE when the read-back shows the wanted end, DID_NOT_MOVE after
  * {@link OutputsConfig#lightsVerifyMs}; the value stays sent either way (there is no toggle to undo). No speed rule;
- * allowed while locked (lights cannot move the rover); refused NO_FC when the Pixhawk link is down.
+ * allowed while locked (lights cannot move the rover); refused NO_FC only when the Pixhawk link is down. Lights never
+ * block throttle.
  *
  * <h2>Wiring</h2>
  * Thread-safe (one monitor, also used by {@link ThrottleInterlock}); listener calls are made outside it.
@@ -131,7 +133,7 @@ public final class SwitchedOutputs {
     private final boolean[] unreleased = new boolean[AUX_COUNT];
 
     // ---- lights
-    private int lightsWant = -1; // -1 = never asked: channel released
+    private int lightsWant; // 0 off, 1 on, -1 = released (never asked, lightsStartOff false)
     private boolean lightsBusy;
     private long lightsDeadline;
 
@@ -140,6 +142,7 @@ public final class SwitchedOutputs {
 
     public SwitchedOutputs(OutputsConfig cfg, Listener listener) {
         this.cfg = cfg.copy().validate();
+        this.lightsWant = this.cfg.lightsStartOff ? 0 : -1;
         this.listener = listener;
         for (int i = 0; i < AUX_COUNT; i++) {
             OutputsConfig.Output o = cfg.outputs[i];
@@ -248,8 +251,9 @@ public final class SwitchedOutputs {
 
     /**
      * The value to send on {@code rcChannel} in the override frame being built now: {@link OutputsConfig#pressUs}
-     * while a press is on, the lights value once lights were asked for, else {@link OutputsConfig#idleUs} (0 =
-     * released) for a diff or gear channel and 0 for lights. 0 for channels this class does not own.
+     * while a press is on, else {@link OutputsConfig#idleUs} (0 = released) for a diff or gear channel; the lights'
+     * wanted value for lights (off from the start, or 0 until asked when lightsStartOff is false). 0 for channels this
+     * class does not own.
      *
      * <p>Call it once per frame for every channel except steering and throttle, only for frames that are really sent,
      * with a monotonic clock, and send exactly what it returns: the press and release timing count these calls.
@@ -438,7 +442,7 @@ public final class SwitchedOutputs {
         if (lightsBusy) {
             int want = lightsWant == 1 ? POS_ON : POS_OFF;
             int pos = position(LIGHTS, nowMs);
-            int r = pos == want ? RESULT_DONE : nowMs - lightsDeadline >= 0 ? (pos == POS_UNKNOWN ? RESULT_NO_FC : RESULT_DID_NOT_MOVE) : RESULT_NONE;
+            int r = pos == want ? RESULT_DONE : nowMs - lightsDeadline >= 0 ? RESULT_DID_NOT_MOVE : RESULT_NONE;
             if (r != RESULT_NONE) {
                 lightsBusy = false;
                 results[LIGHTS] = r;

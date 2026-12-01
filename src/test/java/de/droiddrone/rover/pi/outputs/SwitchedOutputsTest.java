@@ -352,7 +352,7 @@ class SwitchedOutputsTest {
         assertEquals(1000, last[3]);
         assertEquals(1000, last[4]);
         assertEquals(1000, last[6]);
-        assertEquals(0, last[5], "lights: released until asked");
+        assertEquals(1100, last[5], "lights: off from the start");
         assertEquals(0, last[7], "not ours");
     }
 
@@ -464,7 +464,8 @@ class SwitchedOutputsTest {
     @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
     void lightsArePassedThrough(int hz, int idleUs) {
         RoverOutputsSim s = booted(hz, idleUs);
-        for (int[] f : s.frames) assertEquals(0, f[5], "released before any request");
+        for (int[] f : s.frames) assertEquals(1100, f[5], "off from the first frame");
+        assertEquals(POS_OFF, s.so.position(LIGHTS, s.t), "so the read-back knows it");
         s.locked = true;
         s.armed = true;
         s.speedMs = 5;
@@ -482,6 +483,58 @@ class SwitchedOutputsTest {
         s.runFor(1000);
         assertEquals(1100, s.frames.get(s.frames.size() - 1)[5], "a refused wish changes nothing");
         assertEquals(0, s.presses.size(), "lights are never pressed");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void lightsReadOffWithinASecondOfTheFirstFrame(int hz) {
+        RoverOutputsSim s = new RoverOutputsSim(hz, 21);
+        assertEquals(0, s.output[5], "the Pixhawk's output 5 is 0 until RC5 is first sent");
+        long first = -1;
+        while (s.so.position(LIGHTS, s.t) != POS_OFF && s.t < 3000) {
+            s.step();
+            if (first < 0 && !s.frames.isEmpty()) first = s.frameTimes.get(0);
+        }
+        assertTrue(s.t - first <= 1000, "off read back " + (s.t - first) + " ms after the first frame");
+        assertEquals(1100, s.output[5]);
+        s.runFor(2000);
+        assertEquals(RESULT_WORKING, s.request(LIGHTS, 1), "an ordinary off -> on");
+        assertEquals(RESULT_DONE, s.runUntilResult(LIGHTS, 2000));
+        assertTrue(s.lock.throttleAllowed(s.t), "lights never block throttle");
+    }
+
+    @Test
+    void lightsAreAcceptedWhileTheReadBackIsUnknown() {
+        OutputsConfig c = OutputsConfig.defaults();
+        c.lightsStartOff = false; // released until asked: output 5 stays 0, the read-back unknown
+        RoverOutputsSim s = new RoverOutputsSim(c, 50, 22);
+        s.runFor(2500);
+        for (int[] f : s.frames) assertEquals(0, f[5]);
+        assertEquals(0, s.output[5]);
+        assertEquals(POS_UNKNOWN, s.so.position(LIGHTS, s.t));
+        assertEquals(RESULT_WORKING, s.request(LIGHTS, 1), "unknown never blocks lights");
+        assertEquals(RESULT_DONE, s.runUntilResult(LIGHTS, 2000));
+        assertEquals(POS_ON, s.so.position(LIGHTS, s.t));
+        // no read-back at all (before any SERVO_OUTPUT_RAW): accepted, sent, DID_NOT_MOVE after the lights check time
+        SwitchedOutputs so = new SwitchedOutputs(OutputsConfig.defaults(), null);
+        assertEquals(RESULT_WORKING, so.request(LIGHTS, 1, Double.NaN, true, true, true, 0));
+        assertEquals(1900, so.channelUs(5, 20));
+        so.tick(1499);
+        assertEquals(RESULT_WORKING, so.result(LIGHTS));
+        so.tick(1500);
+        assertEquals(RESULT_DID_NOT_MOVE, so.result(LIGHTS));
+        assertEquals(1900, so.channelUs(5, 1520), "the value stays sent");
+        assertEquals(RESULT_NO_FC, so.request(LIGHTS, 0, 0, false, false, false, 1600), "only a link down refuses lights");
+    }
+
+    @Test
+    void lightsHoldTheirLastValueWhenFramesStop() {
+        RoverOutputsSim s = booted(50);
+        assertEquals(RESULT_WORKING, s.request(LIGHTS, 1));
+        assertEquals(RESULT_DONE, s.runUntilResult(LIGHTS, 2000));
+        s.framesOn = false;
+        s.runFor(5000);
+        assertEquals(1900, s.output[5], "the pass-through keeps its last value");
     }
 
     @Test
@@ -509,9 +562,12 @@ class SwitchedOutputsTest {
                 assertEquals(idle, so.channelUs(ch, 100), "diffs and gear at rest");
             }
             assertTrue(so.owns(5));
-            assertEquals(0, so.channelUs(5, 100), "lights: released until asked");
+            assertEquals(1100, so.channelUs(5, 100), "lights: off from the first frame");
         }
         assertEquals(1000, OutputsConfig.defaults().idleUs, "the real rover rests at 1000");
+        OutputsConfig c = OutputsConfig.defaults();
+        c.lightsStartOff = false;
+        assertEquals(0, new SwitchedOutputs(c, null).channelUs(5, 100), "lights: released until asked");
     }
 
     @Test

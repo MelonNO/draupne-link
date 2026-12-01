@@ -11,7 +11,8 @@ import java.util.Random;
  *
  * <p>The script, as on the real Pixhawk: for RC channels 3, 4 and 6, a value above 1800 seen for 60 ms flips output
  * 3 / 4 / 6 between 1100 and 1900 once; then nothing until the channel reads below 1600 (0 = released counts as below).
- * Everything starts at 1100. Output 5 is RC5 passed through (0 until it is first sent).
+ * Everything starts at 1100. Output 5 is RC5 passed through: 0 until RC5 is first sent, then it follows it and keeps
+ * its last value when frames stop or RC5 is released (both measured).
  *
  * <p>A released channel (0 in the override) behaves as measured on the real rover (ArduRover 4.7.3, no receiver):
  * it keeps reading its LAST override value, also after RC_OVERRIDE_TIME, because no receiver ever overwrites it. So
@@ -190,7 +191,7 @@ final class RoverOutputsSim {
         // the script
         if (t % scriptPeriodMs == 0) script();
         // lights pass-through
-        output[5] = rcIn[5];
+        if (rcIn[5] != 0) output[5] = rcIn[5];
         // the Pixhawk reports
         if (reportsOn && fcLinked && t % servoPeriodMs == 17 % servoPeriodMs) {
             long[] r = new long[7];
