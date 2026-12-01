@@ -11,6 +11,7 @@ Needs: key login to the Pi without a password, and `sudo` on the Pi (without a p
 | What | Command |
 |---|---|
 | Build and install / update | `powershell -ExecutionPolicy Bypass -File tools\rover\deploy.ps1 -Pi <user>@<pi>` |
+| The link key, once (from this PC's settings) | `... tools\rover\pi-linkkey.ps1 -Pi <user>@<pi>` |
 | ... only try it (nothing changes on the Pi) | `... deploy.ps1 -Pi <user>@<pi> -DryRun` |
 | ... with the bundled Java (Pi without apt) | `... deploy.ps1 -Pi <user>@<pi> -WithJre` |
 | Log (last 200 lines / live) | `... tools\rover\pi-logs.ps1 -Pi <user>@<pi> [-Follow] [-Lines 500] [-Boot]` |
@@ -23,7 +24,7 @@ Needs: key login to the Pi without a password, and `sudo` on the Pi (without a p
 ## What is sent
 
 `gradlew roverBundle` makes `build/rover/draupne-rover-<version>.tar.gz` (about 5 MB): the app's classes without the
-desktop's 3D models, fonts and sounds, jSerialComm (its Linux aarch64 part is inside) and Gson, `bin/rover-pi`, the
+desktop's 3D models, fonts and sounds, jSerialComm (its Linux aarch64 part is inside), `bin/rover-pi`, the
 scripts, the service file, the default settings and `VERSION` (build id, commit, pinned Java). No LWJGL, no Windows or
 ffmpeg natives: the Pi uses the system's `ffmpeg` program. `roverBundle` also runs `roverCheck`, which lists any class
 the Pi program reaches that the bundle lacks (`gradlew roverCheck -ProverStrict=true` fails on one).
@@ -39,7 +40,10 @@ Every change is listed in `/opt/draupne-rover/install.manifest`; running it agai
 - `/opt/draupne-rover/releases/<build>` - the program; `current` and `previous` point at releases. `current` is
   switched only after the new release is unpacked whole; older releases than `previous` are removed.
 - `/opt/draupne-rover/jre` - only with `-WithJre`.
-- `/var/lib/draupne-rover` - the program's own folder (`--state`), owned by the service user.
+- `/var/lib/draupne-rover` - the program's own folder (`--state`), owned by the service user. In it
+  `rover.properties` (made once, readable by that user only): the rover program's own settings, among them `key=`,
+  the pilot's link key - required, never in the conf (all can read it) nor on a command line. `pi-linkkey.ps1` copies
+  it from the PC's `%APPDATA%\DraupneLink\draupne-link.properties` over ssh's standard input and restarts the service.
 - `/etc/draupne-rover.conf` - settings, made once with the defaults, never overwritten. Keys: `FC` (default
   `serial:/dev/serial/by-id/usb-ArduPilot_*-if00`: a pattern - its first match, else `/dev/ttyACM0`), `CAMERA_URL`,
   `NAME`, `ARGS`, `WAIT_TAILSCALE` (60 s), `JAVA`, `JAVA_OPTS`. Edit it, then restart the service.
@@ -59,6 +63,20 @@ Every change is listed in `/opt/draupne-rover/install.manifest`; running it agai
 - Remove everything install.sh added, listing each thing: on the Pi
   `sudo /opt/draupne-rover/current/uninstall.sh [--keep-conf] [--keep-state] [--keep-packages] [--dry-run]`.
   What was there before (a conf someone wrote, packages, the dialout membership) stays.
+
+## The ROVER TEST copy on the PC
+
+`gradlew runRover` (or `tools\rover\run-rover.cmd`) starts the PC app from this source tree like `gradlew run`, with its
+settings, logs, tile cache and SITL-lab lock in `%LOCALAPPDATA%\DraupneRoverTest\DraupneLink` and its Documents /
+Videos (pins, drawings, tracks, clips, recordings) under `%LOCALAPPDATA%\DraupneRoverTest\home`; the JVMs it starts
+itself (virtual fleet, Reset setup's restart, STANAG encoders) get the same through `JAVA_TOOL_OPTIONS`. Its title still
+says `DRAUPNE Link dev` (no update check, no shortcuts). What the two copies still share:
+
+- The link port (UDP 6286 on the Tailscale address): whichever copy starts first has it, the other cannot take phones
+  or the rover. Run one at a time, or give the test copy another `port=` in its settings file and the rover the same.
+- The radio: both read the same joystick. Two copies connected to vehicles move both with the same sticks.
+- TCP 8765 (phone guide's app download) and the Mission Planner bridge's UDP 14550/14551, while those are on.
+- Windows may ask once whether java.exe may use the network: allow it (a "cancel" adds a block rule for java.exe).
 
 ## Logs
 
