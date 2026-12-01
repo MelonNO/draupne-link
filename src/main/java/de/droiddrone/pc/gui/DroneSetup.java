@@ -1519,7 +1519,6 @@ final class DroneSetup {
             try {
                 // which board this is, over MSP before anything else: CONFIRM pressed for another one writes nothing here
                 String boardId = boardId(fc);
-                de.droiddrone.pc.setup.RestingSticks.feedRound(fc); // 1.0.73: no lost-link beeping while this round reads
                 boolean mayApply = writeFor != null && writeFor.equals(boardId);
                 if (writeFor != null && !mayApply) main.logLine("Betaflight: not the confirmed flight controller - nothing written.");
                 java.util.Set<Integer> modesOffered = null; // over MSP, before the CLI: which modes this board has

@@ -21,7 +21,6 @@
 - PC setup opens on the first step not done.
 - FLEET confirms a mode when the phone takes it; no stale TAKEOFF sign.
 - Phone app: Betaflight's MSP API 1.48 (2026.6) shows green.
-- Drone setup: no beeping between Betaflight page choices.
 
 ### Known
 - Not flown, not tried on a real ArduPilot board.

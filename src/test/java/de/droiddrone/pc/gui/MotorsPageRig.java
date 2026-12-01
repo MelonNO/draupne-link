@@ -192,8 +192,7 @@ final class MotorsPageRig implements AutoCloseable {
 
     private static boolean usbThreadsAlive() {
         for (Thread t : Thread.getAllStackTraces().keySet()) {
-            if (t.isAlive() && (t.getName().equals("orientation-live") || t.getName().equals("motor-test")
-                    || t.getName().equals("drone-setup-resting-sticks"))) return true; // 1.0.73: the holder opens the port it holds
+            if (t.isAlive() && (t.getName().equals("orientation-live") || t.getName().equals("motor-test"))) return true;
         }
         return false;
     }

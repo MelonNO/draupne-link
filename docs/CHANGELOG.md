@@ -29,15 +29,13 @@ Latest, so it reaches only those who install it by hand. **Not flown.**
 - FLEET confirms a mode when the phone takes it (F-236); no TAKEOFF sign on a reserve held after END (F-237).
 - DEMO: the airport, ten flyable WEDGE drones called with CALL RESERVE, movement detection.
 
-### Drone setup and the phone app
+### Phone app
 
 - **Phone app: Betaflight's MSP API 1.48 (2025.12's later builds, 2026.6) shows green.** The FC line said "Betaflight
   26.6.2" in yellow ("minor version differs") though the phone and the board talked fine: upstream's list of known
   API versions ends at 1.47. `FcApi` (shared Common code) knows 1.48 too; every other version keeps upstream's rule,
   and the sticks' gate (which already let a yellow one through) asks the same. Needs the next phone app build.
   Tests: FcApiTest (3).
-- **Drone setup's own reading rounds get the resting sticks too**, and a connection nobody closed no longer keeps
-  the holder away (no beeping between Betaflight page choices). Tests: RestingSticksTest.
 
 ### Known
 
