@@ -1,0 +1,440 @@
+package de.droiddrone.rover.pi.outputs;
+
+import static de.droiddrone.rover.RoverWire.FRONT_DIFF;
+import static de.droiddrone.rover.RoverWire.GEAR;
+import static de.droiddrone.rover.RoverWire.LIGHTS;
+import static de.droiddrone.rover.RoverWire.POS_BETWEEN;
+import static de.droiddrone.rover.RoverWire.POS_OFF;
+import static de.droiddrone.rover.RoverWire.POS_ON;
+import static de.droiddrone.rover.RoverWire.POS_UNKNOWN;
+import static de.droiddrone.rover.RoverWire.REAR_DIFF;
+import static de.droiddrone.rover.RoverWire.RESULT_DID_NOT_MOVE;
+import static de.droiddrone.rover.RoverWire.RESULT_DONE;
+import static de.droiddrone.rover.RoverWire.RESULT_NO_FC;
+import static de.droiddrone.rover.RoverWire.RESULT_REFUSED_LOCKED;
+import static de.droiddrone.rover.RoverWire.RESULT_REFUSED_SPEED;
+import static de.droiddrone.rover.RoverWire.RESULT_UNKNOWN_ITEM;
+import static de.droiddrone.rover.RoverWire.RESULT_WORKING;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import de.droiddrone.rover.RoverRules;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class SwitchedOutputsTest {
+    private static final int PRESS_MS = 200, VERIFY_MS = 1000;
+
+    /** A booted rover: readings flowing, everything at its off end, the interlock settled. */
+    private static RoverOutputsSim booted(int hz) {
+        RoverOutputsSim s = new RoverOutputsSim(hz, hz);
+        s.runFor(2500);
+        assertEquals(POS_OFF, s.so.position(FRONT_DIFF, s.t));
+        assertEquals(POS_OFF, s.so.position(REAR_DIFF, s.t));
+        assertEquals(POS_OFF, s.so.position(GEAR, s.t));
+        return s;
+    }
+
+    private static int highFrames(RoverOutputsSim s, int ch) {
+        int n = 0;
+        for (int[] f : s.frames) if (f[ch] > 1600) n++;
+        return n;
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void setOnThenOff(int hz) {
+        RoverOutputsSim s = booted(hz);
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
+        assertEquals(RESULT_WORKING, s.so.result(FRONT_DIFF));
+        assertEquals(RESULT_DONE, s.runUntilResult(FRONT_DIFF, 3000));
+        assertEquals(RESULT_DONE, s.so.result(FRONT_DIFF));
+        assertEquals(RoverOutputsSim.MAX, s.output[3]);
+        assertEquals(POS_ON, s.so.position(FRONT_DIFF, s.t));
+        assertEquals(1, s.pressCount(FRONT_DIFF));
+        assertEquals(1, s.toggleCount(3));
+        // held exactly the press time at the Pixhawk, in whole frames; then released
+        assertEquals(PRESS_MS, s.maxHighMs[3]);
+        assertEquals(PRESS_MS, s.maxPiHighMs[3]);
+        assertEquals(PRESS_MS / (1000 / hz), highFrames(s, 3));
+        assertEquals(0, s.rcIn[3]);
+        // nothing else moved
+        assertEquals(RoverOutputsSim.MIN, s.output[4]);
+        assertEquals(RoverOutputsSim.MIN, s.output[6]);
+        assertEquals(0, highFrames(s, 4) + highFrames(s, 6));
+
+        s.runFor(500);
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 0));
+        assertEquals(RESULT_DONE, s.runUntilResult(FRONT_DIFF, 3000));
+        assertEquals(RoverOutputsSim.MIN, s.output[3]);
+        assertEquals(POS_OFF, s.so.position(FRONT_DIFF, s.t));
+        assertEquals(2, s.pressCount(FRONT_DIFF));
+        assertEquals(2, s.toggleCount(3));
+        s.runFor(5000);
+        assertEquals(2, s.toggleCount(3), "nothing on its own afterwards");
+        assertEquals(0, s.rcIn[3]);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void gearAndRearDiffUseTheirOwnChannels(int hz) {
+        RoverOutputsSim s = booted(hz);
+        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
+        assertEquals(RESULT_DONE, s.runUntilResult(GEAR, 3000));
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
+        assertEquals(RESULT_DONE, s.runUntilResult(REAR_DIFF, 3000));
+        assertEquals(RoverOutputsSim.MAX, s.output[6]);
+        assertEquals(RoverOutputsSim.MAX, s.output[4]);
+        assertEquals(RoverOutputsSim.MIN, s.output[3]);
+        assertEquals(0, highFrames(s, 3));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void alreadyThereTouchesNothing(int hz) {
+        RoverOutputsSim s = booted(hz);
+        assertEquals(RESULT_DONE, s.request(GEAR, 0));
+        assertEquals(RESULT_DONE, s.so.result(GEAR));
+        s.runFor(3000);
+        assertEquals(0, s.pressCount(GEAR));
+        assertEquals(0, highFrames(s, 6));
+        assertEquals(0, s.results.size(), "a final answer at once has no callback");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void lostPressGetsOneMoreAndNeverADoubleToggle(int hz) {
+        RoverOutputsSim s = booted(hz);
+        s.losePresses[4] = 1;
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
+        assertEquals(RESULT_DONE, s.runUntilResult(REAR_DIFF, 5000));
+        assertEquals(2, s.pressCount(REAR_DIFF));
+        assertEquals(1, s.toggleCount(4));
+        assertEquals(1, s.risesAbove1800[4], "the Pixhawk saw only the second press");
+        assertEquals(RoverOutputsSim.MAX, s.output[4]);
+        long first = s.presses.get(0)[0], second = s.presses.get(1)[0];
+        assertTrue(second - first >= PRESS_MS + VERIFY_MS, "second press only after the whole verify time: " + (second - first));
+        assertEquals(PRESS_MS, s.maxPiHighMs[4]);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void outputThatNeverMovesEndsAfterExactlyTwoPresses(int hz) {
+        RoverOutputsSim s = booted(hz);
+        s.stuck[3] = true;
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
+        assertEquals(RESULT_DID_NOT_MOVE, s.runUntilResult(FRONT_DIFF, 6000));
+        assertEquals(2, s.pressCount(FRONT_DIFF));
+        assertEquals(2, s.risesAbove1800[3]);
+        s.runFor(10_000);
+        assertEquals(2, s.pressCount(FRONT_DIFF), "never retried on its own");
+        assertEquals(RESULT_DID_NOT_MOVE, s.so.result(FRONT_DIFF));
+        assertFalse(s.so.busy());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void readingGoneMidWayMeansNoSecondPress(int hz) {
+        RoverOutputsSim s = booted(hz);
+        s.losePresses[3] = 1; // the press is lost AND the readings stop: a second press would be blind
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
+        s.runFor(100);
+        assertEquals(1, s.pressCount(FRONT_DIFF));
+        s.reportsOn = false;
+        assertEquals(RESULT_NO_FC, s.runUntilResult(FRONT_DIFF, 5000));
+        s.runFor(5000);
+        assertEquals(1, s.pressCount(FRONT_DIFF));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void readingZeroMidWayMeansNoSecondPress(int hz) {
+        RoverOutputsSim s = booted(hz);
+        s.losePresses[3] = 1;
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
+        s.runFor(500);
+        s.reportOverride[3] = -1; // one report of 0, then the truth again (still the old end)
+        s.runFor(250);
+        s.reportOverride[3] = 0;
+        long r = s.runUntilResult(FRONT_DIFF, 5000);
+        assertEquals(RESULT_DID_NOT_MOVE, r);
+        assertEquals(1, s.pressCount(FRONT_DIFF));
+        assertEquals(RoverOutputsSim.MIN, s.output[3]);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void readingBetweenMeansNoSecondPress(int hz) {
+        RoverOutputsSim s = booted(hz);
+        s.losePresses[6] = 1;
+        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
+        s.runFor(300);
+        s.reportOverride[6] = 1500;
+        assertEquals(RESULT_DID_NOT_MOVE, s.runUntilResult(GEAR, 5000));
+        assertEquals(1, s.pressCount(GEAR));
+        assertEquals(POS_BETWEEN, s.so.position(GEAR, s.t));
+    }
+
+    /** Runs until the first press of {@code item} is on, plus {@code extraMs}. */
+    private static void intoPress(RoverOutputsSim s, int item, long extraMs) {
+        while (s.pressCount(item) == 0) s.step();
+        s.runFor(extraMs);
+        assertTrue(s.so.pressing());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void lockMidPressReleasesInTheNextFrame(int hz) {
+        RoverOutputsSim s = booted(hz);
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
+        intoPress(s, FRONT_DIFF, 30);
+        long at = s.t + 1;
+        s.locked = true;
+        assertEquals(RESULT_REFUSED_LOCKED, s.runUntilResult(FRONT_DIFF, 1000));
+        assertEquals(0, s.firstFrameValueFrom(at, 3), "the first frame after the lock releases");
+        assertFalse(s.so.pressing());
+        s.runFor(3000);
+        assertTrue(s.maxPiHighMs[3] <= 30 + 1000 / hz, "held " + s.maxPiHighMs[3]);
+        assertEquals(1, s.pressCount(FRONT_DIFF));
+        assertEquals(0, s.toggleCount(3), "cut before the script's 60 ms");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void linkLossMidPressReleasesInTheNextFrame(int hz) {
+        RoverOutputsSim s = booted(hz);
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
+        intoPress(s, REAR_DIFF, 100);
+        long at = s.t + 1;
+        s.fcLinked = false;
+        assertEquals(RESULT_NO_FC, s.runUntilResult(REAR_DIFF, 1000));
+        assertEquals(0, s.firstFrameValueFrom(at, 4));
+        s.fcLinked = true;
+        s.runFor(5000);
+        assertEquals(1, s.pressCount(REAR_DIFF), "nothing retried when the link came back");
+        assertEquals(0, s.rcIn[4]);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void cancelMidPressReleasesInTheNextFrame(int hz) {
+        RoverOutputsSim s = booted(hz);
+        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
+        intoPress(s, GEAR, 40);
+        s.so.cancel(RESULT_NO_FC, s.t);
+        assertEquals(RESULT_NO_FC, s.so.result(GEAR));
+        long at = s.t + 1;
+        s.runFor(5000);
+        assertEquals(0, s.firstFrameValueFrom(at, 6));
+        assertEquals(1, s.pressCount(GEAR));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void twoRequestsAtOnceArePressedOneAfterTheOther(int hz) {
+        RoverOutputsSim s = booted(hz);
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
+        assertEquals(RESULT_WORKING, s.so.result(REAR_DIFF));
+        s.runFor(6000);
+        assertEquals(RESULT_DONE, s.so.result(FRONT_DIFF));
+        assertEquals(RESULT_DONE, s.so.result(REAR_DIFF));
+        assertEquals(0, s.simultaneousHigh, "never two channels pressed at once");
+        assertEquals(FRONT_DIFF, s.presses.get(0)[1], "in request order");
+        assertEquals(REAR_DIFF, s.presses.get(1)[1]);
+        assertEquals(RoverOutputsSim.MAX, s.output[3]);
+        assertEquals(RoverOutputsSim.MAX, s.output[4]);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void repeatAndOppositeOfTheRunningRequest(int hz) {
+        RoverOutputsSim s = booted(hz);
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
+        intoPress(s, FRONT_DIFF, 20);
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1), "a repeat is the same request");
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 0), "the opposite waits its turn");
+        s.runFor(8000);
+        assertEquals(2, s.toggleCount(3));
+        assertEquals(RoverOutputsSim.MIN, s.output[3]);
+        assertEquals(RESULT_DONE, s.so.result(FRONT_DIFF));
+        assertEquals(2, s.countResults(FRONT_DIFF));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void aQueuedRequestIsReplacedByANewerOne(int hz) {
+        RoverOutputsSim s = booted(hz);
+        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1)); // queued behind the gear
+        assertEquals(RESULT_DONE, s.request(FRONT_DIFF, 0), "the newest wish: already off; the queued 'on' is dropped");
+        s.runFor(6000);
+        assertEquals(0, s.pressCount(FRONT_DIFF));
+        assertEquals(RoverOutputsSim.MIN, s.output[3]);
+        assertEquals(RoverOutputsSim.MAX, s.output[6]);
+    }
+
+    @Test
+    void refusals() {
+        RoverOutputsSim s = booted(50);
+        double fast = RoverRules.AUX_MAX_SPEED_MS + 0.01;
+        assertEquals(RESULT_REFUSED_SPEED, s.so.request(FRONT_DIFF, 1, fast, true, false, true, s.t));
+        assertEquals(RESULT_REFUSED_SPEED, s.so.request(FRONT_DIFF, 1, fast, false, false, true, s.t), "towed fast, disarmed");
+        assertEquals(RESULT_REFUSED_SPEED, s.so.request(REAR_DIFF, 1, Double.NaN, true, false, true, s.t), "unknown speed, armed");
+        assertEquals(RESULT_REFUSED_LOCKED, s.so.request(GEAR, 1, 0, false, true, true, s.t));
+        assertEquals(RESULT_NO_FC, s.so.request(GEAR, 1, 0, false, false, false, s.t));
+        assertEquals(RESULT_UNKNOWN_ITEM, s.so.request(7, 1, 0, false, false, true, s.t));
+        assertEquals(RESULT_UNKNOWN_ITEM, s.so.request(-1, 1, 0, false, false, true, s.t));
+        assertEquals(RESULT_UNKNOWN_ITEM, s.so.request(GEAR, 2, 0, false, false, true, s.t));
+        assertEquals(RESULT_REFUSED_SPEED, s.so.result(REAR_DIFF));
+        s.runFor(4000);
+        assertEquals(0, s.presses.size());
+        for (int ch : RoverOutputsSim.TOGGLED_CH) assertEquals(0, highFrames(s, ch));
+
+        // at the speed limit itself, or unknown while disarmed: fine
+        assertEquals(RESULT_WORKING, s.so.request(FRONT_DIFF, 1, RoverRules.AUX_MAX_SPEED_MS, true, false, true, s.t));
+        assertEquals(RESULT_DONE, s.runUntilResult(FRONT_DIFF, 3000));
+        assertEquals(RESULT_WORKING, s.so.request(REAR_DIFF, 1, Double.NaN, false, false, true, s.t));
+        assertEquals(RESULT_DONE, s.runUntilResult(REAR_DIFF, 3000));
+    }
+
+    @Test
+    void refusedWhenTheOutputIsNotKnown() {
+        RoverOutputsSim s = new RoverOutputsSim(50, 1);
+        assertEquals(RESULT_NO_FC, s.request(FRONT_DIFF, 1), "no reading yet");
+        s.runFor(2500);
+        s.reportOverride[4] = 1500;
+        s.runFor(600);
+        assertEquals(RESULT_NO_FC, s.request(REAR_DIFF, 1), "between");
+        s.reportOverride[4] = 0;
+        s.reportsOn = false;
+        s.runFor(2100);
+        assertEquals(POS_UNKNOWN, s.so.position(GEAR, s.t));
+        assertEquals(RESULT_NO_FC, s.request(GEAR, 1), "stale");
+        s.runFor(3000);
+        assertEquals(0, s.presses.size());
+    }
+
+    @Test
+    void speedOrLockChangedWhileQueuedIsCheckedAgain() {
+        RoverOutputsSim s = booted(50);
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
+        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
+        intoPress(s, FRONT_DIFF, 10);
+        s.speedMs = 3; // rolling by the time the gear's turn comes
+        s.runFor(4000);
+        assertEquals(RESULT_DONE, s.so.result(FRONT_DIFF));
+        assertEquals(RESULT_REFUSED_SPEED, s.so.result(GEAR));
+        assertEquals(0, s.pressCount(GEAR));
+    }
+
+    @Test
+    void lockDuringVerifyStopsTheSecondPress() {
+        RoverOutputsSim s = booted(50);
+        s.losePresses[3] = 1;
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
+        s.runFor(600);
+        s.locked = true;
+        assertEquals(RESULT_REFUSED_LOCKED, s.runUntilResult(FRONT_DIFF, 3000));
+        assertEquals(1, s.pressCount(FRONT_DIFF));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void lightsArePassedThrough(int hz) {
+        RoverOutputsSim s = booted(hz);
+        for (int[] f : s.frames) assertEquals(0, f[5], "released before any request");
+        s.locked = true;
+        s.armed = true;
+        s.speedMs = 5;
+        int from = s.frames.size();
+        assertEquals(RESULT_WORKING, s.request(LIGHTS, 1));
+        assertEquals(RESULT_DONE, s.runUntilResult(LIGHTS, 2000));
+        assertEquals(POS_ON, s.so.position(LIGHTS, s.t));
+        for (int i = from; i < s.frames.size(); i++) assertEquals(1900, s.frames.get(i)[5]);
+        assertEquals(RESULT_WORKING, s.request(LIGHTS, 0));
+        assertEquals(RESULT_DONE, s.runUntilResult(LIGHTS, 2000));
+        assertEquals(1100, s.frames.get(s.frames.size() - 1)[5]);
+        assertEquals(RESULT_DONE, s.request(LIGHTS, 0), "already there");
+        s.fcLinked = false;
+        assertEquals(RESULT_NO_FC, s.request(LIGHTS, 1));
+        s.runFor(1000);
+        assertEquals(1100, s.frames.get(s.frames.size() - 1)[5], "a refused wish changes nothing");
+        assertEquals(0, s.presses.size(), "lights are never pressed");
+    }
+
+    @Test
+    void lightsThatDoNotFollowEndDidNotMoveButKeepTheValue() {
+        RoverOutputsSim s = booted(50);
+        s.reportOverride[5] = 1500;
+        assertEquals(RESULT_WORKING, s.request(LIGHTS, 1));
+        assertEquals(RESULT_DID_NOT_MOVE, s.runUntilResult(LIGHTS, 3000));
+        s.runFor(100);
+        assertEquals(1900, s.frames.get(s.frames.size() - 1)[5]);
+    }
+
+    @Test
+    void channelsItDoesNotOwnAreReleased() {
+        SwitchedOutputs so = new SwitchedOutputs(OutputsConfig.defaults(), null);
+        for (int ch : new int[] { 1, 2, 7, 8, 12 }) {
+            assertFalse(so.owns(ch));
+            assertEquals(0, so.channelUs(ch, 100));
+        }
+        for (int ch : new int[] { 3, 4, 5, 6 }) {
+            assertTrue(so.owns(ch));
+            assertEquals(0, so.channelUs(ch, 100));
+        }
+    }
+
+    @Test
+    void positionsFromTheReadBack() {
+        SwitchedOutputs so = new SwitchedOutputs(OutputsConfig.defaults(), null);
+        assertEquals(POS_UNKNOWN, so.position(FRONT_DIFF, 0));
+        so.onServoOutput(new int[] { 1500, 1500, 1125, 1875, 1300, 0 }, 1000);
+        assertEquals(POS_OFF, so.position(FRONT_DIFF, 1000));
+        assertEquals(POS_ON, so.position(REAR_DIFF, 1000));
+        assertEquals(POS_BETWEEN, so.position(LIGHTS, 1000));
+        assertEquals(POS_UNKNOWN, so.position(GEAR, 1000));
+        so.onServoOutput(new int[] { 1500, 1500, 1126, 1874, 1100 }, 1100);
+        assertEquals(POS_BETWEEN, so.position(FRONT_DIFF, 1100));
+        assertEquals(POS_BETWEEN, so.position(REAR_DIFF, 1100));
+        assertEquals(POS_OFF, so.position(LIGHTS, 1100));
+        assertEquals(POS_UNKNOWN, so.position(GEAR, 1100), "a short message");
+        assertEquals(POS_OFF, so.position(LIGHTS, 3100));
+        assertEquals(POS_UNKNOWN, so.position(LIGHTS, 3101), "older than 2 s");
+        assertEquals(POS_UNKNOWN, so.position(9, 1100));
+    }
+
+    @Test
+    void configIsChecked() {
+        OutputsConfig c = OutputsConfig.defaults();
+        c.outputs[GEAR].rcChannel = 3;
+        assertThrows(IllegalArgumentException.class, () -> new SwitchedOutputs(c, null));
+        OutputsConfig d = OutputsConfig.defaults();
+        d.pressMs = 60;
+        assertThrows(IllegalArgumentException.class, d::validate);
+        OutputsConfig e = OutputsConfig.defaults();
+        e.outputs[LIGHTS].onUs = 1140;
+        assertThrows(IllegalArgumentException.class, e::validate);
+        OutputsConfig f = OutputsConfig.defaults();
+        f.pressUs = 1800;
+        assertThrows(IllegalArgumentException.class, f::validate);
+    }
+
+    @Test
+    void otherEndsAndChannelsFromTheConfig() {
+        OutputsConfig c = OutputsConfig.defaults();
+        c.outputs[LIGHTS].offUs = 1000;
+        c.outputs[LIGHTS].onUs = 1700;
+        SwitchedOutputs so = new SwitchedOutputs(c, null);
+        so.onServoOutput(new int[] { 0, 0, 1100, 1100, 1000, 1100 }, 0);
+        assertEquals(RESULT_WORKING, so.request(LIGHTS, 1, 0, false, false, true, 0));
+        assertEquals(1700, so.channelUs(5, 20));
+        so.onServoOutput(new int[] { 0, 0, 1100, 1100, 1700, 1100 }, 100);
+        assertEquals(RESULT_DONE, so.result(LIGHTS));
+        assertEquals(POS_ON, so.position(LIGHTS, 100));
+    }
+}
