@@ -4,7 +4,20 @@ The rover's Raspberry Pi runs `de.droiddrone.rover.pi.RoverPi` from this repo's 
 `draupne-rover`. Everything is done from the PC with the scripts in `tools/rover` (Windows PowerShell 5.1, Windows'
 own `ssh`/`scp`). `<user>@<pi>` is the Pi's login and its Tailscale name or address; the service runs as that user.
 
-Needs: key login to the Pi without a password, and `sudo` on the Pi (without a password, or add `-AskSudo` and type it).
+Needs: key login to the Pi without a password. Two ways to install, chosen by `deploy.ps1` itself:
+
+- **System mode** when `sudo` works without a password: `/opt/draupne-rover`, `/etc`, a system service (below).
+- **User mode** when `sudo` asks for a password (one line says so), or with `-UserMode`: nothing as root. The program
+  in `~/draupne-rover/{releases/<build>,current,previous}`, its state in `~/draupne-rover/state` (700, with
+  `rover.properties` 600), the settings in `~/.config/draupne-rover.conf`, the service
+  `~/.config/systemd/user/draupne-rover.service` (`systemctl --user`, `WantedBy=default.target`), and
+  `loginctl enable-linger` so it runs from boot without a login (checked: Linger=yes, else it stops and says the
+  command). No apt, no groups, no udev rule: a missing Java 21 or ffmpeg stops it with the exact
+  `sudo apt-get install -y ...` line for the Pi's owner; not being in `dialout`, or ModemManager installed, is a
+  warning with the command. A user service cannot order itself after `tailscaled`: the launcher's wait for the
+  `tailscale0` address and `Restart=always` cover that. The log is `journalctl --user -u draupne-rover` (or, with a
+  volatile journal, the system journal's `_SYSTEMD_USER_UNIT=draupne-rover.service`).
+- `pi-service.ps1`, `pi-logs.ps1` and `pi-linkkey.ps1` find the mode on the Pi by its service file (user first).
 
 ## Commands (on the PC, in the repo)
 
@@ -33,7 +46,7 @@ Java comes from Debian (`openjdk-21-jre-headless`, installed by install.sh when 
 `-WithJre` the pinned Eclipse Temurin JRE (`gradlew roverJre`: 21.0.13.1+2, linux aarch64, SHA-256 checked when
 downloaded and again on the Pi) is sent as its own archive, once.
 
-## What install.sh changes on the Pi
+## What install.sh changes on the Pi (system mode)
 
 Every change is listed in `/opt/draupne-rover/install.manifest`; running it again changes only what differs.
 
@@ -46,7 +59,8 @@ Every change is listed in `/opt/draupne-rover/install.manifest`; running it agai
   it from the PC's `%APPDATA%\DraupneLink\draupne-link.properties` over ssh's standard input and restarts the service.
 - `/etc/draupne-rover.conf` - settings, made once with the defaults, never overwritten. Keys: `FC` (default
   `serial:/dev/serial/by-id/usb-ArduPilot_*-if00`: a pattern - its first match, else `/dev/ttyACM0`), `CAMERA_URL`,
-  `NAME`, `ARGS`, `WAIT_TAILSCALE` (60 s), `JAVA`, `JAVA_OPTS`. Edit it, then restart the service.
+  `NAME`, `PORT` (the link's UDP port, empty: the program's 6286), `ARGS`, `WAIT_TAILSCALE` (60 s), `JAVA`,
+  `JAVA_OPTS`. `CAMERA_URL` is passed as `--camera` only when set. Edit it, then restart the service.
 - `/etc/systemd/system/draupne-rover.service` - enabled; `Restart=always` every 2 s; after the network and tailscaled.
   The launcher waits up to `WAIT_TAILSCALE` seconds for an address on `tailscale0` (the link binds to it), then ends
   and systemd starts it again.
@@ -58,10 +72,13 @@ Every change is listed in `/opt/draupne-rover/install.manifest`; running it agai
 
 ## Roll back, remove
 
-- Back one release: `pi-service.ps1 -Action rollback`, or on the Pi `sudo /opt/draupne-rover/current/install.sh --rollback`.
+- Back one release: `pi-service.ps1 -Action rollback`, or on the Pi `sudo /opt/draupne-rover/current/install.sh --rollback`
+  (user mode: `~/draupne-rover/current/install.sh --user-mode --rollback`, no sudo).
   Twice goes forward again.
 - Remove everything install.sh added, listing each thing: on the Pi
-  `sudo /opt/draupne-rover/current/uninstall.sh [--keep-conf] [--keep-state] [--keep-packages] [--dry-run]`.
+  `sudo /opt/draupne-rover/current/uninstall.sh [--keep-conf] [--keep-state] [--keep-packages] [--dry-run]`
+  (user mode: `~/draupne-rover/current/uninstall.sh [...]` without sudo; it also turns linger off if install.sh had
+  turned it on).
   What was there before (a conf someone wrote, packages, the dialout membership) stays.
 
 ## The ROVER TEST copy on the PC
