@@ -4,7 +4,8 @@
 #
 #   sudo ./install.sh --user <login> [--bundle draupne-rover-<ver>.tar.gz] [--jre draupne-rover-jre-<ver>.tar.gz]
 #                                     (--jre only as a fallback: Java normally comes from apt, openjdk-21-jre-headless)
-#   sudo ./install.sh --rollback          back to the release before the current one
+#   ./install.sh --user-mode [--bundle ...]   NO root at all: the login user's own service (see below)
+#   sudo ./install.sh --rollback          back to the release before the current one (add --user-mode for that mode)
 #   sudo ./install.sh --status            what is installed, the service, the last log lines
 #   ./install.sh --dry-run ...            says what it would do, changes nothing
 #
@@ -18,6 +19,12 @@
 #   the service user into the group dialout (when not in it yet); the packages openjdk-21-jre-headless (when there is
 #   no Java 21) and ffmpeg (when missing); with --jre: /opt/draupne-rover/jre, a bundled Temurin runtime
 #
+# --user-mode (a Pi whose sudo asks for a password): nothing as root, refused when run as root.
+#   ~/draupne-rover/releases/<build>, current, previous (jre/ with --jre), ~/draupne-rover/state (700, rover.properties
+#   600), ~/.config/draupne-rover.conf, ~/.config/systemd/user/draupne-rover.service (systemctl --user), and
+#   'loginctl enable-linger' so it runs without a login. No apt, no groups, no udev: what is missing is said with the
+#   exact command the Pi's owner must run.
+#
 # Test switch (never on the Pi): --root <dir> puts every path under <dir> and only prints system commands.
 set -euo pipefail
 
@@ -29,6 +36,8 @@ DRY=0      # --dry-run: print every change instead of making it
 FAKE=0     # --root: file changes under ROOT, system commands only printed
 ROOT=""
 CHANGED=0  # anything that needs the service restarted
+USERMODE=0 # --user-mode: the login user's own service, nothing as root
+SC=(systemctl)
 WARNINGS=()
 
 say() { printf '%s\n' "$*"; }
@@ -49,12 +58,74 @@ usage() {
 }
 
 set_paths() {
-    OPT="$ROOT/opt/draupne-rover"
-    STATE="$ROOT/var/lib/draupne-rover"
-    CONF="$ROOT/etc/draupne-rover.conf"
-    UNIT="$ROOT/etc/systemd/system/$SERVICE.service"
-    UDEV="$ROOT/etc/udev/rules.d/$UDEV_NAME"
+    if ((USERMODE)); then
+        local home="$HOME"
+        ((FAKE)) && home="$ROOT/home/$USER_NAME"
+        OPT="$home/draupne-rover"
+        STATE="$OPT/state"
+        CONF="$home/.config/draupne-rover.conf"
+        UNIT="$home/.config/systemd/user/$SERVICE.service"
+        UDEV=""
+        SC=(systemctl --user)
+    else
+        OPT="$ROOT/opt/draupne-rover"
+        STATE="$ROOT/var/lib/draupne-rover"
+        CONF="$ROOT/etc/draupne-rover.conf"
+        UNIT="$ROOT/etc/systemd/system/$SERVICE.service"
+        UDEV="$ROOT/etc/udev/rules.d/$UDEV_NAME"
+        SC=(systemctl)
+    fi
     MANIFEST="$OPT/install.manifest"
+}
+
+# the service's log: in user mode the user's journal, or (a volatile journal keeps no per-user files) the system
+# journal's lines of this user service
+service_log() { # journalctl options...
+    if ((!USERMODE)); then journalctl -u "$SERVICE" "$@"; return; fi
+    if journalctl --user -u "$SERVICE" -n 1 --no-pager -q 2>/dev/null | grep -q .; then
+        journalctl --user -u "$SERVICE" "$@"
+    else
+        journalctl "_SYSTEMD_USER_UNIT=$SERVICE.service" "$@"
+    fi
+}
+
+# user mode: what needs root is not done - said with the exact command, and stopped where the program cannot run
+user_prereqs() {
+    local missing=()
+    if [[ -n "$JRE" ]]; then install_bundled_jre; fi
+    if system_java_ok; then
+        say "Java: the system's java is 21 or newer."
+    elif [[ -f "$OPT/jre/bin/java" ]] || { ((DRY)) && [[ -n "$JRE" ]]; }; then
+        say "Java: the bundled runtime in $OPT/jre (the system has no Java 21)."
+    else
+        missing+=(openjdk-21-jre-headless)
+    fi
+    if have_ffmpeg; then say "ffmpeg is installed."; else missing+=(ffmpeg); fi
+    if ((${#missing[@]})); then
+        die "user mode installs no packages - the Pi's owner must run:  sudo apt-get install -y ${missing[*]}   (or deploy with -WithJre for Java)"
+    fi
+    if group_exists dialout && ! user_in_group "$USER_NAME" dialout; then
+        warn "$USER_NAME is not in the group dialout: no Pixhawk on USB until the Pi's owner runs  sudo usermod -aG dialout $USER_NAME  and the Pi restarts"
+    fi
+    if have_modemmanager; then
+        warn "ModemManager is installed and user mode writes no udev rule: it may hold the Pixhawk's port for a while after plugging in. The Pi's owner can run:  sudo cp $OPT/current/$UDEV_NAME /etc/udev/rules.d/ && sudo udevadm control --reload-rules"
+    fi
+}
+
+lingering() {
+    if ((FAKE)); then [[ "${TEST_LINGER:-0}" == 1 ]]; return; fi
+    [[ "$(loginctl show-user "$USER_NAME" -p Linger --value 2>/dev/null)" == yes ]]
+}
+
+# user mode: the user's services run from boot, without a login
+setup_linger() {
+    if lingering; then say "Linger is on for $USER_NAME (the service runs without a login)."; return 0; fi
+    say "Turning linger on for $USER_NAME (loginctl enable-linger), so the service runs from boot without a login"
+    sys loginctl enable-linger "$USER_NAME" || true
+    manifest_add "linger $USER_NAME"
+    if ((!DRY && !FAKE)) && ! lingering; then
+        die "linger is still off: the service would stop at logout and not start at boot. The Pi's owner must run:  sudo loginctl enable-linger $USER_NAME"
+    fi
 }
 
 # ------------------------------------------------------------------ what the system has (stand-ins under --root)
@@ -279,8 +350,12 @@ setup_state_and_conf() {
         act mkdir -p "$STATE"
         manifest_add "dir state"
     fi
-    sys chown "$USER_NAME:" "$STATE"
-    act chmod 750 "$STATE"
+    if ((USERMODE)); then
+        act chmod 700 "$STATE"
+    else
+        sys chown "$USER_NAME:" "$STATE"
+        act chmod 750 "$STATE"
+    fi
     # the rover program's own settings beside its state: the link key goes here, readable by the service user only
     local props="$STATE/rover.properties"
     if [[ ! -e "$props" ]]; then
@@ -288,7 +363,7 @@ setup_state_and_conf() {
         put_file "$props" 600 "# DRAUPNE Link rover program, read at each start (its command line wins). Readable by $USER_NAME only.
 # key   the pilot's link key, as on the PC - tools/rover/pi-linkkey.ps1 on the PC writes it from the PC's settings
 #key=" || true
-        sys chown "$USER_NAME:" "$props"
+        ((USERMODE)) || sys chown "$USER_NAME:" "$props"
     fi
     if ((!DRY && !FAKE)) && [[ -f "$props" ]] && ! grep -q '^[[:space:]]*key[[:space:]]*[=:][[:space:]]*[^[:space:]]' "$props"; then
         warn "no link key in $props: the rover program will not start until it has one (tools/rover/pi-linkkey.ps1 -Pi ...)"
@@ -307,13 +382,19 @@ setup_state_and_conf() {
 
 setup_unit() {
     local groups=() g
-    for g in dialout video; do
-        if group_exists "$g"; then groups+=("$g"); fi
-    done
     local template unit
-    template="$(cat "$SRC/$SERVICE.service")"
-    unit="${template//@USER@/$USER_NAME}"
-    if ((${#groups[@]})); then
+    if ((USERMODE)); then
+        unit="$(cat "$SRC/$SERVICE-user.service")"
+    else
+        for g in dialout video; do
+            if group_exists "$g"; then groups+=("$g"); fi
+        done
+        template="$(cat "$SRC/$SERVICE.service")"
+        unit="${template//@USER@/$USER_NAME}"
+    fi
+    if ((USERMODE)); then
+        :
+    elif ((${#groups[@]})); then
         unit="$(printf '%s\n' "$unit" | sed "s/^SupplementaryGroups=.*/SupplementaryGroups=${groups[*]}/")"
     else
         unit="$(printf '%s\n' "$unit" | sed '/^SupplementaryGroups=/d')"
@@ -321,11 +402,11 @@ setup_unit() {
     if put_file "$UNIT" 644 "$unit"; then
         say "Service file written: $UNIT"
         CHANGED=1
-        sys systemctl daemon-reload
+        sys "${SC[@]}" daemon-reload
     fi
     manifest_add "unit $SERVICE"
-    if ((FAKE || DRY)) || ! systemctl is-enabled --quiet "$SERVICE" 2>/dev/null; then
-        sys systemctl enable "$SERVICE"
+    if ((FAKE || DRY)) || ! "${SC[@]}" is-enabled --quiet "$SERVICE" 2>/dev/null; then
+        sys "${SC[@]}" enable "$SERVICE"
     fi
 }
 
@@ -362,10 +443,10 @@ prune_releases() {
 restart_service() {
     if ((CHANGED)); then
         say "Restarting $SERVICE"
-        sys systemctl restart "$SERVICE"
-    elif ((FAKE || DRY)) || ! systemctl is-active --quiet "$SERVICE"; then
+        sys "${SC[@]}" restart "$SERVICE"
+    elif ((FAKE || DRY)) || ! "${SC[@]}" is-active --quiet "$SERVICE"; then
         say "Starting $SERVICE"
-        sys systemctl start "$SERVICE"
+        sys "${SC[@]}" start "$SERVICE"
     else
         say "Nothing changed: $SERVICE left running."
     fi
@@ -373,25 +454,25 @@ restart_service() {
 
 # the service's state and its last log lines; returns 3 when it is not running after a few seconds
 report() {
-    if ((DRY || FAKE)); then say "  would: systemctl status $SERVICE; journalctl -u $SERVICE -n 20"; return 0; fi
+    if ((DRY || FAKE)); then say "  would: ${SC[*]} status $SERVICE; the last 20 log lines"; return 0; fi
     local i
     for i in 1 2 3 4 5 6; do
-        systemctl is-active --quiet "$SERVICE" && break
+        "${SC[@]}" is-active --quiet "$SERVICE" && break
         sleep 1
     done
     sleep 2
     say ""
-    say "---- systemctl status $SERVICE"
-    systemctl --no-pager --lines=0 status "$SERVICE" || true
+    say "---- ${SC[*]} status $SERVICE"
+    "${SC[@]}" --no-pager --lines=0 status "$SERVICE" || true
     say ""
     say "---- the last 20 log lines"
-    journalctl -u "$SERVICE" -n 20 --no-pager -o short-iso || true
+    service_log -n 20 --no-pager -o short-iso || true
     say ""
-    if systemctl is-active --quiet "$SERVICE"; then
+    if "${SC[@]}" is-active --quiet "$SERVICE"; then
         say "OK: $SERVICE is running ($(readlink "$OPT/current" 2>/dev/null | sed 's#releases/##'))."
         return 0
     fi
-    say "NOT RUNNING: $SERVICE is $(systemctl is-active "$SERVICE" 2>/dev/null || true) - see the log above."
+    say "NOT RUNNING: $SERVICE is $("${SC[@]}" is-active "$SERVICE" 2>/dev/null || true) - see the log above."
     return 3
 }
 
@@ -404,7 +485,7 @@ rollback() {
     say "Rolling back: ${cur#releases/} -> ${prev#releases/}"
     point "$OPT/current" "$prev"
     [[ -n "$cur" ]] && point "$OPT/previous" "$cur"
-    sys systemctl restart "$SERVICE"
+    sys "${SC[@]}" restart "$SERVICE"
 }
 
 status() {
@@ -413,6 +494,7 @@ status() {
     say "  previous: $(readlink "$OPT/previous" 2>/dev/null | sed 's#releases/##' || echo none)"
     say "  java:     $( [[ -f "$OPT/jre/.draupne-jre" ]] && kv "$OPT/jre/.draupne-jre" VERSION || echo 'none bundled')"
     say "  settings: $CONF"
+    say "  mode:     $( ((USERMODE)) && echo "user (systemctl --user)" || echo system)"
 }
 
 main() {
@@ -423,6 +505,7 @@ main() {
     while (($#)); do
         case "$1" in
             --user) USER_NAME="${2:?--user needs a name}"; shift 2 ;;
+            --user-mode) USERMODE=1; shift ;;
             --bundle) BUNDLE="${2:?--bundle needs a file}"; shift 2 ;;
             --jre) JRE="${2:?--jre needs a file}"; shift 2 ;;
             --rollback) mode=rollback; shift ;;
@@ -433,10 +516,21 @@ main() {
             *) die "unknown argument: $1 (--help)" ;;
         esac
     done
+    if ((USERMODE)); then
+        if ((!FAKE)); then
+            [[ "$(id -u)" != 0 ]] || die "--user-mode is for the login user, not root: run it without sudo"
+            local me
+            me="$(id -un)"
+            [[ -z "$USER_NAME" || "$USER_NAME" == "$me" ]] || die "--user-mode installs for the user running it ($me), not $USER_NAME"
+            USER_NAME="$me"
+        fi
+        [[ -n "$USER_NAME" ]] || die "no user (--user)"
+    fi
     set_paths
     UNPACK_TMP=""
     trap 'if [[ -n "$UNPACK_TMP" ]]; then rm -rf "$UNPACK_TMP"; fi' EXIT
-    if ((!DRY && !FAKE)) && [[ "$(id -u)" != 0 ]]; then die "run it as root: sudo $0 ..."; fi
+    if ((!DRY && !FAKE && !USERMODE)) && [[ "$(id -u)" != 0 ]]; then die "run it as root: sudo $0 ... (or --user-mode: no root at all)"; fi
+    ((USERMODE)) && say "USER MODE: the service of $USER_NAME, nothing as root."
     ((DRY)) && say "DRY RUN: nothing is changed."
     ((FAKE)) && say "TEST ROOT $ROOT: files there, system commands only printed."
 
@@ -454,12 +548,17 @@ main() {
 
     check_user
     unpack_release
-    install_java
-    install_ffmpeg
-    setup_groups
-    setup_modemmanager
+    if ((USERMODE)); then
+        user_prereqs
+    else
+        install_java
+        install_ffmpeg
+        setup_groups
+        setup_modemmanager
+    fi
     setup_state_and_conf
     setup_unit
+    ((USERMODE)) && setup_linger
     switch_release
     restart_service
     local rc=0

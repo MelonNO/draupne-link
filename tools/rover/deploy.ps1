@@ -3,8 +3,9 @@
   Builds the rover's Pi program and installs it on the Pi: copies the archive with scp, runs install.sh over ssh.
 
 .DESCRIPTION
-  Needs key login to the Pi (no password: BatchMode), and sudo without a password for that user on the Pi (Raspberry
-  Pi OS's first user has it) - or -AskSudo. Exits non-zero on any failure. docs/rover/PI-INSTALL.md.
+  Needs key login to the Pi (no password: BatchMode). With sudo without a password on the Pi: the system install
+  (/opt, /etc, a system service). When sudo asks for a password: by itself the USER MODE (~/draupne-rover, the login
+  user's own service, nothing as root) - one line says so. Exits non-zero on any failure. docs/rover/PI-INSTALL.md.
 
   Steps: gradlew roverBundle (and roverJre with -WithJre); a check of the Pi (ssh, sudo, its machine type, which
   Java runtime it already has); scp to ~/draupne-rover-upload on the Pi; sudo install.sh there; the service's status
@@ -27,7 +28,10 @@
   Prints the commands and runs install.sh with --dry-run on the Pi: it says what it would do and changes nothing
   (the archive is still copied to ~/draupne-rover-upload, which is removed again afterwards).
 .PARAMETER AskSudo
-  sudo on the Pi asks for a password: the install step gets a terminal (ssh -t) so it can be typed.
+  sudo on the Pi asks for a password and someone is there to type it: the system install with a terminal (ssh -t).
+.PARAMETER UserMode
+  The user mode even where sudo works: the login user's own service, nothing as root (install.sh --user-mode).
+  Without -AskSudo it is also what happens by itself when sudo on the Pi asks for a password.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools\rover\deploy.ps1 -Pi <user>@<pi>
@@ -40,7 +44,8 @@ param(
     [switch]$NoBuild,
     [int]$Port = 0,
     [switch]$DryRun,
-    [switch]$AskSudo
+    [switch]$AskSudo,
+    [switch]$UserMode
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'rover-common.ps1')
@@ -81,19 +86,29 @@ try {
     Write-RoverStep "Checking $($target.Ssh)"
     # (no double quotes in commands for the Pi: Windows PowerShell 5.1 does not pass them on to ssh intact)
     $sudo = if ($AskSudo) { 'sudo' } else { 'sudo -n' }
-    $check = $(if ($AskSudo) { 'set -e; ' } else { 'set -e; if ! sudo -n true 2>/dev/null; then echo NOSUDO; exit 0; fi; ' }) +
+    $check = 'set -e; if sudo -n true 2>/dev/null; then echo SUDO=yes; else echo SUDO=no; fi; ' +
         'echo ARCH=$(uname -m); ' +
-        'echo JRE=$(sed -n s/^VERSION=//p /opt/draupne-rover/jre/.draupne-jre 2>/dev/null); ' +
+        'echo JRES=$(sed -n s/^VERSION=//p /opt/draupne-rover/jre/.draupne-jre 2>/dev/null); ' +
+        'echo JREU=$(sed -n s/^VERSION=//p ~/draupne-rover/jre/.draupne-jre 2>/dev/null); ' +
         'echo JAVA=$(command -v java >/dev/null && java -version 2>&1 | head -n 1); ' +
-        'echo CURRENT=$(readlink /opt/draupne-rover/current 2>/dev/null); ' +
+        'echo CURRENTS=$(readlink /opt/draupne-rover/current 2>/dev/null); ' +
+        'echo CURRENTU=$(readlink ~/draupne-rover/current 2>/dev/null); ' +
         'mkdir -p ~/draupne-rover-upload'
     $sshArgs = $sshOpts + @($target.Ssh, $check)
     if ($DryRun) { Show-RoverCommand $ssh $sshArgs }
     $answer = & $ssh @sshArgs
     if ($LASTEXITCODE -ne 0) { throw "cannot reach $($target.Ssh) with ssh (exit $LASTEXITCODE): is the Pi on, in Tailscale, and does key login work? (ssh $($target.Ssh))" }
-    if ($answer -contains 'NOSUDO') { throw "sudo on the Pi asks for a password for $($target.User): run again with -AskSudo (and type it), or allow it without one" }
     $info = @{}
     foreach ($line in $answer) { if ($line -match '^([A-Z]+)=(.*)$') { $info[$Matches[1]] = $Matches[2] } }
+    if (-not $UserMode -and -not $AskSudo -and $info['SUDO'] -ne 'yes') {
+        Write-Host "sudo on the Pi asks for a password: installing in USER MODE (the service of $($target.User), nothing as root)." -ForegroundColor Yellow
+        $UserMode = $true
+    }
+    if ($UserMode) {
+        $info['JRE'] = $info['JREU']; $info['CURRENT'] = $info['CURRENTU']
+    } else {
+        $info['JRE'] = $info['JRES']; $info['CURRENT'] = $info['CURRENTS']
+    }
     Write-Host "Pi: $($info['ARCH']), java: $(if ($info['JAVA']) { $info['JAVA'] } else { 'none' }), installed build: $(if ($info['CURRENT']) { $info['CURRENT'] -replace '^releases/', '' } else { 'none' })"
     if ($info['ARCH'] -ne 'aarch64') { Write-Warning "the Pi says it is '$($info['ARCH'])', not aarch64: the bundled Java runtime would not run there" }
     if ($sendJre -and $info['JRE'] -eq $jreVersion) {
@@ -120,12 +135,17 @@ try {
     if ($rc -ne 0) { throw "scp failed (exit $rc)" }
 
     # ---- 4. install
-    Write-RoverStep "Installing on the Pi (install.sh)"
-    $remote = "$sudo bash ~/draupne-rover-upload/install.sh --user $($target.User) --bundle ~/draupne-rover-upload/$($props['program'])"
+    if ($UserMode) {
+        Write-RoverStep "Installing on the Pi (install.sh --user-mode, no root)"
+        $remote = "bash ~/draupne-rover-upload/install.sh --user-mode --bundle ~/draupne-rover-upload/$($props['program'])"
+    } else {
+        Write-RoverStep "Installing on the Pi (install.sh)"
+        $remote = "$sudo bash ~/draupne-rover-upload/install.sh --user $($target.User) --bundle ~/draupne-rover-upload/$($props['program'])"
+    }
     if ($sendJre) { $remote += " --jre ~/draupne-rover-upload/$($props['jre'])" }
     if ($DryRun) { $remote += ' --dry-run' }
     $sshArgs = $sshOpts + @($target.Ssh, $remote)
-    if ($AskSudo) { $sshArgs = @('-t') + $sshArgs } # a terminal for sudo's password prompt
+    if ($AskSudo -and -not $UserMode) { $sshArgs = @('-t') + $sshArgs } # a terminal for sudo's password prompt
     if ($DryRun) { Show-RoverCommand $ssh $sshArgs }
     & $ssh @sshArgs
     $rc = $LASTEXITCODE
@@ -137,7 +157,7 @@ try {
     & $ssh @tidy
     Write-Host ""
     if ($DryRun) { Write-Host "DRY RUN done: nothing installed on $($target.Ssh)" -ForegroundColor Green }
-    else { Write-Host "DEPLOYED build $($props['build']) to $($target.Ssh)" -ForegroundColor Green }
+    else { Write-Host "DEPLOYED build $($props['build']) to $($target.Ssh)$(if ($UserMode) { ' (user mode)' })" -ForegroundColor Green }
     exit 0
 } catch {
     Write-Host ""
