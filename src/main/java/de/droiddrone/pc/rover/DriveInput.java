@@ -384,8 +384,9 @@ public final class DriveInput {
     // ------------------------------------------------------------------ the window's buttons (and the pad's)
 
     /**
-     * Asks for the OTHER end of where the rover says this output is now (between: the off end). Nothing while its
-     * position is not known.
+     * Asks for the OTHER end of where the rover says this output is now (between: the off end). Nothing while a diff's
+     * or the gear's position is not known. The lights then ask for ON: on the real rover their output reads unknown
+     * until its channel is first driven (2026-12-02), and A did nothing - whatever end the Pi starts them at.
      * @return true if asked
      */
     public boolean toggle(int item) {
@@ -398,6 +399,10 @@ public final class DriveInput {
             return false;
         }
         int pos = s.aux[item];
+        if (pos == RoverWire.POS_UNKNOWN && item == RoverWire.LIGHTS) {
+            sets.request(item, 1, now); // the lights: not known until first driven - ON
+            return true;
+        }
         if (pos == RoverWire.POS_UNKNOWN) {
             note(name + ": position unknown");
             return false;

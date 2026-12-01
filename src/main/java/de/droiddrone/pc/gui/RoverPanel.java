@@ -183,7 +183,8 @@ final class RoverPanel extends JPanel {
         for (int i = 0; i < aux.length; i++) {
             aux[i].pos = s == null ? RoverWire.POS_UNKNOWN : s.aux[i];
             aux[i].asking = in.sets().pending(i);
-            aux[i].setEnabled(s != null && s.aux[i] != RoverWire.POS_UNKNOWN);
+            // the lights also while unknown (a press asks for ON: their output reads unknown until first driven)
+            aux[i].setEnabled(s != null && (s.aux[i] != RoverWire.POS_UNKNOWN || i == RoverWire.LIGHTS));
             aux[i].repaint();
         }
         // the slider follows the rover's own limit, except while the pilot moves it or a change is on its way
@@ -234,6 +235,10 @@ final class RoverPanel extends JPanel {
     // ------------------------------------------------------------------ for tests
     String auxWord(int item) {
         return word(item, aux[item].pos);
+    }
+
+    boolean auxEnabled(int item) {
+        return aux[item].isEnabled();
     }
 
     boolean auxAsking(int item) {

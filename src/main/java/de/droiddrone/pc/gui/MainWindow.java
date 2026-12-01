@@ -4888,7 +4888,13 @@ public class MainWindow extends JFrame {
             setLabel(calibrationLabel, "CALIBRATED", Theme.OK);
         }
 
-        if (snap.selected() == null && session != null && session.isRcEnabled() && demoKeySticks() != null) {
+        de.droiddrone.pc.rover.RoverDriving padDrives = roverDriving;
+        if (session != null && padDrives != null && padDrives.using() == de.droiddrone.pc.rover.RoverDriving.Use.PAD) {
+            // rover work (the rover walk, 2026-12-02): the pad drives - it said NO CONTROLLER - PLUG IN THE RADIO in red
+            if (!padDrives.padPresent()) setLabel(rcStateLabel, "PAD LOST - PLUG IT IN", Theme.alpha(Theme.BAD, Math.round(110 + 145 * pulse())));
+            else if (session.isRcEnabled()) setLabel(rcStateLabel, "RC OUTPUT: LIVE (PAD)", Theme.OK);
+            else setLabel(rcStateLabel, "PAD: CENTRE THE STICKS", Theme.WARN);
+        } else if (snap.selected() == null && session != null && session.isRcEnabled() && demoKeySticks() != null) {
             // 2026-11-27 Q-99 demo (the DEMO bench scene): DEMO's keys fly the drone - it blinked NO CONTROLLER - PLUG IN THE
             // RADIO (USB) in red the whole time the keys flew it
             setLabel(rcStateLabel, DEMO_KEYS_LIVE, Theme.OK);
@@ -7955,6 +7961,8 @@ public class MainWindow extends JFrame {
             refreshPhoneApp(null);
             arduModes.update(null, -1, null, MonoClock.ms());
             roverPanel.follow(null);
+            if (sleepButtonsRow != null && !sleepButtonsRow.isVisible()) sleepButtonsRow.setVisible(true); // a rover's link over
+            if (checkEveryRow != null && !checkEveryRow.isVisible()) checkEveryRow.setVisible(true);
             mpBridge.follow(null); // fleet AP-11: no link, no bridge
             return;
         }
@@ -7983,6 +7991,10 @@ public class MainWindow extends JFrame {
             lastStateText = stateText;
         }
         if (!link.isSpectator()) refreshPower(link);
+        // rover work (the rover walk, 2026-12-02): a rover has no phone's DEEP SLEEP, OVERWATCH or CHECK EVERY
+        boolean roverLink = link.isGroundVehicle();
+        if (sleepButtonsRow != null && sleepButtonsRow.isVisible() == roverLink) sleepButtonsRow.setVisible(!roverLink);
+        if (checkEveryRow != null && checkEveryRow.isVisible() == roverLink) checkEveryRow.setVisible(!roverLink);
         if (!link.isSpectator() && link.getSpectatorCount() > 0) sharePilotView(link);
         if (link.isSpectator()) {
             followWatchedPhone(link);

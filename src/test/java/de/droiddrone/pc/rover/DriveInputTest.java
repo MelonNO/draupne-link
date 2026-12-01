@@ -263,6 +263,38 @@ class DriveInputTest {
         assertEquals("Gear: position unknown", drive.note(now));
     }
 
+    /**
+     * The real rover (2026-12-02): the lights' output reads unknown until its channel is first driven - A asked nothing
+     * and the lights never came on. Unknown lights ask for ON; unknown diffs and gear still ask nothing.
+     */
+    @Test
+    void unknownLightsAskForOnUnknownDiffsAndGearAskNothing() {
+        RoverWire.State s = state(false, false);
+        for (int i = 0; i < RoverWire.AUX_COUNT; i++) s.aux[i] = RoverWire.POS_UNKNOWN;
+        drive.onRoverState(s);
+        port.sets.clear();
+        tick(PadState.rest().press(A, true));
+        assertEquals(1, port.sets.size());
+        assertEquals(RoverWire.LIGHTS, port.sets.get(0).item);
+        assertEquals(1, port.sets.get(0).value, "unknown lights: ON");
+        RoverWire.State answered = state(false, false);
+        for (int i = 0; i < RoverWire.AUX_COUNT; i++) answered.aux[i] = RoverWire.POS_UNKNOWN;
+        answered.lastSetSeq = port.sets.get(0).seq;
+        answered.lastSetResult = RoverWire.RESULT_DONE;
+        drive.onRoverState(answered);
+        int before = port.sets.size();
+        tick(PadState.rest().press(X, true));
+        tick(PadState.rest().press(B, true));
+        tick(PadState.rest().press(Y, true));
+        assertEquals(before, port.sets.size(), "unknown diffs and gear: nothing asked");
+        RoverWire.State between = state(false, false);
+        between.aux[RoverWire.LIGHTS] = RoverWire.POS_BETWEEN;
+        drive.onRoverState(between);
+        tick(PadState.rest());
+        tick(PadState.rest().press(A, true));
+        assertEquals(0, port.sets.get(port.sets.size() - 1).value, "between: still the off end");
+    }
+
     @Test
     void outputButtonsDoNothingWithoutAFreshState() {
         tick(PadState.rest().press(A, true));

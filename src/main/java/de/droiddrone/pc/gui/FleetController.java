@@ -557,7 +557,10 @@ final class FleetController {
             alerts.computeIfAbsent(v.drone().toLowerCase(Locale.ROOT), k -> new int[1])[0]++;
         }
         List<FleetCards.Card> cards = new ArrayList<>();
-        for (Names.Entry e : names.list(Names.Kind.PHONE)) {
+        // rover work (the pilot: "same map and FLEET list as drones"): the rovers too, after the phones
+        List<Names.Entry> listed = new ArrayList<>(names.list(Names.Kind.PHONE));
+        listed.addAll(names.list(Names.Kind.ROVER));
+        for (Names.Entry e : listed) {
             String id = e.name().toLowerCase(Locale.ROOT);
             boolean here = live != null && connectedTo(e.name());
             Asleep sleeping = e.ip() == null ? null : power.asleep(e.ip());
@@ -650,7 +653,8 @@ final class FleetController {
                     .withFollower(host.isFollower(e.name()))
                     .withFlight(host.heightOf(e.name()), host.fleetState(e.name())) // the pilot: height and state on the row
                     .withAutopilot(host.takingOff(e.name()) ? DroneIcons.AP_TAKEOFF // the map's AUTOPILOT sign (2026-11-24)
-                            : FleetCards.ARMED_NO_PILOT.equals(badge.text()) ? DroneIcons.apCodeOf(pos.position().arduMode()) : DroneIcons.AP_NONE));
+                            : FleetCards.ARMED_NO_PILOT.equals(badge.text())
+                            ? DroneIcons.apCodeOf(pos.position().arduMode(), e.kind() == Names.Kind.ROVER) : DroneIcons.AP_NONE));
         }
         return cards;
     }

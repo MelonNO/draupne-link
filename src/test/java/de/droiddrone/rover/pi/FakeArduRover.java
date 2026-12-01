@@ -45,6 +45,8 @@ final class FakeArduRover implements MavSession.Wire {
     /** Modes it refuses (DENIED, the mode unchanged). */
     final java.util.Set<Integer> refusedModes = ConcurrentHashMap.newKeySet();
     volatile long heartbeatMs = 200;
+    /** Its ground speed (VFR_HUD), m/s - the bench's walk stands it still (0) so a diff may be moved. */
+    volatile float groundspeed = 1.25f;
     volatile boolean answerParams = true;
     /** Its outputs 1-8 as SERVO_OUTPUT_RAW says them. */
     volatile int[] servo = {1500, 1500, 1100, 1900, 1000, 1500, 0, 0};
@@ -70,7 +72,7 @@ final class FakeArduRover implements MavSession.Wire {
             int[] o = servo;
             out(new msg_servo_output_raw(0, o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7], (short) 0, 0, 0, 0, 0, 0, 0, 0, 0, SYSID, 1, true).pack());
             out(new msg_attitude(0, 0.01f, -0.02f, (float) Math.toRadians(90), 0, 0, 0, SYSID, 1, true).pack());
-            out(new msg_vfr_hud(0, 1.25f, 0, 0, (short) 90, 30, SYSID, 1, true).pack());
+            out(new msg_vfr_hud(0, groundspeed, 0, 0, (short) 90, 30, SYSID, 1, true).pack());
             out(new msg_sys_status(0, 0, 0, 0, 12400, (short) -1, 0, 0, 0, 0, 0, 0, (byte) 80, 0, 0, 0, SYSID, 1, true).pack());
             try {
                 Thread.sleep(heartbeatMs);

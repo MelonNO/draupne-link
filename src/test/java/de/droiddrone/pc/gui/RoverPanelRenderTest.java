@@ -156,6 +156,7 @@ class RoverPanelRenderTest {
             assertEquals("OPEN", p.auxWord(RoverWire.REAR_DIFF));
             assertEquals("BETWEEN", p.auxWord(RoverWire.GEAR));
             assertEquals("?", p.auxWord(RoverWire.LIGHTS));
+            assertTrue(p.auxEnabled(RoverWire.LIGHTS), "unknown lights still pressable: a press asks for ON");
             assertTrue(render(p));
             RoverWire.State high = state(0, RoverWire.POS_OFF, RoverWire.POS_ON, RoverWire.POS_ON, RoverWire.POS_ON);
             driving.drive().onRoverState(high);

@@ -105,6 +105,8 @@ def benchTags = ['benchself', 'explore', 'ui', 'badlink', 'edge', 'soak', 'night
 benchTags += ['roversitl']
 // >>> R4, the hardware rig: its two tags are the bench's too - never run by `test`, perfTest, quarantineTest or CI
 benchTags += ['hw', 'hwphone']
+// rover work: the rover walk (bench/ui/RoverWalkScenario) - its own task, never in `test` or benchUi
+benchTags += ['roverwalk']
 // <<< R4
 
 test {
@@ -201,6 +203,10 @@ benchTask('benchSelf', 'benchself', "The bench's own parts: the fence, the sandb
 benchTask('benchUi', 'ui & !finding', "The Windows app's scenarios: buttons pressed, every step photographed").configure {
     // 2026-11-26 Q-99 demo: DEMO mode's six, its virtual pilot PC and the wedge's ten each open UDP sockets in the app's
     // JVM - with the fence's security manager Java allows 25 in all (sun.net.ResourceManager), as benchLab found
+    systemProperty 'sun.net.maxDatagramSockets', '1000'
+}
+// rover work (2026-12-02): the whole app walked against a virtual rover (the Pi program and a made-up ArduRover on loopback)
+benchTask('benchRover', 'roverwalk', "The rover walk: the pilot's steps against a virtual rover, a made-up Xbox pad, no radio").configure {
     systemProperty 'sun.net.maxDatagramSockets', '1000'
 }
 benchTask('benchLink', 'badlink & !finding', 'The bad-link table: each kind of bad network against each thing the pilot does')

@@ -43,8 +43,18 @@ public final class GamepadInput {
         this.source = source;
     }
 
-    /** GLFW's pads - none at all when the devices are the test bench's (Joystick.use). */
+    /** The test bench's made-up pads (null: none - GLFW's, as in the app). Set before a connection is made. */
+    private static volatile Source standIn;
+
+    /** The test bench only: pads from here instead of GLFW (null: GLFW's again). The app itself never calls it. */
+    public static void use(Source pads) {
+        standIn = pads;
+    }
+
+    /** GLFW's pads - the bench's made-up ones when it set some (use), none when its devices aren't GLFW's (Joystick.use). */
     public static GamepadInput glfw() {
+        Source bench = standIn;
+        if (bench != null) return new GamepadInput(bench);
         return new GamepadInput(Joystick.isGlfw() ? new Glfw() : new None());
     }
 

@@ -70,6 +70,11 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
         return groundMade;
     }
 
+    /** The OSD layout painted now: the pilot's, or for a ground vehicle without the flying elements (tests, the bench). */
+    OsdLayout shownLayout() {
+        return roverGround.getAsBoolean() ? OsdLayout.forGround(osdLayout) : osdLayout;
+    }
+
     /** Rover: where the vehicle's kind and its rover state come from (MainWindow, per connection). */
     void setRover(java.util.function.BooleanSupplier ground, Supplier<de.droiddrone.rover.RoverWire.State> state) {
         roverGround = ground == null ? () -> false : ground;
