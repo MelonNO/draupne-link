@@ -1,44 +1,30 @@
 <!-- The release page text: only the version being released. Older versions are in CHANGELOG.md. -->
-## New in 1.0.73
+## New in 1.0.74 (beta)
 
-With the phone app **DRAUPNE Flight 2.3.0-pc.64** - update the phones (UPDATE PHONE APP, or SETUP > Set up a new drone). 1.0.72's Drone setup fix is in it too.
+**A beta pre-release, not Latest:** UPDATE and the phones don't offer it. Install it by hand to try it. With the phone app **DRAUPNE Flight 2.3.0-pc.66-beta** (attached): install it on each drone's phone by hand.
 
-**A week on the test bench** (the real app with made-up drones, the real phone app in an Android emulator on Android 8 to 15 and on one real phone, Betaflight as a program, nights of flying, sleeping and bad links, the link's packets fuzzed for hours) - **not yet flown on a drone.** Fly it props off first.
+**Not flown.** Tested on the bench: the real app, ArduPilot SITL with the real phone app in Android emulators, virtual fleets. Fly it props off first.
 
-**Tailscale only:** the phone app answers, and the PC listens for phones and other PCs, on Tailscale only. Keep Tailscale on on the PC and on every drone's phone.
-
-**Before UPDATE PHONE APP:** on each drone's phone allow "Install unknown apps" for DRAUPNE Flight once (Android settings).
+### New: ArduPilot and the fleet
+- ArduPilot drones: modes on the OSD, PreArm texts in RC CHECK, the phone's own link-loss rule, SETUP > ArduPilot drone setup.
+- MAP TOOLS > ROUTE: terrain routes, uploaded and read back, GO.
+- DISPATCH, FOLLOW GROUP (the WEDGE), DISCARD LEAD, SAFE TO AUTOLAUNCH and CALL RESERVE.
+- DEMO: the airport with ten flyable WEDGE drones; call them with CALL RESERVE.
 
 ### Safety
-- The motor test, CALIBRATE and Drone setup's tools work only on the board Drone setup read, and write nothing to an armed drone.
-- A test motor stops even when the window hangs. A motor's direction is saved only with "Propellers removed" ticked, after one question.
-- Right after a (re)connect, "armed: not known yet" counts as armed.
-- Phone app: the ARM switch left on, a late stick frame or an app just restarted no longer arms a resting drone. While armed the touch lock is on by itself, and Stop needs a 3 s hold.
+- An ArduPilot drone no longer arms at PILOT UAV with the radio's ARM already on (also wrong in 1.0.73: until you update, ARM off before PILOT UAV). Proven in the SITL lab.
+- Group flight: no deadlock after DISCARD LEAD with the point cut off.
+- Watching another PC's armed flight no longer counts as a drone flying here.
 
-### Link
-- After a short fade, commands are done once: no black picture, no camera swap, no second RECORD.
-- A damaged or stray answer counts for nothing. LINK READY no longer comes 4 s late after a cut.
-- PILOT UAV unanswered says why it likely is.
-- Phone app: it comes back by itself after an error on Android 8 and 9 and on a phone with no screen lock; after PILOT UAV wakes it, its screen stays over the lock screen.
-
-### Drone setup
-- No lost-link beeping while Drone setup is open (1.0.72).
-- The ESC row turns red, with words, when an ESC doesn't answer Read ESCs.
-- "Betaflight set up" only when every row is set. BY HAND names the cell count it writes.
-- ANGLE stays on the flight mode switch on Betaflight older than 2025.12; a Betaflight built without GPS is no longer taken as GPS on.
-- The orientation check asks before it saves a compass alignment.
-
-### Map, files and screen
-- NOTAMs copied from web pages are read whole. KML from Google Earth, My Maps and QGIS comes in whole. DOWNLOAD AREA's PAUSE works.
-- Ground above 3,277 m is read at its height; out at sea the ground is the sea.
-- On a full disk the app opens, a recording that stops says so and starts again when there is room, and no broken or empty files are left.
-- OSD: LINK HISTORY (the last 30 s), LINK LOST only after a link was up, "RC OFF - TURN ARM OFF", "LINK BACK - MOVE ROLL OR PITCH TO FLY".
-- COPY says so when the clipboard is busy.
-- The app no longer closes by itself on some picture sizes or a damaged stream.
-
-### Phone app 2.3.0-pc.64
-- Its main screen scrolls when the cards don't fit. Its data goes to no backup; recordings stay out of the gallery.
-- The beeper comes back after a sleep. A phone clock set back no longer stops the sticks.
+### Fixes
+- A drone lost while flown here shows its red LOST sign.
+- PC setup opens on the first step not done.
+- FLEET confirms a mode when the phone takes it; no stale TAKEOFF sign.
+- Phone app: Betaflight's MSP API 1.48 (2026.6) shows green.
+- Drone setup: no beeping between Betaflight page choices.
 
 ### Known
-- **Read ESCs** after CONFIRM, or after the flight controller restarted with the battery in, can leave motor 1 without power although its ESC looks fine: unplug and plug the battery before flying.
+- Not flown, not tried on a real ArduPilot board.
+- Open questions: CLEAR THE WAY for an old lead (built, off), an avoidance margin in ArduPilot, the OSD copy's encoder out of the app (one native crash in the lab), F-080 (as in 1.0.73).
+
+The whole list: [CHANGELOG](https://github.com/MelonNO/draupne-link/blob/beta/docs/CHANGELOG.md).

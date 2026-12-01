@@ -51,11 +51,11 @@ class MavlinkModeEveryHeartbeatTest {
         assertTrue(flag >= 0 && flag < guardAt, "read from this heartbeat before it goes");
     }
 
-    /** The phone app that does it: 2.3.0-pc.66-fleet, a build number above pc.65's. */
+    /** The phone app that does it: 2.3.0-pc.66-beta, a build number above pc.65's. */
     @Test
     void thePhoneAppIsPc66() throws Exception {
         String gradle = Files.readString(root().resolve("flight-app/overlay/Flight/build.gradle"), StandardCharsets.UTF_8);
         assertTrue(gradle.contains("versionCode 2030066"), "versionCode");
-        assertTrue(gradle.contains("versionName \"2.3.0-pc.66-fleet\""), "versionName");
+        assertTrue(gradle.contains("versionName \"2.3.0-pc.66-beta\""), "versionName");
     }
 }

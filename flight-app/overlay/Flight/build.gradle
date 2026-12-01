@@ -18,7 +18,7 @@ android {
         // and it installs over pc.64; "-fleet" until it is released
         // 2026-12-01 F-247: pc.66 sends the FC's armed word with every heartbeat, not only after the config read
         versionCode 2030066
-        versionName "2.3.0-pc.66-fleet"
+        versionName "2.3.0-pc.66-beta"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

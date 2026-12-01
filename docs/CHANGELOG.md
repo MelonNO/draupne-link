@@ -2,17 +2,86 @@
 
 Every DRAUPNE Link release (DroidDrone PC up to 1.0.15), newest first. The release pages on GitHub show only that version's changes.
 
-## 1.0.73 + phone pc.64 (2026-11-30)
+## 1.0.74 + phone pc.66-beta (2026-12-01, a beta pre-release: not Latest)
 
-The test week (2026-11-21 evening - 2026-11-28), with the phone app **DRAUPNE Flight 2.3.0-pc.64** (versionCode 2030064: the week's last test build, pc.63-beta, under its release number), and 1.0.72's Drone setup fix (released from `main` on its own, merged in on 2026-11-28). Its steps: pc.56-beta (the first night's fixes), pc.57-beta (F-076, after the bench's first Android 8 run), pc.58-beta (Tailscale only, Q-006), pc.59-beta (F-083), pc.60-beta (F-094), pc.61-beta (F-109), pc.62-beta (F-111), pc.63-beta (F-113). What readers of the code, a reader of the bench's pictures, test runs and the bench's real drone found, fixed; the maintainer's answers, built; small improvements; a test rig for real hardware. The PC offers pc.64 (`ApkShare`). Tested with the fast tests, made-up boards and drones, Betaflight as a program, the phone app in the emulator on Android 8 to 15 and on one real phone; **not flown**; on the real flight controller only reads, the ESC row, short motor spins with the props off and runs with arming blocked. Each finding's paragraph and tests: [BENCH-FINDINGS.md](BENCH-FINDINGS.md).
+Beta: the fleet work joined with 1.0.73, and the test nights of 2026-11-25 - 12-01, with the phone app **DRAUPNE
+Flight 2.3.0-pc.66-beta** (versionCode 2030066). Published as a pre-release: UPDATE and the phones look only at
+Latest, so it reaches only those who install it by hand. **Not flown.**
 
-### Phone app: Betaflight 2026.6 in green (the pilot, 2026-11-23)
+### Safety
+
+- **An ArduPilot drone no longer arms at PILOT UAV with the radio's ARM already on** (F-247, P0; in 1.0.73 too).
+  The phone sent the drone's armed state only after reading its whole config (about 4.6 s) while the sticks reached
+  it at once, and after 5 s the PC went live on the throttle alone. Now the sticks wait for the state while ARM is
+  on; an ARM flip meanwhile is judged (throttle, PREARM, already on) when it comes; a drone found armed is taken over
+  with ARM kept. Phone app pc.66 sends the state with every heartbeat. Proven in the SITL lab (lab-arming).
+  `RcSession`, `ArmThrottleGate`, the phone's `Mavlink`; tests `RcSessionArmStateUnknownTest`, `ArmThrottleGateTest`,
+  `ArduPilotSticksEndToEndTest`, `MavlinkModeEveryHeartbeatTest`.
+- **Group flight:** after DISCARD LEAD with the point cut off, the new lead no longer waits on a way the cut-off
+  drone holds (a deadlock); a disbanded new lead is proven as a lead (F-243). `NewLeadBesideCutOffTest`.
+- **A spectator holds nothing:** watching an armed flight no longer counts as a drone flying here; STOP WATCHING
+  says "Stopped watching." (F-246).
+
+### Map, setup, fleet
+
+- A drone lost while flown here shows its red LOST sign, not the grey arrow over it (F-244).
+- PC setup opens on the first step not done (F-245).
+- FLEET confirms a mode when the phone takes it (F-236); no TAKEOFF sign on a reserve held after END (F-237).
+- DEMO: the airport, ten flyable WEDGE drones called with CALL RESERVE, movement detection.
+
+### Drone setup and the phone app
 
 - **Phone app: Betaflight's MSP API 1.48 (2025.12's later builds, 2026.6) shows green.** The FC line said "Betaflight
   26.6.2" in yellow ("minor version differs") though the phone and the board talked fine: upstream's list of known
   API versions ends at 1.47. `FcApi` (shared Common code) knows 1.48 too; every other version keeps upstream's rule,
   and the sticks' gate (which already let a yellow one through) asks the same. Needs the next phone app build.
   Tests: FcApiTest (3).
+- **Drone setup's own reading rounds get the resting sticks too**, and a connection nobody closed no longer keeps
+  the holder away (no beeping between Betaflight page choices). Tests: RestingSticksTest.
+
+### Known
+
+- Not flown; untried on a real ArduPilot board. Fly it props off first.
+- Waiting on the maintainer: CLEAR THE WAY for an old lead (built, off), an avoidance margin in ArduPilot (3 of 200
+  random group cases lose separation when the pilot flies the new lead into a drone), the OSD copy's encoder out of
+  the app (one native crash in OpenH264 in the lab), F-080 (as in 1.0.73).
+
+### The fleet work (stage 1)
+
+
+ArduPilot and fleet management, stage 1 of [the fleet PRD](fleet/PRD.md), with the phone app **DRAUPNE Flight
+2.3.0-pc.65-fleet** (sideloaded only). Tested in the PC's tests, on loopback UDP with virtual phones and a kinematic model
+of the drones standing in for ArduPilot; **not flown, not tried on a real flight controller, not in ArduPilot SITL**.
+Where it stands, phase by phase: [fleet/README.md](fleet/README.md).
+
+- **ArduPilot base (phase 1):** the phone tells MAVLink from MSP by the FC's own heartbeat (AUTO); every MAVLink
+  record read on the PC; ArduPilot's modes on the OSD and in recordings; PreArm texts in RC CHECK; LOI / RTL / LND / GO
+  on the video; the phone's own link-loss rule (LOITER after 1 s, Smart RTL / RTL after 20 s, hold without GNSS) with
+  ArduPilot's GCS failsafe as the backstop; SETUP > ArduPilot drone setup over USB (backup, plan, CONFIRM, read-back,
+  calibrations, motor test, arm check); the MAVLink tunnel through the phone (parameters, missions, targets; never
+  sticks or arming); FLEET shows ARDU / BTFL.
+- **Terrain routes (phase 2):** MAP TOOLS > ROUTE, the offline terrain store, the planner (never under the set height,
+  climb limits, smoothing), the profile, the whole route uploaded on the phone over USB and read back, GO.
+- **Dispatch (phase 3):** each marked drone a slot, a layer and a route of its own, staggered launches, YOUR TURN at
+  the slot, TAKE CONTROL.
+- **Follow the leader (phase 4):** FOLLOW GROUP from the right-click menus; the hollow cube, battery order, transit
+  areas, keep-out zone, exit plans, link and GNSS loss on the phones and the PC; DISCARD LEAD on the radio; the group
+  on the map; single followers give way (Orca). **Open:** 85 of 90 random runs of overlapping failures keep
+  separation, five don't yet - no group flight before they do.
+- **Safe autolaunch (phase 5):** SAFE TO AUTOLAUNCH, CALL RESERVE on the radio, the reserve's own checks and climb
+  watchdog on its phone, joining the group at the top.
+- **Fleet link:** FleetCmd (0x34) / FleetStatus (0x38) between the PC and drones it doesn't pilot; who may command a
+  drone (its pilot's PC, or its commander; another only on the ground).
+- **Joined with 1.0.73 (2026-11-30):** the phone app is **2.3.0-pc.65-fleet** (versionCode 2030065): pc.64 and the
+  fleet work. Mode buttons, the MAVLink tunnel and missions go to phone app pc.65 or newer only
+  (`ControlLink.FC_COMMAND_MIN_PC_BUILD`; was pc.58: the released pc.58 to pc.64 have no FcCommand). Every COPY goes
+  through `ClipboardCopy` (tried again when busy, F-114) and through it the clipboard door `Outside.copy` (the
+  sealed bench's record, Q-73). The PC's Tailscale-only listening keeps loopback for the made-up drones, DEMO and the
+  SITL lab (127.x).
+
+## 1.0.73 + phone pc.64 (2026-11-30)
+
+The test week (2026-11-21 evening - 2026-11-28), with the phone app **DRAUPNE Flight 2.3.0-pc.64** (versionCode 2030064: the week's last test build, pc.63-beta, under its release number), and 1.0.72's Drone setup fix (released from `main` on its own, merged in on 2026-11-28). Its steps: pc.56-beta (the first night's fixes), pc.57-beta (F-076, after the bench's first Android 8 run), pc.58-beta (Tailscale only, Q-006), pc.59-beta (F-083), pc.60-beta (F-094), pc.61-beta (F-109), pc.62-beta (F-111), pc.63-beta (F-113). What readers of the code, a reader of the bench's pictures, test runs and the bench's real drone found, fixed; the maintainer's answers, built; small improvements; a test rig for real hardware. The PC offers pc.64 (`ApkShare`). Tested with the fast tests, made-up boards and drones, Betaflight as a program, the phone app in the emulator on Android 8 to 15 and on one real phone; **not flown**; on the real flight controller only reads, the ESC row, short motor spins with the props off and runs with arming blocked. Each finding's paragraph and tests: [BENCH-FINDINGS.md](BENCH-FINDINGS.md).
 
 ### Drone setup and the motor test (a reader of the PC's code, 2026-11-22)
 
@@ -153,38 +222,6 @@ For the test week: the bench ([TESTING.md](TESTING.md), "Real hardware") against
 - **The board restore on a board with a built-in config** (`gradlew boardRestore`): its `defaults nosave` re-runs the board's built-in config, whose unknown lines Betaflight reports as errors - inside the restore's batch they would have made Betaflight refuse the save. Now the reset comes first and the batch is closed before the save; proven on the bench's real drone (read back with no difference).
 - **The phone app on Android 8, 11, 13, 14 and 15** in the emulator (`.\bench.ps1 emulator -Avd ...`), and the phone rig taught each image's quirks. On the real phone the film says the kind of screen lock.
 - **Two probes for a real board** (battery in, props off): `gradlew mspRateProbe` times the board's answers while the PC sends what the phone sends (F-081); `gradlew escProbe` has new options for F-080's tries (`-Porder`, `-PfirstWaitMs`, `-Ptries`, `-PpauseMs`, `-Ppasses`, `-Pesc=spinonly`, `-Pesc=recover`). Drone setup's own ESC read is unchanged.
-
-## Fleet (unreleased, on the `fleet` branch; on top of beta's 1.0.72, joined with 1.0.73 + phone pc.64 on 2026-11-30)
-
-ArduPilot and fleet management, stage 1 of [the fleet PRD](fleet/PRD.md), with the phone app **DRAUPNE Flight
-2.3.0-pc.65-fleet** (sideloaded only). Tested in the PC's tests, on loopback UDP with virtual phones and a kinematic model
-of the drones standing in for ArduPilot; **not flown, not tried on a real flight controller, not in ArduPilot SITL**.
-Where it stands, phase by phase: [fleet/README.md](fleet/README.md).
-
-- **ArduPilot base (phase 1):** the phone tells MAVLink from MSP by the FC's own heartbeat (AUTO); every MAVLink
-  record read on the PC; ArduPilot's modes on the OSD and in recordings; PreArm texts in RC CHECK; LOI / RTL / LND / GO
-  on the video; the phone's own link-loss rule (LOITER after 1 s, Smart RTL / RTL after 20 s, hold without GNSS) with
-  ArduPilot's GCS failsafe as the backstop; SETUP > ArduPilot drone setup over USB (backup, plan, CONFIRM, read-back,
-  calibrations, motor test, arm check); the MAVLink tunnel through the phone (parameters, missions, targets; never
-  sticks or arming); FLEET shows ARDU / BTFL.
-- **Terrain routes (phase 2):** MAP TOOLS > ROUTE, the offline terrain store, the planner (never under the set height,
-  climb limits, smoothing), the profile, the whole route uploaded on the phone over USB and read back, GO.
-- **Dispatch (phase 3):** each marked drone a slot, a layer and a route of its own, staggered launches, YOUR TURN at
-  the slot, TAKE CONTROL.
-- **Follow the leader (phase 4):** FOLLOW GROUP from the right-click menus; the hollow cube, battery order, transit
-  areas, keep-out zone, exit plans, link and GNSS loss on the phones and the PC; DISCARD LEAD on the radio; the group
-  on the map; single followers give way (Orca). **Open:** 85 of 90 random runs of overlapping failures keep
-  separation, five don't yet - no group flight before they do.
-- **Safe autolaunch (phase 5):** SAFE TO AUTOLAUNCH, CALL RESERVE on the radio, the reserve's own checks and climb
-  watchdog on its phone, joining the group at the top.
-- **Fleet link:** FleetCmd (0x34) / FleetStatus (0x38) between the PC and drones it doesn't pilot; who may command a
-  drone (its pilot's PC, or its commander; another only on the ground).
-- **Joined with 1.0.73 (2026-11-30):** the phone app is **2.3.0-pc.65-fleet** (versionCode 2030065): pc.64 and the
-  fleet work. Mode buttons, the MAVLink tunnel and missions go to phone app pc.65 or newer only
-  (`ControlLink.FC_COMMAND_MIN_PC_BUILD`; was pc.58: the released pc.58 to pc.64 have no FcCommand). Every COPY goes
-  through `ClipboardCopy` (tried again when busy, F-114) and through it the clipboard door `Outside.copy` (the
-  sealed bench's record, Q-73). The PC's Tailscale-only listening keeps loopback for the made-up drones, DEMO and the
-  SITL lab (127.x).
 
 ## 1.0.72 (2026-11-23, PC only)
 

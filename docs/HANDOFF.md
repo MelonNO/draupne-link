@@ -4,8 +4,17 @@ Everything needed to pick up work on DRAUPNE Link from a new session or another 
 [README](../README.md) (what it does, troubleshooting), [CHANGELOG](CHANGELOG.md) (what changed when),
 [PROTOCOL](PROTOCOL.md) and [ROADMAP](ROADMAP.md).
 
-## Where things stand (2026-11-30: 1.0.73 + phone pc.64 released - the test week, 1.0.72's fix and F-114; not flown)
+## Where things stand (2026-12-01: 1.0.74 + phone pc.66-beta on `beta`, a pre-release; main is 1.0.73; not flown)
 
+- **1.0.74 + phone app 2.3.0-pc.66-beta** (2026-12-01, on `beta`, released as a **pre-release, not Latest**: UPDATE
+  and the phones look only at Latest; `release.yml` makes a tag on a commit main doesn't have a pre-release): the
+  fleet work (ArduPilot, routes, DISPATCH, the WEDGE, reserves, the SITL lab; [CHANGELOG](CHANGELOG.md)) joined with
+  1.0.73, and the test nights of 2026-11-25 - 12-01 (findings F-077 - F-248, kept on the nights' own page). On the
+  release tree: all fast tests 3,949 green, the finding scenes, the SITL lab's arming scenes (F-247), the night
+  separation 29 of 30 seeds. `ApkShare` on `beta` pins pc.66-beta; `main` still pins pc.64. **Not flown.**
+- **Open, the maintainer's calls:** Q-108 (F-247 is in 1.0.73: a 1.0.73 hotfix?), Q-109 (the OSD copy's encoder out
+  of the app, F-248), Q-110 (CLEAR THE WAY for an old lead: `GroupController.CLEAR_OLD_LEADS`, off), Q-111 (an
+  ArduPilot avoidance margin, AVD_F_DIST).
 - **1.0.73 + phone app 2.3.0-pc.64** (released 2026-11-30 on the maintainer's word "release"; `main` = `beta`): the
   test week below, 1.0.72's Drone setup fix, and F-114 (every COPY tries a busy clipboard again and says so when it
   stays busy). The phone app is the week's last test build, pc.63-beta, under its release number (versionCode
