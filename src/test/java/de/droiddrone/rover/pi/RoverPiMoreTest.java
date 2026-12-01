@@ -212,6 +212,15 @@ class RoverPiMoreTest {
         assertEquals(new RoverPi.Options().port, o.port, "the phone's port by default");
         assertEquals(LOOP, o.bind);
         assertThrows(IllegalArgumentException.class, () -> RoverPi.Options.parse(new String[]{"--nonsense", "1"}));
+        assertNull(o.camera, "no camera unless configured");
+        assertNotNull(o.outputs, "the outputs part on by default");
+        RoverPi.Options v = RoverPi.Options.parse(new String[]{"--state", state.toString(), "--camera", "rtsp://camera.invalid/main",
+                "--ffmpeg", "/usr/bin/ffmpeg", "--outputs", "off"});
+        assertEquals("rtsp://camera.invalid/main", v.camera);
+        assertEquals("/usr/bin/ffmpeg", v.ffmpeg);
+        assertNull(v.outputs);
+        assertNull(RoverPi.Options.parse(new String[]{"--state", state.toString(), "--camera", ""}).camera, "an empty CAMERA_URL: no camera");
+        assertThrows(IllegalArgumentException.class, () -> RoverPi.Options.parse(new String[]{"--outputs", "maybe"}));
         assertThrows(IllegalArgumentException.class, () -> FcWires.open("serial:"));
         assertThrows(IllegalArgumentException.class, () -> FcWires.open("bluetooth:x"));
     }

@@ -383,14 +383,16 @@ class RoverPiSitlTest {
                 Thread t = radio(pc);
                 until(() -> out9 == 1100 && out10 == 1100 && out11 == 1100, 15_000, "the script's outputs at their off end");
                 until(() -> !pi.sticks().throttleBlocked(), 5000, "throttle free with every output at an end");
-                say("g. outputs at their ends: aux " + java.util.Arrays.toString(pi.state().aux) + ", RC3 / RC4 / RC6 idle, RC4 reads " + rc4);
+                say("g. outputs at their ends: aux " + java.util.Arrays.toString(pi.state().aux) + ", RC4 (yaw, the rear diff) reads " + rc4);
                 // the rear diff's idle value is on the rover's yaw channel (RCMAP_YAW 4): can ArduRover arm with it?
                 boolean preArm = sitl.awaitPreArm(45_000);
                 radio = frame(1500, 1500, 2000);
                 Thread.sleep(2500);
                 say("g. pre-arm " + (preArm ? "passed" : "NOT passed") + "; ARM with RC4 at " + rc4 + ": " + (armed ? "armed" : "NOT armed - "
                         + texts.subList(Math.max(0, texts.size() - 6), texts.size())));
-                radio = frame(1500, 1650, armed ? 2000 : 1000);
+                assertTrue(armed, "armed with the outputs' channels at rest (RC4, the yaw channel, at 1500): " + texts.subList(Math.max(0, texts.size() - 4), texts.size()));
+                assertEquals(1500, rc4, "the rear diff's idle on the yaw channel: its centre");
+                radio = frame(1500, 1650, 2000);
                 Thread.sleep(500);
                 // the front diff on: throttle held while it switches and for the settle time after
                 set(pc, pi, RoverWire.FRONT_DIFF, 1, () -> pi.state().lastSetSeq == seq - 1);

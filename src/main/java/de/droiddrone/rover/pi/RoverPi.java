@@ -42,7 +42,13 @@ import java.util.function.Consumer;
  *   <li>{@code --name <name>} - the name the PCs show until the master PC names it; property {@code name}</li>
  *   <li>{@code --arm-index <n>} - the ARM switch's index in the PC's stick frame (4 = AUX1, the default); property
  *       {@code armIndex}</li>
- *   <li>{@code --state <dir>} - the state folder (the lock, the name, rover.properties); default {@code ./rover-state}</li>
+ *   <li>{@code --state <dir>} - the state folder (the lock, the name, the throttle limit, rover.properties); default
+ *       {@code ./rover-state}</li>
+ *   <li>{@code --camera <rtsp url>} - the camera's stream (property {@code camera}; empty or absent: no video part) and
+ *       {@code --ffmpeg <path>} (property {@code ffmpeg}, default "ffmpeg")</li>
+ *   <li>{@code --outputs on|off} - the switched outputs (diff locks, gear, lights; OutputsConfig.defaults()), on by
+ *       default; refused at run time (logged, aux unknown, throttle blocked) if an output's RC channel is the
+ *       steering's or the throttle's</li>
  * </ul>
  * In-process (tests, the PC's virtual rover): {@code new RoverPi(options, wire).start()} ... {@code close()}.
  * <p>
@@ -146,8 +152,11 @@ public final class RoverPi implements AutoCloseable {
     private final FcMavPort mavPort;
     private final de.droiddrone.rover.pi.cam.GimbalControl.Options gimbalOptions = new de.droiddrone.rover.pi.cam.GimbalControl.Options();
     private final de.droiddrone.rover.pi.cam.GimbalControl gimbal;
-    private final de.droiddrone.rover.pi.outputs.SwitchedOutputs outputs;
-    private final de.droiddrone.rover.pi.outputs.ThrottleInterlock interlock;
+    /** The switched outputs as configured (null: no outputs part); started once the Pixhawk's stick map is read. */
+    private final de.droiddrone.rover.pi.outputs.OutputsConfig outputsConfig;
+    private volatile de.droiddrone.rover.pi.outputs.SwitchedOutputs outputs;
+    private volatile de.droiddrone.rover.pi.outputs.ThrottleInterlock interlock;
+    static final String RCMAP_YAW = "RCMAP_YAW", RCMAP_PITCH = "RCMAP_PITCH";
     /** The outputs part refused to run: an output's RC channel is the steering's or the throttle's (null: it runs or isn't there). */
     private volatile String outputsRefused;
     private final java.util.concurrent.ExecutorService slow = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
@@ -198,17 +207,14 @@ public final class RoverPi implements AutoCloseable {
         sticks.limitPct(readLimit(o.stateDir));
 
         // the switched outputs (agent F): their channels in every frame, the interlock as the throttle gate
-        if (o.outputs != null) {
-            outputs = new de.droiddrone.rover.pi.outputs.SwitchedOutputs(o.outputs, (item, wantOn, result) ->
-                    log("output " + item + " -> " + (wantOn == 1 ? "on" : "off") + ": result " + result));
-            interlock = new de.droiddrone.rover.pi.outputs.ThrottleInterlock(outputs);
+        outputsConfig = o.outputs == null ? null : o.outputs.copy();
+        if (outputsConfig != null) {
+            fc.requestParam(RCMAP_YAW);
+            fc.requestParam(RCMAP_PITCH);
             fc.onMessage(com.MAVLink.common.msg_servo_output_raw.MAVLINK_MSG_ID_SERVO_OUTPUT_RAW, this::servoOutput);
             sticks.aux(this::auxChannel);
             sticks.gate(this::throttleAllowed);
             auxPort = this::auxSet;
-        } else {
-            outputs = null;
-            interlock = null;
         }
         // the camera's aim and zoom (agent D): through FcLink's choke point (the lock), only with a mount on the Pixhawk
         mavPort = new FcMavPort(fc);
@@ -254,14 +260,42 @@ public final class RoverPi implements AutoCloseable {
         return outputs != null && outputsRefused == null;
     }
 
-    /** The outputs may run only if none of their RC channels is the steering's or the throttle's (read from RCMAP). */
+    /**
+     * Starts the outputs part once the Pixhawk's stick map is read - never when an output's RC channel is the
+     * steering's or the throttle's (logged; aux unknown, throttle blocked). An output on the yaw or pitch channel
+     * (RCMAP_YAW / RCMAP_PITCH; the rear diff is on RC4 = yaw on the rover) rests at 1500, not at the configured idle:
+     * ArduRover refuses to arm with that channel off its centre ("Arm: Yaw (RC4) is not neutral", measured in SITL with
+     * 1000), and 1500 is below the script's 1600 re-arm all the same.
+     */
     private void checkOutputs() {
-        if (outputs == null || outputsRefused != null || !sticks.mapKnown()) return;
-        Float s = fc.param(RoverSticks.RCMAP_ROLL), t = fc.param(RoverSticks.RCMAP_THROTTLE);
-        if (s == null || t == null) return;
-        int sc = Math.round(s), tc = Math.round(t);
-        if (outputs.owns(sc) || outputs.owns(tc)) {
-            outputsRefused = "an output's RC channel is the steering's (" + sc + ") or the throttle's (" + tc + ")";
+        if (outputsConfig == null || outputs != null || outputsRefused != null || !sticks.mapKnown()) return;
+        Float s = fc.param(RoverSticks.RCMAP_ROLL), t = fc.param(RoverSticks.RCMAP_THROTTLE), y = fc.param(RCMAP_YAW),
+                p = fc.param(RCMAP_PITCH);
+        if (s == null || t == null || y == null || p == null) return;
+        int sc = Math.round(s), tc = Math.round(t), yc = Math.round(y), pc = Math.round(p);
+        de.droiddrone.rover.pi.outputs.OutputsConfig c = outputsConfig.copy();
+        boolean onYawOrPitch = false;
+        for (de.droiddrone.rover.pi.outputs.OutputsConfig.Output out : c.outputs) {
+            if (out == null) continue;
+            if (out.rcChannel == sc || out.rcChannel == tc) {
+                outputsRefused = "an output's RC channel is the steering's (" + sc + ") or the throttle's (" + tc + ")";
+                log("outputs part NOT started: " + outputsRefused + " - aux unknown, throttle blocked");
+                return;
+            }
+            if (out.rcChannel == yc || out.rcChannel == pc) onYawOrPitch = true;
+        }
+        if (onYawOrPitch && c.idleUs != 0 && Math.abs(c.idleUs - RoverRules.NEUTRAL_US) > RoverRules.CENTRE_BAND_US) {
+            log("outputs: idle " + c.idleUs + " -> 1500 (an output is on the yaw channel " + yc + " or the pitch channel " + pc
+                    + ": ArduRover arms only with them centred)");
+            c.idleUs = RoverRules.NEUTRAL_US;
+        }
+        try {
+            de.droiddrone.rover.pi.outputs.SwitchedOutputs so = new de.droiddrone.rover.pi.outputs.SwitchedOutputs(c, (item, wantOn, result) ->
+                    log("output " + item + " -> " + (wantOn == 1 ? "on" : "off") + ": result " + result));
+            interlock = new de.droiddrone.rover.pi.outputs.ThrottleInterlock(so);
+            outputs = so;
+        } catch (IllegalArgumentException e) {
+            outputsRefused = "its settings: " + e.getMessage();
             log("outputs part NOT started: " + outputsRefused + " - aux unknown, throttle blocked");
         }
     }
@@ -272,10 +306,20 @@ public final class RoverPi implements AutoCloseable {
     }
 
     private boolean throttleAllowed(long now) {
-        if (outputs == null) return true;
-        if (outputsRefused != null || !sticks.mapKnown()) return false;
-        outputs.onConditions(fc.groundSpeedMs(), fc.armed(), lock.locked(), fc.alive(), now);
+        if (outputsConfig == null) return true;
+        de.droiddrone.rover.pi.outputs.SwitchedOutputs so = outputs;
+        if (so == null || outputsRefused != null) return false; // configured but not running: blocked
+        so.onConditions(fc.groundSpeedMs(), fc.armed(), lock.locked(), fc.alive(), now);
         return interlock.throttleAllowed(now);
+    }
+
+    /** Why throttle is held now, for the log and the tests: "free", the interlock's reason, or why the outputs part isn't running. */
+    public String throttleWhy() {
+        if (outputsConfig == null) return "free (no outputs part)";
+        if (outputsRefused != null) return "outputs part refused: " + outputsRefused;
+        de.droiddrone.rover.pi.outputs.ThrottleInterlock i = interlock;
+        if (outputs == null || i == null) return "outputs part not started yet (the stick map not read)";
+        return i.check(FcLink.now()).toString();
     }
 
     private int auxSet(int item, int value, long now) {
@@ -284,6 +328,7 @@ public final class RoverPi implements AutoCloseable {
     }
 
     private void servoOutput(com.MAVLink.MAVLinkPacket p) {
+        de.droiddrone.rover.pi.outputs.SwitchedOutputs outputs = this.outputs;
         if (outputs == null || p.compid != 1) return;
         com.MAVLink.common.msg_servo_output_raw m = new com.MAVLink.common.msg_servo_output_raw(p);
         if (m.port != 0) return;
@@ -324,7 +369,7 @@ public final class RoverPi implements AutoCloseable {
         ticker.start();
         gimbal.start();
         if (video != null) video.start();
-        log("parts: outputs " + (outputs == null ? "off" : "on") + ", camera " + (video == null ? "none" : "on")
+        log("parts: outputs " + (outputsConfig == null ? "off" : "on (once the stick map is read)") + ", camera " + (video == null ? "none" : "on")
                 + ", gimbal when the Pixhawk has a mount, throttle limit " + sticks.limitPct() + " %");
         return this;
     }
@@ -482,7 +527,7 @@ public final class RoverPi implements AutoCloseable {
                 s.lastSetResult = outputs.result(lastSetItem);
             }
         }
-        if (outputs != null) for (int i = 0; i < RoverWire.AUX_COUNT; i++) s.aux[i] = outputsRunning() ? outputs.position(i, now) : RoverWire.POS_UNKNOWN;
+        if (outputsConfig != null) for (int i = 0; i < RoverWire.AUX_COUNT; i++) s.aux[i] = outputsRunning() ? outputs.position(i, now) : RoverWire.POS_UNKNOWN;
         s.piTempC = piTempC();
         long at = sticks.lastFrameAt();
         s.stickAgeMs = at == 0 ? 0xFFFF : (int) Math.min(0xFFFE, Math.max(0, now - at));

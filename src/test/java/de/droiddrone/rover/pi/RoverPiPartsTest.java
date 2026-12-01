@@ -78,12 +78,14 @@ class RoverPiPartsTest {
         up(true, OutputsConfig.defaults());
         armed();
         drive(1500, 1600, 1000, 600);
-        Waits.waitFor(() -> rover.lastOverride().chan2_raw == 1600, 3000, "throttle free, every output at an end");
+        Waits.waitFor(() -> rover.lastOverride().chan2_raw == 1600, 8000, "throttle free, every output at an end: " + pi.throttleWhy()
+                + ", last " + java.util.Arrays.toString(FakeArduRover.fields(rover.lastOverride())));
         msg_rc_channels_override o = rover.lastOverride();
         int[] f = FakeArduRover.fields(o);
-        assertEquals(1000, f[2], "RC3 front diff idle");
-        assertEquals(1000, f[3], "RC4 rear diff idle");
-        assertEquals(1000, f[5], "RC6 gear idle");
+        // the rear diff is on RC4 = RCMAP_YAW: every output rests at 1500 (ArduRover arms only with yaw centred)
+        assertEquals(1500, f[2], "RC3 front diff idle");
+        assertEquals(1500, f[3], "RC4 rear diff idle: the yaw channel's centre");
+        assertEquals(1500, f[5], "RC6 gear idle");
         assertEquals(0xFFFF, f[4], "RC5 lights: not asked yet, left alone");
         assertEquals(0xFFFF, f[6]);
         assertEquals(0xFFFF, f[7], "RC8, the mode channel: never");
@@ -100,6 +102,17 @@ class RoverPiPartsTest {
         drive(1500, 1600, 1000, 300);
         Waits.waitFor(() -> FakeArduRover.fields(rover.lastOverride())[4] == 1900, 2000, "RC5 1900");
         assertEquals(1, pi.state().lastSetSeq);
+    }
+
+    @Test
+    void noOutputOnYawOrPitchTheConfiguredIdleStays() throws Exception {
+        rover = new FakeArduRover();
+        rover.servo = new int[]{1500, 1500, 1100, 1100, 1100, 1100, 0, 0};
+        rover.params.put("RCMAP_YAW", 8f);
+        up(true, OutputsConfig.defaults());
+        armed();
+        drive(1500, 1500, 1000, 600);
+        Waits.waitFor(() -> FakeArduRover.fields(rover.lastOverride())[3] == 1000, 3000, "RC4 at the configured idle 1000");
     }
 
     @Test
