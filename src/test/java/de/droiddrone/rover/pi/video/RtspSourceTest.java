@@ -120,8 +120,26 @@ class RtspSourceTest {
     }
 
     @Test
-    void anRtspRoundTripOnLoopback(@TempDir Path dir) throws Exception {
+    void anRtspRoundTripOnLoopback() throws Exception {
         assumeTrue(ffmpeg != null, "no bundled ffmpeg");
+        // a folder of its own, not @TempDir: on Windows a file an ended ffmpeg held can stay locked a moment after it is
+        // gone, and JUnit then fails the test on the folder's removal - here it is removed with a few tries, at worst left
+        Path dir = java.nio.file.Files.createTempDirectory("rtsp-round-trip");
+        try {
+            anRtspRoundTrip(dir);
+        } finally {
+            for (int i = 0; i < 20; i++) {
+                try (java.util.stream.Stream<Path> w = java.nio.file.Files.walk(dir)) {
+                    for (Path q : w.sorted(java.util.Comparator.reverseOrder()).toList()) java.nio.file.Files.deleteIfExists(q);
+                    break;
+                } catch (java.io.IOException e) {
+                    Thread.sleep(250);
+                }
+            }
+        }
+    }
+
+    private void anRtspRoundTrip(Path dir) throws Exception {
         Path f = h264File(dir);
         int port = Ports.freeTcp();
         String url = "rtsp://" + java.net.InetAddress.getLoopbackAddress().getHostAddress() + ":" + port + "/live";
@@ -155,8 +173,18 @@ class RtspSourceTest {
             assertEquals(0, s.wrongCuts());
         } finally {
             if (pub != null) {
-                pub.descendants().forEach(ProcessHandle::destroyForcibly);
+                java.util.List<ProcessHandle> tree = pub.descendants().toList();
+                tree.forEach(ProcessHandle::destroyForcibly);
                 pub.destroyForcibly();
+                // gone before the method returns: Windows can't delete the temp folder while ffmpeg still holds test.ts
+                pub.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+                for (ProcessHandle h : tree) {
+                    try {
+                        h.onExit().get(3, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException ignored) {
+                        // as gone as it gets
+                    }
+                }
             }
         }
     }

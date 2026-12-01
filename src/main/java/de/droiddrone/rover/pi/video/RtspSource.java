@@ -120,7 +120,7 @@ public final class RtspSource implements AutoCloseable {
     @Override
     public void close() {
         running = false;
-        kill();
+        killAndWait();
         Thread t = thread;
         if (t != null) {
             t.interrupt();
@@ -344,6 +344,30 @@ public final class RtspSource implements AutoCloseable {
     private void kill() {
         Process p = process;
         if (p != null) destroyTree(p);
+    }
+
+    /**
+     * Ends ffmpeg and its children and waits up to 2 s for them to be gone: close() returns with no process left
+     * holding the camera's stream or a file (on Windows a file a dying process still holds can't be deleted).
+     */
+    private void killAndWait() {
+        Process p = process;
+        if (p == null) return;
+        java.util.List<ProcessHandle> tree = p.descendants().toList();
+        destroyTree(p);
+        long end = System.nanoTime() + 2_000_000_000L;
+        try {
+            p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+            for (ProcessHandle h : tree) {
+                long left = end - System.nanoTime();
+                if (left <= 0) break;
+                h.onExit().get(left, java.util.concurrent.TimeUnit.NANOSECONDS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            // gone as far as it goes in 2 s
+        }
     }
 
     private static void destroyTree(Process p) {

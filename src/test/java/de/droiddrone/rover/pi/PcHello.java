@@ -15,6 +15,25 @@ import java.net.InetSocketAddress;
 final class PcHello {
     private PcHello() {}
 
+    /**
+     * One packet [id][payload] from the PC link's own socket, past the PC's own rules: what an old app, or a PC that
+     * doesn't apply them, could send - so the Pi's rules are what the test sees.
+     */
+    static void raw(ControlLink pc, RoverPi pi, byte id, byte[] payload) throws Exception {
+        Field f = ControlLink.class.getDeclaredField("socket");
+        f.setAccessible(true);
+        DatagramSocket s = (DatagramSocket) f.get(pc);
+        byte[] d = new byte[payload.length + 1];
+        d[0] = id;
+        System.arraycopy(payload, 0, d, 1, payload.length);
+        s.send(new DatagramPacket(d, d.length, new InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), pi.link().localPort())));
+    }
+
+    /** An FcCommand ([0x30][kind]...) past the PC's own rules. */
+    static void rawCommand(ControlLink pc, RoverPi pi, byte[] fcCommand) throws Exception {
+        raw(pc, pi, fcCommand[0], java.util.Arrays.copyOfRange(fcCommand, 1, fcCommand.length));
+    }
+
     static void say(ControlLink pc, RoverPi pi) throws Exception {
         Field f = ControlLink.class.getDeclaredField("socket");
         f.setAccessible(true);

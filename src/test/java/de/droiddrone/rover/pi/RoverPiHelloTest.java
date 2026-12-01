@@ -89,6 +89,7 @@ class RoverPiHelloTest {
         up(config.getKey());
         rover.armed = true; // armed in MANUAL
         released = new ControlLink(config, LOOP, pi.link().localPort(), 0);
+        released.setRoverHello(false); // the released app: no rover support, never a hello
         released.start();
         Waits.waitFor(() -> released.getState() == ControlLink.State.READY && released.getFcInfo() != null
                 && released.getTelemetry().getPhonePcBuild() == RoverPi.PHONE_LEVEL, 10_000, "the released app READY");
@@ -107,8 +108,10 @@ class RoverPiHelloTest {
         }, "releasedRadio");
         radio.setDaemon(true);
         radio.start();
-        released.sendFcCommand(FcCommand.mode(6)); // Copter's RTL (Rover's FOLLOW)
-        released.sendTunnel(new msg_command_long(1, 6, 0, 0, 0, 0, 0, 176, (short) 1, (short) 1, (short) 0, 255, 190, true).pack().encodePacket());
+        // an old app's Copter RTL (Rover's FOLLOW) by command and through the tunnel - raw: today's PC refuses them itself
+        PcHello.rawCommand(released, pi, FcCommand.mode(6));
+        PcHello.raw(released, pi, de.droiddrone.common.MavTunnel.PACKET,
+                new msg_command_long(1, 6, 0, 0, 0, 0, 0, 176, (short) 1, (short) 1, (short) 0, 255, 190, true).pack().encodePacket());
         Waits.waitFor(() -> pi.link().watcherFrames() > 100, 5000, "its frames at the Pi");
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 3000, "no pilot frames: the link-loss rule's HOLD");
         assertFalse(pi.link().roverAware());
