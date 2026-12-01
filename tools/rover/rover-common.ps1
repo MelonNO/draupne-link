@@ -12,6 +12,9 @@ function Get-RoverTarget([string]$Pi) {
 }
 
 function Find-RoverTool([string]$Name) {
+    # tests only (tools/rover/test/deploy-test.ps1): DRAUPNE_ROVER_SSH / DRAUPNE_ROVER_SCP name a stand-in
+    $standIn = [Environment]::GetEnvironmentVariable("DRAUPNE_ROVER_$($Name.ToUpper())")
+    if ($standIn) { return $standIn }
     # Windows' own OpenSSH first, else whatever is on PATH (Git's)
     $own = Join-Path $env:SystemRoot "System32\OpenSSH\$Name.exe"
     if (Test-Path $own) { return $own }

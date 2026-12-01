@@ -1,0 +1,88 @@
+# Tries deploy.ps1, pi-service.ps1 and pi-logs.ps1 on THIS PC without a Pi: ssh and scp are stand-ins (fake-ssh.ps1,
+# fake-scp.ps1) that run the Pi's commands in Git Bash against a test root under build\rover\deploy-test.
+# Never connects anywhere. Windows PowerShell 5.1:
+#   powershell -ExecutionPolicy Bypass -File tools\rover\test\deploy-test.ps1 [-NoBuild]
+param([switch]$NoBuild)
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$work = Join-Path $repo 'build\rover\deploy-test'
+if (Test-Path $work) { Remove-Item -Recurse -Force $work }
+New-Item -ItemType Directory -Force (Join-Path $work 'home'), (Join-Path $work 'root'), (Join-Path $work 'tmp') | Out-Null
+
+$gitBash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin\bash.exe'
+if (-not (Test-Path $gitBash)) { throw "no Git Bash at $gitBash" }
+function ConvertTo-Unix([string]$p) { (& $gitBash -c 'cygpath -u "$1"' _ $p).Trim() }
+
+$env:ROVER_FAKE_HOME = Join-Path $work 'home'
+$env:ROVER_FAKE_HOME_UNIX = ConvertTo-Unix $env:ROVER_FAKE_HOME
+$env:ROVER_FAKE_ROOT_UNIX = ConvertTo-Unix (Join-Path $work 'root')
+$env:ROVER_FAKE_BASH = $gitBash
+$env:DRAUPNE_ROVER_SSH = Join-Path $PSScriptRoot 'fake-ssh.ps1'
+$env:DRAUPNE_ROVER_SCP = Join-Path $PSScriptRoot 'fake-scp.ps1'
+$env:MSYS = 'winsymlinks:sys'
+$env:TMPDIR = ConvertTo-Unix (Join-Path $work 'tmp')
+
+$script:pass = 0; $script:fail = 0
+function Test-That([string]$What, [bool]$Ok) {
+    if ($Ok) { $script:pass++; Write-Host "PASS $What" } else { $script:fail++; Write-Host "FAIL $What" -ForegroundColor Red }
+}
+function Invoke-Tool([string]$Script, [string[]]$Arguments) {
+    $ErrorActionPreference = 'Continue' # the child's stderr is not an error here
+    $log = Join-Path $work ("{0}-{1}.txt" -f [IO.Path]::GetFileNameWithoutExtension($Script), (Get-Random))
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "tools\rover\$Script") @Arguments *> $log
+    $rc = $LASTEXITCODE
+    return [pscustomobject]@{ Code = $rc; Text = (Get-Content $log -Raw) }
+}
+$opt = Join-Path $work 'root\opt\draupne-rover'
+
+Write-Host "== deploy: a bad -Pi is refused before anything runs"
+$r = Invoke-Tool 'deploy.ps1' @('-Pi', 'pilot@bad host', '-NoBuild')
+Test-That 'bad -Pi: exit 1' ($r.Code -eq 1)
+Test-That 'bad -Pi: says why' ($r.Text -match '-Pi must be')
+Test-That 'bad -Pi: nothing sent' (-not (Test-Path (Join-Path $work 'home\ssh-calls.txt')))
+
+Write-Host "== deploy: build, check, copy, install, tidy up"
+$a = @('-Pi', 'pilot@rover-test')
+if ($NoBuild) { $a += '-NoBuild' }
+$r = Invoke-Tool 'deploy.ps1' $a
+Test-That 'deploy: exit 0' ($r.Code -eq 0)
+Test-That 'deploy: says DEPLOYED' ($r.Text -match 'DEPLOYED build')
+Test-That 'deploy: current release installed' (@(Get-ChildItem (Join-Path $opt 'releases\*\bin\rover-pi')).Count -eq 1)
+Test-That 'deploy: unit for the user from -Pi' ((Get-Content (Join-Path $work 'root\etc\systemd\system\draupne-rover.service')) -contains 'User=pilot')
+Test-That 'deploy: upload folder removed after success' (-not (Test-Path (Join-Path $work 'home\draupne-rover-upload')))
+Test-That 'deploy: no JRE sent by default' (-not (Test-Path (Join-Path $opt 'jre')))
+$calls = Get-Content (Join-Path $work 'home\ssh-calls.txt')
+Test-That 'deploy: sudo -n for install.sh' (($calls | Where-Object { $_ -like 'sudo -n bash ~/draupne-rover-upload/install.sh --user pilot --bundle ~/draupne-rover-upload/draupne-rover-*.tar.gz' }).Count -eq 1)
+Test-That 'deploy: the check reached bash intact (ARCH= line)' ($r.Text -match 'Pi: x86_64')
+
+Write-Host "== deploy -WithJre sends the runtime once"
+$r = Invoke-Tool 'deploy.ps1' @('-Pi', 'pilot@rover-test', '-WithJre', '-NoBuild')
+# (-NoBuild: the JRE archive must already be in build\rover - gradlew roverJre)
+Test-That 'deploy -WithJre: exit 0' ($r.Code -eq 0)
+Test-That 'deploy -WithJre: runtime unpacked' (Test-Path (Join-Path $opt 'jre\.draupne-jre'))
+Test-That 'deploy -WithJre: --jre passed' ((Get-Content (Join-Path $work 'home\ssh-calls.txt') | Where-Object { $_ -match ' --jre ~/draupne-rover-upload/draupne-rover-jre-' }).Count -eq 1)
+
+Write-Host "== a failing install.sh makes deploy fail and keeps the upload"
+$r = Invoke-Tool 'deploy.ps1' @('-Pi', 'root@rover-test', '-NoBuild')
+Test-That 'install refused (root): deploy exit 1' ($r.Code -eq 1)
+Test-That 'install refused: says DEPLOY FAILED' ($r.Text -match 'DEPLOY FAILED')
+Test-That 'install refused: upload kept' (Test-Path (Join-Path $work 'home\draupne-rover-upload'))
+
+Write-Host "== pi-service / pi-logs reach the Pi's shell intact (no systemd here: they must report failure)"
+$r = Invoke-Tool 'pi-service.ps1' @('-Pi', 'pilot@rover-test', '-Action', 'status')
+Test-That 'pi-service status: NOT RUNNING, exit 3' ($r.Code -eq 3 -and $r.Text -match 'NOT RUNNING')
+Test-That 'pi-service status: shows current release' ($r.Text -match 'current: releases/')
+$r = Invoke-Tool 'pi-service.ps1' @('-Pi', 'pilot@rover-test', '-Action', 'rollback')
+# (one build deployed so far: nothing to go back to - install.sh must say so and the tool fail)
+Test-That 'pi-service rollback without a previous release: exit 1' ($r.Code -eq 1)
+Test-That 'pi-service rollback: says why' ($r.Text -match 'no previous release')
+$r = Invoke-Tool 'pi-service.ps1' @('-Pi', 'pilot@rover-test', '-Action', 'bogus')
+Test-That 'pi-service: unknown action refused' ($r.Code -ne 0)
+$r = Invoke-Tool 'pi-logs.ps1' @('-Pi', 'pilot@rover-test', '-Lines', '50')
+$last = (Get-Content (Join-Path $work 'home\ssh-calls.txt'))[-1]
+Test-That 'pi-logs: journalctl command' ($last -match 'journalctl -u draupne-rover -n 50 --no-pager')
+
+Write-Host ""
+Write-Host "$($script:pass) passed, $($script:fail) failed (outputs in $work)"
+if ($script:fail -gt 0) { exit 1 }
+exit 0

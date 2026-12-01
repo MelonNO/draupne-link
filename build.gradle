@@ -712,7 +712,9 @@ tasks.register('roverJre') {
 tasks.register('runRover', JavaExec) {
     group = 'rover'
     description = 'Starts the PC app from this source tree with its own settings in LOCALAPPDATA/DraupneRoverTest (ROVER TEST)'
-    def testHome = new File(System.getenv('LOCALAPPDATA') ?: layout.buildDirectory.get().asFile.path, 'DraupneRoverTest')
+    // -ProverHome=<folder> puts the test copy's files elsewhere; -ProverArgs="..." gives Main a command (default: the window)
+    def testHome = project.hasProperty('roverHome') ? file(project.property('roverHome'))
+            : new File(System.getenv('LOCALAPPDATA') ?: layout.buildDirectory.get().asFile.path, 'DraupneRoverTest')
     classpath = sourceSets.main.runtimeClasspath
     mainClass = application.mainClass
     standardInput = System.in
