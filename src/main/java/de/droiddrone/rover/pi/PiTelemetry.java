@@ -99,8 +99,10 @@ public final class PiTelemetry {
     static final short PHONE_STATE = 0x40F4;
 
     /**
-     * The phone's state record: bit 0 the Pixhawk's stick map (RCMAP_ROLL / RCMAP_THROTTLE) is known, the last stick
-     * frame's sequence (low byte, 255 none), how long since the Pi last wrote to the Pixhawk (65535 never).
+     * The phone's state record, as the phone's PcLinkStats writes it: bit 0 the Pixhawk's stick map is known, the last
+     * stick frame's sequence (low byte, 255 none), the RC write age - how long ago the newest PILOT frame was written to
+     * the Pixhawk, ms (65535 none), at the moment the record is written (the PC adds the record's own age and shows it
+     * as "STICKS n MS", red over 100). Not the Pi's own repeats, which go on without a pilot. In to out: 65535 unknown.
      */
     public void queuePhoneState(boolean mapKnown, int lastRcSeq, long writeAgeMs) {
         if (fc.fcInfo() == null) return;

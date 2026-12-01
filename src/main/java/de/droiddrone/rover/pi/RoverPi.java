@@ -81,6 +81,13 @@ public final class RoverPi implements AutoCloseable {
         public String camera;
         /** ffmpeg for the video part ("ffmpeg" on the PATH by default). */
         public String ffmpeg;
+        /**
+         * Found ARMED at start (the program restarted under an armed rover) and no rover-aware pilot's fresh frames this
+         * long after the Pixhawk was first heard: a plain disarm (it is in HOLD, stopped). Tests shorten it.
+         */
+        public long startDisarmMs = 10_000;
+        /** The pilot's standing decision: HOLD by link loss, still no pilot frames this long after the HOLD, stopped: disarm. */
+        public long leftDisarmMs = 30_000;
         /** The switched outputs (diff locks, gear, lights); null: no outputs part ({@code --outputs off}). */
         public de.droiddrone.rover.pi.outputs.OutputsConfig outputs = de.droiddrone.rover.pi.outputs.OutputsConfig.defaults();
 
@@ -459,12 +466,59 @@ public final class RoverPi implements AutoCloseable {
     }
 
     /** The PC's side: telemetry, the phone state record, ROVER_STATE. */
+    /** A rover-aware pilot's frames are fresh now. */
+    private boolean pilotFresh(long now) {
+        long at = sticks.lastFrameAt();
+        return link.roverAware() && at != 0 && now - at < RoverRules.LINK_LOST_MS;
+    }
+
+    /** Ground speed known and below 0.3 m/s, or not known: the rover counts as stopped. */
+    private boolean stopped() {
+        double v = fc.groundSpeedMs();
+        return Double.isNaN(v) || v < 0.3;
+    }
+
+    private long fcFirstAliveAt, leftDisarmAt;
+    private boolean startJudged;
+    private final long startedAt = FcLink.now();
+
+    /**
+     * The two disarms of the Pi's own (on the tick thread, never on the stick thread), both plain (never forced), both
+     * never while a pilot's frames are fresh: a program started anew under an armed rover with no pilot within
+     * {@link Options#startDisarmMs}; a rover the pilot left - link-loss HOLD, no frames for {@link Options#leftDisarmMs}
+     * after the HOLD, stopped.
+     */
+    void ownDisarms(long now) {
+        if (fcFirstAliveAt == 0 && fc.alive()) fcFirstAliveAt = now;
+        if (!startJudged && fcFirstAliveAt != 0 && now - fcFirstAliveAt >= options.startDisarmMs) {
+            startJudged = true;
+            if (fc.armed() && !pilotFresh(now) && stopped()) {
+                log("found ARMED at start and no pilot within " + options.startDisarmMs / 1000 + " s: DISARM (mode "
+                        + RoverRules.modeName(fc.mode()) + ")");
+                fc.armDisarm(false);
+            }
+        }
+        long last = sticks.lastFrameAt();
+        long lostSince = (last == 0 ? startedAt : last) + RoverRules.LINK_LOST_MS;
+        if (fc.armed() && linkLoss.active() && !pilotFresh(now) && fc.mode() == RoverRules.MODE_HOLD
+                && now - lostSince >= options.leftDisarmMs && stopped()) {
+            if (now - leftDisarmAt >= 2000) { // once, and again every 2 s while it stays armed
+                if (leftDisarmAt == 0 || now - leftDisarmAt > 10_000) log("left in HOLD " + (now - lostSince) / 1000 + " s with no pilot, stopped: DISARM");
+                leftDisarmAt = now;
+                fc.armDisarm(false);
+            }
+        } else if (!fc.armed()) {
+            leftDisarmAt = 0;
+        }
+    }
+
     private void tickLoop() {
         long stateAt = 0, telemetryAt = 0, phoneStateAt = 0, partsAt = 0;
         boolean wasAlive = false, wasLocked = lock.locked(), mountUp = false;
         while (open) {
             long now = FcLink.now();
             try {
+                ownDisarms(now);
                 if (now - partsAt >= 100) {
                     partsAt = now;
                     boolean alive = fc.alive(), locked = lock.locked();
@@ -486,9 +540,10 @@ public final class RoverPi implements AutoCloseable {
                     wasAlive = alive;
                     wasLocked = locked;
                 }
-                if (now - phoneStateAt >= 1000) {
+                if (now - phoneStateAt >= 100) { // ten a second, as the phone (pc.26 on): the PC adds the record's own age
                     phoneStateAt = now;
-                    telemetry.queuePhoneState(sticks.mapKnown(), link.lastRcSeq(), fc.lastWriteAt() == 0 ? -1 : now - fc.lastWriteAt());
+                    long frameAt = sticks.lastFrameAt(); // the newest pilot frame, written to the Pixhawk as it came
+                    telemetry.queuePhoneState(sticks.mapKnown(), link.lastRcSeq(), frameAt == 0 ? -1 : now - frameAt);
                 }
                 if (now - telemetryAt >= TELEMETRY_MS) {
                     telemetryAt = now;

@@ -239,6 +239,9 @@ public final class RoverSticks {
         }
         throttleBlocked = blocked;
         if (blocked) throttle = RoverRules.NEUTRAL_US;
+        // the channels' dead zones (RCn_DZ, 30 on the rover): travel starts at the zone's edge, exactly centred stays 1500
+        steer = deadZone(steer, deadZoneOf(steerCh), 500);
+        throttle = deadZone(throttle, deadZoneOf(throttleCh), limitPct * 5);
         if (steerReversed) steer = 3000 - steer; // the channel's own sense: ArduPilot reverses override values too
         if (throttleReversed) throttle = 3000 - throttle;
         int[] f = new int[18];
@@ -261,6 +264,32 @@ public final class RoverSticks {
             f[c - 1] = v;
         }
         return f;
+    }
+
+    /**
+     * A stick value past the channel's dead zone: ArduPilot reads nothing within dz of the centre, so the first part of
+     * the (limited) travel would do nothing - at a 40 % limit the first 15 % of the trigger. A value within 2 us of 1500
+     * stays exactly 1500; any other starts at the zone's edge and reaches the limited travel's end at its end:
+     * out = 1500 +/- (dz + |x| * (span - dz) / span), |x| the distance from the centre, span the limited full travel.
+     * A span no wider than the zone (a 5 % limit is 25 us against 30) moves |x| past the edge: out = 1500 +/- (dz + |x|).
+     * Never beyond 1000..2000. dz 0 (or unknown): unchanged.
+     */
+    static int deadZone(int us, int dz, int span) {
+        int x = us - RoverRules.NEUTRAL_US;
+        int a = Math.abs(x);
+        if (a <= 2 || dz <= 0 || span <= 0) return us;
+        double out = span > dz ? dz + a * (double) (span - dz) / span : dz + a;
+        int v = RoverRules.NEUTRAL_US + (int) Math.round(Math.signum(x) * out);
+        return Math.max(1000, Math.min(2000, v));
+    }
+
+    /** RC{ch}_DZ as read (asked for here); 0 while unknown - sticks are never held back for it. */
+    private int deadZoneOf(int ch) {
+        String name = "RC" + ch + "_DZ";
+        fc.requestParam(name);
+        Float v = fc.param(name);
+        if (v == null || v.isNaN() || v < 0) return 0;
+        return Math.min(200, Math.round(v));
     }
 
     /** RC{ch}_REVERSED as read from the Pixhawk (asked for here), null: not known yet. */
