@@ -11,7 +11,12 @@ import java.util.Random;
  *
  * <p>The script, as on the real Pixhawk: for RC channels 3, 4 and 6, a value above 1800 seen for 60 ms flips output
  * 3 / 4 / 6 between 1100 and 1900 once; then nothing until the channel reads below 1600 (0 = released counts as below).
- * Everything starts at 1100. Output 5 is RC5 passed through (0 while released).
+ * Everything starts at 1100. Output 5 is RC5 passed through (0 until it is first sent).
+ *
+ * <p>A released channel (0 in the override) behaves as measured on the real rover (ArduRover 4.7.3, no receiver):
+ * it keeps reading its LAST override value, also after RC_OVERRIDE_TIME, because no receiver ever overwrites it. So
+ * with a rest value of 0 the script sees the press stay high and never re-arms. {@link #releaseKeepsLast} = false
+ * models a Pixhawk on which a released channel reads low (a receiver at rest).
  */
 final class RoverOutputsSim {
     static final int STEERING = 1, THROTTLE = 2, MAX_CH = 8;
@@ -20,6 +25,8 @@ final class RoverOutputsSim {
 
     // ---- knobs
     final int idleUs;
+    /** True (as measured): a 0 leaves the channel at its last override. False: a 0 makes it read 0. */
+    boolean releaseKeepsLast = true;
     int frameIntervalMs;
     int frameJitterMs;
     int linkDelayMs = 5;
@@ -44,7 +51,7 @@ final class RoverOutputsSim {
     private final boolean[] scriptArmed = new boolean[MAX_CH + 1];
     private final long[] scriptHighSince = new long[MAX_CH + 1];
     private final boolean[] losing = new boolean[MAX_CH + 1];
-    /** ArduPilot's RC_OVERRIDE_TIME: no frame this long and the overrides end (no receiver: channels read 0). */
+    /** ArduPilot's RC_OVERRIDE_TIME: no frame this long and the overrides end (no receiver: the last value stays). */
     int overrideTimeoutMs = 3000;
     private long lastArrivalMs;
 
@@ -172,7 +179,7 @@ final class RoverOutputsSim {
             long[] f = inFrames.pollFirst();
             for (int ch = 1; ch <= MAX_CH; ch++) receive(ch, (int) f[ch]);
         }
-        if (t - lastArrivalMs > overrideTimeoutMs) java.util.Arrays.fill(rcIn, 0);
+        if (t - lastArrivalMs > overrideTimeoutMs && !releaseKeepsLast) java.util.Arrays.fill(rcIn, 0);
         // SERVO_OUTPUT_RAW reaches the Pi
         while (!inReports.isEmpty() && inReports.peekFirst()[0] <= t) {
             long[] r = inReports.pollFirst();
@@ -238,6 +245,11 @@ final class RoverOutputsSim {
 
     private void receive(int ch, int v) {
         lastArrivalMs = t;
+        if (v == 0) { // released
+            losing[ch] = false;
+            if (!releaseKeepsLast) rcIn[ch] = 0;
+            return;
+        }
         if (v > 1800) {
             if (losing[ch]) return; // this press is being lost
             if (rcIn[ch] <= 1800) { // a new press begins

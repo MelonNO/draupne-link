@@ -23,14 +23,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import de.droiddrone.rover.RoverRules;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class SwitchedOutputsTest {
     private static final int PRESS_MS = 200, VERIFY_MS = 1000;
 
-    /** A booted rover: readings flowing, everything at its off end, the interlock settled. */
+    /** A booted rover with the default settings (rest value 1000) and the Pixhawk as measured. */
     private static RoverOutputsSim booted(int hz) {
-        RoverOutputsSim s = new RoverOutputsSim(hz, hz);
+        return booted(hz, OutputsConfig.defaults().idleUs);
+    }
+
+    /**
+     * A booted rover: readings flowing, everything at its off end, the interlock settled. Rest value 0 ("released")
+     * only works on a Pixhawk where a released channel reads low, so that variant runs on one (see
+     * restValueZeroOnTheRealPixhawk... for what the real one does).
+     */
+    private static RoverOutputsSim booted(int hz, int idleUs) {
+        OutputsConfig c = OutputsConfig.defaults();
+        c.idleUs = idleUs;
+        RoverOutputsSim s = new RoverOutputsSim(c, hz, hz + idleUs);
+        if (idleUs == 0) s.releaseKeepsLast = false;
         s.runFor(2500);
         assertEquals(POS_OFF, s.so.position(FRONT_DIFF, s.t));
         assertEquals(POS_OFF, s.so.position(REAR_DIFF, s.t));
@@ -45,9 +58,9 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void setOnThenOff(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void setOnThenOff(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
         assertEquals(RESULT_WORKING, s.so.result(FRONT_DIFF));
         assertEquals(RESULT_DONE, s.runUntilResult(FRONT_DIFF, 3000));
@@ -60,7 +73,7 @@ class SwitchedOutputsTest {
         assertEquals(PRESS_MS, s.maxHighMs[3]);
         assertEquals(PRESS_MS, s.maxPiHighMs[3]);
         assertEquals(PRESS_MS / (1000 / hz), highFrames(s, 3));
-        assertEquals(0, s.rcIn[3]);
+        assertEquals(s.idleUs, s.rcIn[3]);
         // nothing else moved
         assertEquals(RoverOutputsSim.MIN, s.output[4]);
         assertEquals(RoverOutputsSim.MIN, s.output[6]);
@@ -75,13 +88,13 @@ class SwitchedOutputsTest {
         assertEquals(2, s.toggleCount(3));
         s.runFor(5000);
         assertEquals(2, s.toggleCount(3), "nothing on its own afterwards");
-        assertEquals(0, s.rcIn[3]);
+        assertEquals(s.idleUs, s.rcIn[3]);
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void gearAndRearDiffUseTheirOwnChannels(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void gearAndRearDiffUseTheirOwnChannels(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         assertEquals(RESULT_WORKING, s.request(GEAR, 1));
         assertEquals(RESULT_DONE, s.runUntilResult(GEAR, 3000));
         assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
@@ -93,9 +106,9 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void alreadyThereTouchesNothing(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void alreadyThereTouchesNothing(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         assertEquals(RESULT_DONE, s.request(GEAR, 0));
         assertEquals(RESULT_DONE, s.so.result(GEAR));
         s.runFor(3000);
@@ -105,9 +118,9 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void lostPressGetsOneMoreAndNeverADoubleToggle(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void lostPressGetsOneMoreAndNeverADoubleToggle(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         s.losePresses[4] = 1;
         assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
         assertEquals(RESULT_DONE, s.runUntilResult(REAR_DIFF, 5000));
@@ -121,9 +134,9 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void outputThatNeverMovesEndsAfterExactlyTwoPresses(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void outputThatNeverMovesEndsAfterExactlyTwoPresses(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         s.stuck[3] = true;
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
         assertEquals(RESULT_DID_NOT_MOVE, s.runUntilResult(FRONT_DIFF, 6000));
@@ -136,9 +149,9 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void readingGoneMidWayMeansNoSecondPress(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void readingGoneMidWayMeansNoSecondPress(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         s.losePresses[3] = 1; // the press is lost AND the readings stop: a second press would be blind
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
         s.runFor(100);
@@ -150,9 +163,9 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void readingZeroMidWayMeansNoSecondPress(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void readingZeroMidWayMeansNoSecondPress(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         s.losePresses[3] = 1;
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
         s.runFor(500);
@@ -166,9 +179,9 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void readingBetweenMeansNoSecondPress(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void readingBetweenMeansNoSecondPress(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         s.losePresses[6] = 1;
         assertEquals(RESULT_WORKING, s.request(GEAR, 1));
         s.runFor(300);
@@ -186,15 +199,15 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void lockMidPressReleasesInTheNextFrame(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void lockMidPressReleasesInTheNextFrame(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
         intoPress(s, FRONT_DIFF, 30);
         long at = s.t + 1;
         s.locked = true;
         assertEquals(RESULT_REFUSED_LOCKED, s.runUntilResult(FRONT_DIFF, 1000));
-        assertEquals(0, s.firstFrameValueFrom(at, 3), "the first frame after the lock releases");
+        assertEquals(s.idleUs, s.firstFrameValueFrom(at, 3), "the first frame after the lock releases");
         assertFalse(s.so.pressing());
         s.runFor(3000);
         assertTrue(s.maxPiHighMs[3] <= 30 + 1000 / hz, "held " + s.maxPiHighMs[3]);
@@ -203,39 +216,39 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void linkLossMidPressReleasesInTheNextFrame(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void linkLossMidPressReleasesInTheNextFrame(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
         intoPress(s, REAR_DIFF, 100);
         long at = s.t + 1;
         s.fcLinked = false;
         assertEquals(RESULT_NO_FC, s.runUntilResult(REAR_DIFF, 1000));
-        assertEquals(0, s.firstFrameValueFrom(at, 4));
+        assertEquals(s.idleUs, s.firstFrameValueFrom(at, 4));
         s.fcLinked = true;
         s.runFor(5000);
         assertEquals(1, s.pressCount(REAR_DIFF), "nothing retried when the link came back");
-        assertEquals(0, s.rcIn[4]);
+        assertEquals(s.idleUs, s.rcIn[4]);
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void cancelMidPressReleasesInTheNextFrame(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void cancelMidPressReleasesInTheNextFrame(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         assertEquals(RESULT_WORKING, s.request(GEAR, 1));
         intoPress(s, GEAR, 40);
         s.so.cancel(RESULT_NO_FC, s.t);
         assertEquals(RESULT_NO_FC, s.so.result(GEAR));
         long at = s.t + 1;
         s.runFor(5000);
-        assertEquals(0, s.firstFrameValueFrom(at, 6));
+        assertEquals(s.idleUs, s.firstFrameValueFrom(at, 6));
         assertEquals(1, s.pressCount(GEAR));
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void twoRequestsAtOnceArePressedOneAfterTheOther(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void twoRequestsAtOnceArePressedOneAfterTheOther(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
         assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
         assertEquals(RESULT_WORKING, s.so.result(REAR_DIFF));
@@ -250,9 +263,9 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void repeatAndOppositeOfTheRunningRequest(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void repeatAndOppositeOfTheRunningRequest(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
         intoPress(s, FRONT_DIFF, 20);
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1), "a repeat is the same request");
@@ -267,9 +280,9 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void aChangeOfMindBeforeThePressPressesNothing(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void aChangeOfMindBeforeThePressPressesNothing(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         assertEquals(RESULT_WORKING, s.request(GEAR, 1));
         assertEquals(RESULT_DONE, s.request(GEAR, 0), "still off, nothing was pressed");
         assertEquals(RESULT_WORKING, s.request(GEAR, 1));
@@ -296,9 +309,9 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void aQueuedRequestIsReplacedByANewerOne(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void aQueuedRequestIsReplacedByANewerOne(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         assertEquals(RESULT_WORKING, s.request(GEAR, 1));
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1)); // queued behind the gear
         assertEquals(RESULT_DONE, s.request(FRONT_DIFF, 0), "the newest wish: already off; the queued 'on' is dropped");
@@ -328,10 +341,8 @@ class SwitchedOutputsTest {
 
     @ParameterizedTest
     @ValueSource(ints = { 20, 50 })
-    void anExplicitIdleValueInsteadOfTheRelease(int hz) {
-        OutputsConfig c = OutputsConfig.defaults();
-        c.idleUs = 1000;
-        RoverOutputsSim s = new RoverOutputsSim(c, hz, 3);
+    void theDefaultRestValueIsSentOnTheSwitchedChannels(int hz) {
+        RoverOutputsSim s = new RoverOutputsSim(OutputsConfig.defaults(), hz, 3);
         s.runFor(2500);
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
         assertEquals(RESULT_DONE, s.runUntilResult(FRONT_DIFF, 3000));
@@ -343,6 +354,45 @@ class SwitchedOutputsTest {
         assertEquals(1000, last[6]);
         assertEquals(0, last[5], "lights: released until asked");
         assertEquals(0, last[7], "not ours");
+    }
+
+    /**
+     * Rest value 0 on the real Pixhawk (measured): the released channel keeps reading 1900 after the first press, the
+     * script never re-arms and ignores every later press. Should someone configure 0 again, a request ends
+     * DID_NOT_MOVE after exactly two presses, the output is never flipped twice and nothing is retried.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void restValueZeroOnTheRealPixhawkEndsDidNotMoveWithoutADoubleToggle(int hz) {
+        OutputsConfig c = OutputsConfig.defaults();
+        c.idleUs = 0;
+        RoverOutputsSim s = new RoverOutputsSim(c, hz, 11);
+        assertTrue(s.releaseKeepsLast);
+        s.runFor(2500);
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
+        assertEquals(RESULT_DONE, s.runUntilResult(FRONT_DIFF, 3000), "the very first press still works");
+        s.runFor(500);
+        assertEquals(1900, s.rcIn[3], "released, but the Pixhawk keeps the last override");
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 0));
+        assertEquals(RESULT_DID_NOT_MOVE, s.runUntilResult(FRONT_DIFF, 6000));
+        assertEquals(3, s.pressCount(FRONT_DIFF), "one press, then two for the request that failed");
+        assertEquals(1, s.toggleCount(3), "never flipped back by a late or doubled press");
+        assertEquals(1, s.risesAbove1800[3], "the Pixhawk only ever saw one rise");
+        assertEquals(RoverOutputsSim.MAX, s.output[3]);
+        assertEquals(RESULT_DONE, s.request(FRONT_DIFF, 1), "it reads what is true");
+        s.runFor(10_000);
+        assertEquals(3, s.pressCount(FRONT_DIFF), "nothing retried on its own");
+        assertEquals(1, s.toggleCount(3));
+        // the same rover with the rest value 1000: the second change works
+        RoverOutputsSim ok = new RoverOutputsSim(OutputsConfig.defaults(), hz, 11);
+        ok.runFor(2500);
+        assertEquals(RESULT_WORKING, ok.request(FRONT_DIFF, 1));
+        assertEquals(RESULT_DONE, ok.runUntilResult(FRONT_DIFF, 3000));
+        ok.runFor(500);
+        assertEquals(RESULT_WORKING, ok.request(FRONT_DIFF, 0));
+        assertEquals(RESULT_DONE, ok.runUntilResult(FRONT_DIFF, 3000));
+        assertEquals(2, ok.pressCount(FRONT_DIFF));
+        assertEquals(2, ok.toggleCount(3));
     }
 
     @Test
@@ -411,9 +461,9 @@ class SwitchedOutputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { 20, 50 })
-    void lightsArePassedThrough(int hz) {
-        RoverOutputsSim s = booted(hz);
+    @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
+    void lightsArePassedThrough(int hz, int idleUs) {
+        RoverOutputsSim s = booted(hz, idleUs);
         for (int[] f : s.frames) assertEquals(0, f[5], "released before any request");
         s.locked = true;
         s.armed = true;
@@ -446,15 +496,22 @@ class SwitchedOutputsTest {
 
     @Test
     void channelsItDoesNotOwnAreReleased() {
-        SwitchedOutputs so = new SwitchedOutputs(OutputsConfig.defaults(), null);
-        for (int ch : new int[] { 1, 2, 7, 8, 12 }) {
-            assertFalse(so.owns(ch));
-            assertEquals(0, so.channelUs(ch, 100));
+        for (int idle : new int[] { 1000, 0 }) {
+            OutputsConfig c = OutputsConfig.defaults();
+            c.idleUs = idle;
+            SwitchedOutputs so = new SwitchedOutputs(c, null);
+            for (int ch : new int[] { 1, 2, 7, 8, 12 }) {
+                assertFalse(so.owns(ch));
+                assertEquals(0, so.channelUs(ch, 100), "not ours: released");
+            }
+            for (int ch : new int[] { 3, 4, 6 }) {
+                assertTrue(so.owns(ch));
+                assertEquals(idle, so.channelUs(ch, 100), "diffs and gear at rest");
+            }
+            assertTrue(so.owns(5));
+            assertEquals(0, so.channelUs(5, 100), "lights: released until asked");
         }
-        for (int ch : new int[] { 3, 4, 5, 6 }) {
-            assertTrue(so.owns(ch));
-            assertEquals(0, so.channelUs(ch, 100));
-        }
+        assertEquals(1000, OutputsConfig.defaults().idleUs, "the real rover rests at 1000");
     }
 
     @Test
