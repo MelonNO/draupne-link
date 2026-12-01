@@ -132,10 +132,11 @@ unpack_release() {
     [[ -n "$BUNDLE" && -f "$BUNDLE" ]] || die "no program archive (draupne-rover-<version>.tar.gz) given or next to $HERE"
     say "Program archive: $BUNDLE"
     act mkdir -p "$OPT/releases"
-    local tmp
-    tmp="$(mktemp -d "${TMPDIR:-/tmp}/draupne-rover-unpack.XXXXXX")"
-    trap 'rm -rf "$tmp"' RETURN
-    tar -xzf "$BUNDLE" -C "$tmp" --strip-components=1 || die "the program archive is damaged: $BUNDLE"
+    # first into a temporary folder: what it is (VERSION), the templates read from there (SRC)
+    UNPACK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/draupne-rover-unpack.XXXXXX")"
+    local tmp="$UNPACK_TMP"
+    tar --no-same-owner -xzf "$BUNDLE" -C "$tmp" --strip-components=1 || die "the program archive is damaged: $BUNDLE"
+    SRC="$tmp"
     [[ -f "$tmp/VERSION" && -x "$tmp/bin/rover-pi" ]] || die "not a rover program archive (no VERSION or bin/rover-pi): $BUNDLE"
     compgen -G "$tmp/lib/*.jar" >/dev/null || die "the program archive has no lib/*.jar: $BUNDLE"
     if grep -lq $'\r' "$tmp/bin/rover-pi" "$tmp"/*.sh 2>/dev/null; then die "the archive's scripts have Windows line ends (CR): rebuild it"; fi
@@ -151,7 +152,9 @@ unpack_release() {
     say "Unpacking release $NEW_BUILD"
     local incoming="$OPT/releases/.incoming-$NEW_BUILD"
     act rm -rf "$incoming"
-    act cp -a "$tmp" "$incoming"
+    act mkdir -p "$incoming"
+    act tar --no-same-owner -xzf "$BUNDLE" -C "$incoming" --strip-components=1
+    act chmod -R u=rwX,go=rX "$incoming"
     act touch "$incoming/.complete"
     act rm -rf "$NEW_REL"
     act mv -T "$incoming" "$NEW_REL"
@@ -194,7 +197,7 @@ install_java() {
     if [[ -n "$JRE" ]]; then install_bundled_jre; fi
     if system_java_ok; then
         say "Java: the system's java is 21 or newer."
-    elif [[ -x "$OPT/jre/bin/java" ]] || { ((DRY)) && [[ -n "$JRE" ]]; }; then
+    elif [[ -f "$OPT/jre/bin/java" ]] || { ((DRY)) && [[ -n "$JRE" ]]; }; then
         say "Java: the bundled runtime in $OPT/jre (the system has no Java 21)."
     elif apt_install openjdk-21-jre-headless; then
         CHANGED=1
@@ -220,9 +223,9 @@ install_bundled_jre() {
     say "Unpacking Java runtime ${WANT_JRE:-?} (SHA-256 checked)"
     act rm -rf "$OPT/jre.new" "$OPT/jre.old"
     act mkdir -p "$OPT/jre.new"
-    act tar -xzf "$JRE" -C "$OPT/jre.new" --strip-components=1
+    act tar --no-same-owner -xzf "$JRE" -C "$OPT/jre.new" --strip-components=1
     if ((!DRY)); then
-        [[ -x "$OPT/jre.new/bin/java" ]] || die "the Java runtime archive has no bin/java"
+        [[ -f "$OPT/jre.new/bin/java" ]] || die "the Java runtime archive has no bin/java"
         if ((!FAKE)); then "$OPT/jre.new/bin/java" -version >/dev/null 2>&1 || die "the unpacked Java runtime does not run on this machine ($(uname -m))"; fi
         printf 'VERSION=%s\nSHA256=%s\n' "${WANT_JRE:-unknown}" "$sum" > "$OPT/jre.new/.draupne-jre"
     fi
@@ -254,7 +257,7 @@ setup_modemmanager() {
         return 0
     fi
     local rules
-    rules="$(cat "$NEW_REL/$UDEV_NAME" 2>/dev/null || cat "$HERE/$UDEV_NAME")"
+    rules="$(cat "$SRC/$UDEV_NAME")"
     if put_file "$UDEV" 644 "$rules"; then
         say "ModemManager told to leave flight controllers' USB ports alone: $UDEV"
         manifest_add "file $UDEV_NAME"
@@ -279,7 +282,7 @@ setup_state_and_conf() {
     else
         say "Settings: making $CONF with the defaults"
         local defaults
-        defaults="$(cat "$NEW_REL/draupne-rover.conf" 2>/dev/null || cat "$HERE/draupne-rover.conf")"
+        defaults="$(cat "$SRC/draupne-rover.conf")"
         put_file "$CONF" 644 "$defaults" || true
         manifest_add "file conf"
         CHANGED=1
@@ -290,7 +293,7 @@ setup_unit() {
     local groups=() g
     for g in dialout video; do group_exists "$g" && groups+=("$g"); done
     local template unit
-    template="$(cat "$NEW_REL/$SERVICE.service" 2>/dev/null || cat "$HERE/$SERVICE.service")"
+    template="$(cat "$SRC/$SERVICE.service")"
     unit="${template//@USER@/$USER_NAME}"
     if ((${#groups[@]})); then
         unit="$(printf '%s\n' "$unit" | sed "s/^SupplementaryGroups=.*/SupplementaryGroups=${groups[*]}/")"
@@ -413,6 +416,8 @@ main() {
         esac
     done
     set_paths
+    UNPACK_TMP=""
+    trap 'if [[ -n "$UNPACK_TMP" ]]; then rm -rf "$UNPACK_TMP"; fi' EXIT
     if ((!DRY && !FAKE)) && [[ "$(id -u)" != 0 ]]; then die "run it as root: sudo $0 ..."; fi
     ((DRY)) && say "DRY RUN: nothing is changed."
     ((FAKE)) && say "TEST ROOT $ROOT: files there, system commands only printed."
@@ -431,7 +436,6 @@ main() {
 
     check_user
     unpack_release
-    if ((DRY)) && [[ ! -d "$NEW_REL" ]]; then NEW_REL="$(dirname "$BUNDLE")"; fi # nothing unpacked: read the templates from beside it
     install_java
     install_ffmpeg
     setup_groups

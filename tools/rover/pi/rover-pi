@@ -133,6 +133,10 @@ extra=()
 jvm=()
 [[ -n "${cfg[JAVA_OPTS]:-}" ]] && read -r -a jvm <<< "${cfg[JAVA_OPTS]}"
 
+classpath="$release/lib/*"
+# Git Bash on Windows (tools/rover/test/install-test.sh): a Windows java needs a Windows path
+if command -v cygpath >/dev/null 2>&1; then classpath="$(cygpath -w "$release/lib")\*"; fi
+
 build="$(sed -n 's/^BUILD=//p' "$release/VERSION" 2>/dev/null || true)"
 say "build ${build:-unknown}, java $java"
 cmd=("$java"
@@ -141,7 +145,7 @@ cmd=("$java"
     -Djava.io.tmpdir="$tmp"
     -XX:+ExitOnOutOfMemoryError
     "${jvm[@]}"
-    -cp "$release/lib/*"
+    -cp "$classpath"
     "$MAIN_CLASS" "${prog[@]}" "${extra[@]}" "$@")
 if [[ "$dry" == 1 ]]; then
     printf '%q ' "${cmd[@]}"; printf '\n'
