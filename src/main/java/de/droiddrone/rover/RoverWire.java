@@ -1,0 +1,168 @@
+package de.droiddrone.rover;
+
+import java.nio.ByteBuffer;
+
+/**
+ * The rover-only packets between DRAUPNE Link (PC) and the rover's Pi program. Everything else on the link is the
+ * phone's protocol unchanged, so a PC or phone that does not know these numbers never sees them asked for.
+ *
+ * <p>These are packet PAYLOADS: the caller frames them like any other packet of that number. Every payload starts
+ * with a version byte and may grow at its end; a reader takes what it knows and ignores the rest.
+ *
+ * <p>Plain Java, no AWT: the Pi program is headless.
+ */
+public final class RoverWire {
+    private RoverWire() {}
+
+    /** Pi to PC, 5 times a second: what the rover's own parts are doing. */
+    public static final byte ROVER_STATE = 0x48;
+    /** PC to Pi while the pilot aims the camera (at most 20 a second), and once all-zero when the stick is let go. */
+    public static final byte ROVER_AIM = 0x49;
+    /** PC to Pi: set one thing. Repeated until {@link State#lastSetSeq} names its {@link Set#seq}. */
+    public static final byte ROVER_SET = 0x4A;
+    // reserved for later: 0x4B ROVER_CAM (photo, record, files), 0x4C CRUMBS (column follow)
+
+    public static final int VERSION = 1;
+
+    // ------------------------------------------------------------------ the switched outputs
+    /** The four switched outputs, in the order of {@link State#aux}. */
+    public static final int FRONT_DIFF = 0, REAR_DIFF = 1, GEAR = 2, LIGHTS = 3, AUX_COUNT = 4;
+
+    /** Where a switched output really is, read back from the Pixhawk's output, never assumed from the command. */
+    public static final int POS_UNKNOWN = 0;
+    /** At its "off" end: diff open, low gear, lights off. */
+    public static final int POS_OFF = 1;
+    /** At its "on" end: diff locked, high gear, lights on. */
+    public static final int POS_ON = 2;
+    /** Not at an end (moving, or left in between): no throttle while a diff or the gear reads this. */
+    public static final int POS_BETWEEN = 3;
+
+    // ------------------------------------------------------------------ ROVER_SET items
+    /** Items 0-3 are the switched outputs above, value 0 = off end, 1 = on end. */
+    public static final int SET_THROTTLE_LIMIT = 16; // value: percent of full throttle, 5..100
+    /** value 1 = lock (nothing is sent to the Pixhawk that could move the rover), 0 = unlock. Only while disarmed. */
+    public static final int SET_LOCK = 32;
+
+    public static final int RESULT_NONE = 0, RESULT_DONE = 1, RESULT_REFUSED_SPEED = 2, RESULT_REFUSED_LOCKED = 3,
+            RESULT_NO_FC = 4, RESULT_DID_NOT_MOVE = 5, RESULT_REFUSED_ARMED = 6, RESULT_UNKNOWN_ITEM = 7,
+            RESULT_WORKING = 8;
+
+    // ------------------------------------------------------------------ ROVER_STATE flags
+    /** The Pi's lock is on: no stick, arm, mode or output command goes to the Pixhawk. */
+    public static final int FLAG_LOCKED = 1;
+    public static final int FLAG_FC_LINK = 2;
+    public static final int FLAG_CAMERA = 4;
+    /** Throttle is held at neutral by the interlock (a diff or the gear is not at an end, or has just been moved). */
+    public static final int FLAG_THROTTLE_BLOCKED = 8;
+    public static final int FLAG_ARMED = 16;
+    public static final int FLAG_GIMBAL = 32;
+
+    /** Pi to PC. */
+    public static final class State {
+        public int flags;
+        public final int[] aux = new int[AUX_COUNT];      // POS_*
+        /** Camera direction against the rover's nose, hundredths of a degree, + = right / up. */
+        public int gimbalYawCd, gimbalPitchCd;
+        /** Zoom times ten (10 = 1.0x); 0 = unknown. */
+        public int zoomX10;
+        public int throttleLimitPct = 100;
+        /** The Pixhawk's outputs 1-6 in microseconds; 0 = unknown. */
+        public final int[] servoUs = new int[6];
+        public int lastSetSeq, lastSetResult;
+        public int piTempC;
+        /** Age of the newest stick frame from the PC when this was written, ms (65535 = none). */
+        public int stickAgeMs = 0xFFFF;
+        /** The rover software's own number (the M of "-rover.M"). */
+        public int roverSw;
+
+        public boolean has(int flag) { return (flags & flag) != 0; }
+
+        public byte[] encode() {
+            ByteBuffer b = ByteBuffer.allocate(32);
+            b.put((byte) VERSION).put((byte) flags);
+            b.put((byte) ((aux[0] & 3) | (aux[1] & 3) << 2 | (aux[2] & 3) << 4 | (aux[3] & 3) << 6));
+            b.putShort((short) gimbalYawCd).putShort((short) gimbalPitchCd).putShort((short) zoomX10);
+            b.put((byte) throttleLimitPct);
+            for (int us : servoUs) b.putShort((short) us);
+            b.putShort((short) lastSetSeq).put((byte) lastSetResult).put((byte) piTempC);
+            b.putShort((short) stickAgeMs).putShort((short) roverSw);
+            byte[] out = new byte[b.position()];
+            b.flip();
+            b.get(out);
+            return out;
+        }
+
+        /** Null when the payload is too short or of a version this code cannot read. */
+        public static State decode(byte[] p, int off, int len) {
+            if (p == null || off < 0 || len < 30 || off + len > p.length) return null;
+            ByteBuffer b = ByteBuffer.wrap(p, off, len);
+            if ((b.get() & 0xFF) < 1) return null;
+            State s = new State();
+            s.flags = b.get() & 0xFF;
+            int a = b.get() & 0xFF;
+            for (int i = 0; i < AUX_COUNT; i++) s.aux[i] = (a >> (2 * i)) & 3;
+            s.gimbalYawCd = b.getShort();
+            s.gimbalPitchCd = b.getShort();
+            s.zoomX10 = b.getShort() & 0xFFFF;
+            s.throttleLimitPct = b.get() & 0xFF;
+            for (int i = 0; i < 6; i++) s.servoUs[i] = b.getShort() & 0xFFFF;
+            s.lastSetSeq = b.getShort() & 0xFFFF;
+            s.lastSetResult = b.get() & 0xFF;
+            s.piTempC = b.get();
+            s.stickAgeMs = b.getShort() & 0xFFFF;
+            s.roverSw = b.getShort() & 0xFFFF;
+            return s;
+        }
+    }
+
+    /** PC to Pi: camera aim as rates, so a lost packet only shortens a move. */
+    public static final class Aim {
+        /** -100..100 percent of the full rate; + = right, up, zoom in. */
+        public int yawRate, pitchRate, zoomRate;
+        public boolean lookForward, lookBack;
+
+        public byte[] encode() {
+            return new byte[] { (byte) VERSION, (byte) clamp(yawRate), (byte) clamp(pitchRate), (byte) clamp(zoomRate),
+                    (byte) ((lookForward ? 1 : 0) | (lookBack ? 2 : 0)) };
+        }
+
+        public static Aim decode(byte[] p, int off, int len) {
+            if (p == null || off < 0 || len < 5 || off + len > p.length || (p[off] & 0xFF) < 1) return null;
+            Aim a = new Aim();
+            a.yawRate = clamp(p[off + 1]);
+            a.pitchRate = clamp(p[off + 2]);
+            a.zoomRate = clamp(p[off + 3]);
+            a.lookForward = (p[off + 4] & 1) != 0;
+            a.lookBack = (p[off + 4] & 2) != 0;
+            return a;
+        }
+
+        private static int clamp(int v) { return Math.max(-100, Math.min(100, v)); }
+    }
+
+    /** PC to Pi: set one thing. */
+    public static final class Set {
+        public int seq, item, value;
+
+        public Set() {}
+
+        public Set(int seq, int item, int value) {
+            this.seq = seq & 0xFFFF;
+            this.item = item;
+            this.value = value;
+        }
+
+        public byte[] encode() {
+            return new byte[] { (byte) VERSION, (byte) (seq >> 8), (byte) seq, (byte) item, (byte) (value >> 8), (byte) value };
+        }
+
+        public static Set decode(byte[] p, int off, int len) {
+            if (p == null || off < 0 || len < 6 || off + len > p.length || (p[off] & 0xFF) < 1) return null;
+            Set s = new Set();
+            s.seq = (p[off + 1] & 0xFF) << 8 | (p[off + 2] & 0xFF);
+            s.item = p[off + 3] & 0xFF;
+            s.value = (p[off + 4] & 0xFF) << 8 | (p[off + 5] & 0xFF);
+            return s;
+        }
+    }
+}
