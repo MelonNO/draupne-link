@@ -30,8 +30,9 @@ import java.util.concurrent.locks.LockSupport;
  * <p>Latency: a picture waits in the mailbox only while the one before is still being sent. Its packets are spread
  * over at most half a frame time (plain) / one frame time (key; the phone uses three) at four / two times the stream's
  * bitrate, never slower; once a newer picture is waiting the rest goes at the plain-frame pace. At most
- * {@link #MAX_WAITING} pictures wait; more, and the waiting ones are dropped and plain frames are skipped up to the next
- * key frame (a decoder can't use them without the ones dropped).
+ * {@link #MAX_WAITING} pictures wait, none longer than {@link #MAX_WAIT_MS}; past that the waiting ones are dropped and
+ * plain frames are skipped up to the next key frame (a decoder can't use them without the ones dropped) - a delay that
+ * grows is never kept.
  */
 public final class PiVideoSender implements AutoCloseable {
     /** Where the packets go: the link's sender (as UdpSender.sendPacket - a numbered packet gets its number there). */
@@ -39,8 +40,13 @@ public final class PiVideoSender implements AutoCloseable {
         void send(byte[] packet);
     }
 
-    /** More pictures than this waiting: they are dropped (see the class comment). */
-    public static final int MAX_WAITING = 2;
+    /**
+     * More pictures than this waiting, or the oldest older than {@link #MAX_WAIT_MS}: they are dropped and plain frames
+     * skipped up to the next key frame (see the class comment). Normally none or one waits; a few only behind a key
+     * frame's two copies in bad coverage mode, and they drain at the plain-frame pace.
+     */
+    public static final int MAX_WAITING = 6;
+    public static final long MAX_WAIT_MS = 250;
     /** Parity per group of this many packets (the PC's FrameAssembler.PARITY_GROUP). */
     static final int PARITY_GROUP = 8;
     /** A key frame's packets are spread over at most this many frame times (the phone: 3; latency first here). */
@@ -61,6 +67,7 @@ public final class PiVideoSender implements AutoCloseable {
     private volatile int rsPlain, rsKey;
     private volatile boolean front;
     private volatile int defaultWidth = 1280, defaultHeight = 720;
+    private volatile boolean paceKey = true, pacePlain = true;
 
     // sender thread state
     private final FecSender fec = new FecSender();
@@ -98,7 +105,8 @@ public final class PiVideoSender implements AutoCloseable {
         framesIn++;
         countIn(au);
         synchronized (lock) {
-            if (waiting.size() >= MAX_WAITING) {
+            AnnexB.AccessUnit oldest = waiting.peek();
+            if (waiting.size() >= MAX_WAITING || (oldest != null && au.closedNs - oldest.closedNs > MAX_WAIT_MS * 1_000_000L)) {
                 framesDropped += waiting.size();
                 waiting.clear();
                 if (!au.keyFrame) {
@@ -181,6 +189,16 @@ public final class PiVideoSender implements AutoCloseable {
     public void setDefaultSize(int w, int h) {
         defaultWidth = w;
         defaultHeight = h;
+    }
+
+    /**
+     * The phone's pacing (on by default): a key frame's packets spread over up to a frame time, a plain frame's over
+     * up to half of one at four times the bitrate (at least 4 Mbit/s). Off: each picture leaves as one burst - the
+     * least delay, but a weak 4G uplink drops the ends of bursts (why the phone paces).
+     */
+    public void setPacing(boolean keyFrames, boolean plainFrames) {
+        paceKey = keyFrames;
+        pacePlain = plainFrames;
     }
 
     /** The config's "front camera" bit (the PC mirrors the picture): false for the rover's camera. */
@@ -541,7 +559,7 @@ public final class PiVideoSender implements AutoCloseable {
         long frameNs = 1_000_000_000L / Math.max(1, fpsIn);
         long rate = Math.max(100_000L, kbpsIn * 1000L);
         long bits = UdpCommon.packetLength * 8L * 1_000_000_000L;
-        if (packets <= 2) return 0;
+        if (packets <= 2 || !(keyFrame ? paceKey : pacePlain)) return 0;
         if (keyFrame && weak) {
             long gap = bits / Math.max(150_000L, rate * 5 / 4);
             long fastest = bits / Math.max(1_000_000L, 2L * rate);
