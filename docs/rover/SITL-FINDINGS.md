@@ -243,10 +243,27 @@ armed and drove as before; a ch8 override sent while driving put it in HOLD 0.33
 (ch8 unchanged) was accepted and it drove again; then the Pi died: **throttle output at 1500 after 0.86 s, HOLD after
 1.54 s**; when the Pi came back it stayed in HOLD.
 
+## k. What the Pi must never send (found on the way)
+
+What I did: driving in MANUAL at 1650 with the real values, the Pi changed what it sent (overrides kept flowing at
+20 Hz): (k1) throttle channel 2 as 0 with steering still 1500; (k2) every channel 1-8 as 0; (k3) throttle 900.
+
+What it showed:
+- **k1 - throttle "released" (0) while other channels are still sent: THE ROVER KEEPS DRIVING.** RC2 kept reading
+  1650, the throttle output stayed 1660, no failsafe, no HOLD - 10 s watched. With no receiver, "release" leaves the
+  last value in place (as in g.), and the steering override keeps the RC input "fresh", so the RC failsafe never
+  comes. **The Pi must never send 0 on channel 1 or 2**; "no input" is 1500.
+- k2 - every channel 0: the same as the Pi dying (no override counts as RC input any more): input neutral ~1.1 s,
+  throttle output 1500 at 1.38 s, HOLD at 2.57 s.
+- k3 - throttle 900 (below `FS_THR_VALUE 910`): the RC failsafe condition at once - steering and throttle input
+  dropped immediately (throttle output 1500 at 0.40 s, the slew ramp), HOLD at 1.59 s (`FS_TIMEOUT`). Any throttle
+  value below 910 is a stop, never full reverse.
+
 ## What the Pi must do (from the above)
 
 1. Speak as system id 255 (`MAV_GCS_SYSID`); heartbeat 1 Hz; overrides 20 Hz: ch1 steering, **ch2 throttle**, every
-   unused channel 1-8 as 65535 (ignore) - never 0 - and **never channel 8**.
+   unused channel 1-8 as 65535 (ignore) - never 0 - and **never channel 8**. **Never 0 on ch1 or ch2: a throttle
+   "released" with 0 keeps the rover driving at its last value (k1).** Clamp sticks to 1101..1901.
 2. Send 1500/1500 before arming (ArduRover refuses otherwise) and before every switch to MANUAL (it drives within
    0.1 s otherwise). Never the forced arm (21196).
 3. Arm by MAV_CMD_COMPONENT_ARM_DISARM in MANUAL or HOLD; the rover boots into HOLD by its RC failsafe and needs

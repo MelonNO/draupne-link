@@ -769,6 +769,50 @@ class RoverSitlExperiments {
         }
     }
 
+    // ------------------------------------------------------------------ k. what the Pi must never send
+
+    /** Throttle "released" (0) while driving, every channel 0, and a throttle below FS_THR_VALUE. */
+    @Test
+    void k_neverSend() throws Exception {
+        try (Run r = new Run("k-never-send", PIXHAWK)) {
+            r.sitl.awaitReady(90_000);
+            r.armManual();
+            String[] what = {"throttle (ch2) sent as 0, steering 1500 still sent", "every channel 1-8 sent as 0",
+                    "throttle 900 (below FS_THR_VALUE 910)"};
+            for (int k = 0; k < 3; k++) {
+                r.pi.steer = 1500;
+                r.pi.throttle = 1500;
+                r.pi.revive();
+                r.sleep(1000);
+                r.mode(0);
+                if (!r.fc.armedFlag()) r.arm(true);
+                r.pi.throttle = 1650;
+                r.w.await(() -> r.w.speed > 2.0, 10_000);
+                r.sleep(500);
+                r.w.mark();
+                r.w.log("driving " + r.w.speed + ", now: " + what[k]);
+                if (k == 0) {
+                    r.pi.throttle = 0;
+                } else if (k == 1) {
+                    r.pi.throttle = 0;
+                    r.pi.steer = 0;
+                    for (int i = 0; i < 8; i++) r.pi.extra[i] = 0;
+                } else {
+                    r.pi.throttle = 900;
+                }
+                long tn = r.w.await(() -> Math.abs(r.w.servo[1] - 1500) <= 5, 5000);
+                long th = r.w.await(() -> r.w.mode == 4, 5000);
+                r.w.log("RESULT k" + (k + 1) + ": throttle output 1500 after " + tn + " ms, HOLD after " + th + " ms; " + r.w.outputs(2)
+                        + " " + r.w.rcIn(3) + " speed " + r.w.speed);
+                java.util.Arrays.fill(r.pi.extra, -1);
+            }
+            r.pi.steer = 1500;
+            r.pi.throttle = 1500;
+            r.sleep(1000);
+            r.arm(false);
+        }
+    }
+
     // ------------------------------------------------------------------ h. telemetry rates
 
     @Test
