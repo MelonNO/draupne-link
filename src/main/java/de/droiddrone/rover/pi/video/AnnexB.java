@@ -133,6 +133,11 @@ public final class AnnexB {
         return !idleOff;
     }
 
+    /** Bytes of the picture in hand so far (its NAL units and the one being read). */
+    public int pendingBytes() {
+        return auLen + (inNal ? nalLen : 0);
+    }
+
     /** Changes each time a parameter set changes. */
     public int parameterSetsVersion() {
         return paramsVersion;

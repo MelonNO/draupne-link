@@ -39,7 +39,10 @@ public final class RtspSource implements AutoCloseable {
         public String url;
         /** "tcp" (default: survives a routed, jittery path) or "udp"; only for rtsp:// URLs. */
         public String transport = "tcp";
-        /** The pipe quiet this long closes a picture (AnnexB.idle); 0 = only the exact rule (one frame interval more). */
+        /**
+         * The pipe quiet this long closes a picture (AnnexB.idle), 1 ms more per 16 kB of it; 0 = only the exact rule
+         * (one frame interval more).
+         */
         public long idleNs = 3_000_000L;
         /** No byte for this long: ffmpeg is restarted (a routed path's jitter of several 100 ms is well inside it). */
         public long stallMs = STALL_MS;
@@ -250,7 +253,9 @@ public final class RtspSource implements AutoCloseable {
                 gotBytes = true;
                 bytes += n;
                 parse.feed(buf, 0, n);
-                if (opt.idleNs > 0 && quietFor(in, opt.idleNs)) parse.idle();
+                // a big picture (a key frame: 66 kB, more than a pipe holds) comes in several writes: a little longer
+                // quiet before it counts as whole - 1 ms more per 16 kB in hand
+                if (opt.idleNs > 0 && quietFor(in, opt.idleNs + parse.pendingBytes() / 16384 * 1_000_000L)) parse.idle();
             }
         } catch (IOException e) {
             if (running) lastError = "read: " + e.getMessage();
