@@ -108,6 +108,52 @@ final class DroneIcons {
         };
     }
 
+    /**
+     * Rover work (2026-12-01): a ground vehicle's mode as the chip - ArduRover's numbers: HOLD as HOLD, RTL / SMART RTL,
+     * GUIDED; MANUAL, ACRO and STEERING are driven by the pilot (none); anything else AUTOPILOT. A copter's as above.
+     */
+    static int apCodeOf(int arduMode, boolean ground) {
+        if (!ground) return apCodeOf(arduMode);
+        if (arduMode < 0) return AP_NONE;
+        return switch (arduMode) {
+            case de.droiddrone.rover.RoverRules.MODE_HOLD, de.droiddrone.rover.RoverRules.MODE_LOITER -> AP_LOITER;
+            case de.droiddrone.rover.RoverRules.MODE_RTL, de.droiddrone.rover.RoverRules.MODE_SMART_RTL -> AP_RTL;
+            case de.droiddrone.rover.RoverRules.MODE_GUIDED -> AP_GUIDED;
+            case de.droiddrone.rover.RoverRules.MODE_MANUAL, de.droiddrone.rover.RoverRules.MODE_ACRO,
+                 de.droiddrone.rover.RoverRules.MODE_STEERING -> AP_NONE;
+            default -> AP_OTHER;
+        };
+    }
+
+    /** Rover work: the ground vehicle's mark - an axle on two wheels - drawn under a sign (sign units, +-12 its box). */
+    static final Shape GROUND_AXLE = path("M-6,0 H6");
+    static final Shape GROUND_WHEELS = wheels();
+
+    private static Shape wheels() {
+        Area a = new Area(circle(2.6, -6, 0));
+        a.add(new Area(circle(2.6, 6, 0)));
+        return a;
+    }
+
+    /**
+     * Rover work: the ground vehicle's mark under its sign at (x, y) - two wheels on an axle, in c with a dark rim, so a
+     * rover is told from a drone on the map and in the lists whatever its state. Callers draw the sign as for a drone.
+     */
+    static void paintGroundMark(Graphics2D g, double x, double y, double scale, Color c) {
+        AffineTransform saved = g.getTransform();
+        Object aa = g.getRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING);
+        g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+        try {
+            g.translate(x, y + 13.5 * scale);
+            g.scale(scale, scale);
+            halo(g, GROUND_AXLE, c, 1.6f, BasicStroke.CAP_ROUND);
+            body(g, GROUND_WHEELS, c, true, WHITE, 1.0f);
+        } finally {
+            g.setTransform(saved);
+            if (aa != null) g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, aa);
+        }
+    }
+
     /** The corner badges (sets.py BADGES, the queued arrow aside). */
     enum Badge {
         LAUNCH, BATTERY, OVERDUE, LISTENING, VIRTUAL;

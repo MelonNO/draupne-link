@@ -20,6 +20,9 @@ public final class SendHome {
     /** This PC's pilot link to an ArduPilot drone that answers, its fresh status armed: it can be sent home. */
     public static boolean answersArmed(ControlLink l, long now) {
         if (l == null) return false;
+        // rover work (2026-12-01): no RTL to a ground vehicle yet (not rover-correct): it isn't sent home, its link just
+        // ends - its Pi stops it (HOLD) when the PC goes silent
+        if (l.vehicleForCommands().ground()) return false;
         FcTelemetry t = l.getTelemetry();
         FcTelemetry.Status st = t.getStatus();
         de.droiddrone.common.FcInfo fc = l.getFcInfo();

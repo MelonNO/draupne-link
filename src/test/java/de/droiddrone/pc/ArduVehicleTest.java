@@ -110,7 +110,7 @@ class ArduVehicleTest {
         assertNull(ArduVehicle.resolve(null, true), "nothing known on a rover's link: not known");
         FcInfo bf = new FcInfo(FcInfo.FC_VARIANT_BETAFLIGHT, 4, 5, 1, 0, 1, 46, 0);
         assertEquals(ArduVehicle.COPTER, ArduVehicle.resolve(bf, false));
-        assertNull(ArduVehicle.resolve(bf, true), "a rover is ArduPilot only");
+        assertEquals(ArduVehicle.COPTER, ArduVehicle.resolve(bf, true), "Betaflight's word wins over a hint");
         assertEquals(ArduVehicle.ROVER, ArduVehicle.ofMavType(10));
         assertEquals(ArduVehicle.COPTER, ArduVehicle.ofMavType(2));
     }

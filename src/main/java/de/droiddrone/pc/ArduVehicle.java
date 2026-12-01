@@ -178,7 +178,7 @@ public enum ArduVehicle {
      * <ul>
      *   <li>ArduPilot / PX4 known: a ground MAV_TYPE is ROVER; a flying one COPTER (the FC's word wins over a hint); with
      *   a rover hint and the type not said (0): null.</li>
-     *   <li>Betaflight / INAV known: COPTER; with a rover hint null (a rover is ArduPilot only).</li>
+     *   <li>Betaflight / INAV known: COPTER (a rover is ArduPilot only; a wrong hint must not keep a drone's sticks).</li>
      *   <li>Nothing known: COPTER, or null with a rover hint.</li>
      * </ul>
      */
@@ -189,7 +189,7 @@ public enum ArduVehicle {
             if (RoverRules.isGround(type)) return ROVER;
             return roverHint && type <= 0 ? null : COPTER;
         }
-        if (variant == FcInfo.FC_VARIANT_BETAFLIGHT || variant == FcInfo.FC_VARIANT_INAV) return roverHint ? null : COPTER;
+        if (variant == FcInfo.FC_VARIANT_BETAFLIGHT || variant == FcInfo.FC_VARIANT_INAV) return COPTER;
         return roverHint ? null : COPTER;
     }
 

@@ -53,6 +53,11 @@ final class FleetCards {
                     heightM, state, overdue, follower, DroneIcons.AP_NONE);
         }
 
+        /** Rover work (2026-12-01): a ground vehicle's card - its name is a rover's (RoverAlpha ...): the name is the kind. */
+        boolean ground() {
+            return de.droiddrone.pc.Names.kindOf(name) == de.droiddrone.pc.Names.Kind.ROVER;
+        }
+
         /** This card with its AUTOPILOT sign's code (DroneIcons.AP_*; AP_NONE: none). */
         Card withAutopilot(int code) {
             if (code == autopilot) return this;

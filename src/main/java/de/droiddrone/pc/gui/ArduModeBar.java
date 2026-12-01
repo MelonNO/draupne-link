@@ -2,6 +2,7 @@ package de.droiddrone.pc.gui;
 
 import de.droiddrone.common.FcCommand;
 import de.droiddrone.pc.ArduModes;
+import de.droiddrone.pc.ArduVehicle;
 import de.droiddrone.pc.FcTelemetry;
 
 import javax.swing.BoxLayout;
@@ -21,6 +22,9 @@ import java.util.function.Predicate;
  * while the connected drone is ArduPilot; the mode it is in now is lit. One press sends the command (a mode set
  * twice is the same mode); the flight controller's answer comes back through the telemetry and a refusal turns the
  * button red for a moment. Nothing here runs on the stick or video path.
+ * <p>
+ * Rover work (2026-12-01): for a ground vehicle the bar offers MANUAL and STOP (ArduRover's HOLD) only - its own
+ * numbers; the Copter buttons are hidden and send nothing. A vehicle not known yet: no bar.
  */
 final class ArduModeBar extends JPanel {
     static final int WIDTH = 30, HEIGHT = 22;
@@ -34,17 +38,31 @@ final class ArduModeBar extends JPanel {
         LAND("LND", "LAND here", ArduModes.LAND),
         // 2026-12-01 (Q-78, the pilot: "continue"): GO after LOI on a running route goes on from where it was, as
         // ArduPilot does - before, the tip said START (and GO sent it) as if from the first point
-        START("GO", "Route: GO. After LOI or II: on from where it was", ArduModes.AUTO);
+        START("GO", "Route: GO. After LOI or II: on from where it was", ArduModes.AUTO),
+        // rover work: a ground vehicle's two, ArduRover's numbers
+        MANUAL("MAN", "MANUAL: drive by the sticks", de.droiddrone.rover.RoverRules.MODE_MANUAL, true),
+        STOP("STP", "STOP: hold here", de.droiddrone.rover.RoverRules.MODE_HOLD, true);
 
         final String label, tip;
         final int mode;
+        /** A ground vehicle's button (shown for a rover only); the others are a copter's. */
+        final boolean ground;
 
         Action(String label, String tip, int mode) {
+            this(label, tip, mode, false);
+        }
+
+        Action(String label, String tip, int mode, boolean ground) {
             this.label = label;
             this.tip = tip;
             this.mode = mode;
+            this.ground = ground;
         }
     }
+
+    /** Rover work: the bar is a ground vehicle's (MANUAL, STOP) - else a copter's, as before. */
+    private boolean groundBar;
+    private final java.awt.Component[] struts = new java.awt.Component[Action.values().length];
 
     private final Predicate<byte[]> send;
     private final Button[] buttons = new Button[Action.values().length];
@@ -68,9 +86,25 @@ final class ArduModeBar extends JPanel {
             b.addActionListener(e -> press(a));
             buttons[a.ordinal()] = b;
             add(b);
-            add(javax.swing.Box.createVerticalStrut(3));
+            struts[a.ordinal()] = javax.swing.Box.createVerticalStrut(3);
+            add(struts[a.ordinal()]);
         }
+        showButtons(false);
         setVisible(false);
+    }
+
+    /** Rover work: a ground vehicle's buttons or a copter's. */
+    private void showButtons(boolean ground) {
+        groundBar = ground;
+        for (Action a : Action.values()) {
+            buttons[a.ordinal()].setVisible(a.ground == ground);
+            struts[a.ordinal()].setVisible(a.ground == ground);
+        }
+    }
+
+    /** Rover work: the bar shows a ground vehicle's buttons. */
+    boolean groundBar() {
+        return groundBar;
     }
 
     /**
@@ -84,11 +118,14 @@ final class ArduModeBar extends JPanel {
             case LAND -> FcCommand.mode(ArduModes.LAND);
             case START -> modeNow == ArduModes.AUTO ? FcCommand.simple(FcCommand.PAUSE)
                     : paused && modeNow == ArduModes.LOITER ? FcCommand.simple(FcCommand.CONTINUE) : FcCommand.simple(FcCommand.MISSION_START);
+            case MANUAL -> FcCommand.mode(ArduVehicle.ROVER.manualMode());
+            case STOP -> FcCommand.mode(ArduVehicle.ROVER.stopMode());
         };
     }
 
     void press(Action a) {
         if (!isVisible()) return; // GU-8: hidden (not this PC's own ArduPilot drone): a press sends nothing
+        if (a.ground != groundBar) return; // rover work: a copter's button never sends to a rover, nor a rover's to a copter
         byte[] c = commandFor(a);
         if (!send.test(c)) return;
         // 2026-12-01 (Q-78): LOI on a running route holds it as GO's own PAUSE does - the next GO goes on (CONTINUE);
@@ -137,8 +174,23 @@ final class ArduModeBar extends JPanel {
      * the mode; the buttons are the pilot's alone.
      */
     void update(FcTelemetry.Status s, int arduMode, FcTelemetry.CommandAck ack, long now, boolean ownDrone) {
+        update(s, arduMode, ack, now, ownDrone, ArduVehicle.COPTER);
+    }
+
+    /**
+     * As above; vehicle (rover work: ControlLink.vehicle): a ground vehicle's bar is MANUAL and STOP; null - a rover's
+     * link whose FC isn't known yet - no bar.
+     */
+    void update(FcTelemetry.Status s, int arduMode, FcTelemetry.CommandAck ack, long now, boolean ownDrone, ArduVehicle vehicle) {
         lastNow = now;
-        boolean ardu = ownDrone && s != null && s.isArduPilot();
+        boolean ardu = ownDrone && s != null && s.isArduPilot() && vehicle != null;
+        boolean ground = vehicle != null && vehicle.ground();
+        if (ardu && ground != groundBar) {
+            showButtons(ground);
+            paused = false;
+            refused = null;
+            revalidate();
+        }
         if (ardu != isVisible()) setVisible(ardu);
         if (!ardu) return;
         int mode = arduMode;
@@ -173,6 +225,7 @@ final class ArduModeBar extends JPanel {
     }
 
     boolean lit(Action a) {
+        if (a.ground != groundBar) return false; // rover work: the other vehicle's buttons are never lit
         return a == Action.START ? modeNow == ArduModes.AUTO : modeNow == a.mode;
     }
 

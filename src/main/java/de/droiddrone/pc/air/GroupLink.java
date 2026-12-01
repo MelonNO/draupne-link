@@ -701,6 +701,8 @@ public final class GroupLink implements AutoCloseable {
     void send(String drone, byte[] inner) {
         InetSocketAddress to = phones.get(drone);
         if (to == null || !open) return;
+        // rover work (2026-12-01): the fleet's orders (group, AUTOLAUNCH, its RTL) are Copter's - never to a rover
+        if (de.droiddrone.pc.Names.kindOf(drone) == de.droiddrone.pc.Names.Kind.ROVER) return;
         // 2026-11-26 (Q-99 flyable demo, safety): while only virtual drones may be reached (DEMO's wedge: this group's
         // ground is made up), nothing goes to any other address - every fleet command passes here
         if (virtualOnly.getAsBoolean() && (to.getAddress() == null || !to.getAddress().isLoopbackAddress())) {

@@ -424,6 +424,8 @@ public class ControlLink {
         this.remotePort = remotePort;
         this.localPort = localPort;
         this.key = config.getKey();
+        // rover work: the vehicle picked is a rover's (RoverAlpha ...) - its sticks wait for its FC's word from the start
+        this.roverNamed = Names.kindOf(config.getString(Names.PHONE_NAME_KEY)) == Names.Kind.ROVER;
     }
 
     /** Ask for the video stream (call before start). hevc = request H.265, else H.264. */
@@ -2172,6 +2174,9 @@ public class ControlLink {
     /** @return true if sent (a phone app that takes them, the link up) */
     public boolean sendIdleSticks(short[] channels) {
         if (channels.length < 4 || channels.length > FcCommon.MAX_SUPPORTED_RC_CHANNEL_COUNT) return false;
+        // rover work: a ground vehicle's idle sticks rest in the centre - never full reverse
+        ArduVehicle v = vehicleForCommands();
+        if (v.ground() && !ArduVehicle.sticksSafe(channels, true, 0)) return false;
         if (!sticksWanted() || !(everReady || configReceived && isConnected())) return false;
         if (telemetry.getPhonePcBuild() < IDLE_STICKS_MIN_PC_BUILD) return false;
         try {
