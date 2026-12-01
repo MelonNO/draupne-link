@@ -17,6 +17,8 @@
  *  Modified for DRAUPNE Link (F-070d): upstream's Mavlink with the pace of its stick frames (setRcMinPeriod,
  *  setRcChannelsOverride) kept by RcPace on the monotonic clock - on the wall clock, a clock set back N seconds
  *  dropped every stick frame for N seconds. Nothing else is changed.
+ *  2026-11-26 (AG-FCGAP): setRcChannelsOverride sends the channels as unsigned fields (RcOverride): the PC's "ignore"
+ *  (0xFFFF) threw, and no stick frame went out while a mode taken over in the air was kept.
  */
 
 package de.droiddrone.flight;
@@ -28,6 +30,7 @@ import android.location.LocationManager;
 
 import com.MAVLink.MAVLinkPacket;
 import com.MAVLink.Messages.MAVLinkPayload;
+import com.MAVLink.common.msg_adsb_vehicle;
 import com.MAVLink.common.msg_attitude;
 import com.MAVLink.common.msg_autopilot_version;
 import com.MAVLink.common.msg_battery_status;
@@ -79,7 +82,9 @@ public class Mavlink {
     private int fcVersionMajor;
     private int fcVersionMinor;
     private int fcVersionPatchLevel;
-    private FcInfo fcInfo;
+    // DRAUPNE Link, 2026-12-01 F-247: volatile - the serial thread reads it for each heartbeat's word to the PC, the
+    // mavlink and Udp threads set it (isInitialized)
+    private volatile FcInfo fcInfo;
     private final boolean isMavlink2;
     private int threadsId;
     private boolean isHeartBeatReceived;
@@ -197,19 +202,27 @@ public class Mavlink {
             log("Start Mavlink thread - OK");
             while (id == threadsId) {
                 try {
+                    // DRAUPNE Link (fleet AP-5): a ground station's heartbeat once a second while the phone's rules are in
+                    // charge (the PC heard, or the phone's own link-loss plan running): ArduPilot's GCS failsafe fires only
+                    // when this app itself has stopped
+                    if (isHeartBeatReceived && gcsAlive.getAsBoolean()) sendGcsHeartbeat();
                     if (!isInitialized()) {
                         if (isHeartBeatReceived) getFcVersion();
                         Thread.sleep(timerDelayMs);
                         continue;
                     }
                     if (fcVariant == FcInfo.FC_VARIANT_ARDUPILOT) {
-                        if (runGetOsdConfig) {
-                            if (fcParams.isFcConfigInitialized()) {
+                        // DRAUPNE Link (SITL lab, 2026-11-24): the FC's config read by itself, as for PX4 - not only when
+                        // the PC asks for the OSD's. The stick map (RCMAP_*) and the telemetry streams wait for it, and
+                        // DRAUPNE Link never asks for the OSD config: the pilot's sticks never reached an ArduPilot drone
+                        // (no RC override without the stick map) and its attitude, battery and GPS were never asked for.
+                        if (!fcParams.isFcConfigInitialized()) {
+                            fcParams.initializeFcConfig();
+                        } else {
+                            cameraRecordVideoChannel = fcParams.getOptionChannelForValue(FcCommon.AP_RC_OPTION_CAMERA_RECORD_VIDEO);
+                            if (runGetOsdConfig) {
                                 runGetOsdConfig = false;
                                 fcParams.sendOsdConfig();
-                                cameraRecordVideoChannel = fcParams.getOptionChannelForValue(FcCommon.AP_RC_OPTION_CAMERA_RECORD_VIDEO);
-                            } else {
-                                fcParams.initializeFcConfig();
                             }
                         }
                     }else if (fcVariant == FcInfo.FC_VARIANT_PX4) {
@@ -245,7 +258,7 @@ public class Mavlink {
         if (paramIdStr == null || paramIdStr.isEmpty() || paramIdStr.length() > 16) return;
         byte[] paramId = new byte[16];
         System.arraycopy(paramIdStr.getBytes(StandardCharsets.US_ASCII), 0, paramId, 0, paramIdStr.length());
-        MAVLinkPacket packet = new msg_param_request_read((short)-1, config.getMavlinkTargetSysId(), targetComponent,
+        MAVLinkPacket packet = new msg_param_request_read((short)-1, targetSys(), targetComponent,
                 paramId, config.getMavlinkGcsSysId(), componentId, isMavlink2).pack();
         packet.seq = getSequence();
         serial.writeDataMavlink(packet.encodePacket());
@@ -253,7 +266,7 @@ public class Mavlink {
 
     private void getFcVersion(){
         MAVLinkPacket packet = new msg_command_long(msg_autopilot_version.MAVLINK_MSG_ID_AUTOPILOT_VERSION, 0, 0, 0, 0, 0, 0,
-                MAV_CMD.MAV_CMD_REQUEST_MESSAGE, config.getMavlinkTargetSysId(), targetComponent, (short)0, config.getMavlinkGcsSysId(), componentId, isMavlink2).pack();
+                MAV_CMD.MAV_CMD_REQUEST_MESSAGE, targetSys(), targetComponent, (short)0, config.getMavlinkGcsSysId(), componentId, isMavlink2).pack();
         packet.seq = getSequence();
         serial.writeDataMavlink(packet.encodePacket());
     }
@@ -315,7 +328,7 @@ public class Mavlink {
 
     private void setMessageInterval(int messageId, int intervalUs){
         MAVLinkPacket packet = new msg_command_long(messageId, intervalUs, 0, 0, 0, 0, 0,
-                MAV_CMD.MAV_CMD_SET_MESSAGE_INTERVAL, config.getMavlinkTargetSysId(), targetComponent,
+                MAV_CMD.MAV_CMD_SET_MESSAGE_INTERVAL, targetSys(), targetComponent,
                 (short)0, config.getMavlinkGcsSysId(), componentId, isMavlink2).pack();
         packet.seq = getSequence();
         serial.writeDataMavlink(packet.encodePacket());
@@ -340,18 +353,683 @@ public class Mavlink {
         channels[rcMapPitch] = pitch;
         channels[rcMapYaw] = yaw;
         channels[rcMapThrottle] = throttle;
-        MAVLinkPacket packet = new msg_rc_channels_override(channels[0], channels[1], channels[2], channels[3],
-                rcCount > 4 ? channels[4] : Utils.UINT16_MAX, rcCount > 5 ? channels[5] : Utils.UINT16_MAX,
-                rcCount > 6 ? channels[6] : Utils.UINT16_MAX, rcCount > 7 ? channels[7] : Utils.UINT16_MAX,
-                config.getMavlinkTargetSysId(), targetComponent,
-                rcCount > 8 ? channels[8] : 0, rcCount > 9 ? channels[9] : 0,
-                rcCount > 10 ? channels[10] : 0, rcCount > 11 ? channels[11] : 0,
-                rcCount > 12 ? channels[12] : 0, rcCount > 13 ? channels[13] : 0,
-                rcCount > 14 ? channels[14] : 0, rcCount > 15 ? channels[15] : 0,
-                rcCount > 16 ? channels[16] : 0, rcCount > 17 ? channels[17] : 0,
+        // 2026-11-26 (AG-FCGAP): the channels as unsigned fields (RcOverride). Given as the shorts they are, the PC's
+        // "ignore" (0xFFFF: the mode channel while a mode taken over in the air is kept, Q-4) went as -1, the pack threw,
+        // and no override went out at all until the mode switch moved - the pilot's sticks never reached ArduPilot
+        int[] v = de.droiddrone.common.RcOverride.fields(channels);
+        MAVLinkPacket packet = new msg_rc_channels_override(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7],
+                targetSys(), targetComponent,
+                v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15], v[16], v[17],
                 config.getMavlinkGcsSysId(), componentId, isMavlink2).pack();
         packet.seq = getSequence();
         serial.writeDataMavlink(packet.encodePacket());
+    }
+
+    // ------------------------------------------------------------------ DRAUPNE Link (fleet)
+
+    /** Fleet AP-5: whether this app's rules are in charge now (Udp: the PC heard, or a link-loss plan running). */
+    private volatile java.util.function.BooleanSupplier gcsAlive = () -> false;
+    /** The commands sent for the pilot (FcCommand) whose COMMAND_ACK goes back to the PC as a record. */
+    private final java.util.Set<Integer> awaitingAck = java.util.Collections.synchronizedSet(new java.util.HashSet<Integer>());
+    static final int MAV_TYPE_GCS = 6, MAV_AUTOPILOT_INVALID = 8, MAV_STATE_ACTIVE = 4;
+    /** MAV_MODE_FLAG_CUSTOM_MODE_ENABLED: DO_SET_MODE's first parameter for an autopilot's own mode numbers. */
+    static final int CUSTOM_MODE_ENABLED = 1;
+    /** ArduPilot Copter's mode numbers this class sets itself (the rest come from the PC as numbers). */
+    static final int COPTER_AUTO = 3, COPTER_LOITER = 5;
+
+    private volatile int customModeNow = -1;
+    private volatile long heartbeatAtMs;
+    /** The FC's own system id, from its heartbeat; -1 before the first. */
+    private volatile int fcSysId = -1;
+
+    /**
+     * Fleet AP-7: the system id every message to the FC is addressed to - its own, from its heartbeat. Each drone of a
+     * fleet has a SYSID_THISMAV of its own (follow, ADS-B); upstream always sent to 1, which a drone with another id
+     * ignores. Before the first heartbeat: the Config's (1).
+     */
+    private short targetSys() {
+        int id = fcSysId;
+        return (short) (id > 0 ? id : config.getMavlinkTargetSysId());
+    }
+
+    /** The FC's armed flag from a heartbeat no older than 3 s (elapsedRealtime); false otherwise. */
+    public boolean armedNow(long nowMs) {
+        return isArmed && heartbeatAtMs != 0 && nowMs - heartbeatAtMs <= FcArmedState.MAVLINK_FRESH_MS;
+    }
+
+    /** The FC's flight mode (its heartbeat's custom mode), -1 before the first. */
+    public int customModeNow() {
+        return customModeNow;
+    }
+
+    /** A 3D fix or better (GPS_RAW_INT), said within 3 s: the last fix of an FC that stopped talking is none. */
+    public boolean gnssOk() {
+        long at = gpsRawAtMs;
+        return checkGpsFix() && at != 0 && android.os.SystemClock.elapsedRealtime() - at <= FcArmedState.MAVLINK_FRESH_MS;
+    }
+
+    /** Fleet: when the FC last sent its attitude, SYS_STATUS and GPS_RAW_INT (elapsedRealtime, 0 never). */
+    private volatile long attitudeAtMs, sysStatusAtMs, gpsRawAtMs;
+
+    /**
+     * DRAUPNE Link (2026-11-24): the FC's own place with a 3D fix - GLOBAL_POSITION_INT while GPS_RAW_INT says 3D or
+     * better - and when (elapsedRealtime, 0 never). Before, only a Betaflight FC's GPS was the drone's place for the PCs'
+     * map; an ArduPilot drone stood where its phone's own location said (in the SITL lab: the launch point).
+     */
+    private volatile long positionFixAtMs;
+    private volatile int fixLatE7, fixLonE7;
+
+    public long positionFixAtMs() {
+        return positionFixAtMs;
+    }
+
+    public int fixLatE7() {
+        return fixLatE7;
+    }
+
+    public int fixLonE7() {
+        return fixLonE7;
+    }
+
+    /** The FC's armed word is fresh: a heartbeat within 3 s. */
+    boolean armedKnown(long nowMs) {
+        return heartbeatAtMs != 0 && nowMs - heartbeatAtMs <= FcArmedState.MAVLINK_FRESH_MS;
+    }
+
+    /** Known DISARMED: a fresh heartbeat that says so (not known counts as armed). */
+    boolean disarmedKnown(long nowMs) {
+        return armedKnown(nowMs) && !isArmed;
+    }
+
+    /** How old the oldest of the attitude, SYS_STATUS and GPS_RAW_INT is, ms; Long.MAX_VALUE if one never came. */
+    long fcDataAgeMs(long nowMs) {
+        long a = attitudeAtMs, s = sysStatusAtMs, g = gpsRawAtMs;
+        if (a == 0 || s == 0 || g == 0) return Long.MAX_VALUE;
+        return Math.max(0, nowMs - Math.min(a, Math.min(s, g)));
+    }
+
+    /** An ArduPilot flight controller is on the port and known (its version read). */
+    public boolean isArduPilot() {
+        return isInitialized() && fcVariant == FcInfo.FC_VARIANT_ARDUPILOT;
+    }
+
+    public void setGcsAlive(java.util.function.BooleanSupplier alive) {
+        gcsAlive = alive == null ? () -> false : alive;
+    }
+
+    private void sendGcsHeartbeat() {
+        MAVLinkPacket packet = new msg_heartbeat(0, (short) MAV_TYPE_GCS, (short) MAV_AUTOPILOT_INVALID, (short) 0,
+                (short) MAV_STATE_ACTIVE, (short) 3, config.getMavlinkGcsSysId(), componentId, isMavlink2).pack();
+        packet.seq = getSequence();
+        serial.writeDataMavlink(packet.encodePacket());
+    }
+
+    /** ADSB_VEHICLE's flags and kinds (MAVLink common): coords, altitude, heading, velocity, callsign valid; GNSS height; a UAV. */
+    static final int ADSB_VALID_COORDS = 1, ADSB_VALID_ALTITUDE = 2, ADSB_VALID_HEADING = 4, ADSB_VALID_VELOCITY = 8,
+            ADSB_VALID_CALLSIGN = 16, ADSB_ALTITUDE_GEOMETRIC = 1, ADSB_EMITTER_UAV = 14;
+
+    /**
+     * DRAUPNE Link (fleet) FD-8 / AC-11: the other DRAUPNE drones to the FC as ADS-B targets, one ADSB_VEHICLE each
+     * (its address, place, height above sea level, course and speeds; callsign "DL" and the address in hex). ArduPilot
+     * takes them with ADSB_TYPE set and avoids them with AVD_ENABLE; without those it ignores them. False: no ArduPilot.
+     */
+    public boolean adsbTraffic(de.droiddrone.common.group.Traffic t) {
+        if (t == null || !isArduPilot()) return false;
+        for (de.droiddrone.common.group.Traffic.Entry e : t.entries) {
+            byte[] callsign = new byte[9];
+            byte[] name = String.format("DL%06X", e.address & 0xffffff).getBytes(StandardCharsets.US_ASCII);
+            System.arraycopy(name, 0, callsign, 0, Math.min(8, name.length));
+            int flags = ADSB_VALID_COORDS | ADSB_VALID_ALTITUDE | ADSB_VALID_VELOCITY | ADSB_VALID_CALLSIGN
+                    | (e.horSpeedMs >= 0.3 ? ADSB_VALID_HEADING : 0);
+            MAVLinkPacket packet = new msg_adsb_vehicle(e.address, (int) Math.round(e.lat * 1e7), (int) Math.round(e.lon * 1e7),
+                    (int) Math.round(e.altAmsl * 1000), (int) Math.round(e.headingDeg * 100) % 36000,
+                    (int) Math.max(0, Math.min(65535, Math.round(e.horSpeedMs * 100))),
+                    (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, Math.round(e.verSpeedMs * 100))),
+                    flags, 0, (short) ADSB_ALTITUDE_GEOMETRIC, callsign, (short) ADSB_EMITTER_UAV, (short) Math.min(255, e.ageS),
+                    config.getMavlinkGcsSysId(), componentId, isMavlink2).pack();
+            packet.seq = getSequence();
+            serial.writeDataMavlink(packet.encodePacket());
+        }
+        return true;
+    }
+
+    /** Fleet AP-6: the pilot's command from the PC (FcCommand), on the receive thread. False: no MAVLink FC to give it to. */
+    public boolean command(de.droiddrone.common.FcCommand c) {
+        if (c == null || !isInitialized() || fcVariant != FcInfo.FC_VARIANT_ARDUPILOT) return false;
+        switch (c.kind) {
+            case de.droiddrone.common.FcCommand.MODE:
+                setMode(c.mode);
+                break;
+            case de.droiddrone.common.FcCommand.MISSION_START:
+                setMode(COPTER_AUTO);
+                commandLong(MAV_CMD.MAV_CMD_MISSION_START, 0, 0);
+                break;
+            case de.droiddrone.common.FcCommand.PAUSE:
+                setMode(COPTER_LOITER);
+                break;
+            case de.droiddrone.common.FcCommand.CONTINUE:
+                setMode(COPTER_AUTO);
+                break;
+            case de.droiddrone.common.FcCommand.GO_LOOK: { // fleet AP-12: there at its height, the camera on the spot
+                // the height it has, as a number: ArduPilot DENIES a reposition whose height is NaN (SITL 4.7.3)
+                float h = de.droiddrone.common.FcCommand.goLookHeight(relAltM);
+                if (Float.isNaN(h)) {
+                    telemetryOutputBuffer.offer(new TelemetryData(de.droiddrone.common.FcCommand.ACK_RECORD,
+                            de.droiddrone.common.FcCommand.ack(192, 4))); // MAV_RESULT_FAILED: its height not known
+                    return true;
+                }
+                ownStop.asked(COPTER_GUIDED); // Q-62 (2026-11-25): the mode it changes to is the PC's
+                commandInt(192, -1, 1, (int) Math.round(c.lat * 1e7), (int) Math.round(c.lon * 1e7), h, (short) 6); // DO_REPOSITION, change mode
+                commandInt(195, 0, 0, (int) Math.round(c.lat * 1e7), (int) Math.round(c.lon * 1e7), 0f, (short) 6); // DO_SET_ROI_LOCATION, on the ground
+                break;
+            }
+            case de.droiddrone.common.FcCommand.BARO_CAL: { // fleet Q-7 (2026-11-25): a reserve's barometer at its launch
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (!armedKnown(now) || armedNow(now)) { // known disarmed only: never in the air
+                    telemetryOutputBuffer.offer(new TelemetryData(de.droiddrone.common.FcCommand.ACK_RECORD,
+                            de.droiddrone.common.FcCommand.ack(MAV_CMD_PREFLIGHT_CALIBRATION, 2))); // MAV_RESULT_DENIED
+                    return true;
+                }
+                awaitingAck.add(MAV_CMD_PREFLIGHT_CALIBRATION);
+                send(new msg_command_long(0, 0, 1, 0, 0, 0, 0, MAV_CMD_PREFLIGHT_CALIBRATION, targetSys(), targetComponent,
+                        (short) 0, config.getMavlinkGcsSysId(), componentId, isMavlink2).pack()); // param3 1: the barometer alone
+                break;
+            }
+            default:
+                return false;
+        }
+        log("Command from the PC to the FC: " + c.kind + (c.kind == de.droiddrone.common.FcCommand.MODE ? " mode " + c.mode : ""));
+        return true;
+    }
+
+    /** MAV_CMD_PREFLIGHT_CALIBRATION (param3 1: ground pressure, the barometer) - fleet Q-7. */
+    static final int MAV_CMD_PREFLIGHT_CALIBRATION = 241;
+
+    /** ArduPilot's mode by its number (MAV_CMD_DO_SET_MODE); the phone's own link-loss rules use it too. */
+    public void setMode(int customMode) {
+        ownStop.asked(customMode); // Q-62 (2026-11-25): the phone's (or its PC's) mode, not ArduPilot's own
+        commandLong(MAV_CMD.MAV_CMD_DO_SET_MODE, CUSTOM_MODE_ENABLED, customMode);
+    }
+
+    /** COMMAND_INT: a place in whole 1e7 degrees (DO_REPOSITION, DO_SET_ROI_LOCATION); frame 6 = heights above home. */
+    private void commandInt(int command, float p1, float p2, int lat, int lon, float z, short frame) {
+        awaitingAck.add(command);
+        send(new com.MAVLink.common.msg_command_int(p1, p2, 0, Float.NaN, lat, lon, z, command, targetSys(), targetComponent, frame,
+                (short) 0, (short) 0, config.getMavlinkGcsSysId(), componentId, isMavlink2).pack());
+    }
+
+    private void commandLong(int command, float p1, float p2) {
+        awaitingAck.add(command);
+        MAVLinkPacket packet = new msg_command_long(p1, p2, 0, 0, 0, 0, 0, command, targetSys(), targetComponent,
+                (short) 0, config.getMavlinkGcsSysId(), componentId, isMavlink2).pack();
+        packet.seq = getSequence();
+        serial.writeDataMavlink(packet.encodePacket());
+    }
+
+    /** Fleet: when the PC last used the tunnel (elapsedRealtime), 0: never - the FC's answers go to it only then. */
+    private volatile long tunnelUsedAtMs;
+    private boolean tunnelRefusedSaid;
+
+    /**
+     * Fleet (MavTunnel): frames from the PC (the pilot's session, the buffer thread) - each one MavTunnel lists is
+     * written to the FC as it came; anything else is dropped and said once.
+     */
+    public void tunnelFromPc(byte[] data) {
+        if (!isArduPilot()) return;
+        tunnelUsedAtMs = android.os.SystemClock.elapsedRealtime();
+        de.droiddrone.common.MavTunnel.split(data, 0, data.length, (d, off, len) -> {
+            // AP-10: logs on the ground only - known DISARMED (a stale heartbeat read as "not armed" let a log read start in the air)
+            boolean disarmed = disarmedKnown(android.os.SystemClock.elapsedRealtime());
+            if (de.droiddrone.common.MavTunnel.isLogRequest(de.droiddrone.common.MavTunnel.msgId(d, off, len)) && !disarmed) return;
+            if (de.droiddrone.common.MavTunnel.toFc(d, off, len, disarmed)) {
+                serial.writeDataMavlink(java.util.Arrays.copyOfRange(d, off, off + len));
+            } else if (!tunnelRefusedSaid) {
+                tunnelRefusedSaid = true;
+                log("A MAVLink message from the PC not written to the FC (not one the tunnel carries): id "
+                        + de.droiddrone.common.MavTunnel.msgId(d, off, len));
+            }
+        });
+    }
+
+    /** An FC message the PC's tunnel wants, while it is open. */
+    private void tunnelToPc(MAVLinkPacket packet) {
+        long used = tunnelUsedAtMs;
+        if (used == 0 || android.os.SystemClock.elapsedRealtime() - used > de.droiddrone.common.MavTunnel.OPEN_MS) return;
+        if (!de.droiddrone.common.MavTunnel.toPc(packet.msgid)) return;
+        Udp u = udp;
+        if (u != null) u.sendTunnel(packet.encodePacket());
+    }
+
+    // ---- fleet FD-1 / FL-2: what the PC's fleet link needs of the FC, and the follower's targets
+
+    private volatile double altAmslM = Double.NaN, homeAmslM = Double.NaN, velN, velE, velU, latExact, lonExact;
+    private volatile int batteryPercent = 255;
+    static final int COPTER_GUIDED = 4;
+    /** MAV_FRAME_GLOBAL_INT: heights above sea level, as the PC plans them. */
+    static final short FRAME_GLOBAL_INT = 5;
+    /** SET_POSITION_TARGET's type mask: no acceleration, no yaw rate (and no yaw: +0x400). */
+    static final int MASK_POS_VEL = 0x1C0 | 0x800, MASK_NO_YAW = 0x400, MASK_NO_VEL = 0x38;
+
+    /** The drone as its FC says, for the PC's fleet report (FleetStatus). */
+    void fillStatus(de.droiddrone.common.FleetStatus s, long now) {
+        s.lat = latExact;
+        s.lon = lonExact;
+        s.altAmsl = Double.isNaN(altAmslM) ? 0 : altAmslM;
+        s.velE = velE;
+        s.velN = velN;
+        s.velU = velU;
+        s.battery = batteryPercent;
+        s.mode = customModeNow < 0 || customModeNow > 254 ? 255 : customModeNow;
+        s.homeAmsl = Double.isNaN(homeAmslM) ? 0 : homeAmslM;
+        s.rtlAltDm = rtlAltCmRead < 0 ? -1 : (int) Math.round(rtlAltCmRead / 10.0); // RT-9: as ArduPilot answered
+        if (armedNow(now)) s.flags |= de.droiddrone.common.FleetStatus.ARMED;
+        if (gnssOk()) s.flags |= de.droiddrone.common.FleetStatus.GNSS;
+        if (disarmedKnown(now)) s.flags |= de.droiddrone.common.FleetStatus.LANDED; // a stale heartbeat is neither
+        int[] r = uploads.pcStatus(); // the PC's newest block - also while the phone's own rally upload follows it
+        if (r[0] >= 0) {
+            s.routeBlock = r[0];
+            s.routeState = r[1];
+            s.routePercent = r[2];
+        }
+    }
+
+    /** Height above sea level now (GLOBAL_POSITION_INT), NaN before. */
+    double altAmslNow() {
+        return altAmslM;
+    }
+
+    double latNow() {
+        return latExact;
+    }
+
+    double lonNow() {
+        return lonExact;
+    }
+
+    double batteryNow() {
+        return batteryPercent == 255 ? Double.NaN : batteryPercent;
+    }
+
+    /** Q-2: the pack's voltage as SYS_STATUS last said it (mV; 0 not known). */
+    private volatile int batteryMv;
+
+    /**
+     * Q-2 (2026-11-25): the low battery warning - the PC's OSD's LOW BATTERY (CellVolts.low per cell) - from a SYS_STATUS
+     * no older than 3 s; false while not known.
+     */
+    boolean batteryLowNow() {
+        int mv = batteryMv, cells = batteryCellCountDetected;
+        long at = sysStatusAtMs;
+        if (mv <= 0 || cells <= 0 || at == 0 || android.os.SystemClock.elapsedRealtime() - at > FcArmedState.MAVLINK_FRESH_MS) return false;
+        return de.droiddrone.common.CellVolts.low(mv / 1000.0 / cells);
+    }
+
+    /**
+     * Q-28 (2026-11-25, the pilot: "Respect avoidance"): ArduPilot's own stops as a follower sees them - the mode its
+     * heartbeat shows and its avoidance's COLLISION words (sent to every ground station, no stream to ask for).
+     */
+    private final de.droiddrone.common.group.FcOwnStop ownStop = new de.droiddrone.common.group.FcOwnStop();
+
+    /** Q-28: ArduPilot's avoidance holds the drone now (FcOwnStop.avoiding): a follower's GUIDED waits. */
+    boolean avoidingNow(long nowMs) {
+        return ownStop.avoiding(nowMs);
+    }
+
+    /**
+     * Q-62 (2026-11-25, the pilot: "Keep ArduPilot's RTL"): ArduPilot takes the drone home by a way of its own - an RTL
+     * this phone didn't ask for, or the LAND after it (FcOwnStop.ownWayHome): a follower leaves it to it.
+     */
+    boolean ownWayHomeNow() {
+        return ownStop.ownWayHome();
+    }
+
+    /**
+     * Fleet FL-2: a GUIDED target above sea level with a velocity fed forward (the group's own motion), the nose to yawDeg
+     * (NaN: as it is). ArduPilot holds the last target; the follower sends it five times a second.
+     */
+    void guidedTarget(double lat, double lon, double altAmsl, double yawDeg, double velEast, double velNorth) {
+        if (customModeNow != COPTER_GUIDED) setMode(COPTER_GUIDED);
+        // no velocity given (the exit lane, a step aside): position only. Before, NaN went out as the velocity with the
+        // velocity bits on - ArduPilot drops such a target: a cut-off follower never flew its exit plan (SitlFlowTest)
+        boolean noVel = Double.isNaN(velEast) || Double.isNaN(velNorth);
+        int mask = MASK_POS_VEL | (Double.isNaN(yawDeg) ? MASK_NO_YAW : 0) | (noVel ? MASK_NO_VEL : 0);
+        send(new com.MAVLink.common.msg_set_position_target_global_int(0, (int) Math.round(lat * 1e7), (int) Math.round(lon * 1e7),
+                (float) altAmsl, noVel ? 0f : (float) velNorth, noVel ? 0f : (float) velEast, 0f, 0f, 0f, 0f, Double.isNaN(yawDeg) ? 0f : (float) Math.toRadians(yawDeg),
+                0f, mask, targetSys(), targetComponent, FRAME_GLOBAL_INT, config.getMavlinkGcsSysId(), componentId, isMavlink2).pack());
+    }
+
+    private double guidedSpeedSent = Double.NaN;
+    private boolean guidedSpeedPosOnly;
+    private long guidedSpeedAt;
+
+    /**
+     * DRAUPNE Link (fleet, 2026-11-24): GUIDED's horizontal speed held to the order's (MAV_CMD_DO_CHANGE_SPEED, ground
+     * speed). Without it every target went at WPNAV_SPEED - a cut-off follower's exit lane, proven at 8 m/s, at 20 once
+     * Drone setup raised WPNAV_SPEED. ArduPilot sets GUIDED's speed back to WPNAV_SPEED when it starts a kind of target
+     * (position only, position + velocity), so it is sent again on a new speed or kind of target, and every 2 s (every
+     * 0.5 s until the FC says GUIDED). No speed named (NaN): the FC's own.
+     */
+    void guidedSpeed(double speedMs, boolean posOnly) {
+        if (Double.isNaN(speedMs) || speedMs <= 0) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean same = speedMs == guidedSpeedSent && posOnly == guidedSpeedPosOnly;
+        long again = customModeNow == COPTER_GUIDED ? 2000 : 500;
+        if (same && now - guidedSpeedAt < again) return;
+        guidedSpeedSent = speedMs;
+        guidedSpeedPosOnly = posOnly;
+        guidedSpeedAt = now;
+        commandLong(178, 1, (float) speedMs); // MAV_CMD_DO_CHANGE_SPEED: 1 = ground speed, m/s
+    }
+
+    /** RTL_ALT (cm) as the FC last answered it (PARAM_VALUE); -1 not known. Fleet RT-9: the PC's check before a launch. */
+    private volatile float rtlAltCmRead = -1;
+
+    /**
+     * When RTL_ALT goes to the FC (cm). F-217 (2026-11-26): a height within 50 cm of what the FC reads back is not
+     * written (was 10 cm, 4.7's RTL_ALT_M rounding) - a return height moving by centimetres at every exit plan wrote it
+     * 254 times in one of MobileLima's flights; half a metre is nothing against the 10 m between return layers.
+     */
+    private final de.droiddrone.common.ParamOnce rtlAltOnce = new de.droiddrone.common.ParamOnce(de.droiddrone.common.ParamOnce.RESEND_MS, 50);
+    /** F-217 (2026-11-26): RALLY_INCL_HOME as the FC last answered it (PARAM_VALUE); NaN: not known. */
+    private volatile float rallyInclHomeRead = Float.NaN;
+    /** F-217: RALLY_INCL_HOME 0 goes only while the FC doesn't show it (it went at every rally upload: 216 in one flight). */
+    private final de.droiddrone.common.ParamOnce rallyInclHomeOnce = new de.droiddrone.common.ParamOnce(de.droiddrone.common.ParamOnce.RESEND_MS, 0.5);
+
+    /** RALLY_INCL_HOME 0: RTL goes to the rally point, not home - written only when the FC doesn't show it (F-217). */
+    private void rallyNotHome() {
+        synchronized (rallyInclHomeOnce) { // the receive thread (a PC's rally block, an exit plan) and the 10 Hz thread
+            if (!rallyInclHomeOnce.due(0, rallyInclHomeRead, android.os.SystemClock.elapsedRealtime())) return;
+        }
+        setParam("RALLY_INCL_HOME", 0);
+    }
+
+    /** RTL_ALT (cm above home) for the follower's or lead's way home (AC-41). */
+    void setRtlAltM(double relM) {
+        // 2026-11-25 (test day, AG-PHONE, round 2): on a change only, and again every 2 s while the FC's read-back
+        // (rtlAltCmRead) doesn't show it - the PC's LEAD every 200 ms made two PARAM_SETs a time, a whole flight long
+        synchronized (rtlAltOnce) { // the receive thread (LEAD, EXIT, RETURN) and the 10 Hz thread (a follower's RTL)
+            float read = rtlAltCmRead;
+            if (!rtlAltOnce.due(Math.round(relM * 100), read < 0 ? Double.NaN : read, android.os.SystemClock.elapsedRealtime())) return;
+        }
+        byte[] id = new byte[16];
+        byte[] n = "RTL_ALT".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(n, 0, id, 0, n.length);
+        send(new com.MAVLink.common.msg_param_set((float) Math.round(relM * 100), targetSys(), targetComponent, id, (short) 9,
+                config.getMavlinkGcsSysId(), componentId, isMavlink2).pack());
+        // Copter 4.7 moved RTL_ALT (cm) to RTL_ALT_M (m): both asked, the firmware answers the one it has (found in SITL 4.7.3)
+        setParam("RTL_ALT_M", (float) (Math.round(relM * 10) / 10.0));
+    }
+
+    // ---- fleet area F: what the launch reads and does
+
+    private volatile double rollNow = Double.NaN, pitchNow = Double.NaN, yawNow = Double.NaN, relAltM = Double.NaN;
+    private volatile long sensorsPresent, sensorsHealth;
+    /** MAV_SYS_STATUS_SENSOR bits: gyro, accelerometer, magnetometer. */
+    static final long SENSOR_GYRO = 1, SENSOR_ACCEL = 2, SENSOR_MAG = 4;
+    static final int MAV_CMD_ARM_DISARM = 400, MAV_CMD_NAV_TAKEOFF = 22;
+    /** COMPONENT_ARM_DISARM's param2 that disarms whatever the FC thinks (FA16: motors off at once, always). */
+    static final float FORCE_DISARM = 21196f;
+
+    double rollDeg() {
+        return rollNow;
+    }
+
+    double pitchDeg() {
+        return pitchNow;
+    }
+
+    double headingDeg() {
+        return yawNow;
+    }
+
+    /**
+     * DRAUPNE Link (2026-11-24): the heading for the PCs' map - ATTITUDE's yaw when fresh, else the course over the ground
+     * while it moves (over 2 m/s, a fresh fix); NaN: neither. Before, the map had none for an ArduPilot drone it didn't
+     * fly ("the arrow points the wrong direction unless piloted").
+     */
+    double headingForMap(long nowMs) {
+        long a = attitudeAtMs;
+        if (a != 0 && nowMs - a <= FcArmedState.MAVLINK_FRESH_MS && !Double.isNaN(yawNow)) return yawNow;
+        long p = positionFixAtMs;
+        double n = velN, e = velE;
+        if (p != 0 && nowMs - p <= FcArmedState.MAVLINK_FRESH_MS && Math.hypot(n, e) > 2) return (Math.toDegrees(Math.atan2(e, n)) + 360) % 360;
+        return Double.NaN;
+    }
+
+    /** DRAUPNE Link (2026-11-24): the FC's flight mode for the PCs' map while its heartbeat is fresh; -1 otherwise. */
+    int modeForMap(long nowMs) {
+        return heartbeatAtMs != 0 && nowMs - heartbeatAtMs <= FcArmedState.MAVLINK_FRESH_MS ? customModeNow : -1;
+    }
+
+    double heightAboveTakeoffM() {
+        return relAltM;
+    }
+
+    double velUp() {
+        return velU;
+    }
+
+    int throttlePercent() {
+        return throttle;
+    }
+
+    /** The IMU (gyro and accelerometer) present and healthy (SYS_STATUS). */
+    boolean imuHealthy() {
+        long need = SENSOR_GYRO | SENSOR_ACCEL;
+        return (sensorsPresent & need) == need && (sensorsHealth & need) == need;
+    }
+
+    /** MAV_SYS_STATUS_PREARM_CHECK: ArduPilot's own pre-arm checks. */
+    static final long SENSOR_PREARM = 0x10000000L;
+
+    /**
+     * ArduPilot says its own pre-arm checks pass (SYS_STATUS' PREARM_CHECK bit healthy; a firmware that doesn't report the
+     * bit counts as passing). Fleet AL-3 / AL-13: a reserve that would be refused is not armed - skipped as FC UNHEALTHY.
+     */
+    boolean preArmOk() {
+        return (sensorsPresent & SENSOR_PREARM) == 0 || (sensorsHealth & SENSOR_PREARM) != 0;
+    }
+
+    /** A compass: present and healthy, or none at all (counted healthy: the GPS puck's is the drone's, D3). */
+    boolean compassHealthy() {
+        return (sensorsPresent & SENSOR_MAG) == 0 || (sensorsHealth & SENSOR_MAG) != 0;
+    }
+
+    /** Fleet AL-12: arm - only the launch sequence asks it, after its checks. */
+    void arm() {
+        commandLong(MAV_CMD_ARM_DISARM, 1, 0);
+    }
+
+    /** Fleet FA16: motors off at once, whatever the FC thinks. */
+    void forceDisarm() {
+        commandLong(MAV_CMD_ARM_DISARM, 0, FORCE_DISARM);
+    }
+
+    /** Fleet AL-8: straight up to heightM above the take-off point (GUIDED). */
+    void takeoff(double heightM) {
+        awaitingAck.add(MAV_CMD_NAV_TAKEOFF);
+        send(new msg_command_long(0, 0, 0, 0, 0, 0, (float) heightM, MAV_CMD_NAV_TAKEOFF, targetSys(), targetComponent,
+                (short) 0, config.getMavlinkGcsSysId(), componentId, isMavlink2).pack());
+    }
+
+    // ---- fleet RT-8: a route from the PC (MissionBlock), uploaded and read back over USB here
+
+    /** One upload at a time: the PC's blocks and the phone's own rally points (MissionBlockQueue: waits, copies, replays). */
+    private final de.droiddrone.common.MissionBlockQueue uploads = new de.droiddrone.common.MissionBlockQueue(this::makeUpload);
+    /** The PC block whose status was said last, its state then, and when (the status goes again each second while it runs). */
+    private int saidBlock = -1, saidState = -1;
+    private long saidAt;
+
+    /** The parts of the PC's blocks: a block goes to the uploads only whole and matching its CRC-32 (MissionBlock.Assembler). */
+    private final de.droiddrone.common.MissionBlock.Assembler parts = new de.droiddrone.common.MissionBlock.Assembler();
+
+    /**
+     * A part of a route, fence or rally block from the PC (the pilot's buffer thread, or a FleetCmd on the receive thread),
+     * the payload after its packet byte: gathered; a whole block is started, queued, or answered with its status - and
+     * every part is answered (RECEIVING with the percent of its parts, until the block is whole).
+     */
+    public void missionPart(byte[] d, int off, int len) {
+        if (!isArduPilot()) return;
+        de.droiddrone.common.MissionBlock.Part p = de.droiddrone.common.MissionBlock.readPart(d, off, len);
+        if (p == null) return;
+        de.droiddrone.common.MissionBlock b = parts.offer(p);
+        if (b != null) missionBlock(b);
+        else say(p.blockId);
+    }
+
+    /** A whole block: started, queued, or answered with its status. */
+    private void missionBlock(de.droiddrone.common.MissionBlock b) {
+        if (b == null || !isArduPilot()) return;
+        if (uploads.offer(b, android.os.SystemClock.elapsedRealtime())) say(b.blockId);
+        // AC-10: the PC's rally point for a drone it sends out - its RTL goes there, not home
+        if (b.missionType == de.droiddrone.common.MissionUpload.TYPE_RALLY && !b.items.isEmpty()) rallyNotHome();
+    }
+
+    /**
+     * Fleet AC-10: this follower's own rally point, so its RTL goes there and not to its home - uploaded only when it
+     * changed, after any upload under way. F-217 (2026-11-26): its height held in a band under the return height
+     * (MissionBlockQueue.ownRally, RallyHeightHold) - not uploaded again for every metre the return height moves.
+     */
+    void rallyPoint(double lat, double lon, double relAltM) {
+        if (!isArduPilot() || Double.isNaN(lat) || Double.isNaN(lon)) return;
+        java.util.List<de.droiddrone.common.MissionItem> want = java.util.Collections.singletonList(new de.droiddrone.common.MissionItem(0,
+                // NAV_RALLY_POINT in MAV_FRAME_GLOBAL_RELATIVE_ALT (3), whole metres: as ArduPilot keeps it and reads it back
+                // (frame 6 came back as 3; MissionItem.sameFrame takes both, the height it rounds to metres)
+                3, 5100, true, 0, 0, 0, 0, (int) Math.round(lat * 1e7), (int) Math.round(lon * 1e7), (float) Math.round(relAltM)));
+        de.droiddrone.common.MissionUpload before = uploads.current();
+        uploads.ownRally(want, android.os.SystemClock.elapsedRealtime());
+        if (uploads.current() != before && uploads.currentBlock() == de.droiddrone.common.MissionBlockQueue.OWN) {
+            rallyNotHome(); // RTL goes to the rally point, not home
+        }
+    }
+
+    /** A PARAM_SET of the phone's own (RALLY_INCL_HOME, FENCE_ENABLE). */
+    void setParam(String name, float value) {
+        byte[] id = new byte[16];
+        byte[] n = name.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(n, 0, id, 0, Math.min(16, n.length));
+        send(new com.MAVLink.common.msg_param_set(value, targetSys(), targetComponent, id, (short) 9,
+                config.getMavlinkGcsSysId(), componentId, isMavlink2).pack());
+    }
+
+    /** An upload (not started) that talks to the FC for one of its lists: every message carries the list's type. */
+    private de.droiddrone.common.MissionUpload makeUpload(final int type, java.util.List<de.droiddrone.common.MissionItem> items) {
+        final short mt = (short) type;
+        log((type == 1 ? "Fence" : type == 2 ? "Rally points" : "Route") + ": " + items.size() + " items to the FC");
+        return new de.droiddrone.common.MissionUpload(items, new de.droiddrone.common.MissionUpload.Link() {
+            @Override
+            public void sendCount(int count) {
+                send(new com.MAVLink.common.msg_mission_count(count, targetSys(), targetComponent, mt, 0L,
+                        config.getMavlinkGcsSysId(), componentId, isMavlink2).pack());
+            }
+
+            @Override
+            public void sendItem(de.droiddrone.common.MissionItem m) {
+                send(new com.MAVLink.common.msg_mission_item_int(m.param1, m.param2, m.param3, m.param4, m.x, m.y, m.z, m.seq, m.command,
+                        targetSys(), targetComponent, (short) m.frame, (short) 0, (short) (m.autocontinue ? 1 : 0), mt,
+                        config.getMavlinkGcsSysId(), componentId, isMavlink2).pack());
+            }
+
+            @Override
+            public void sendRequestList() {
+                send(new com.MAVLink.common.msg_mission_request_list(targetSys(), targetComponent, mt,
+                        config.getMavlinkGcsSysId(), componentId, isMavlink2).pack());
+            }
+
+            @Override
+            public void sendRequest(int seq) {
+                send(new com.MAVLink.common.msg_mission_request_int(seq, targetSys(), targetComponent, mt,
+                        config.getMavlinkGcsSysId(), componentId, isMavlink2).pack());
+            }
+
+            @Override
+            public void sendAck(int ackType) {
+                send(new com.MAVLink.common.msg_mission_ack(targetSys(), targetComponent, (short) ackType, mt, 0L,
+                        config.getMavlinkGcsSysId(), componentId, isMavlink2).pack());
+            }
+        }, type);
+    }
+
+    private void send(MAVLinkPacket packet) {
+        packet.seq = getSequence();
+        serial.writeDataMavlink(packet.encodePacket());
+    }
+
+    /** Ten times a second (the phone's ArduPilot thread): the uploads' timeouts and their status to the PC. */
+    void tick100(long now) {
+        de.droiddrone.common.MissionUpload before = uploads.current();
+        uploads.tick(now);
+        int ended = uploads.lastEnded();
+        if (ended != de.droiddrone.common.MissionBlockQueue.OWN) say(ended);
+        if (uploads.current() != before && uploads.currentBlock() == de.droiddrone.common.MissionBlockQueue.OWN) {
+            rallyNotHome(); // the own rally points waited for the upload before them
+        }
+        int cur = uploads.currentBlock();
+        if (cur == de.droiddrone.common.MissionBlockQueue.OWN) return; // the phone's own: its log only
+        int[] s = uploads.status(cur);
+        if (s != null && (cur != saidBlock || s[0] != saidState || now - saidAt >= 1000)) say(cur);
+    }
+
+    /** A PC block's status to the PC (MissionBlock.STATUS_RECORD); its end in the log. */
+    private void say(int block) {
+        int[] s = uploads.status(block);
+        if (s == null) { // not whole yet: the percent of its parts here
+            int got = parts.percent(block);
+            if (got < 0) return;
+            s = new int[]{de.droiddrone.common.MissionBlock.RECEIVING, got};
+        }
+        String reason = uploads.reason(block);
+        if ((block != saidBlock || s[0] != saidState) && (s[0] == de.droiddrone.common.MissionUpload.DONE || s[0] == de.droiddrone.common.MissionUpload.FAILED)) {
+            log("Upload " + block + ": " + (s[0] == de.droiddrone.common.MissionUpload.DONE ? "done, read back" : "FAILED - " + reason));
+        }
+        saidBlock = block;
+        saidState = s[0];
+        saidAt = android.os.SystemClock.elapsedRealtime();
+        telemetryOutputBuffer.offer(new TelemetryData(de.droiddrone.common.MissionBlock.STATUS_RECORD,
+                de.droiddrone.common.MissionBlock.status(block, s[0], s[1], s[0] == de.droiddrone.common.MissionUpload.FAILED ? reason : null)));
+    }
+    /** The FC's mission talk, to the upload under way. */
+    private void missionFromFc(MAVLinkPacket packet) {
+        de.droiddrone.common.MissionUpload u = uploads.current();
+        if (u == null) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        int t = u.missionType(); // fleet: only the answers of the list being uploaded
+        switch (packet.msgid) {
+            case com.MAVLink.common.msg_mission_request_int.MAVLINK_MSG_ID_MISSION_REQUEST_INT: {
+                com.MAVLink.common.msg_mission_request_int q = new com.MAVLink.common.msg_mission_request_int(packet);
+                if (q.mission_type == t) u.onRequest(q.seq, now);
+                break;
+            }
+            case com.MAVLink.common.msg_mission_request.MAVLINK_MSG_ID_MISSION_REQUEST: {
+                com.MAVLink.common.msg_mission_request q = new com.MAVLink.common.msg_mission_request(packet);
+                if (q.mission_type == t) u.onRequest(q.seq, now);
+                break;
+            }
+            case com.MAVLink.common.msg_mission_ack.MAVLINK_MSG_ID_MISSION_ACK: {
+                com.MAVLink.common.msg_mission_ack a = new com.MAVLink.common.msg_mission_ack(packet);
+                if (a.mission_type == t) u.onAck(a.type, now);
+                break;
+            }
+            case com.MAVLink.common.msg_mission_count.MAVLINK_MSG_ID_MISSION_COUNT: {
+                com.MAVLink.common.msg_mission_count c = new com.MAVLink.common.msg_mission_count(packet);
+                if (c.mission_type == t) u.onCount(c.count, now);
+                break;
+            }
+            case com.MAVLink.common.msg_mission_item_int.MAVLINK_MSG_ID_MISSION_ITEM_INT: {
+                com.MAVLink.common.msg_mission_item_int m = new com.MAVLink.common.msg_mission_item_int(packet);
+                if (m.mission_type == t) u.onItem(new de.droiddrone.common.MissionItem(m.seq, m.frame, m.command, m.autocontinue != 0,
+                        m.param1, m.param2, m.param3, m.param4, m.x, m.y, m.z), now);
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    /** The FC's answer to a command of the pilot's: to the PC as FcCommand.ACK_RECORD. */
+    private void commandAck(int command, int result) {
+        if (!awaitingAck.remove(command)) return; // the telemetry's own SET_MESSAGE_INTERVAL and the like
+        telemetryOutputBuffer.offer(new TelemetryData(de.droiddrone.common.FcCommand.ACK_RECORD, de.droiddrone.common.FcCommand.ack(command, result)));
     }
 
     private void checkRcOptionsChannels(short[] channels){
@@ -366,7 +1044,7 @@ public class Mavlink {
     }
 
     public void addData(byte[] buf, int dataLength){
-        if (dataLength < MAVLinkPacket.MAVLINK1_HEADER_LEN) return;
+        if (dataLength <= 0) return; // DRAUPNE Link (fleet): a short read is a frame's tail or head (MavFrameStream), never dropped
         byte[] data = new byte[dataLength];
         System.arraycopy(buf, 0, data, 0, dataLength);
         serialRawData.offer(data);
@@ -419,28 +1097,62 @@ public class Mavlink {
         }
     }
 
+    /**
+     * DRAUPNE Link (fleet): the FC's bytes as a stream (MavFrameStream) - a frame split across two USB reads is put
+     * together, a read that begins inside a frame resyncs on the next start byte; upstream parsed each read alone and
+     * lost both (and every frame after a bad first byte). Each candidate is checked by parsePackets (its CRC).
+     */
+    private final de.droiddrone.common.MavFrameStream frames = new de.droiddrone.common.MavFrameStream();
+
     private void processData(byte[] data){
-        List<MAVLinkPacket> packets = null;
+        final List<MAVLinkPacket> packets = new ArrayList<>();
         try {
-            packets = parsePackets(data);
+            frames.feed(data, data.length, (d, off, len) -> {
+                List<MAVLinkPacket> one = parsePackets(java.util.Arrays.copyOfRange(d, off, off + len));
+                if (one.size() != 1) return false;
+                packets.add(one.get(0));
+                return true;
+            });
         }catch (Exception e){
+            frames.reset();
             log("Mavlink - parsePackets error: " + e);
         }
-        if (packets == null || packets.isEmpty()) return;
+        if (packets.isEmpty()) return;
         sendUdpPackets(packets);
         for (MAVLinkPacket packet : packets) {
+            tunnelToPc(packet); // DRAUPNE Link (fleet): the PC's tunnel, while open
+            try {
+                missionFromFc(packet); // DRAUPNE Link (fleet RT-8): a route's upload under way
+            } catch (Exception e) {
+                log("Route upload: an FC message not read: " + e);
+            }
             try {
                 switch (packet.msgid) {
                     case msg_heartbeat.MAVLINK_MSG_ID_HEARTBEAT: {
                         msg_heartbeat message = new msg_heartbeat(packet);
+                        // DRAUPNE Link (fleet): another ground station's, or a gimbal's, an ADS-B receiver's ... (MAV_AUTOPILOT_INVALID) that
+                        // ArduPilot routes to USB - not the FC's: its base mode 0 read as DISARMED, its sysid became the target
+                        if (!de.droiddrone.common.MavlinkSniff.isFlightController(message.type, message.autopilot)) break;
                         isArmed = (message.base_mode & MAV_MODE_FLAG.MAV_MODE_FLAG_SAFETY_ARMED) != 0;
+                        // DRAUPNE Link (fleet): every heartbeat is the FC's word on armed - before, only the mode record
+                        // (sent once the FC's parameters were read) told the guards, so a new board was UNKNOWN for longer
+                        FcArmedState.mavlinkHeartbeat(isArmed);
+                        customModeNow = (int) message.custom_mode;
+                        fcSysId = packet.sysid;
+                        heartbeatAtMs = android.os.SystemClock.elapsedRealtime();
+                        ownStop.fcMode(customModeNow, heartbeatAtMs); // Q-28: when the FC left GUIDED, as the phone saw it
                         if (isArmed) {
                             if (armedTs == 0) armedTs = System.currentTimeMillis();
                         } else {
                             armedTs = 0;
                             flightTs = 0;
                         }
-                        if (fcParams != null && fcParams.isFcConfigInitialized()) {
+                        // DRAUPNE Link, 2026-12-01 F-247 (the SITL lab: a disarmed drone armed at PILOT UAV, its ARM
+                        // switch already on): the mode and armed word goes to the PC with every heartbeat once the FC is
+                        // detected. Before, only once its whole config was read (about 4.6 s later), while the PC's stick
+                        // frames could reach it already, and the PC's ARM rules wait for this word. Not before detection:
+                        // the queue goes out only then, and old words would come in as fresh ones
+                        if (fcParams != null && fcInfo != null) {
                             DataWriter buffer = new DataWriter(true);
                             buffer.writeInt((int) message.custom_mode);
                             buffer.writeBoolean(isArmed);
@@ -460,6 +1172,19 @@ public class Mavlink {
                         isHeartBeatReceived = true;
                         break;
                     }
+                    case com.MAVLink.common.msg_collision.MAVLINK_MSG_ID_COLLISION: {
+                        // DRAUPNE Link, Q-28 (2026-11-25): ArduPilot's avoidance tells every ground station of the threat
+                        // it weighs, unasked, once a second - the action it took and the threat's level (FcOwnStop)
+                        if (fcSysId > 0 && packet.sysid != fcSysId) break; // the FC's own only
+                        com.MAVLink.common.msg_collision message = new com.MAVLink.common.msg_collision(packet);
+                        ownStop.collision(message.action, message.threat_level, android.os.SystemClock.elapsedRealtime());
+                        break;
+                    }
+                    case com.MAVLink.common.msg_command_ack.MAVLINK_MSG_ID_COMMAND_ACK: { // DRAUPNE Link (fleet)
+                        com.MAVLink.common.msg_command_ack message = new com.MAVLink.common.msg_command_ack(packet);
+                        commandAck(message.command, message.result);
+                        break;
+                    }
                     case msg_autopilot_version.MAVLINK_MSG_ID_AUTOPILOT_VERSION: {
                         msg_autopilot_version message = new msg_autopilot_version(packet);
                         fcVersionMajor = (int) (message.flight_sw_version >> 24 & 0xFF);
@@ -470,6 +1195,9 @@ public class Mavlink {
                     }
                     case msg_param_value.MAVLINK_MSG_ID_PARAM_VALUE: {
                         msg_param_value message = new msg_param_value(packet);
+                        if ("RTL_ALT".equals(message.getParam_Id())) rtlAltCmRead = message.param_value; // DRAUPNE Link (fleet RT-9)
+                        if ("RTL_ALT_M".equals(message.getParam_Id())) rtlAltCmRead = message.param_value * 100; // Copter 4.7
+                        if ("RALLY_INCL_HOME".equals(message.getParam_Id())) rallyInclHomeRead = message.param_value; // F-217
                         if (fcParams == null) break;
                         fcParams.setParam(message.getParam_Id(), message.param_value);
                         break;
@@ -477,6 +1205,10 @@ public class Mavlink {
                     case msg_attitude.MAVLINK_MSG_ID_ATTITUDE: {
                         msg_attitude message = new msg_attitude(packet);
                         lastAttitudeTs = System.currentTimeMillis();
+                        attitudeAtMs = android.os.SystemClock.elapsedRealtime(); // DRAUPNE Link (fleet): the launch's check reads its age
+                        rollNow = Math.toDegrees(message.roll); // DRAUPNE Link (fleet): the launch's checks (AL-13, AL-14)
+                        pitchNow = Math.toDegrees(message.pitch);
+                        yawNow = (Math.toDegrees(message.yaw) + 360) % 360;
                         DataWriter buffer = new DataWriter(true);
                         buffer.writeShort((short) (Math.toDegrees(message.roll) * 10));
                         buffer.writeShort((short) (Math.toDegrees(message.pitch) * -10));
@@ -498,8 +1230,13 @@ public class Mavlink {
                     case msg_sys_status.MAVLINK_MSG_ID_SYS_STATUS: {
                         msg_sys_status message = new msg_sys_status(packet);
                         lastSysStatusTs = System.currentTimeMillis();
+                        sysStatusAtMs = android.os.SystemClock.elapsedRealtime(); // DRAUPNE Link (fleet)
+                        batteryPercent = message.battery_remaining < 0 ? 255 : message.battery_remaining; // DRAUPNE Link (fleet)
+                        sensorsPresent = message.onboard_control_sensors_present;
+                        sensorsHealth = message.onboard_control_sensors_health;
                         DataWriter buffer = new DataWriter(true);
                         if (message.voltage_battery != Utils.UINT16_MAX) {
+                            batteryMv = message.voltage_battery; // Q-2: the unattended hold's low battery warning
                             int cellCountDetected = Math.round(message.voltage_battery / 4100f);
                             if (batteryCellCountDetected < cellCountDetected) {
                                 batteryCellCountDetected = cellCountDetected;
@@ -526,6 +1263,7 @@ public class Mavlink {
                     case msg_gps_raw_int.MAVLINK_MSG_ID_GPS_RAW_INT: {
                         msg_gps_raw_int message = new msg_gps_raw_int(packet);
                         lastGpsRawIntTs = System.currentTimeMillis();
+                        gpsRawAtMs = android.os.SystemClock.elapsedRealtime(); // DRAUPNE Link (fleet): a fix this old is none
                         if (message.fix_type >= 0 && message.fix_type < FcCommon.GpsFixTypesMavlink.values().length) {
                             this.fixTypeArduPilot = FcCommon.GpsFixTypesMavlink.values()[message.fix_type];
                         }
@@ -540,6 +1278,18 @@ public class Mavlink {
                     case msg_global_position_int.MAVLINK_MSG_ID_GLOBAL_POSITION_INT: {
                         msg_global_position_int message = new msg_global_position_int(packet);
                         lastGlobalPositionIntTs = System.currentTimeMillis();
+                        latExact = message.lat / 1e7; // DRAUPNE Link (fleet): doubles - a float is half a metre off here
+                        lonExact = message.lon / 1e7;
+                        if (checkGpsFix() && (message.lat != 0 || message.lon != 0)) {
+                            fixLatE7 = message.lat;
+                            fixLonE7 = message.lon;
+                            positionFixAtMs = android.os.SystemClock.elapsedRealtime();
+                        }
+                        relAltM = message.relative_alt / 1000.0;
+                        altAmslM = message.alt / 1000.0; // DRAUPNE Link (fleet): for the PC's fleet report
+                        velN = message.vx / 100.0;
+                        velE = message.vy / 100.0;
+                        velU = -message.vz / 100.0;
                         float latDeg = message.lat / 10000000f;
                         float lonDeg = message.lon / 10000000f;
                         calculateTraveledDist(latDeg, lonDeg);
@@ -558,6 +1308,7 @@ public class Mavlink {
                     case msg_home_position.MAVLINK_MSG_ID_HOME_POSITION: {
                         msg_home_position message = new msg_home_position(packet);
                         isHomePositionReceived = true;
+                        homeAmslM = message.altitude / 1000.0; // DRAUPNE Link (fleet)
                         homeLatDeg = message.latitude / 10000000f;
                         homeLonDeg = message.longitude / 10000000f;
                         calculateHomeDistDir();
@@ -854,7 +1605,21 @@ public class Mavlink {
             if (mavlink.fcVariant == FcInfo.FC_VARIANT_PX4) initializeFcConfigPx4();
         }
 
+        /**
+         * DRAUPNE Link (fleet): when the phone first asked for the FC's config (elapsedRealtime, 0 not yet). ArduPilot hides
+         * the OSD's parameters while OSD_TYPE is 0 (a board without an OSD chip, a digital link): asked for in vain, they
+         * kept the config from ever counting as read - and with it the telemetry (attitude, battery, GPS, position) was
+         * never asked for. After {@link #OSD_WAIT_MS} the OSD's count as off; the stick map (RCMAP_*) is still waited for.
+         */
+        private long configAskedAt;
+        static final long OSD_WAIT_MS = 10_000;
+
+        private boolean osdGivenUp() {
+            return configAskedAt != 0 && android.os.SystemClock.elapsedRealtime() - configAskedAt > OSD_WAIT_MS;
+        }
+
         private void initializeFcConfigAp(){
+            if (configAskedAt == 0) configAskedAt = android.os.SystemClock.elapsedRealtime(); // DRAUPNE Link (fleet)
             new Thread(() -> {
                 if (!osd1EnabledReceived) mavlink.requestFcParameter(FcCommon.AP_PARAM_OSD1_ENABLE);
                 if (!osd1TxtResReceived) mavlink.requestFcParameter(FcCommon.AP_PARAM_OSD1_TXT_RES);
@@ -908,14 +1673,15 @@ public class Mavlink {
         }
 
         private boolean isFcConfigInitializedAp(){
-            if (!osd1EnabledReceived || !osd1TxtResReceived || !osdUnitsReceived
-                    || !osdMsgTimeReceived || !osdWarnRssiReceived || !osdWarnNumSatReceived
-                    || !osdWarnBatVoltReceived || !osdWarnAvgCellVoltReceived || !osdCellCountReceived
-                    || !rcMapPitchReceived || !rcMapRollReceived
+            if (!rcMapPitchReceived || !rcMapRollReceived
                     || !rcMapThrottleReceived || !rcMapYawReceived) return false;
             for (RcOptionParam item : rcOptionParams){
                 if (!item.isInitialized()) return false;
             }
+            if (osdGivenUp()) return true; // DRAUPNE Link (fleet): no OSD on this board - its parameters never come
+            if (!osd1EnabledReceived || !osd1TxtResReceived || !osdUnitsReceived
+                    || !osdMsgTimeReceived || !osdWarnRssiReceived || !osdWarnNumSatReceived
+                    || !osdWarnBatVoltReceived || !osdWarnAvgCellVoltReceived || !osdCellCountReceived) return false;
             for (OsdItemParam item : osdItems){
                 if (!item.isInitialized()) {
                     return false;

@@ -56,7 +56,19 @@ final class OsdRenderer {
                 boolean linkStalled, boolean videoFrozen, boolean radioFrozen, String rcWaiting, boolean recording,
                 String roleBanner, boolean roleAlarm, int sticksAgeMs, boolean armSwitchUnknown, String banner, boolean spectatorPaused,
                 boolean relayed, boolean sticksLost, String lostText, String waking, String tierTag, List<VideoPins.Mark> pins,
-                LinkHistory linkHistory) {
+                LinkHistory linkHistory, OsdFleet fleet) {
+        /** Up to the fleet branch: no fleet on the OSD. */
+        Data(boolean connected, boolean linkReady, int pingMs, boolean rcLive, boolean fcLost, FcTelemetry telemetry,
+             VideoPipeline.Stats video, boolean invertPitch, String linkHint, short[] channels, boolean preview,
+             boolean linkStalled, boolean videoFrozen, boolean radioFrozen, String rcWaiting, boolean recording,
+             String roleBanner, boolean roleAlarm, int sticksAgeMs, boolean armSwitchUnknown, String banner, boolean spectatorPaused,
+             boolean relayed, boolean sticksLost, String lostText, String waking, String tierTag, List<VideoPins.Mark> pins,
+             LinkHistory linkHistory) {
+            this(connected, linkReady, pingMs, rcLive, fcLost, telemetry, video, invertPitch, linkHint, channels, preview, linkStalled,
+                    videoFrozen, radioFrozen, rcWaiting, recording, roleBanner, roleAlarm, sticksAgeMs, armSwitchUnknown, banner,
+                    spectatorPaused, relayed, sticksLost, lostText, waking, tierTag, pins, linkHistory, null);
+        }
+
         /** Up to 1.0.71: no link history. */
         Data(boolean connected, boolean linkReady, int pingMs, boolean rcLive, boolean fcLost, FcTelemetry telemetry,
              VideoPipeline.Stats video, boolean invertPitch, String linkHint, short[] channels, boolean preview,
@@ -83,14 +95,21 @@ final class OsdRenderer {
         Data withPins(List<VideoPins.Mark> marks) {
             return new Data(connected, linkReady, pingMs, rcLive, fcLost, telemetry, video, invertPitch, linkHint, channels, preview,
                     linkStalled, videoFrozen, radioFrozen, rcWaiting, recording, roleBanner, roleAlarm, sticksAgeMs, armSwitchUnknown,
-                    banner, spectatorPaused, relayed, sticksLost, lostText, waking, tierTag, marks, linkHistory);
+                    banner, spectatorPaused, relayed, sticksLost, lostText, waking, tierTag, marks, linkHistory, fleet);
+        }
+
+        /** Fleet GU-5: the same with the fleet's figures (null: none). */
+        Data withFleet(OsdFleet f) {
+            return new Data(connected, linkReady, pingMs, rcLive, fcLost, telemetry, video, invertPitch, linkHint, channels, preview,
+                    linkStalled, videoFrozen, radioFrozen, rcWaiting, recording, roleBanner, roleAlarm, sticksAgeMs, armSwitchUnknown,
+                    banner, spectatorPaused, relayed, sticksLost, lostText, waking, tierTag, pins, linkHistory, f);
         }
 
         /** The same with the link's last 30 s (the OSD editor's sample). */
         Data withLinkHistory(LinkHistory history) {
             return new Data(connected, linkReady, pingMs, rcLive, fcLost, telemetry, video, invertPitch, linkHint, channels, preview,
                     linkStalled, videoFrozen, radioFrozen, rcWaiting, recording, roleBanner, roleAlarm, sticksAgeMs, armSwitchUnknown,
-                    banner, spectatorPaused, relayed, sticksLost, lostText, waking, tierTag, pins, history);
+                    banner, spectatorPaused, relayed, sticksLost, lostText, waking, tierTag, pins, history, fleet);
         }
 
         /** Up to 1.0.63: no waking line, no tier tag. */
@@ -193,6 +212,8 @@ final class OsdRenderer {
     /** The editor's: where each element was drawn this time. Null while flying. */
     private Map<OsdElement, Rectangle2D> boundsOut;
     private Rectangle2D box; // the element being drawn, while boundsOut is wanted
+    /** This paint is the OSD editor's sample: nothing blinks. */
+    private boolean previewNow;
     /** The mAh/km shown, NaN for ---; and when it was worked out (MonoClock ms). */
     private double efficiency = Double.NaN;
     private long efficiencyAtMs;
@@ -227,6 +248,7 @@ final class OsdRenderer {
             this.h = h;
             this.layout = layout == null ? OsdLayout.defaults() : layout;
             boundsOut = bounds;
+            previewNow = d.preview();
             unit = Math.max(h / 720f * scale, minUnit); // everything scales with the picture (a tile: smaller, not below readable)
             long now = de.droiddrone.pc.MonoClock.ms();
             FcTelemetry t = d.telemetry();
@@ -258,9 +280,15 @@ final class OsdRenderer {
             // phone's compass at rest), never the gyro's drift; an older one kept is shown greyed, none as "---"
             de.droiddrone.pc.LiveHeading.Now best = de.droiddrone.pc.LiveHeading.now(t);
             double hdg = best.known() ? best.deg() : d.preview() && attFresh ? att.headingDeg() : Double.NaN;
+            OsdFleet fl = observer ? null : d.fleet();
+            // 2026-11-24, the pilot: the formation's status over the compass - the compass (and the arrow under it) move
+            // down by the block's height while it shows, where they sit at the top under it
+            float shift = formationShift(fl);
+            double groupBearing = fl == null ? Double.NaN : fl.groupBearingDeg();
             element(OsdElement.HEADING, (ex, ey, a) -> {
-                if (!Double.isNaN(hdg)) headingTape(ex, ey, a, (int) Math.round(hdg) % 360, best.stale(), gps);
-                else if (attFresh) value("HDG ---", ex, ey, a, STALE);
+                float hy = ey + shiftFor(OsdElement.HEADING, shift);
+                if (!Double.isNaN(hdg)) headingTape(ex, hy, a, (int) Math.round(hdg) % 360, best.stale(), gps, groupBearing);
+                else if (attFresh) value("HDG ---", ex, hy, a, STALE);
             });
             element(OsdElement.BATTERY, (ex, ey, a) -> battery(ex, ey, a, t, fcFresh));
             element(OsdElement.PING, (ex, ey, a) -> {
@@ -290,8 +318,8 @@ final class OsdRenderer {
                 put(s.armed() ? "ARMED" : "DISARMED", ex, ey, s.armed() ? GREEN : YELLOW, a);
             });
             element(OsdElement.FLIGHT_MODE, (ex, ey, a) -> {
-                // only once Betaflight's mode names are known: without them ACRO could be wrong
-                if (s != null && t.hasBoxNames()) flightMode(ex, ey, a, s);
+                // only once Betaflight's mode names are known (without them ACRO could be wrong); ArduPilot names its own
+                if (s != null && (t.hasBoxNames() || s.isArduPilot())) flightMode(ex, ey, a, s);
             });
             element(OsdElement.FLY_TIME, (ex, ey, a) -> {
                 int fly = t == null ? -1 : t.flySeconds(now);
@@ -392,6 +420,56 @@ final class OsdRenderer {
             element(OsdElement.LINK_HISTORY, (ex, ey, a) -> {
                 if (!observer && d.linkHistory() != null) linkHistory(ex, ey, a, d.linkHistory(), now);
             });
+            // fleet PRD GU-5: each draws only while it has something to say
+            OsdFleet f = d.fleet();
+            if (f != null && !observer) {
+                element(OsdElement.TRAFFIC, (ex, ey, a) -> {
+                    if (f.traffic() != null) blink(f.traffic(), ex, ey, a, RED, now);
+                });
+                element(OsdElement.HOME_NOW, (ex, ey, a) -> {
+                    if (f.homeNow() != null) {
+                        if (f.homeAlarm()) blink(f.homeNow(), ex, ey, a, RED, now);
+                        else value(f.homeNow(), ex, ey, a, WHITE);
+                    }
+                });
+                // D12 (review 2026-11-25): the safety line, LEAD DOWN and the fleet's notice each on a line of its own -
+                // before, one line: the last writer won, and LEAD DOWN hid every reason
+                java.util.List<String> notices = noticeLines(f);
+                element(OsdElement.LEAD_DOWN, (ex, ey, a) -> {
+                    float ny = ey;
+                    for (String line : notices) {
+                        if (line.equals(LEAD_DOWN_TEXT)) blink(line, ex, ny, a, YELLOW, now);
+                        else value(line, ex, ny, a, YELLOW); // ARM HELD ..., CALL RESERVE / DISCARD LEAD: why not
+                        ny += NOTICE_LINE * unit;
+                    }
+                });
+                float landingShift = landingShift(notices.size());
+                element(OsdElement.RESERVES, (ex, ey, a) -> {
+                    if (f.reserves() != null) value(f.reserves(), ex, ey, a, WHITE);
+                });
+                element(OsdElement.GROUP, (ex, ey, a) -> {
+                    if (f.group() == null) return;
+                    String edge = Double.isNaN(f.edgeM()) ? "" : "  EDGE " + Math.round(f.edgeM()) + " M";
+                    value(f.group() + edge, ex, ey, a, !Double.isNaN(f.edgeM()) && f.edgeM() < 0 ? RED : WHITE);
+                });
+                element(OsdElement.FLOOR, (ex, ey, a) -> {
+                    if (!Double.isNaN(f.floorM())) value("FLOOR " + Math.round(f.floorM()) + " M", ex, ey, a, WHITE);
+                });
+                element(OsdElement.GNSS, (ex, ey, a) -> {
+                    if (f.gnss() != null) value(f.gnss(), ex, ey, a, f.gnss().equals("GNSS") ? GREEN : f.gnss().equals("GNSS LOST") ? RED : YELLOW);
+                });
+                element(OsdElement.MINI_VIEWS, (ex, ey, a) -> miniViews(ex, ey, a, f.minis(), now));
+                element(OsdElement.FORMATION, (ex, ey, a) -> formation(ex, ey, a, f.formation()));
+                element(OsdElement.LANDING, (ex, ey, a) -> {
+                    float ly = ey + landingShift;
+                    for (String line : f.landing()) {
+                        blink(line, ex, ly, a, YELLOW, now);
+                        ly += 26 * unit;
+                    }
+                });
+                element(OsdElement.GROUP_ARROW, (ex, ey, a) -> groupArrow(ex, ey + shiftFor(OsdElement.GROUP_ARROW, shift), a,
+                        f.groupBearingDeg(), f.groupDistM(), hdg));
+            }
 
             if (d.recording()) recordingMark(now);
             element(OsdElement.WARNINGS, (ex, ey, a) -> {
@@ -647,6 +725,12 @@ final class OsdRenderer {
 
     /** The tape, 90 degrees wide; y is its top. */
     private void headingTape(float x, float top, OsdLayout.Align align, int heading, boolean stale, FcTelemetry.Gps gps) {
+        headingTape(x, top, align, heading, stale, gps, Double.NaN);
+    }
+
+    /** As above; groupBearingDeg: the formation's way (degrees true), an F on the tape there (NaN: none). */
+    private void headingTape(float x, float top, OsdLayout.Align align, int heading, boolean stale, FcTelemetry.Gps gps,
+                             double groupBearingDeg) {
         float span = 360 * unit;        // pixels for the visible arc
         float cx = startX(x, span, align) + span / 2;
         float pxPerDeg = span / 90f;    // 90 degrees visible
@@ -672,6 +756,11 @@ final class OsdRenderer {
         if (gps != null && gps.distanceHomeM() > 1) {
             float hx = cx + wrap(gps.directionHomeDeg() - heading) * pxPerDeg;
             if (Math.abs(hx - cx) <= span / 2) centered("H", hx, top + 70 * unit, GREEN);
+        }
+        if (!Double.isNaN(groupBearingDeg)) { // 2026-11-24: the formation's way on the tape, at its edge when off it
+            float fx = cx + wrap(groupBearingDeg - heading) * pxPerDeg;
+            fx = Math.max(cx - span / 2, Math.min(cx + span / 2, fx));
+            centered("F", fx, top + 70 * unit, FORMATION_COLOR);
         }
         // current heading box
         String hdg = String.format(Locale.ROOT, "%03d", heading);
@@ -932,8 +1021,8 @@ final class OsdRenderer {
 
     /** The flight mode big, the other active switches small after it. */
     private void flightMode(float x, float y, OsdLayout.Align a, FcTelemetry.Status s) {
-        String mode = FcTelemetry.flightMode(s.activeModes());
-        String others = String.join("  ", FcTelemetry.otherModes(s.activeModes()));
+        String mode = FcTelemetry.flightMode(s);
+        String others = String.join("  ", FcTelemetry.otherModes(s));
         Font big = Theme.headingFont(22 * unit), small = Theme.headingFont(15 * unit);
         float mw = g.getFontMetrics(big).stringWidth(mode);
         float total = mw + (others.isEmpty() ? 0 : 12 * unit + g.getFontMetrics(small).stringWidth(others));
@@ -944,6 +1033,144 @@ final class OsdRenderer {
             g.setFont(small);
             text(others, sx + mw + 12 * unit, y, Theme.MUTED);
         }
+    }
+
+    static final String LEAD_DOWN_TEXT = "LEAD DOWN - DISCARD LEAD";
+    /** The notice lines' spacing (the landing lines' too), in units. */
+    private static final float NOTICE_LINE = 26;
+
+    /** D12: the LEAD DOWN element's lines, top first: the safety line, LEAD DOWN, the fleet's notice (each only while there). */
+    static java.util.List<String> noticeLines(OsdFleet f) {
+        java.util.List<String> out = new java.util.ArrayList<>(3);
+        if (f.safety() != null) out.add(f.safety());
+        if (f.leadDown()) out.add(LEAD_DOWN_TEXT);
+        if (f.notice() != null) out.add(f.notice());
+        return out;
+    }
+
+    /**
+     * D12: how far the group's landing lines move down under the notice lines over them (the defaults: 30 units under
+     * LEAD DOWN, room for its one line) - 0 with one line, or with the landing lines placed elsewhere.
+     */
+    private float landingShift(int lines) {
+        OsdLayout.Placement np = layout.get(OsdElement.LEAD_DOWN), lp = layout.get(OsdElement.LANDING);
+        if (lines <= 1 || !np.on() || !lp.on() || lp.y() < np.y() || lp.y() > np.y() + 0.15 || Math.abs(lp.x() - np.x()) > 0.25) return 0;
+        float need = (float) (np.y() * h) + lines * NOTICE_LINE * unit + 3 - (float) (lp.y() * h); // + 3: the outlines
+        return Math.max(0, need);
+    }
+
+    /** The formation's colour on the OSD: its arrow and its mark on the compass (no other element uses it). */
+    static final Color FORMATION_COLOR = new Color(0x56c8ff);
+    private static final float FORMATION_LINE = 21;
+
+    /** The formation block's lines, the head first; none without a fleet or a formation. */
+    private static java.util.List<String> formationLines(OsdFleet f) {
+        return f == null || f.formation() == null ? java.util.List.of() : f.formation().lines();
+    }
+
+    /**
+     * How far the compass (and the arrow beside it) move down while the formation's line shows over them: one line, never
+     * more (2026-11-24, the pilot: the block grew a line per drone) - the tape starts at the top, there is no room over
+     * it for a line that can be read. 0 without the line, or with the line placed elsewhere.
+     */
+    private float formationShift(OsdFleet f) {
+        java.util.List<String> lines = formationLines(f);
+        OsdLayout.Placement fp = layout.get(OsdElement.FORMATION);
+        if (lines.isEmpty() || !fp.on()) return 0;
+        return (FORMATION_LINE + 8) * unit;
+    }
+
+    /**
+     * An element's own move under the formation block: the compass where it sits under the block at the top, and the
+     * arrow beside the compass with it.
+     */
+    private float shiftFor(OsdElement e, float shift) {
+        if (shift <= 0) return 0;
+        OsdLayout.Placement fp = layout.get(OsdElement.FORMATION), hp = layout.get(OsdElement.HEADING), ep = layout.get(e);
+        boolean tapeUnder = hp.on() && hp.y() >= fp.y() - 0.01 && hp.y() < fp.y() + 0.25 && Math.abs(hp.x() - fp.x()) < 0.12;
+        if (!tapeUnder) return 0;
+        return e == OsdElement.HEADING || Math.abs(ep.y() - hp.y()) < 0.15 ? shift : 0;
+    }
+
+    /**
+     * The formation's status, one white line on a dark ground (2026-11-24, the pilot: a line at the top, not a block;
+     * white, not yellow): "FORMATION 3/4 ALT 62 M · ALPHA BEEPING · BRAVO CLIMBING 23 M" (ALT since 2026-11-27, B13g),
+     * shortened to the picture's width.
+     */
+    private void formation(float x, float y, OsdLayout.Align a, OsdFleet.Formation f) {
+        if (f == null) return;
+        boolean was = backed;
+        backed = true;
+        try {
+            g.setFont(Theme.headingFont(17 * unit));
+            FontMetrics fm = g.getFontMetrics();
+            float room = w - 2 * 24 * unit; // the picture's width less its margins
+            String line = f.line(s -> fm.stringWidth(s) <= room);
+            if (!g.getFont().canDisplay('\u00b7')) line = line.replace('\u00b7', '|');
+            float ly = y + 14 * unit;
+            put(line, x, ly, WHITE, a);
+            float sx = startX(x, fm.stringWidth(line), a);
+            mark(sx, ly - fm.getAscent(), fm.stringWidth(line), fm.getHeight());
+        } finally {
+            backed = was;
+        }
+    }
+
+    /**
+     * 2026-11-24, the pilot ("an AR view of where the drones are - just an arrow pointing to the group formation"): an
+     * arrow turned to the formation as seen from the nose (straight up: ahead), and how far; without a heading, the way
+     * as a compass word instead.
+     */
+    private void groupArrow(float x, float y, OsdLayout.Align a, double bearingDeg, double distM, double headingDeg) {
+        if (Double.isNaN(bearingDeg) || Double.isNaN(distM)) return;
+        g.setFont(Theme.monoFont(Font.BOLD, 17 * unit));
+        String text = groupArrowText(distM, bearingDeg, headingDeg);
+        FontMetrics fm = g.getFontMetrics();
+        float tw = fm.stringWidth(text), size = 30 * unit;
+        float sx = startX(x, size + 8 * unit + tw, a);
+        boolean was = backed;
+        backed = true;
+        try {
+            put(text, sx + size + 8 * unit, y, FORMATION_COLOR, OsdLayout.Align.LEFT);
+        } finally {
+            backed = was;
+        }
+        mark(sx + size + 8 * unit, y - fm.getAscent(), tw, fm.getHeight());
+        if (!Double.isNaN(headingDeg)) bigArrow(sx + size / 2, y - 6 * unit, bearingDeg - headingDeg, size, FORMATION_COLOR);
+    }
+
+    /**
+     * The arrow's words: "FORMATION 75 M AWAY", the way as a compass word after it without a heading ("... AWAY NE").
+     * 2026-11-27 B13g (Q-99 demo; the DEMO bench scene): it said "FORMATION 75 M" under the status line's "FORMATION 6/6
+     * 65 M" - a distance and a height read alike. AWAY here, ALT there (OsdFleet.Formation.head).
+     */
+    static String groupArrowText(double distM, double bearingDeg, double headingDeg) {
+        return "FORMATION " + distanceWords(distM) + " AWAY" + (Double.isNaN(headingDeg) ? " " + FleetOps.compass(bearingDeg) : "");
+    }
+
+    /** "240 M", "1.2 KM". */
+    static String distanceWords(double m) {
+        return Math.round(m) < 1000 ? Math.round(m) + " M" : String.format(Locale.ROOT, "%.1f KM", m / 1000); // rounded first: 999.7 read "1000 M" (2026-11-25, AG-UI)
+    }
+
+    /** An arrow of the given size turned by relativeDeg (0: up, ahead), outlined for the video under it. */
+    private void bigArrow(float cx, float cy, double relativeDeg, float size, Color c) {
+        float s = size / 2;
+        Path2D p = new Path2D.Float();
+        p.moveTo(0, -s);
+        p.lineTo(s * 0.72, s);
+        p.lineTo(0, s * 0.42);
+        p.lineTo(-s * 0.72, s);
+        p.closePath();
+        AffineTransform at = AffineTransform.getTranslateInstance(cx, cy);
+        at.rotate(Math.toRadians(relativeDeg));
+        Shape arrow = at.createTransformedShape(p);
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(3.5f * Math.max(1, unit)));
+        g.draw(arrow);
+        g.setColor(c);
+        g.fill(arrow);
+        mark(cx - s, cy - s, 2 * s, 2 * s);
     }
 
     /** "HOME 230M" and an arrow pointing home after it. */
@@ -1221,6 +1448,56 @@ final class OsdRenderer {
     }
 
     /** A one-line value in the OSD's value font. */
+    /** Fleet GU-6: a critical line, on a dark ground, shown 400 ms of each 800 (steady in the editor's sample). */
+    private void blink(String text, float x, float y, OsdLayout.Align a, Color c, long now) {
+        if (!previewNow && (now / 400) % 2 != 0) {
+            g.setFont(Theme.monoFont(Font.BOLD, 18 * unit));
+            mark(startX(x, g.getFontMetrics().stringWidth(text), a), y - g.getFontMetrics().getAscent(),
+                    g.getFontMetrics().stringWidth(text), g.getFontMetrics().getHeight()); // its place counts while it is dark
+            return;
+        }
+        boolean was = backed;
+        backed = true;
+        try {
+            value(text, x, y, a, c);
+        } finally {
+            backed = was;
+        }
+    }
+
+    /**
+     * Fleet AL-20 / AL-21: the launching reserves' own cameras, a fifth of the picture's width each, stacked upward from
+     * the element's place: the picture (or a dark box until the first), its name and status, a bar of its height to the
+     * floor; red with LAUNCH FAILED and its last picture.
+     */
+    private void miniViews(float x, float y, OsdLayout.Align a, java.util.List<OsdFleet.Mini> minis, long now) {
+        if (minis == null || minis.isEmpty()) return;
+        float w = 256 * unit, h = 144 * unit, gap = 8 * unit;
+        float left = startX(x, w, a);
+        float top = y;
+        for (int i = minis.size() - 1; i >= 0; i--) { // the newest nearest the element's place
+            OsdFleet.Mini m = minis.get(i);
+            g.setColor(new Color(0, 0, 0, 170));
+            g.fill(new java.awt.geom.Rectangle2D.Float(left, top, w, h));
+            if (m.picture() != null) g.drawImage(m.picture(), Math.round(left), Math.round(top), Math.round(w), Math.round(h), null);
+            g.setColor(m.failed() ? RED : WHITE);
+            g.setStroke(new BasicStroke(Math.max(1f, 2 * unit)));
+            g.draw(new java.awt.geom.Rectangle2D.Float(left, top, w, h));
+            g.setFont(Theme.monoFont(Font.BOLD, 14 * unit));
+            text(m.name() + "  " + (m.failed() ? "LAUNCH FAILED" : m.status()), left + 6 * unit, top + 18 * unit, m.failed() ? RED : WHITE);
+            if (!Double.isNaN(m.heightM()) && !Double.isNaN(m.floorM()) && m.floorM() > 0) { // the climb to the floor
+                float barH = h - 26 * unit, bx = left + w - 10 * unit, by = top + 22 * unit;
+                float fill = (float) Math.max(0, Math.min(1, m.heightM() / m.floorM()));
+                g.setColor(new Color(255, 255, 255, 60));
+                g.fill(new java.awt.geom.Rectangle2D.Float(bx, by, 5 * unit, barH));
+                g.setColor(GREEN);
+                g.fill(new java.awt.geom.Rectangle2D.Float(bx, by + barH * (1 - fill), 5 * unit, barH * fill));
+            }
+            mark(left, top, w, h);
+            top -= h + gap;
+        }
+    }
+
     private void value(String text, float x, float y, OsdLayout.Align a, Color c) {
         g.setFont(Theme.monoFont(Font.BOLD, 18 * unit));
         put(text, x, y, c, a);

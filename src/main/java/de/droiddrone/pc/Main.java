@@ -78,9 +78,15 @@ public class Main {
     }
 
     /** Loads the settings and brings a file from an older version up to date. */
-    private static PcConfig load(Path configFile) throws java.io.IOException {
+    static PcConfig load(Path configFile) throws java.io.IOException {
         PcConfig config = PcConfig.load(configFile);
-        if (config.upgrade(configFile)) de.droiddrone.common.Log.log("Settings updated to the current defaults.");
+        try {
+            if (config.upgrade(configFile)) de.droiddrone.common.Log.log("Settings updated to the current defaults.");
+        } catch (java.io.IOException e) {
+            // 2026-11-25 (test day, AG-UI): a file that can't be written (read-only) stopped the start, before any
+            // window or log; this run has the update in memory, the next start tries the file again
+            de.droiddrone.common.Log.log("Settings: the update could not be saved: " + e.getMessage());
+        }
         return config;
     }
 

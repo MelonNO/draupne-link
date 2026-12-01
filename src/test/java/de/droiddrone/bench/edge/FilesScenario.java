@@ -72,6 +72,8 @@ class FilesScenario {
             ui.shot("started with rubbish in the settings file");
             rig.check(ui.has("PILOT UAV"), "the main window is up and offers PILOT UAV");
             java.awt.Rectangle b = Ui.edt(() -> rig.main().getBounds());
+            // quiet mode parks the bench's windows Ui.PARK px to the left (2026-11-25, test day): judged where they'd be
+            if (ui.mode() == Ui.Mode.QUIET && b.x < Ui.PARK / 2) b.translate(-Ui.PARK, 0);
             java.awt.Rectangle screen = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
             rig.check(b.intersects(screen) && b.width > 300 && b.height > 200, "the window is on the screen at a usable size despite mainWindow=-99999,-99999,5,5: " + b);
             MenusScenario_open(ui, "VIDEO");

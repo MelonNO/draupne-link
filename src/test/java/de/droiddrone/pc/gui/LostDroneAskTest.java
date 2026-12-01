@@ -86,6 +86,9 @@ class LostDroneAskTest {
         assertEquals("Link is back. End it and mark the drone lost?", LostDroneAsk.LINK_BACK.question());
         assertEquals("Lost drone", LostDroneAsk.LINK_BACK.title());
         assertEquals("Keep flying", LostDroneAsk.LINK_BACK.keep());
+        // Q-3 (2026-11-25, the pilot): an ArduPilot drone that still answers, armed, is sent home first - said
+        assertEquals("Link is back. End it and mark the drone lost?\nIt is sent home (RTL) first.", LostDroneAsk.LINK_BACK.question(true));
+        assertEquals("Link is back. End it and mark the drone lost?", LostDroneAsk.LINK_BACK.question(false));
     }
 
     @Test
@@ -168,5 +171,55 @@ class LostDroneAskTest {
         drone.link().silence(System.currentTimeMillis(), 5000);
         waitFor(() -> link.getState() != ControlLink.State.READY, 4000, "the link lost again", log);
         assertEquals(LostDroneAsk.NOTHING, ask(), "disarmed as the link went: ended at the one click, as ever");
+    }
+
+    /**
+     * F-188 (2026-11-26, the LOST DRONE scene): End link - lost with the link down said "Its phone holds it: LOITER where it
+     * is" - the phone never heard it, and its own link-loss rule sent the drone home 20 s after the cut.
+     */
+    @Test
+    void theDisconnectSaysWhatThePhoneDoesWithTheLinkDown() {
+        assertEquals("Disconnected. Its phone holds it: LOITER where it is (a route in AUTO flies on).",
+                MainWindow.disconnectWords(true, true, false), "heard: its phone holds it");
+        String down = MainWindow.disconnectWords(true, false, false);
+        assertFalse(down.contains("holds it"), down);
+        assertTrue(down.contains("link-loss rule") && down.contains("home 20 s after the loss"), down);
+        assertEquals("Disconnected. No more sticks: Betaflight fails safe.", MainWindow.disconnectWords(false, false, false));
+        // 2026-11-26 (the pilot's session): a phone put to sleep, its drone disarmed and its link down by then, was said
+        // to fly its link-loss rule home - its last word DISARMED: nothing flies
+        assertEquals("Disconnected.", MainWindow.disconnectWords(true, false, true), "disarmed, the link down: nothing flies");
+        assertEquals("Disconnected.", MainWindow.disconnectWords(true, true, true));
+        assertEquals("Disconnected.", MainWindow.disconnectWords(false, false, true));
+    }
+
+    /**
+     * F-200 (2026-11-26, the pilot's SITL session): "Disconnected. Its phone holds it: LOITER where it is" for a drone on
+     * the ground whose armed state the link didn't know yet. Then the drone's own fleet report decides (landed or
+     * disarmed), else its phone's own word; the link's word, when it has one, first.
+     */
+    @Test
+    void aDroneTheLinkDidntKnowIsTakenDownByItsOwnReport() {
+        assertTrue(MainWindow.disarmedAtDisconnect(null, Boolean.TRUE, null), "its fleet report: landed");
+        assertFalse(MainWindow.disarmedAtDisconnect(null, Boolean.FALSE, Boolean.FALSE), "its fleet report: armed in the air");
+        assertTrue(MainWindow.disarmedAtDisconnect(null, null, Boolean.FALSE), "no report: its phone's word, disarmed");
+        assertFalse(MainWindow.disarmedAtDisconnect(null, null, null), "nothing known: it may fly");
+        assertFalse(MainWindow.disarmedAtDisconnect(Boolean.TRUE, Boolean.TRUE, Boolean.FALSE), "the link said armed");
+        assertTrue(MainWindow.disarmedAtDisconnect(Boolean.FALSE, Boolean.FALSE, null), "the link said disarmed");
+        assertEquals("Disconnected.", MainWindow.disconnectWords(true, true, MainWindow.disarmedAtDisconnect(null, Boolean.TRUE, null)));
+    }
+
+    /**
+     * F-200 (2026-11-26, the pilot's SITL session): DISCONNECT right after OVERWATCH was asked sent the phone STANDBY
+     * ("Phone in standby"). Never while a sleep mode is asked: wanted, asked and not answered, or said by the phone.
+     */
+    @Test
+    void noStandbyOnTheWayOutWhileASleepIsAsked() {
+        int n = de.droiddrone.pc.ControlLink.POWER_NORMAL, ow = de.droiddrone.pc.ControlLink.POWER_OVERWATCH,
+                deep = de.droiddrone.pc.ControlLink.POWER_DEEP_SLEEP, standby = de.droiddrone.pc.ControlLink.POWER_STANDBY;
+        assertFalse(MainWindow.sleepAsked(n, n, -1), "nothing asked: STANDBY on the way out, as ever");
+        assertFalse(MainWindow.sleepAsked(standby, n, standby));
+        assertTrue(MainWindow.sleepAsked(ow, n, -1), "OVERWATCH wanted");
+        assertTrue(MainWindow.sleepAsked(n, ow, -1), "asked, its answer awaited");
+        assertTrue(MainWindow.sleepAsked(n, n, deep), "the phone says it goes to deep sleep");
     }
 }

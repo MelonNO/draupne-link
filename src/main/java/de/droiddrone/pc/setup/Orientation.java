@@ -195,7 +195,9 @@ public final class Orientation {
         int quarter = Math.floorMod(yawDeg, 360) / 90;
         if (!clockwise) quarter = (4 - quarter) % 4;
         int[][] m = MAG_MATRICES[quarter]; // CW0 ... CW270 are the yaw turns
-        if (Math.floorMod(rollDeg, 360) == 180) m = mulM(MAG_MATRICES[6], m); // roll 180: x, -y, -z
+        // roll 180 (x, -y, -z) first, then the yaw, as Betaflight's buildRotationMatrix turns a reading - 2026-11-25 (test
+        // day, AG-UI): the other way round, roll 180 with yaw 90 came out as CW90FLIP where Betaflight has CW270FLIP
+        if (Math.floorMod(rollDeg, 360) == 180) m = mulM(m, MAG_MATRICES[6]);
         return m;
     }
 

@@ -60,6 +60,7 @@ public final class TourShowcase implements AutoCloseable {
     private static List<VirtualDrone> addSix(Fleet fleet) throws IOException {
         double[] launch = Coordinates.parse(FleetLayout.LAUNCH);
         List<VirtualDrone> drones = new ArrayList<>();
+        List<double[]> poses = new ArrayList<>();
         try {
             for (ShowScene.Kind k : SCENES) {
                 // beside the layout's places, never on them: the scenario's four are put exactly there (2026-11-12, the
@@ -67,15 +68,41 @@ public final class TourShowcase implements AutoCloseable {
                 double[] at = FleetLayout.beside(fleet.drones().size(), launch[0], launch[1]);
                 VirtualDrone d = fleet.add(fleet.freeName(), at[0], at[1], at[2]);
                 d.fc.setLaunch(launch[0], launch[1]); // it flew from the launch point, as addAtLaunch's
-                d.showScene(new ShowScene(k, d.fc.northM(), d.fc.eastM(), d.fc.headingDeg()));
+                poses.add(new double[]{d.fc.northM(), d.fc.eastM(), d.fc.headingDeg()}); // its scene is laid out from here
                 d.setBeeperless(true);
                 drones.add(d);
             }
-            return drones;
         } catch (IOException | RuntimeException e) {
             for (VirtualDrone d : drones) fleet.remove(d);
             throw e;
         }
+        buildScenes(drones, poses);
+        return drones;
+    }
+
+    /**
+     * 2026-11-27 B11 (Q-99 demo; the DEMO bench scene, demo-2357: "window frozen 725 ms" at Demo mode, in
+     * ShowScene.island): the six scenes - each one's island of real land worked out cell by cell, about a tenth of a
+     * second apiece, the models read the first time - are made on a thread of their own, no longer on the Swing thread
+     * that pressed Demo mode (or the tour's step). Each drone's camera gets its scene as soon as it is made, laid out
+     * from where the drone stood when it was added, as before: within a second, before the name scan or OBSERVATION has
+     * found the drone - nothing shown changes.
+     */
+    private static void buildScenes(List<VirtualDrone> drones, List<double[]> poses) {
+        List<VirtualDrone> six = List.copyOf(drones);
+        List<double[]> at = List.copyOf(poses);
+        Thread t = new Thread(() -> {
+            for (int i = 0; i < six.size(); i++) {
+                double[] p = at.get(i);
+                try {
+                    six.get(i).showScene(new ShowScene(SCENES[i], p[0], p[1], p[2]));
+                } catch (RuntimeException e) {
+                    // the models unreadable: this drone keeps the usual picture, as one without a scene
+                }
+            }
+        }, "showScenes");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** The drone team's drone: the one the tour has the pilot fly. */

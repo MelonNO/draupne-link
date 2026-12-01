@@ -71,14 +71,21 @@ class TileQueueTest {
         assertNull(c.takeNext(), "the tile panned away from is dropped, not fetched");
     }
 
+    /**
+     * While possibly flying the disk serves first, and a tile not on it waits its turn in the slowed budget
+     * (2026-11-24: slowed, no longer refused - SlowedNetworkTest has it fetched from a stand-in server); with no turn in
+     * time it is asked again soon, not after the minute a failure waits.
+     */
     @Test
-    void whilePossiblyFlyingNothingIsFetchedButTheDiskServes() throws Exception {
+    void whilePossiblyFlyingTheDiskServesAndTheRestWaitsItsTurn() throws Exception {
         TileCache c = cache();
+        c.slowedTurnMs = 50;
         BufferedImage img = new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB);
         Path onDisk = dir.resolve(TileSource.KARTVERKET_TOPO.id).resolve("10").resolve("3").resolve("4.png");
         Files.createDirectories(onDisk.getParent());
         ImageIO.write(img, "png", onDisk.toFile());
         held[0] = true;
+        de.droiddrone.pc.NetBudget.Permit hog = c.budget.tryTake(true, 1024); // another request is out: no turn now
         AtomicInteger ready = new AtomicInteger();
         Runnable map = ready::incrementAndGet;
         c.get(TileSource.KARTVERKET_TOPO, 10, 3, 4, map);
@@ -86,22 +93,21 @@ class TileQueueTest {
         for (TileCache.Request r; (r = c.takeNext()) != null; ) c.load(r);
         assertEquals(1, ready.get(), "the tile on disk came");
         assertNotNull(c.get(TileSource.KARTVERKET_TOPO, 10, 3, 4, map));
-        assertFalse(c.isOffline(), "held is not offline: no server was even asked");
-        assertNull(c.get(TileSource.KARTVERKET_TOPO, 10, 9, 9, map), "the other waits");
+        assertFalse(c.isOffline(), "no turn: no server was asked");
+        assertNull(c.get(TileSource.KARTVERKET_TOPO, 10, 9, 9, map), "the other waits its turn");
         assertTrue(c.queuedKeys().isEmpty(), "not asked again at once");
         now[0] += TileCache.HELD_RETRY_MS + 1;
-        held[0] = false;
+        hog.close();
         c.get(TileSource.KARTVERKET_TOPO, 10, 9, 9, map);
-        assertEquals(List.of(key(9, 9)), c.queuedKeys(), "landed: asked again soon, not after the minute a failure waits");
-        held[0] = true;
-        assertNull(c.fetchNow(TileSource.KARTVERKET_TOPO, 10, 9, 9));
-        assertFalse(c.isOffline(), "fetchNow (the terrain) asked no server either");
+        assertEquals(List.of(key(9, 9)), c.queuedKeys(), "asked again soon, not after the minute a failure waits");
     }
 
-    /** A map repaints only on a change: a tile held back in flight calls its map again later, so it asks again. */
+    /** A map repaints only on a change: a tile that got no turn in flight calls its map again later, so it asks again. */
     @Test
     void aMapWhoseTileWasHeldIsCalledAgainLater() throws Exception {
         TileCache c = cache();
+        c.slowedTurnMs = 50;
+        c.budget.tryTake(true, 1024); // another request is out (never closed here): no turn
         held[0] = true;
         java.util.concurrent.CountDownLatch called = new java.util.concurrent.CountDownLatch(1);
         Runnable map = called::countDown;
@@ -143,6 +149,6 @@ class TileQueueTest {
         assertFalse(c.loading(), "in");
         c.get(TileSource.KARTVERKET_TOPO, 10, 7, 7, map);
         held[0] = true;
-        assertFalse(c.loading(), "held: nothing would come, so nothing says it is coming");
+        assertTrue(c.loading(), "slowed (a drone may fly): it still comes, one at a time - so the map says so");
     }
 }

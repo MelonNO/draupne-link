@@ -205,4 +205,14 @@ class ArmedCheckTest {
         assertEquals("Armed: land and disarm first.", FleetManager.refusal("MobileAlpha", notKnown, 2000, true, true, false, 47), "this PC flies it");
         assertEquals("MobileAlpha is flown by another PC.", FleetManager.refusal("MobileAlpha", notKnown, 2000, false, false, true, 47));
     }
+
+    /** 2026-11-24, the pilot: STANDBY while flying an ArduPilot drone said "Betaflight failsafe takes over". */
+    @org.junit.jupiter.api.Test
+    void anArduPilotDroneHoldsInLoiterNoBetaflightWords() {
+        String q = ArmedCheck.ARMED.question("Standby mode", true);
+        org.junit.jupiter.api.Assertions.assertTrue(q.contains("LOITER"), q);
+        org.junit.jupiter.api.Assertions.assertFalse(q.contains("Betaflight"), q);
+        org.junit.jupiter.api.Assertions.assertTrue(ArmedCheck.ARMED.question("Standby mode", false).contains("Betaflight"), "a Betaflight drone's as before");
+        org.junit.jupiter.api.Assertions.assertNull(ArmedCheck.CLEAR.question("Standby mode", true));
+    }
 }

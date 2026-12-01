@@ -278,13 +278,26 @@ public final class VirtualDrone {
 
     // ------------------------------------------------------------------ start, stop, restart
 
+    /**
+     * Its model's and its stick buffer's threads: under the normal priority, so a made-up fleet never holds up a real
+     * drone's sticks and video on this PC. A test that times the drone's own rules (RX loss after 100 ms, failsafe
+     * stages) next to other tests sets it to normal ({@link #ownTimeKept}): below normal, a loaded PC starves the model,
+     * the sticks it was sent reach it late, and it counts a loss the link never had.
+     */
+    private volatile int threadPriority = Thread.MIN_PRIORITY + 1;
+
+    /** Its threads at normal priority, before {@link #start}: for tests that go by its timing. */
+    void ownTimeKept() {
+        threadPriority = Thread.NORM_PRIORITY;
+    }
+
     /** Opens its socket on its loopback address (port 0: any free one) and starts its threads. */
     void start(int wantedPort) throws IOException {
         running = true;
         openSocket(wantedPort);
         Thread tick = new Thread(this::tickRun, "fleetTick" + slot);
         tick.setDaemon(true);
-        tick.setPriority(Thread.MIN_PRIORITY + 1);
+        tick.setPriority(threadPriority);
         tick.start();
     }
 
@@ -299,7 +312,7 @@ public final class VirtualDrone {
         receiverBuffer = new ReceiverBuffer(sender, true, key, null);
         int gen = ++threadsGen;
         startThread(() -> receiveRun(s, gen), "fleetReceive" + slot, Thread.NORM_PRIORITY);
-        startThread(() -> bufferRun(gen), "fleetBuffer" + slot, Thread.MIN_PRIORITY + 1);
+        startThread(() -> bufferRun(gen), "fleetBuffer" + slot, threadPriority);
     }
 
     private void closeSocket() {
@@ -451,6 +464,10 @@ public final class VirtualDrone {
         }
         if (d[0] == de.droiddrone.common.FleetProtocol.MODE) { // pc.40: fleet management, in any state but a session
             onFleetMode(d, len, from);
+            return;
+        }
+        if (d[0] == de.droiddrone.common.SleepSnapshot.GET) { // 2026-11-26 Q-99 demo: the picture its check-in said, as the phone's Udp
+            onSnapshotGet(d, len, from, fromPort);
             return;
         }
         ReceiverBuffer buffer = receiverBuffer;
@@ -1530,6 +1547,7 @@ public final class VirtualDrone {
                     return;
                 }
                 asleep = true;
+                sleepBeginsSnapshot(); // 2026-11-26 Q-99 demo: a new sleep drops the picture of before (SnapshotTaker.sleepBegins)
                 video.stop();
                 stopAudio();
                 InetSocketAddress pc = lastPcIp == null ? null : new InetSocketAddress(lastPcIp, lastPcPort);
@@ -1555,6 +1573,10 @@ public final class VirtualDrone {
                 log.accept(always() ? "always listening for the PC" : "sleep check: listening for the PC for " + CHECK_WINDOW_MS / 1000 + " s");
             }
             if (checking) {
+                if (helloSoon) { // 2026-11-26 Q-99 demo: its picture went - the next hello at once (PowerMode.helloSoon)
+                    helloSoon = false;
+                    nextHelloAt = Math.min(nextHelloAt, now);
+                }
                 if (isConnected()) {
                     wake("the PC called");
                 } else if (!always() && now - windowOpenedAt >= CHECK_WINDOW_MS) {
@@ -1586,7 +1608,107 @@ public final class VirtualDrone {
                 (byte) overwatch.helloFlags(), 0};
         // pc.40: the status block, then who and where it is (as the phone's Udp.sleepWhere)
         de.droiddrone.common.FleetProtocol.Where where = new de.droiddrone.common.FleetProtocol.Where(name, 1, fc.latDeg(), fc.lonDeg(), 0);
-        sendRaw(de.droiddrone.common.FleetProtocol.hello(head, fleetStatus(), where, key), new InetSocketAddress(ip, lastPcPort));
+        // 2026-11-26 Q-99 demo: then which camera picture it has (SleepSnapshot), as the phone's: the map's hover shows it
+        long now = System.currentTimeMillis();
+        takeSnapshotIfDue(now);
+        sendRaw(de.droiddrone.common.FleetProtocol.hello(head, fleetStatus(), where, null, snapshotBlock(now), key),
+                new InetSocketAddress(ip, lastPcPort));
+    }
+
+    // ------------------------------------------------------------------ the sleeping drone's picture (SleepSnapshot)
+
+    /** 2026-11-26 Q-99 demo: the picture it has (the phone's SnapshotTaker.Shot): its id, the JPEG, when it was taken. */
+    private record Shot(long id, byte[] jpeg, long takenAt) {}
+
+    /** The motion detection's picture size on the phone (about 320 x 180). */
+    static final int SNAPSHOT_W = 320, SNAPSHOT_H = 180;
+    /** The same ask again within this is the same ask (the phone's Udp.SNAPSHOT_RESEND_MS). */
+    static final long SNAPSHOT_RESEND_MS = 1000;
+    private volatile Shot shot;
+    /** The last try (ms); SleepSnapshot.NEVER since the sleep began. Under powerLock. */
+    private long shotTriedAt = de.droiddrone.common.SleepSnapshot.NEVER;
+    private volatile boolean helloSoon;
+    private long shotSentId, shotSentAt;
+    private String shotSentTo;
+
+    /** A sleep begins: the picture of before goes (the drone may have flown elsewhere). Under powerLock. */
+    private void sleepBeginsSnapshot() {
+        shot = null;
+        shotTriedAt = de.droiddrone.common.SleepSnapshot.NEVER;
+    }
+
+    /**
+     * At a check-in (deep sleep or overwatch): a picture of its camera when one is due - none since the sleep began, or
+     * the last try 30 min old - as the phone takes one with the camera opened for it. Its scene (or the flight file it
+     * plays) at 320 x 180, the phone's JPEG qualities in turn. Under powerLock.
+     */
+    private void takeSnapshotIfDue(long now) {
+        if (!de.droiddrone.common.SleepSnapshot.due(shotTriedAt, now)) return;
+        shotTriedAt = now;
+        try {
+            BufferedImage img = new BufferedImage(SNAPSHOT_W, SNAPSHOT_H, BufferedImage.TYPE_INT_RGB);
+            renderPicture(img, now);
+            byte[] jpeg = jpeg(img);
+            if (jpeg == null || !de.droiddrone.common.SleepSnapshot.keeps(jpeg.length)) return;
+            Shot was = shot;
+            long id = was != null && was.id() >= now ? was.id() + 1 : now; // the phone's wall time; never 0, never the same twice
+            shot = new Shot(id, jpeg, now);
+            log.accept("snapshot: " + SNAPSHOT_W + "x" + SNAPSHOT_H + ", " + jpeg.length + " bytes");
+        } catch (RuntimeException e) {
+            log.accept("snapshot: none (" + e + ")");
+        }
+    }
+
+    /** The picture as JPEG at the phone's qualities, the first at most MAX_BYTES (else the last); null: none. */
+    static byte[] jpeg(BufferedImage img) {
+        javax.imageio.ImageWriter w = javax.imageio.ImageIO.getImageWritersByFormatName("jpeg").next();
+        byte[] out = null;
+        try {
+            for (int q : de.droiddrone.common.SleepSnapshot.QUALITIES) {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream(16 * 1024);
+                try (javax.imageio.stream.ImageOutputStream ios = javax.imageio.ImageIO.createImageOutputStream(bytes)) {
+                    w.setOutput(ios);
+                    javax.imageio.ImageWriteParam p = w.getDefaultWriteParam();
+                    p.setCompressionMode(javax.imageio.ImageWriteParam.MODE_EXPLICIT);
+                    p.setCompressionQuality(q / 100f);
+                    w.write(null, new javax.imageio.IIOImage(img, null, null), p);
+                }
+                out = bytes.toByteArray();
+                if (out.length <= de.droiddrone.common.SleepSnapshot.MAX_BYTES) break;
+            }
+        } catch (IOException e) {
+            return null;
+        } finally {
+            w.dispose();
+        }
+        return out;
+    }
+
+    /** The check-in's block for the picture it has (SleepSnapshot.block); null: none. */
+    private byte[] snapshotBlock(long now) {
+        Shot s = shot;
+        return s == null ? null : de.droiddrone.common.SleepSnapshot.block(s.id(), Math.max(0, now - s.takenAt()) / 1000, s.jpeg().length);
+    }
+
+    /**
+     * 2026-11-26 Q-99 demo: a PC with this drone's key asks for the picture its check-in said (the phone's
+     * Udp.onSnapshotGet): sent to the asker in pieces, then the next hello at once - the PC that has it says "sleep on".
+     * Another id (a picture since replaced) is not answered. A virtual drone answers on loopback only.
+     */
+    private void onSnapshotGet(byte[] d, int len, InetAddress from, int fromPort) {
+        long id = de.droiddrone.common.SleepSnapshot.readGet(d, len, key);
+        Shot s = shot;
+        if (id == 0 || s == null || s.id() != id || from == null || !from.isLoopbackAddress()) return;
+        long now = System.currentTimeMillis();
+        String to = from.getHostAddress() + ":" + fromPort;
+        if (id == shotSentId && to.equals(shotSentTo) && now - shotSentAt < SNAPSHOT_RESEND_MS) return;
+        shotSentId = id;
+        shotSentTo = to;
+        shotSentAt = now;
+        InetSocketAddress at = new InetSocketAddress(from, fromPort);
+        for (byte[] p : de.droiddrone.common.SleepSnapshot.pieces(s.id(), s.jpeg())) sendRaw(p, at);
+        log.accept("snapshot: " + s.jpeg().length + " bytes to " + from.getHostAddress());
+        helloSoon = true;
     }
 
     // ------------------------------------------------------------------ fleet management (pc.40, FleetProtocol)
@@ -1609,7 +1731,10 @@ public final class VirtualDrone {
         fleetToken = r.token;
         lastPcIp = from;
         lastPcPort = r.pcPort;
-        if (r.mode == OVERWATCH) overwatch.configure(r.sensitivity, r.flags, r.owToken);
+        if (r.mode == OVERWATCH) {
+            detectionAreas(r.areas); // 2026-11-25 (test day, AG-POWER): the drone's areas with it, as the phone takes them
+            overwatch.configure(r.sensitivity, r.flags, r.owToken);
+        }
         requestMode(r.mode, r.intervalMin, "PC fleet");
     }
 
@@ -1732,7 +1857,7 @@ public final class VirtualDrone {
         }
         if (every || tick % 7 == 1) {
             TelemetryRecords.analog(out, fc.mahDrawn(), link.rssi(now), fc.amps(), fc.volts());
-            TelemetryRecords.rawGps(out, fc.gpsFix(now) ? 2 : 0, fc.satellites(now), fc.latDeg(), fc.lonDeg(), (int) Math.round(fc.altitudeM()),
+            TelemetryRecords.rawGps(out, fc.gpsFix(now) ? 2 : 0, fc.satellites(now), fc.latDeg(), fc.lonDeg(), gpsAltM(), // 2026-11-27 Q-99 demo, shared world: above the sea
                     fc.groundSpeedMs(), fc.courseDeg(), fc.gpsFix(now) ? 0.9 : 9.9, (int) fc.travelledM());
         }
         if (every || tick % 17 == 2) {
@@ -1761,7 +1886,7 @@ public final class VirtualDrone {
         if (n % 10 == 0) TelemetryRecords.version(out, VERSION);
         if (n % 5 == 1) TelemetryRecords.encoder(out, bitRateNow());
         if (n % 10 == 5) {
-            TelemetryRecords.phonePosition(out, fc.latDeg(), fc.lonDeg(), (int) Math.round(fc.altitudeM()), 5, fc.groundSpeedMs() * 3.6,
+            TelemetryRecords.phonePosition(out, fc.latDeg(), fc.lonDeg(), gpsAltM() /* 2026-11-27 Q-99 demo, shared world */, 5, fc.groundSpeedMs() * 3.6,
                     (int) Math.round(fc.courseDeg()), 0);
         }
         int flags = (fcLost ? 0 : TelemetryRecords.STATE_RX_MAP_KNOWN) | (video.isOn() ? TelemetryRecords.STATE_CAMERA_OPEN : 0)
@@ -1831,6 +1956,11 @@ public final class VirtualDrone {
 
     // ------------------------------------------------------------------ the motion detection (MotionWatch's part)
 
+    /** The detection areas it watches with now (tests). */
+    DetectionAreas detectionAreas() {
+        return motion.areas();
+    }
+
     /** New detection areas (null: none came, the ones known stay), as the phone keeps them (MotionWatch.areas). */
     private void detectionAreas(DetectionAreas a) {
         if (a == null || a.equals(motion.areas())) return;
@@ -1876,7 +2006,7 @@ public final class VirtualDrone {
         try {
             UdpPacketData p = new UdpPacketData(UdpCommon.TelemetryData);
             int flags = Observe.POS_VALID | Observe.POS_FROM_FC | Observe.FC_COMPASS | (fc.isArmed() ? Observe.ARMED : 0);
-            Observe.writeRecord(p.daos, new Observe.Position(flags, fc.latDeg(), fc.lonDeg(), (int) Math.round(fc.altitudeM()), 0,
+            Observe.writeRecord(p.daos, new Observe.Position(flags, fc.latDeg(), fc.lonDeg(), gpsAltM() /* 2026-11-27 Q-99 demo, shared world */, 0,
                     fc.headingDeg(), fc.headingDeg(), 3, 5, Scene.HFOV_DEG));
             sendToObservers(p.getData());
         } catch (IOException ignored) {
@@ -2114,6 +2244,28 @@ public final class VirtualDrone {
     /** Its flight controller's home at the launch point, kept through armings: it flew from there (1.0.52). */
     public void setLaunch(double lat, double lon) {
         fc.setLaunch(lat, lon);
+    }
+
+    /**
+     * 2026-11-27 Q-99 demo, shared world (the pilot: "make all the drones be in a shared world"): the ground it stands on,
+     * metres above sea level - its GPS (the OSD's, the map's camera view, STANAG's) and observer records say its height
+     * above the sea as ground + its height, as a real GPS does. DEMO puts its drones on the wedge's ground
+     * (WedgeDrones.GROUND), so a six and an ArduPilot drone at one height say one height; before, a six said its height
+     * over its own launch as its height above the sea - 100 m under the wedge's drones beside it. 0 elsewhere (as before).
+     */
+    private volatile double groundAmsl;
+
+    public void setGroundAmsl(double metres) {
+        groundAmsl = metres;
+    }
+
+    public double groundAmsl() {
+        return groundAmsl;
+    }
+
+    /** 2026-11-27 Q-99 demo, shared world: its GPS height above the sea (m): its ground plus its height. */
+    private int gpsAltM() {
+        return (int) Math.round(groundAmsl + fc.altitudeM());
     }
 
     /** Puts the disarmed drone on the ground somewhere else (a new start place). */

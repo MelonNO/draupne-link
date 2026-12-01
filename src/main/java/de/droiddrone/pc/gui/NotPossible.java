@@ -48,7 +48,26 @@ final class NotPossible {
 
     /** Shakes it and says why under it. */
     static void say(JComponent c, String title, String text) {
+        say(c, c, title, text);
+    }
+
+    private static final String NOTICE = "draupne.notPossible.notice";
+
+    /**
+     * F-176 (2026-11-26): the same, the words kept off avoid (the video beside the button; null: nothing) - one notice a
+     * button, a new press's in place of the one still up. True when the words are up (false: no room in its window).
+     */
+    static boolean say(JComponent c, java.awt.Component avoid, String title, String text) {
+        if (c == null) return false;
         shake(c);
-        new LockedNotice(c, c, title, text).pop();
+        if (c.getClientProperty(NOTICE) instanceof LockedNotice before) before.dismiss();
+        LockedNotice n = new LockedNotice(c, avoid, title, text);
+        c.putClientProperty(NOTICE, n);
+        return n.pop();
+    }
+
+    /** c shakes now (tests). */
+    static boolean shaking(JComponent c) {
+        return c != null && Boolean.TRUE.equals(c.getClientProperty(RUNNING));
     }
 }

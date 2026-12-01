@@ -122,7 +122,8 @@ function Invoke-Suite([string]$task, [string]$what, [string]$logName = '', [int]
 function Invoke-Gradle([string[]]$gradleArgs, [string]$log, [int]$killAfterMin = 0) {
     if ($killAfterMin -le 0) {
         # WaitForExit, not Start-Process -Wait: -Wait waits for every process gradlew started too, and a Gradle daemon
-        # gradlew starts lives on for hours after the build - the run then never came back (seen 2026-11-22, twice).
+        # gradlew starts lives on for hours after the build - the run then never came back (seen 2026-11-22, twice). Again on
+        # 2026-11-25 (test day): a daemon this run had to start (the others busy) hung the bench after its suite.
         $p = Start-Process -FilePath $gradle -ArgumentList $gradleArgs -WorkingDirectory $repo -NoNewWindow -PassThru `
             -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
         $h = $p.Handle   # kept, or the exit code is lost once it has ended

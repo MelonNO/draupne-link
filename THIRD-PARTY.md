@@ -9,9 +9,12 @@ DRAUPNE Link is licensed under the GPL-3.0 (see [LICENSE](LICENSE)). The release
 | [OpenH264](https://github.com/cisco/openh264) (Cisco), as compiled into that FFmpeg build: no file of its own, its code is inside `avcodec-61.dll` in the `org.bytedeco:ffmpeg:7.1-1.5.11:windows-x86_64` jar | H.264 encoding (FFmpeg's `libopenh264`): the recording with OSD, the STANAG 4609 streams, the virtual fleet's video | BSD-2-Clause (OpenH264's source) - **maintainer to confirm, see the note under the table** |
 | [LWJGL 3](https://www.lwjgl.org) + GLFW | Joystick input | BSD-3-Clause, zlib |
 | [FlatLaf](https://www.formdev.com/flatlaf/) | Look and feel | Apache-2.0 |
+| [Barlow](https://github.com/jpt/barlow) (Regular, Medium, Bold, Semi Condensed Bold) by The Barlow Project Authors, unmodified TTFs in `src/main/resources/fonts/` | The app's text and headings | SIL OFL 1.1 (`src/main/resources/fonts/OFL-Barlow.txt`) |
+| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (Regular, Bold) by The JetBrains Mono Project Authors, unmodified TTFs in `src/main/resources/fonts/` | The app's figures and readouts | SIL OFL 1.1 (`src/main/resources/fonts/OFL-JetBrainsMono.txt`) |
 | [ZXing](https://github.com/zxing/zxing) | QR codes | Apache-2.0 |
 | [Gson](https://github.com/google/gson) | Reading Tailscale status | Apache-2.0 |
 | [jSerialComm](https://fazecast.github.io/jSerialComm/) | Talking to Betaflight over USB | Apache-2.0 / LGPL-3.0 |
+| [JNA](https://github.com/java-native-access/jna) | Writing ArduPilot onto a Betaflight board through the STM32's USB DFU (Windows' WinUSB) | Apache-2.0 / LGPL-2.1 |
 | [Eclipse Temurin](https://adoptium.net) Java runtime (bundled by jpackage) | Runtime | GPL-2.0 with Classpath Exception |
 | RadioMaster TX16S MKII CAD model by YahyaELone (GrabCAD, STEP from Autodesk Inventor), tessellated into `src/main/resources/model/tx16s-mkii.bin.gz` | The 3D radio in the calibration | Redistributed with permission (confirmed by the maintainer, 2026-11-05) |
 | FPV drone 3D model (OBJ + textures), converted into `src/main/resources/model/fpv-drone.bin.gz` and `fpv-drone-0.jpg` / `fpv-drone-1.jpg` by `tools/model/export_fpv_drone.py` | The 3D drone in Drone setup > Orientation, and the drone team's quads in the tour's DRONES scene (in its own colours) | Redistributed with permission (confirmed by the maintainer, 2026-11-07) |

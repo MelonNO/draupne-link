@@ -13,8 +13,12 @@ android {
         minSdk 26
         targetSdk 34
         // DRAUPNE Link build of 2.3.0: same protocol, more flight controllers, restyled screen
-        versionCode 2030064
-        versionName "2.3.0-pc.64"
+        // the fleet work on top of the released 2.3.0-pc.64 (DRAUPNE Link 1.0.73): a build number above every
+        // released one, so the PC's pc-build gates tell it from pc.64 (FcCommand: ControlLink.FC_COMMAND_MIN_PC_BUILD)
+        // and it installs over pc.64; "-fleet" until it is released
+        // 2026-12-01 F-247: pc.66 sends the FC's armed word with every heartbeat, not only after the config read
+        versionCode 2030066
+        versionName "2.3.0-pc.66-fleet"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

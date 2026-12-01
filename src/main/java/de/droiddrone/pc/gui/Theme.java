@@ -27,7 +27,7 @@ import java.util.Map;
 
 /**
  * Military look: black base, signal red accents, yellow for warnings, green for "OK", square corners, red corner
- * brackets on panels, condensed DIN-style lettering (Bahnschrift, part of Windows 10/11) and monospace readouts.
+ * brackets on panels, Barlow lettering (condensed for headings) and JetBrains Mono readouts.
  */
 final class Theme {
     static final Color BG = new Color(0x000000);
@@ -48,13 +48,58 @@ final class Theme {
     static final String BAD_HEX = "#ff5a4e";
     static final String ACCENT_HEX = "#e31b23";
 
+    /**
+     * The app's own lettering (2026-11-24, the pilot: away from the standard fonts): Barlow Medium for text (Barlow Bold
+     * where bold), Barlow Semi Condensed Bold for headings, JetBrains Mono for figures - SIL OFL 1.1, in resources/fonts/
+     * with their licences. Registered here, before the family list is read, so new Font(family, BOLD, ..) finds the real
+     * bold faces (no smeared synthetic bold). A file that can't be read leaves the fonts the app had before.
+     * <p>
+     * The same day, the pilot: "a lot of the text is very hard to read" - Barlow Regular was thin on the dark panels and
+     * Barlow Condensed's small headings (8 - 11 pt) cramped: text went to Medium, headings to Semi Condensed (still
+     * narrower than the Bahnschrift the layouts were made for).
+     */
+    private static final String[] FONT_FILES = {"Barlow-Regular.ttf", "Barlow-Medium.ttf", "Barlow-Bold.ttf",
+            "BarlowSemiCondensed-Bold.ttf", "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf"};
+    private static final int FONTS_REGISTERED = registerFonts();
     private static final List<String> FONTS = Arrays.asList(
             GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
-    private static final String TEXT_FONT = first("Bahnschrift", "Segoe UI");
-    private static final String HEADING_FONT = first("Bahnschrift SemiBold Condensed", "Bahnschrift Condensed", "Bahnschrift", "Segoe UI");
-    private static final String MONO_FONT = first("Consolas", "Cascadia Mono", Font.MONOSPACED);
+    /** Plain text: Barlow Medium (its own family name in the font file); bold text: Barlow's Bold face. */
+    private static final String TEXT_FONT = first("Barlow Medium", "Barlow", "Bahnschrift", "Segoe UI");
+    private static final String TEXT_BOLD_FONT = FONTS.contains("Barlow") ? "Barlow" : TEXT_FONT;
+    // Java sees no "Bahnschrift SemiBold Condensed" family, so the headings up to 1.0.72 were Bahnschrift Bold
+    private static final String HEADING_FONT = first("Barlow Semi Condensed", "Bahnschrift", "Segoe UI");
+    private static final String MONO_FONT = first("JetBrains Mono", "Consolas", "Cascadia Mono", Font.MONOSPACED);
+    /*
+     * Each new face is set to the capital height of the font it replaced, so a size asked for looks as big as before
+     * (capitals in 1/1000 of the size: Bahnschrift 710, Bahnschrift Bold 741, Consolas Bold 638; Barlow and Barlow
+     * Condensed 700, JetBrains Mono 730). Barlow's text needs nothing (and is 5-8 % narrower).
+     */
+    /**
+     * JetBrains Mono at the same size came out 9 % wider and its line 32 % taller (ascent 1020 + descent 300, room
+     * for accents): the OSD's readouts, 24 px apart at 720p, overlapped (FleetOsdTest). At Consolas' capital height it
+     * is 5 % narrower than Consolas and fits those rows.
+     */
+    static final float MONO_SCALE = "JetBrains Mono".equals(MONO_FONT) ? 638f / 730f : 1f;
+    /** Barlow Semi Condensed at the same size looked a size smaller (capitals 700 against 741); so set, it is still narrower. */
+    static final float HEADING_SCALE = HEADING_FONT.startsWith("Barlow") ? 741f / 700f : 1f;
 
     private Theme() {
+    }
+
+    /** Registers the bundled fonts; how many were (0: the system's fonts stand in). */
+    private static int registerFonts() {
+        GraphicsEnvironment ge = GraphicsEnvironment.getLocalGraphicsEnvironment();
+        int n = 0;
+        for (String file : FONT_FILES) {
+            try (java.io.InputStream in = Theme.class.getResourceAsStream("/fonts/" + file)) {
+                if (in == null) throw new java.io.FileNotFoundException("not in the app");
+                ge.registerFont(Font.createFont(Font.TRUETYPE_FONT, new java.io.BufferedInputStream(in)));
+                n++; // false from registerFont: the same font is installed already - that one is used
+            } catch (Exception e) {
+                System.err.println("Font " + file + " not loaded (" + e.getMessage() + "): the system's font is used");
+            }
+        }
+        return n;
     }
 
     private static String first(String... names) {
@@ -86,16 +131,18 @@ final class Theme {
     }
 
     static Font font(int style, float size) {
-        return cached(0, style, size, () -> new Font(TEXT_FONT, style, 12).deriveFont(size));
+        // bold from Barlow's own Bold face; plain and italic from Medium (italic slanted: no Barlow italic bundled)
+        return cached(0, style, size, () -> (style & Font.BOLD) != 0 ? new Font(TEXT_BOLD_FONT, style, 12).deriveFont(size)
+                : new Font(TEXT_FONT, style, 12).deriveFont(size));
     }
 
     /** Uppercase, condensed, widely spaced - stencil-like headings. */
     static Font headingFont(float size) {
-        return cached(1, Font.BOLD, size, () -> new Font(HEADING_FONT, Font.BOLD, 12).deriveFont(size).deriveFont(Map.of(TextAttribute.TRACKING, 0.08f)));
+        return cached(1, Font.BOLD, size, () -> new Font(HEADING_FONT, Font.BOLD, 12).deriveFont(size * HEADING_SCALE).deriveFont(Map.of(TextAttribute.TRACKING, 0.08f)));
     }
 
     static Font monoFont(int style, float size) {
-        return cached(2, style, size, () -> new Font(MONO_FONT, style, 12).deriveFont(size));
+        return cached(2, style, size, () -> new Font(MONO_FONT, style, 12).deriveFont(size * MONO_SCALE));
     }
 
     /**

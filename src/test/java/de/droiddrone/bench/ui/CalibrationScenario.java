@@ -14,7 +14,9 @@ import java.util.Set;
  * CALIBRATE walked through with the made-up radio (2026-11-19 afternoon), as a pilot does it the first time: the
  * sticks circled, centred, each stick held to its side when asked, a switch flipped for each AUX asked for, the
  * summary, FINISH - and the four sticks are then four different axes in the settings file. On the way: a switch
- * flipped in the first step is not one of the "4 stick axes" (F-034: it got a tick as if it were).
+ * flipped in the first step is not one of the "4 stick axes" (F-034: it got a tick as if it were). Every AUX step is
+ * answered with a switch of its own (F-101, 2026-11-25: the radio has a TX16S's eight - AUX5 and AUX6 were skipped),
+ * the fleet's DISCARD LEAD and CALL RESERVE pressed and let go as buttons are.
  */
 @Tag("ui")
 class CalibrationScenario {
@@ -90,23 +92,44 @@ class CalibrationScenario {
                 Ui.pause(900);
             }
 
-            // the AUX steps: a switch flipped ON for each, until the summary
+            // the AUX steps, until the summary: a switch of its own for each, flipped ON and left there - the fleet's
+            // DISCARD LEAD and CALL RESERVE pressed and let go, as the pilot presses a button (the let-go must not be the
+            // next step's switch: the wizard holds it back until it is at rest again)
             int aux = 1;
-            for (int guard = 0; guard < 8 && !ui.sees("CHECK AND SAVE"); guard++) {
+            boolean fleetButtons = false;
+            for (int guard = 0; guard <= FakeRadio.SWITCHES && !ui.sees("CHECK AND SAVE"); guard++) {
                 String at = title(ui);
+                if (aux > FakeRadio.SWITCHES) {
+                    rig.check(false, at + ": the wizard asks for more switches than the radio's " + FakeRadio.SWITCHES);
+                    ui.click("SKIP");
+                    Ui.pause(600);
+                    aux++;
+                    continue;
+                }
+                boolean button = ui.sees("Press the DISCARD LEAD button") || ui.sees("Press the CALL RESERVE button");
+                fleetButtons |= button;
                 radio.aux(aux, 1);
                 boolean on = holdUntilNextStep(ui, 6000);
+                if (button) {
+                    Ui.pause(FakeRadio.PRESS_MS);
+                    radio.aux(aux, -1); // let go
+                    Ui.pause(600);
+                }
                 if (!on) {
                     ui.shot("the switch for " + at + " was not taken: skipped");
                     ui.click("SKIP");
                     Ui.pause(600);
                 }
-                rig.film.remark(at + ": the switch on AUX" + aux + (on ? " taken" : " not taken, skipped"));
+                rig.check(on, at + ": the " + (button ? "button" : "switch") + " on AUX" + aux + " is taken");
                 aux++;
             }
+            int auxAsked = aux - 1;
+            rig.film.remark("The wizard asked for " + auxAsked + " AUX switches" + (fleetButtons ? ", the fleet's buttons among them." : "."));
             rig.check(ui.sees("CHECK AND SAVE"), "the summary is reached: " + title(ui));
             ui.shot("the summary");
-            for (String channel : new String[]{"roll", "pitch", "yaw", "throttle", "aux1", "aux2", "aux3", "aux4"}) {
+            java.util.List<String> boxes = new java.util.ArrayList<>(java.util.List.of("roll", "pitch", "yaw", "throttle"));
+            for (int a = 1; a <= auxAsked; a++) boxes.add("aux" + a);
+            for (String channel : boxes) {
                 java.util.List<java.awt.Component> box = ui.all(channel.toUpperCase(java.util.Locale.ROOT)); // F-043: in capitals
                 String why = box.isEmpty() ? "it is not there" : ui.whyNotPressable(box.get(0), null);
                 rig.check(why == null, "INVERT's box for " + channel + " can be reached (F-036: aux4's was off the window's edge)" + (why == null ? "" : ": " + why));
@@ -125,6 +148,16 @@ class CalibrationScenario {
                 if (!spec.isBlank()) axes.add(spec.replace("-", ""));
             }
             rig.check(axes.size() == 4, "the four sticks are four different axes in the settings file: " + said.toString().strip());
+            // each AUX its own switch: AUX n on the radio's switch n (axis AUX1 + n - 1)
+            for (int a = 1; a <= auxAsked; a++) {
+                String spec = saved.getOrDefault("aux" + a, "");
+                rig.check(spec.replace("-", "").equals("axis" + (FakeRadio.AUX1 + a - 1)), "AUX" + a + " is the radio's switch " + a + ": aux" + a + "=" + spec);
+            }
+            if (fleetButtons) {
+                rig.check("true".equals(saved.get(de.droiddrone.pc.FleetSwitches.ON_RADIO_KEY)),
+                        "DISCARD LEAD and CALL RESERVE pressed in the calibration: they are on the radio (" + de.droiddrone.pc.FleetSwitches.ON_RADIO_KEY
+                                + "=" + saved.get(de.droiddrone.pc.FleetSwitches.ON_RADIO_KEY) + ")");
+            }
             rig.check(ui.sees("CALIBRATED"), "the controller card says CALIBRATED");
         });
     }

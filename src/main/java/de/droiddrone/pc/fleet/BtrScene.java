@@ -635,6 +635,32 @@ final class BtrScene implements Scene.World {
         if (night) headlights(img, cam, q);
     }
 
+    /**
+     * The vehicle at a pose of someone else's (the SITL lab's BTR, 2026-11-25): {north, east, heading degrees, metres
+     * driven (turns the wheels)} on flat ground at the view's height zero, through what is drawn already (depth:
+     * Raster3D's 1 / distance, or null) - its shadow too when shadow is set.
+     */
+    void renderVehicleAt(BufferedImage img, Scene.View v, double[] q, float[] depth, boolean shadow) {
+        int w = img.getWidth(), h = img.getHeight();
+        Scene.Camera cam = new Scene.Camera(v, w, h);
+        if (shadow) {
+            Graphics2D g = img.createGraphics();
+            try {
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                shadow(g, cam, q);
+            } finally {
+                g.dispose();
+            }
+        }
+        vehicle(Scene.pixels(img), w, h, cam, v, q, 1f, SimWorld.haze(false), depth);
+    }
+
+    /** The vehicle's size: {length, width, height} in metres. */
+    static double[] size() {
+        Model m = model();
+        return new double[]{m.length(), m.width(), m.height()};
+    }
+
     /** Two headlights at the front at night, and their glow. */
     private void headlights(BufferedImage img, Scene.Camera cam, double[] q) {
         double hd = Math.toRadians(q[2]), c = Math.cos(hd), s = Math.sin(hd);

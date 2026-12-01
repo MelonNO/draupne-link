@@ -576,6 +576,16 @@ public class DDService extends Service {
         if (nextCheckAt > 0 || PowerMode.isAlwaysListening()) powerSleepOn(nextCheckAt);
     }
 
+    /**
+     * 2026-11-25, deep sleep's camera picture for the PCs (SnapshotTaker): the camera on for the detection's small
+     * picture alone, or off - overwatch's watch-only session and its owner rule (a pilot's video started since is left
+     * alone), on the video starter thread.
+     */
+    void sleepSnapshotCamera(boolean on) {
+        Udp u = udp;
+        if (u != null) u.overwatchCamera(on);
+    }
+
     /** pc.36: the camera in use (Overwatch's watch and event sessions). */
     Camera camera() {
         CameraManager c = cameraManager;
@@ -823,7 +833,9 @@ public class DDService extends Service {
                 isConnected = udp.isConnected();
                 int armed = fcArmedState(); // pc.31: every tick - FcArmedState remembers an FC seen armed
                 if (armed == FcArmedState.ARMED) PowerMode.fcArmed(); // standby (or a deep sleep countdown) ends by itself
-                if (armed == FcArmedState.DISARMED) udp.applyDeferredFcConfig(); // pc.31: held back while not disarmed
+                // pc.31: held back while not disarmed; F-195 (2026-11-26): every tick, so its wait for the DISARMED word
+                // to reach the PC starts over at an arm
+                udp.applyDeferredFcConfig(armed == FcArmedState.DISARMED);
                 // F-070b: an update's install that waits for a tap is taken back when the FC is not known disarmed
                 RemoteUpdate.watch(getApplicationContext(), armed == FcArmedState.DISARMED);
                 if (isConnected){

@@ -47,14 +47,21 @@ class ModesRoundTest {
         assertEquals(MapView.Kind.ASLEEP, card("STANDBY", "DEEP SLEEP", 30_000).queuedKind());
     }
 
-    /** Each sign drawn alone: which pixels it covers. */
-    private static boolean[] mask(MapView.Kind k) {
+    /**
+     * Each sign drawn alone in one grey: which pixels it covers, and which are its white mark (2026-11-24, the SIGNAL
+     * icons: the resting signs share the circle and differ by their mark - pause bars, moon, eye, "?").
+     */
+    private static int[] mask(MapView.Kind k) {
         BufferedImage img = new BufferedImage(40, 40, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = Theme.smooth(img.createGraphics());
-        MapView.paintNetSign(g, k, java.awt.Color.WHITE, 20, 20);
+        MapView.paintNetSign(g, k, new java.awt.Color(0x808080), 20, 20);
         g.dispose();
-        boolean[] m = new boolean[40 * 40];
-        for (int i = 0; i < m.length; i++) m[i] = (img.getRGB(i % 40, i / 40) >>> 24) > 128;
+        int[] m = new int[40 * 40];
+        for (int i = 0; i < m.length; i++) {
+            int p = img.getRGB(i % 40, i / 40);
+            boolean white = (p >>> 24) > 128 && (p >> 16 & 255) > 215 && (p >> 8 & 255) > 215 && (p & 255) > 215;
+            m[i] = white ? 2 : (p >>> 24) > 128 ? 1 : 0;
+        }
         return m;
     }
 
@@ -64,7 +71,7 @@ class ModesRoundTest {
         MapView.Kind[] all = MapView.Kind.values();
         for (int a = 0; a < all.length; a++) {
             for (int b = a + 1; b < all.length; b++) {
-                boolean[] x = mask(all[a]), y = mask(all[b]);
+                int[] x = mask(all[a]), y = mask(all[b]);
                 int differ = 0;
                 for (int i = 0; i < x.length; i++) if (x[i] != y[i]) differ++;
                 assertTrue(differ > 25, all[a] + " and " + all[b] + " differ in " + differ + " px");

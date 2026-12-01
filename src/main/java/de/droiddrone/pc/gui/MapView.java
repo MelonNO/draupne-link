@@ -49,7 +49,9 @@ import java.util.function.Consumer;
  * (see TileCache.prefetch); hold Alt and drag a box to download that area whole (see MapDownloadDialog). Repaints
  * come from the window's 30 Hz refresh; tiles arrive on their own threads. Each paint works out one MapProjection and
  * hands it to the layers: MapTrackLayer (flight lines), MapPlaceLayer (launch point, pins), MapGraphicsLayer (drawings),
- * MapToolLayer (coverage, search, radio horizon) and GroundViewLayer (camera views, detections, overwatch).
+ * MapToolLayer (coverage, search, radio horizon) and GroundViewLayer (camera views, detections, overwatch). The
+ * drones' signs go over all of that, the one flown here over every other (2026-11-26); only the drones' tags, the
+ * hover view and the map's own buttons and chips stand over them.
  */
 class MapView extends JComponent {
     private static final double MIN_ZOOM = 2, FIRST_FIX_ZOOM = 16;
@@ -136,7 +138,48 @@ class MapView extends JComponent {
      *              (and doesn't carry this).
      */
     record NetDrone(String name, double lat, double lon, String state, Kind kind, boolean flown, String pilot, Kind queued,
-                    double headingDeg, boolean blind) {
+                    double headingDeg, boolean blind, boolean reserve, boolean follower, boolean armedAlone, int badges) {
+        /**
+         * @param badges 2026-11-24 (the pilot's SIGNAL icons): its corner badges besides SAFE TO AUTOLAUNCH (reserve) -
+         *               DroneIcons.Badge bits: LOW BATTERY, CHECK-IN OVERDUE, LISTENING, VIRTUAL
+         */
+        NetDrone(String name, double lat, double lon, String state, Kind kind, boolean flown, String pilot, Kind queued,
+                 double headingDeg, boolean blind, boolean reserve, boolean follower, boolean armedAlone) {
+            this(name, lat, lon, state, kind, flown, pilot, queued, headingDeg, blind, reserve, follower, armedAlone, 0);
+        }
+
+        /** Its sign in the SIGNAL set. */
+        DroneIcons.Sign sign() {
+            DroneIcons.Sign s = DroneIcons.of(kind, flown, armedAlone, follower);
+            // AUTOPILOT (2026-11-24): flying on its own, its mode's chip; TAKEOFF from the call on - also while its
+            // phone still sleeps (woken for it). Never over a follower, the flown drone, a lost or out-of-action one
+            DroneIcons.Sign ap = DroneIcons.autopilotSign(badges);
+            if (ap == null || s == DroneIcons.Sign.FOLLOWER || s == DroneIcons.Sign.FLOWN || kind == Kind.LOST || kind == Kind.OUT_OF_ACTION) return s;
+            if (ap != DroneIcons.Sign.AP_TAKEOFF && s != DroneIcons.Sign.ARMED) return s; // a mode's chip only for an armed drone nobody flies
+            return ap;
+        }
+
+        /** Every badge it wears (DroneIcons.Badge bits), SAFE TO AUTOLAUNCH among them. */
+        int allBadges() {
+            return badges | (reserve ? DroneIcons.Badge.LAUNCH.bit() : 0);
+        }
+
+        /**
+         * @param reserve    2026-11-24, the pilot: marked SAFE TO AUTOLAUNCH - a launch badge beside its sign
+         * @param follower   2026-11-24, the pilot: follows a lead (in its group, not the lead) - a sign of its own
+         * @param armedAlone 2026-11-24, the pilot ("when a drone is armed but not piloted it must have a uniqe icon"):
+         *                   armed with no pilot's link to it - holding after STANDBY, flying a route, out on a DISPATCH
+         */
+        NetDrone(String name, double lat, double lon, String state, Kind kind, boolean flown, String pilot, Kind queued,
+                 double headingDeg, boolean blind, boolean reserve, boolean follower) {
+            this(name, lat, lon, state, kind, flown, pilot, queued, headingDeg, blind, reserve, follower, false);
+        }
+
+        NetDrone(String name, double lat, double lon, String state, Kind kind, boolean flown, String pilot, Kind queued,
+                 double headingDeg, boolean blind) {
+            this(name, lat, lon, state, kind, flown, pilot, queued, headingDeg, blind, false, false);
+        }
+
         NetDrone(String name, double lat, double lon, String state, Kind kind, boolean flown, String pilot) {
             this(name, lat, lon, state, kind, flown, pilot, null);
         }
@@ -215,17 +258,30 @@ class MapView extends JComponent {
         keptPaths = paths;
         onRemoveKept = onRemove;
         onClearKept = onClear;
+        if (hoveredTrace >= 0) hoveredTrace = NO_TRACE; // another list: the line under the cursor is asked again
         repaint();
     }
 
     void setNetDrones(List<NetDrone> drones, java.util.function.BiConsumer<String, Boolean> onConnect) {
         netDrones = drones == null ? List.of() : List.copyOf(drones);
         onDroneConnect = onConnect;
+        java.util.Set<String> on = new java.util.HashSet<>();
+        for (NetDrone d : netDrones) on.add(pathKey(d.name()));
+        synchronized (paths) { // a drone gone from the map: its path with it
+            paths.keySet().removeIf(k -> !k.equals(FLOWN_PATH) && !on.contains(k));
+        }
+        for (NetDrone d : netDrones) pathPoint(pathKey(d.name()), d.lat(), d.lon()); // FLIGHT PATHS: where its sign goes
         repaint();
     }
 
-    /** The kept flight whose line passes within 7 px of (x, y), or -1. */
+    /** The other drones drawn now, each with its state (a spectator's: the pilot PC's, its fleet words too). */
+    List<NetDrone> netDrones() {
+        return netDrones;
+    }
+
+    /** The kept flight whose line passes within 7 px of (x, y), or -1 (FLIGHT TRACKS off: no line to hit). */
     private int keptAt(int x, int y) {
+        if (!tracksShown) return -1;
         MapProjection proj = projection();
         for (int i = kept.size() - 1; i >= 0; i--) {
             Point2D prev = null;
@@ -238,12 +294,215 @@ class MapView extends JComponent {
         return -1;
     }
 
-    /** The other drone drawn within 14 px of (x, y), or null. */
+    // ---- the flight lines' names (2026-11-26, the pilot: "The traces say mobileX have them only say droneX and only
+    // while a mouse cursor is hovering above a flight trace"): no name on a line until the cursor is on it, then its
+    // drone as the map names it, beside where the cursor came onto it
+
+    /** No flight line under the cursor; the earlier flight from PREVIOUS FLIGHTS (a kept one is its index, 0 ..). */
+    static final int NO_TRACE = -1, OLD_TRACE = -2;
+    /** The cursor this close (px) to a flight line is on it. */
+    static final int TRACE_PX = 6;
+    /** The flight line the cursor is on (NO_TRACE: none), and the place {lat, lon} it came onto it at: the name stands there. */
+    private int hoveredTrace = NO_TRACE;
+    private double[] traceFrom;
+    /** The flight line's name as last painted (tests); null: none. */
+    String traceLabelShown;
+
+    /**
+     * The flight line drawn within TRACE_PX of (x, y), as its thinned line is drawn: a kept flight (the last drawn on
+     * top, so first), else the earlier flight; NO_TRACE with none, or with FLIGHT TRACKS off.
+     */
+    int traceAt(int x, int y) {
+        if (!tracksShown || (kept.isEmpty() && oldTrackPath == null)) return NO_TRACE;
+        MapProjection proj = projection();
+        List<TrackPath> lines = keptPaths;
+        for (int i = Math.min(kept.size(), lines.size()) - 1; i >= 0; i--) {
+            if (MapTrackLayer.near(lines.get(i), proj, x, y, TRACE_PX)) return i;
+        }
+        TrackPath old = oldTrackPath;
+        return old != null && MapTrackLayer.near(old, proj, x, y, TRACE_PX) ? OLD_TRACE : NO_TRACE;
+    }
+
+    /** A kept flight's name on the map: its drone as the map names it, no time ("MobileAlpha 22:41": "Drone Alpha"). */
+    static String traceName(String flight) {
+        if (flight == null) return null;
+        String drone = flight.replaceFirst("\\s+\\d{1,2}:\\d{2}$", "").trim();
+        return DroneNames.map(drone.isEmpty() ? flight.trim() : drone);
+    }
+
+    /** The cursor on a flight line (no drone under it): the line's name, in its colour - under the signs, as every label. */
+    private void paintTraceLabel(Graphics2D g, MapProjection proj) {
+        traceLabelShown = null;
+        int t = hoveredTrace;
+        double[] from = traceFrom;
+        if (t == NO_TRACE || from == null || forPicture || !tracksShown) return;
+        String text;
+        Color c;
+        if (t == OLD_TRACE) {
+            if (oldTrackPath == null) return;
+            text = oldTrackName; // PREVIOUS FLIGHTS' ON MAP: its date, as the list has it
+            c = Theme.MUTED;
+        } else {
+            if (t >= kept.size()) return;
+            text = traceName(kept.get(t).name());
+            c = MapTrackLayer.keptColour(t);
+        }
+        if (text == null || text.isBlank()) return;
+        Point2D at = proj.toScreen(from[0], from[1]); // with the map, should it move under the cursor
+        MapTrackLayer.paintLabel(g, text, c, (int) Math.round(at.getX()), (int) Math.round(at.getY()), proj);
+        traceLabelShown = text;
+    }
+
+    // ---- FLIGHT PATHS (2026-11-26, the pilot: "Include a new flight trace that follows as a flight path that slowly
+    // disappears"): behind every drone on the map a thin line over its last PATH_MS, in its sign's colour, from full at
+    // the drone to nothing at its end, under the signs. In memory only: the places the signs are drawn at, as they come.
+    // No timer of its own - the map repaints at every position and at least once a second while it has a drone, and a
+    // leg fades by its age when painted. MAP TOOLS > DRAW > FLIGHT PATHS turns them off (kept as map.paths, apart from
+    // FLIGHT TRACKS). Never in EXPORT: its picture has no drones on it either.
+
+    /** How far back a drone's path reaches (ms), fading out over it (Q-93, the suggested default). */
+    static final long PATH_MS = 60_000;
+    /** The most places a path keeps (a minute at PATH_STEP_MS is 240). */
+    static final int PATH_POINTS = 600;
+    /** Places closer in time than this (ms) are one: the newest moves with the drone until the next is due. */
+    static final long PATH_STEP_MS = 250;
+    /** A path is drawn in this many steps of fading, each one stroke: a few strokes a path, whatever its length. */
+    static final int PATH_LEVELS = 16;
+    /** The flown drone's path's key; the network's drones go by their names, in lower case. */
+    private static final String FLOWN_PATH = "\u0000flown";
+    /** Each drone's recent places {lat, lon, when (pathClock)}, the oldest first. */
+    private final java.util.Map<String, java.util.ArrayDeque<double[]>> paths = new java.util.HashMap<>();
+    /** The paths' clock (ms; the tests set their own). */
+    java.util.function.LongSupplier pathClock = de.droiddrone.pc.MonoClock::ms;
+    private volatile boolean pathsShown = true;
+
+    void setPathsShown(boolean shown) {
+        if (pathsShown == shown) return;
+        pathsShown = shown;
+        repaint();
+    }
+
+    boolean pathsShown() {
+        return pathsShown;
+    }
+
+    private static String pathKey(String drone) {
+        return drone == null ? "" : drone.toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * A drone's place as its sign has it: onto its path when it moved - in place of the newest one while the one before
+     * that is under PATH_STEP_MS old (the flown drone reports several times a second); places older than PATH_MS, or
+     * past PATH_POINTS, go.
+     */
+    private void pathPoint(String key, double lat, double lon) {
+        if (Double.isNaN(lat) || Double.isNaN(lon)) return;
+        long now = pathClock.getAsLong();
+        synchronized (paths) {
+            java.util.ArrayDeque<double[]> p = paths.computeIfAbsent(key, k -> new java.util.ArrayDeque<>());
+            double[] last = p.peekLast();
+            if (last == null || last[0] != lat || last[1] != lon) { // standing still: no new place
+                if (last != null) {
+                    p.pollLast();
+                    double[] before = p.peekLast();
+                    if (before == null || now - (long) before[2] >= PATH_STEP_MS) p.addLast(last); // else the newest moves on
+                }
+                p.addLast(new double[]{lat, lon, now});
+            }
+            dropOld(p, now);
+        }
+    }
+
+    private static void dropOld(java.util.ArrayDeque<double[]> p, long now) {
+        while (!p.isEmpty() && (p.size() > PATH_POINTS || now - (long) p.peekFirst()[2] > PATH_MS)) p.pollFirst();
+    }
+
+    /** A drone's path now ({lat, lon, when} each, the oldest first; empty: none); null: the drone flown here. */
+    List<double[]> pathOf(String drone) {
+        synchronized (paths) {
+            java.util.ArrayDeque<double[]> p = paths.get(drone == null ? FLOWN_PATH : pathKey(drone));
+            if (p == null) return List.of();
+            dropOld(p, pathClock.getAsLong());
+            return List.copyOf(p);
+        }
+    }
+
+    /** Every drone's path on the map, each in its sign's colour; the flown drone's only while its sign shows. */
+    private void paintPaths(Graphics2D g0, MapProjection proj, boolean flownShown) {
+        if (!pathsShown || forPicture) return;
+        long now = pathClock.getAsLong();
+        Graphics2D g = (Graphics2D) g0.create();
+        try {
+            g.setComposite(AlphaComposite.SrcOver); // faded over the map, also in a picture (snapshot paints with Src)
+            synchronized (paths) {
+                for (NetDrone d : netDrones) paintPath(g, paths.get(pathKey(d.name())), pathColor(d, d.sign()), now, proj);
+                FlightTrack.Point last = track == null ? null : track.last();
+                if (flownShown && last != null) paintPath(g, paths.get(FLOWN_PATH), flownColor(last), now, proj);
+            }
+        } finally {
+            g.dispose();
+        }
+    }
+
+    /**
+     * One path, each leg as faded as its age (its ends' mean, in PATH_LEVELS steps): full at the drone, nothing PATH_MS
+     * back. Legs in one step are one stroke. A faint dark edge under all of it first (it shows on a pale map), then the
+     * line in c. Legs wholly off the map are left out.
+     */
+    static void paintPath(Graphics2D g, java.util.Collection<double[]> path, Color c, long now, MapProjection proj) {
+        if (path == null || path.size() < 2) return;
+        int n = path.size(), i = 0;
+        double[] xs = new double[n], ys = new double[n], age = new double[n];
+        for (double[] p : path) {
+            Point2D s = proj.toScreen(p[0], p[1]);
+            xs[i] = s.getX();
+            ys[i] = s.getY();
+            age[i++] = now - p[2];
+        }
+        BasicStroke edge = new BasicStroke(3.4f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND);
+        BasicStroke line = new BasicStroke(1.8f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND);
+        for (int pass = 0; pass < 2; pass++) {
+            g.setStroke(pass == 0 ? edge : line);
+            Path2D run = null;
+            int runLevel = 0;
+            for (int j = 1; j < n; j++) {
+                int level = (int) Math.ceil(pathFade((age[j - 1] + age[j]) / 2) * PATH_LEVELS);
+                boolean out = level <= 0 || Math.max(xs[j - 1], xs[j]) < -4 || Math.min(xs[j - 1], xs[j]) > proj.w() + 4
+                        || Math.max(ys[j - 1], ys[j]) < -4 || Math.min(ys[j - 1], ys[j]) > proj.h() + 4;
+                if (run != null && (out || level != runLevel)) {
+                    strokePath(g, run, runLevel, pass == 0, c);
+                    run = null;
+                }
+                if (out) continue;
+                if (run == null) {
+                    run = new Path2D.Double();
+                    run.moveTo(xs[j - 1], ys[j - 1]);
+                    runLevel = level;
+                }
+                run.lineTo(xs[j], ys[j]);
+            }
+            if (run != null) strokePath(g, run, runLevel, pass == 0, c);
+        }
+    }
+
+    /** A run of a path's legs at one step of fading: the dark edge, or the line in c. */
+    private static void strokePath(Graphics2D g, Path2D run, int level, boolean edge, Color c) {
+        double k = level / (double) PATH_LEVELS;
+        g.setColor(edge ? new Color(0, 0, 0, (int) Math.round(90 * k)) : Theme.alpha(c, (int) Math.round(235 * k)));
+        g.draw(run);
+    }
+
+    /** How much of a path's leg this old (ms) shows: 1 new, 0 at PATH_MS and after. */
+    static double pathFade(double ageMs) {
+        return Math.max(0, Math.min(1, 1 - ageMs / PATH_MS));
+    }
+
+    /** The other drone drawn within HOVER_PX of (x, y), or null. */
     private NetDrone netDroneAt(int x, int y) {
         MapProjection proj = projection();
         for (NetDrone d : netDrones) {
             Point2D s = proj.toScreen(d.lat(), d.lon());
-            if (s.distance(x, y) <= 14) return d;
+            if (s.distance(x, y) <= HOVER_PX) return d;
         }
         return null;
     }
@@ -288,7 +547,213 @@ class MapView extends JComponent {
     private java.util.function.Supplier<Coordinates.Format> coordinateFormat = () -> Coordinates.Format.MGRS;
 
     // ---- MAP TOOLS (1.0.35): what the pilot draws
-    enum Tool { NONE, RULER, LINE, AREA, ARROW, SYMBOL, EXPORT_BOX, ERASER, HORIZON, SEARCH }
+    enum Tool { NONE, RULER, LINE, AREA, ARROW, SYMBOL, EXPORT_BOX, ERASER, HORIZON, SEARCH, ROUTE }
+
+    // ---- fleet PRD RT-1: the route being made (the ROUTE window owns it; the map draws it and takes its edits)
+
+    /** What the route window wants to hear from the map. */
+    interface RouteHost {
+        /** ROUTE drawn: its points (two or more). */
+        void drawn(List<MapGraphics.LatLon> points);
+
+        /** A point dragged, inserted or deleted, or one given its own height. */
+        void edited();
+
+        /** A point picked (its own height in the window), -1 none. */
+        void selected(int index);
+
+        /** Right-click "Fly to here": a one-point route from the drone. */
+        void flyToHere(double lat, double lon);
+
+        /** Right-click on a point: its own height asked for. */
+        void askHeight(int index);
+    }
+
+    private volatile RouteHost routeHost;
+    private de.droiddrone.pc.route.Route route;
+    private List<double[]> routePlanned;
+    private int routeSelected = -1, routeDrag = -1;
+
+    /** Fleet G1: the FOLLOW GROUP items for a drone's right-click (MainWindow.fleetItems); null: none. */
+    private volatile java.util.function.Function<String, List<JMenuItem>> fleetItems;
+
+    /** Fleet AP-9: the airspace areas shown and the pilot's drawings, for the drone's geofence. */
+    java.util.List<de.droiddrone.pc.map.Airspace> airspaceShown() {
+        return airspace;
+    }
+
+    java.util.List<MapGraphics.Item> drawings() {
+        MapGraphics g = graphics;
+        return g == null ? java.util.List.of() : g.list();
+    }
+
+    void setFleetItems(java.util.function.Function<String, List<JMenuItem>> items) {
+        fleetItems = items;
+    }
+
+    /** 2026-11-26 (F-218): the drones known to have no phone app (the lab's fleet-only ones); null: none known. */
+    private volatile java.util.function.Predicate<String> fleetOnly;
+
+    /** F-218: their right-click CONNECT is greyed, with why (FleetCards.FLEET_ONLY). */
+    void setFleetOnly(java.util.function.Predicate<String> noPhoneApp) {
+        fleetOnly = noPhoneApp;
+    }
+
+    /** Fleet FD-3: the items for a place on the map (DISPATCH here); null: none. */
+    private volatile java.util.function.BiFunction<Double, Double, List<JMenuItem>> fleetPlaceItems;
+
+    void setFleetPlaceItems(java.util.function.BiFunction<Double, Double, List<JMenuItem>> items) {
+        fleetPlaceItems = items;
+    }
+
+    /** Fleet G4 / GU-3: the follower group from above (null: none). */
+    private volatile de.droiddrone.pc.air.GroupLink.Picture group;
+
+    void setGroup(de.droiddrone.pc.air.GroupLink.Picture p) {
+        if (p == null && group == null) return;
+        group = p;
+        repaint();
+    }
+
+    void setRouteHost(RouteHost host) {
+        routeHost = host;
+    }
+
+    /** The route to draw (null: none) and the planned line over the terrain ({lat, lon} each, or null). */
+    void setRoute(de.droiddrone.pc.route.Route r, List<double[]> planned) {
+        route = r;
+        routePlanned = planned;
+        if (r == null || routeSelected >= r.size()) routeSelected = -1;
+        repaint();
+    }
+
+    /** The route drawn now (null: none), for the spectators' mirror (GU-8). */
+    de.droiddrone.pc.route.Route route() {
+        return route;
+    }
+
+    /** Its planned line, or null. */
+    List<double[]> routePlanned() {
+        return routePlanned;
+    }
+
+    /** The follower group drawn now (null: none). */
+    de.droiddrone.pc.air.GroupLink.Picture group() {
+        return group;
+    }
+
+    /**
+     * WEDGE DEMO (2026-11-26, Q-99): a layer the demo draws itself - under(): its group's outline, places and shafts,
+     * where a group is drawn; over(): its drones' flight paths, signs and names, over the other drones' signs. Never in
+     * a picture (EXPORT, the spectators' mirror).
+     */
+    interface Overlay {
+        void under(Graphics2D g, MapProjection proj);
+
+        void over(Graphics2D g, MapProjection proj);
+    }
+
+    private volatile Overlay overlay;
+
+    /** WEDGE DEMO's layer (null: none). */
+    void setOverlay(Overlay o) {
+        overlay = o;
+        repaint();
+    }
+
+    Overlay overlay() {
+        return overlay;
+    }
+
+    /**
+     * WEDGE DEMO (2026-11-26, Q-99): the map's middle moved, its zoom kept - also a zoom on its way (centreOn sets the
+     * zoom, and the wheel's zoom stopped where it was each time the demo kept its group in view).
+     */
+    void glideTo(double lat, double lon) {
+        follow = false;
+        everCentred = true;
+        centerLat = lat;
+        centerLon = lon;
+        viewChanged();
+    }
+
+    /**
+     * 2026-11-27 B13e (Q-99 demo; the DEMO bench scene: Demo mode's first second showed the map at a 200 km scale, then
+     * the first fix zoomed in): looks at (lat, lon) at least at the zoom a first fix takes - FOLLOW and the first fix's
+     * own centring left as they were.
+     */
+    void lookAt(double lat, double lon) {
+        centerLat = lat;
+        centerLon = lon;
+        if (zoom < FIRST_FIX_ZOOM) zoom = targetZoom = Math.min(FIRST_FIX_ZOOM, effectiveSource().maxZoom);
+        viewChanged();
+    }
+
+    /** FL-14: the group's floor from its map label. */
+    interface GroupFloor {
+        /** The - / + are drawn (this PC flies the group; never on a watching PC). */
+        boolean shown();
+
+        /** - or + pressed: the floor by this much (-5 / +5 m). */
+        void step(double deltaM);
+
+        /** The figure clicked: a value typed. */
+        void typed();
+    }
+
+    private volatile GroupFloor groupFloor;
+    private volatile MapGroupLayer.FloorButtons groupFloorButtons;
+    /** The group's hover area as last painted, and whether the mouse is in it: its label shows only then (2026-11-24). */
+    private volatile java.awt.Shape groupHoverArea;
+    private volatile boolean groupHover;
+
+    /** Tests: as if the mouse were over the group (its label and floor buttons drawn). */
+    void groupHoverForTests(boolean on) {
+        groupHover = on;
+    }
+    /** Which of the label's floor buttons the press was on: -1 none, 0 minus, 1 plus, 2 the figure. */
+    private int groupFloorPressed = -1;
+
+    void setGroupFloor(GroupFloor f) {
+        groupFloor = f;
+        repaint();
+    }
+
+    /** Where the label's floor buttons were drawn last (tests); null: none. */
+    MapGroupLayer.FloorButtons groupFloorButtons() {
+        return groupFloorButtons;
+    }
+
+    /** The floor button at this point: 0 minus, 1 plus, 2 the figure, -1 none. */
+    int groupFloorAt(java.awt.Point at) {
+        MapGroupLayer.FloorButtons b = groupFloorButtons;
+        GroupFloor f = groupFloor;
+        if (b == null || f == null || !f.shown()) return -1;
+        return b.minus().contains(at) ? 0 : b.plus().contains(at) ? 1 : b.value().contains(at) ? 2 : -1;
+    }
+
+    /** A click on the label's floor buttons (the mouse, and the tests). */
+    void groupFloorClicked(int which) {
+        GroupFloor f = groupFloor;
+        if (f == null || !f.shown() || which < 0) return;
+        if (which == 0) f.step(-FleetOps.FLOOR_STEP_M);
+        else if (which == 1) f.step(FleetOps.FLOOR_STEP_M);
+        else f.typed();
+        repaint();
+    }
+
+    /** Fleet RT-14: power lines and masts near the route (empty: none). */
+    private volatile List<de.droiddrone.pc.route.PowerLines.Near> obstacles = List.of();
+
+    void setObstacles(List<de.droiddrone.pc.route.PowerLines.Near> near) {
+        obstacles = near == null ? List.of() : List.copyOf(near);
+        repaint();
+    }
+
+    void selectRoutePoint(int index) {
+        routeSelected = index;
+        repaint();
+    }
 
     /**
      * RADIO HORIZON (1.0.39): the one mast placed with the tool, what it reaches (null while loading), and a status line.
@@ -368,6 +833,12 @@ class MapView extends JComponent {
                     return;
                 }
                 crossPressed = false;
+                // FL-14: the group label's floor - / + and figure are buttons of their own
+                groupFloorPressed = SwingUtilities.isLeftMouseButton(e) ? groupFloorAt(e.getPoint()) : -1;
+                if (groupFloorPressed >= 0) {
+                    dragged = false;
+                    return;
+                }
                 // I-008: the held chip is a button of its own - no tool point, no pan under it
                 heldPressed = SwingUtilities.isLeftMouseButton(e) && onHeldChip != null && heldChip != null && heldChip.contains(e.getPoint());
                 if (heldPressed) {
@@ -391,10 +862,25 @@ class MapView extends JComponent {
                         endSelectMode();
                         return;
                     }
-                    TacticalCombo.show(menu(e.getX(), e.getY()), MapView.this, e.getX(), e.getY());
+                    // 2026-11-26 (Q-90): no hover view pops out over the menu meanwhile, and one out already moves off it
+                    if (hoverTimer != null) hoverTimer.stop();
+                    JPopupMenu menu = menu(e.getX(), e.getY());
+                    tellMenu(menu, e.getPoint());
+                    TacticalCombo.show(menu, MapView.this, e.getX(), e.getY());
                     return;
                 }
                 dragged = false;
+                // fleet RT-1: a route point pressed is dragged, not the map
+                if (tool == Tool.NONE && route != null && routeHost != null && SwingUtilities.isLeftMouseButton(e)) {
+                    int at = MapRouteLayer.pointAt(route, projection(), e.getX(), e.getY());
+                    if (at >= 0) {
+                        routeDrag = at;
+                        routeSelected = at;
+                        routeHost.selected(at);
+                        repaint();
+                        return;
+                    }
+                }
                 if ((tool == Tool.AREA || tool == Tool.EXPORT_BOX || tool == Tool.SEARCH) && SwingUtilities.isLeftMouseButton(e)) {
                     selectStart = selectEnd = e.getPoint(); // the rectangle to draw, or the box to export
                     return;
@@ -411,6 +897,13 @@ class MapView extends JComponent {
 
             @Override
             public void mouseDragged(MouseEvent e) {
+                if (routeDrag >= 0 && route != null && routeDrag < route.size()) {
+                    double[] ll = toLatLon(e.getX(), e.getY());
+                    route.move(routeDrag, ll[0], ll[1]);
+                    dragged = true;
+                    repaint();
+                    return;
+                }
                 if (selectStart != null) {
                     selectEnd = e.getPoint();
                     dragged = true;
@@ -430,6 +923,12 @@ class MapView extends JComponent {
 
             @Override
             public void mouseReleased(MouseEvent e) {
+                if (routeDrag >= 0) { // fleet RT-1: the point stays where it was dropped; the route is planned again
+                    routeDrag = -1;
+                    RouteHost h = routeHost;
+                    if (h != null && dragged) h.edited();
+                    return;
+                }
                 if (crossPressed || heldPressed) return;
                 dragStart = null;
                 if (selectStart == null) return;
@@ -449,6 +948,12 @@ class MapView extends JComponent {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (!SwingUtilities.isLeftMouseButton(e) || dragged) return;
+                if (groupFloorPressed >= 0) { // FL-14
+                    int was = groupFloorPressed;
+                    groupFloorPressed = -1;
+                    if (groupFloorAt(e.getPoint()) == was) groupFloorClicked(was);
+                    return;
+                }
                 if (heldPressed) { // I-008: IT'S DOWN - RESUME, asked as the LINK card asks it
                     heldPressed = false;
                     Runnable r = onHeldChip;
@@ -481,7 +986,7 @@ class MapView extends JComponent {
                     if (onHorizonMast != null) onHorizonMast.accept(horizonMast);
                     return;
                 }
-                if (tool == Tool.RULER || tool == Tool.LINE || tool == Tool.ARROW || tool == Tool.SYMBOL) {
+                if (tool == Tool.RULER || tool == Tool.LINE || tool == Tool.ARROW || tool == Tool.SYMBOL || tool == Tool.ROUTE) {
                     toolClick(e);
                     return;
                 }
@@ -513,10 +1018,30 @@ class MapView extends JComponent {
             public void mouseMoved(MouseEvent e) {
                 tellCursor(e);
                 mouseAt = e.getPoint();
+                java.awt.Shape ga = groupHoverArea; // the group's label: only while the mouse is over the group
+                boolean overGroup = ga != null && ga.contains(e.getPoint());
+                if (overGroup != groupHover) {
+                    groupHover = overGroup;
+                    repaint();
+                }
                 NetDrone over = netDrones.isEmpty() ? null : netDroneAt(e.getX(), e.getY());
                 String overName = over == null ? null : over.name();
+                cursorAt = e.getPoint();
                 if (!java.util.Objects.equals(overName, hoveredNet)) { // its name and state show while the mouse is on it
-                    hoveredNet = overName;
+                    hoverTo(overName);
+                    hoverChanged(overName);
+                }
+                // 2026-11-26: the picked drone's name goes before its tag comes, and while the cursor is on the name itself
+                boolean near = nearPicked(e.getX(), e.getY());
+                if (near != nearPicked) {
+                    nearPicked = near;
+                    repaint();
+                }
+                // 2026-11-26: a flight line's name while the cursor is on the line (a drone under it: that drone's tag)
+                int trace = over != null ? NO_TRACE : traceAt(e.getX(), e.getY());
+                if (trace != hoveredTrace) {
+                    hoveredTrace = trace;
+                    traceFrom = trace == NO_TRACE ? null : toLatLon(e.getX(), e.getY());
                     repaint();
                 }
                 if (moving != null) followMoving(e.getX(), e.getY());
@@ -533,16 +1058,29 @@ class MapView extends JComponent {
             @Override
             public void mouseExited(MouseEvent e) {
                 if (onCursor != null) onCursor.accept(null);
-                if (hoveredNet != null) {
-                    hoveredNet = null;
+                if (groupHover) {
+                    groupHover = false;
                     repaint();
+                }
+                cursorAt = null;
+                if (nearPicked) {
+                    nearPicked = false;
+                    repaint();
+                }
+                if (hoveredTrace != NO_TRACE) {
+                    hoveredTrace = NO_TRACE;
+                    traceFrom = null;
+                    repaint();
+                }
+                if (hoveredNet != null) {
+                    hoverTo(null);
+                    hoverChanged(null);
                 }
             }
 
             @Override
             public void mouseWheelMoved(java.awt.event.MouseWheelEvent e) {
-                zoomAnchor = follow ? null : e.getPoint();
-                zoomBy(-e.getPreciseWheelRotation() * 0.6);
+                zoomBy(-e.getPreciseWheelRotation() * 0.6, follow ? null : e.getPoint());
             }
         };
         addMouseListener(mouse);
@@ -552,6 +1090,14 @@ class MapView extends JComponent {
 
     /** Zooms in (positive) or out by this many levels, smoothly; the + and - buttons, the wheel and the keys use it. */
     void zoomBy(double levels) {
+        // 2026-11-25 (test day, AG-UI): on the middle - the + and - keys and buttons zoomed round the place the wheel
+        // last turned at, and the map wandered off towards it
+        zoomBy(levels, null);
+    }
+
+    /** As {@link #zoomBy(double)}, keeping the place under anchor (null: the middle) where it is: the wheel. */
+    private void zoomBy(double levels, Point anchor) {
+        zoomAnchor = anchor;
         TileSource src = effectiveSource();
         targetZoom = Math.max(MIN_ZOOM, Math.min(src.maxZoom + 1, targetZoom + levels));
         if (!zoomAnim.isRunning()) zoomAnim.start();
@@ -684,7 +1230,7 @@ class MapView extends JComponent {
      */
     static String copyPosition(Coordinates.Format format, Pins.Pin pin, java.awt.Component where, java.awt.Point at, Runnable copied) {
         String text = Coordinates.format(format, pin.lat(), pin.lon());
-        ClipboardCopy.copy(text, where, at, copied, null);
+        ClipboardCopy.copy(text, where, at, copied, null); // Q-73: through the door (ClipboardCopy -> Outside.copy)
         return text;
     }
 
@@ -693,11 +1239,30 @@ class MapView extends JComponent {
         oldTrack = points == null || points.isEmpty() ? null : points;
         oldTrackPath = oldTrack == null ? null : TrackPath.of(oldTrack);
         oldTrackName = name;
+        if (hoveredTrace == OLD_TRACE) hoveredTrace = NO_TRACE;
         repaint();
     }
 
     boolean hasOldTrack() {
         return oldTrack != null;
+    }
+
+    /**
+     * FLIGHT TRACKS (MAP TOOLS > DRAW, 2026-11-25, the pilot: "add a button to toggle flight tracks"): the lines where
+     * drones flew - the live track with its dots, the kept flights, PREVIOUS FLIGHTS' ON MAP. Off, only those lines go:
+     * the drones' signs, the launch point, the route, the drawings and the guided point stay.
+     */
+    private volatile boolean tracksShown = true;
+
+    void setTracksShown(boolean shown) {
+        if (tracksShown == shown) return;
+        tracksShown = shown;
+        if (!shown) hoveredTrace = NO_TRACE; // no line drawn: none to be on
+        repaint();
+    }
+
+    boolean tracksShown() {
+        return tracksShown;
     }
 
     /** PREVIOUS FLIGHTS: the flight to play back (in view, bright); null clears it with its marker. */
@@ -833,15 +1398,19 @@ class MapView extends JComponent {
         this.headingDeg = headingDeg;
         this.fcLost = fcLost;
         this.connected = connected;
-        if (track != trackPathOf) { // another flight: its line afresh
+        if (track != trackPathOf) { // another flight: its line afresh, and its path
             trackPathOf = track;
             trackPath = track == null ? null : new TrackPath();
+            synchronized (paths) {
+                paths.remove(FLOWN_PATH);
+            }
         }
         if (trackPath != null && track.size() > trackPath.taken()) trackPath.add(track.pointsFrom(trackPath.taken()));
         FlightTrack.Point p = track == null ? null : track.last();
         if (p != seenLast) {
             seenLast = p;
             changed = true;
+            if (p != null) pathPoint(FLOWN_PATH, p.lat(), p.lon()); // FLIGHT PATHS: where its sign goes
         }
         if (p != null) {
             if (!everCentred) {
@@ -1039,13 +1608,254 @@ class MapView extends JComponent {
     /** The overwatch alert's colour: a red that isn't the map's accent or the warnings' yellow. */
     static final Color ALERT = new Color(0xff4d3a);
 
-    private JPopupMenu menu(int x, int y) {
+    /**
+     * A drone hovered over, all on the screen (2026-11-26, Q-90): the middle of its sign, its detailed tag (null: none)
+     * and the room its hover view may take - the map's window, on its screen. The view goes up and to the right of the
+     * sign, clear of the tag (DroneViewWindow.hoverBounds).
+     */
+    record Hover(String name, Point sign, Rectangle tag, Rectangle room) {
+    }
+
+    /** The hover view: told of a drone hovered over after HOVER_MS, and null when the mouse left it. */
+    private Consumer<Hover> onHoverDrone;
+    private javax.swing.Timer hoverTimer;
+    static final int HOVER_MS = 500;
+    /** Told where the right-click menu stands on the screen as it opens (2026-11-26, Q-90: the hover view moves off it). */
+    private Consumer<Rectangle> onMenu;
+
+    /** 2026-11-24, the pilot: a small window of the drone's picture while the mouse rests on its sign. */
+    void setOnHoverDrone(Consumer<Hover> onHover) {
+        onHoverDrone = onHover;
+    }
+
+    void setOnMenu(Consumer<Rectangle> onMenu) {
+        this.onMenu = onMenu;
+    }
+
+    private void hoverChanged(String name) {
+        if (onHoverDrone == null) return;
+        if (hoverTimer != null) hoverTimer.stop();
+        if (name == null) {
+            onHoverDrone.accept(null);
+            return;
+        }
+        // 2026-11-26 (Q-90): the view is placed by where the drone's sign and tag stand as it opens, not by the point
+        // the cursor came onto the sign at (the view went down and to the right of that, where the right-click menu opens)
+        hoverTimer = new javax.swing.Timer(HOVER_MS, e -> {
+            if (!name.equals(hoveredNet)) return;
+            Hover h = hoverOf(name);
+            if (h != null) onHoverDrone.accept(h);
+        });
+        hoverTimer.setRepeats(false);
+        hoverTimer.start();
+    }
+
+    /**
+     * A drone's hover now, on the screen (null: it is not on the map): its sign's middle, its detailed tag where
+     * paintHoverTag puts it (worked out afresh: a drone that moved since the last paint is met where it is now), and
+     * the room for its view (hoverRoom).
+     */
+    Hover hoverOf(String name) {
+        MapProjection proj = projection();
+        for (NetDrone d : netDrones) {
+            if (!d.name().equals(name)) continue;
+            Point2D s = proj.toScreen(d.lat(), d.lon());
+            if (s.getX() < 0 || s.getY() < 0 || s.getX() > proj.w() || s.getY() > proj.h()) return null;
+            Rectangle tag = detailTag(getFontMetrics(Theme.headingFont(11f)), s.getX(), s.getY(), DroneNames.map(d.name()), d.state(), proj.w());
+            Point sign = onScreen(this, new Point((int) Math.round(s.getX()), (int) Math.round(s.getY())));
+            return new Hover(d.name(), sign, new Rectangle(onScreen(this, tag.getLocation()), tag.getSize()), hoverRoom());
+        }
+        return null;
+    }
+
+    /**
+     * The room a hover view may take (2026-11-26, Q-90): the map's window - its inside, under the title - on the part of
+     * its screen the task bar leaves; the map's own place where it has no window (the tests). The minimap is smaller than
+     * the view: its window, the main window, holds it.
+     */
+    Rectangle hoverRoom() {
+        javax.swing.JRootPane root = SwingUtilities.getRootPane(this);
+        java.awt.Component in = root != null ? root : this;
+        Rectangle room = new Rectangle(onScreen(in, new Point(0, 0)), in.getSize());
+        Rectangle screen = isShowing() ? usableScreen(getGraphicsConfiguration()) : null;
+        if (screen == null) return room;
+        Rectangle both = room.intersection(screen);
+        return both.isEmpty() ? screen : both;
+    }
+
+    /** A point of c's on the screen (where c is when it is not showing: the tests). */
+    private static Point onScreen(java.awt.Component c, Point p) {
+        Point s = new Point(p);
+        SwingUtilities.convertPointToScreen(s, c);
+        return s;
+    }
+
+    /** The part of a screen windows may use, the task bar left out; null: no screen (the tests). */
+    static Rectangle usableScreen(java.awt.GraphicsConfiguration gc) {
+        if (gc == null || java.awt.GraphicsEnvironment.isHeadless()) return null;
+        try {
+            Rectangle b = gc.getBounds();
+            java.awt.Insets in = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(gc);
+            return new Rectangle(b.x + in.left, b.y + in.top, b.width - in.left - in.right, b.height - in.top - in.bottom);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Where a menu of this size stands for a press at (on the screen): down and to the right of it, moved back onto the
+     * screen as JPopupMenu moves it - left at the right edge, up at the bottom, never past the top or left (2026-11-26,
+     * Q-90). screen null: not moved.
+     */
+    static Rectangle menuArea(Point at, java.awt.Dimension size, Rectangle screen) {
+        int x = at.x, y = at.y;
+        if (screen != null) {
+            if (x + size.width > screen.x + screen.width) x = screen.x + screen.width - size.width;
+            if (y + size.height > screen.y + screen.height) y = screen.y + screen.height - size.height;
+            x = Math.max(x, screen.x);
+            y = Math.max(y, screen.y);
+        }
+        return new Rectangle(x, y, size.width, size.height);
+    }
+
+    /**
+     * The right-click menu about to open at p (the map's): where it will stand on the screen, told before it wipes in
+     * (2026-11-26, Q-90: the hover view moves off it). Fitted to the whole screen and to the part over the task bar both
+     * - JPopupMenu uses one of them - so the area told holds it either way.
+     */
+    private void tellMenu(JPopupMenu menu, Point p) {
+        Consumer<Rectangle> to = onMenu;
+        if (to == null || menu.getComponentCount() == 0) return;
+        Point at = onScreen(this, p);
+        java.awt.Dimension size = menu.getPreferredSize();
+        java.awt.GraphicsConfiguration gc = getGraphicsConfiguration();
+        Rectangle r = menuArea(at, size, gc == null ? null : gc.getBounds());
+        Rectangle usable = usableScreen(gc);
+        if (usable != null) r = r.union(menuArea(at, size, usable));
+        to.accept(r);
+    }
+
+    /** FLY HERE (AUTO): the ArduPilot drone this PC flies (null: none), and what flies it there. */
+    private java.util.function.Supplier<String> flyHereDrone = () -> null;
+    private java.util.function.BiConsumer<Double, Double> flyHere;
+
+    /** 2026-11-24, the pilot: a point on the map, and the drone flies a mission there in AUTO. */
+    void setFlyHere(java.util.function.Supplier<String> drone, java.util.function.BiConsumer<Double, Double> fly) {
+        flyHereDrone = drone == null ? () -> null : drone;
+        flyHere = fly;
+    }
+
+    /** GUIDED POINT (2026-11-24, the pilot): what the right-click and the marker need from the window. */
+    interface GuidedHost {
+        /** The ArduPilot drone this PC flies that may get a guided point now; null: none (watching, Betaflight ...). */
+        String drone();
+
+        /** The guided point standing now {lat, lon, height m over home}; null: none. */
+        double[] point();
+
+        /** GUIDED POINT HERE pressed at this place, for the drone the item named (G7, review 2026-11-25: not picked again). */
+        void here(String drone, double lat, double lon);
+
+        /** The height kept for the next point (m over home), shown in the item; NaN: asked at the press. */
+        default double heightM() {
+            return Double.NaN;
+        }
+
+        /** GUIDED HEIGHT pressed: ask the new height; send the point again if one stands, else keep it for the next. */
+        void changeHeight();
+
+        /** Why no drone may get a guided point now (shown greyed in the right-click); null: say nothing. */
+        default String whyNot() {
+            return null;
+        }
+    }
+
+    private GuidedHost guided;
+
+    void setGuided(GuidedHost host) {
+        guided = host;
+        repaint();
+    }
+
+    /** The right-click menu at (x, y) (package: the GU-8 tests read what a watching PC is offered). */
+    JPopupMenu menu(int x, int y) {
         JPopupMenu menu = TacticalCombo.menu();
         menu.setBackground(Theme.PANEL_2);
+        String flyDrone = flyHere == null ? null : flyHereDrone.get();
+        if (flyDrone != null) { // FLY HERE (AUTO): planned over the terrain, uploaded, GO
+            double[] at = toLatLon(x, y);
+            JMenuItem fly = new JMenuItem("FLY HERE (AUTO): " + flyDrone);
+            fly.addActionListener(e -> flyHere.accept(at[0], at[1]));
+            menu.add(fly);
+            menu.addSeparator();
+        }
+        GuidedHost gh = guided;
+        String guidedDrone = gh == null ? null : gh.drone();
+        String guidedNo = gh == null || guidedDrone != null ? null : gh.whyNot();
+        if (guidedNo != null) { // always in the right-click (2026-11-24): greyed out, with why it can't go now
+            JMenuItem no = new JMenuItem(GuidedPoint.ITEM + " (" + guidedNo + ")");
+            no.setEnabled(false);
+            menu.add(no);
+            menu.addSeparator();
+        }
+        if (guidedDrone != null) { // GUIDED POINT: straight there in GUIDED, at the height asked the first time
+            double[] at = toLatLon(x, y);
+            JMenuItem here = new JMenuItem(GuidedPoint.hereItem(guidedDrone, gh.heightM()));
+            here.addActionListener(e -> gh.here(guidedDrone, at[0], at[1])); // G7: the drone named, never picked again
+            menu.add(here);
+            // F-155 (2026-11-25, the pilot): always beside GUIDED POINT HERE - the point's height while one stands (sent
+            // again at the new one), else the height the next point goes to
+            double[] p = gh.point();
+            JMenuItem h = new JMenuItem(GuidedPoint.heightItem(p != null ? p[2] : gh.heightM()));
+            h.addActionListener(e -> gh.changeHeight());
+            menu.add(h);
+            menu.addSeparator();
+        }
+        RouteHost rh = routeHost;
+        if (rh != null) { // fleet RT-1: the route's points and legs, and "fly to here"
+            int point = MapRouteLayer.pointAt(route, projection(), x, y);
+            int leg = point < 0 ? MapRouteLayer.legAt(route, projection(), x, y) : -1;
+            double[] ll = toLatLon(x, y);
+            if (point >= 0) {
+                JMenuItem height = new JMenuItem("Route point " + (point + 1) + ": its own height...");
+                height.addActionListener(e -> rh.askHeight(point));
+                menu.add(height);
+                JMenuItem delete = new JMenuItem("Route point " + (point + 1) + ": delete");
+                delete.addActionListener(e -> {
+                    route.delete(point);
+                    routeSelected = -1;
+                    rh.edited();
+                });
+                menu.add(delete);
+                menu.addSeparator();
+            } else if (leg >= 0) {
+                JMenuItem insert = new JMenuItem("Route: a point here");
+                insert.addActionListener(e -> {
+                    route.insert(leg + 1, ll[0], ll[1]);
+                    rh.edited();
+                });
+                menu.add(insert);
+                menu.addSeparator();
+            }
+            JMenuItem fly = new JMenuItem("Fly to here");
+            fly.addActionListener(e -> rh.flyToHere(ll[0], ll[1]));
+            menu.add(fly);
+            if (route != null && route.size() > 0) {
+                JMenuItem add = new JMenuItem("Route: add a point here");
+                add.addActionListener(e -> {
+                    route.add(ll[0], ll[1]);
+                    rh.edited();
+                });
+                menu.add(add);
+            }
+            menu.addSeparator();
+        }
         NetDrone drone = netDroneAt(x, y);
         OverwatchMark watching = overwatchAt(x, y);
         String clipsOf = watching != null ? watching.drone() : drone != null ? drone.name() : null;
-        if (clipsOf != null && onClips != null) { // 1.0.47: the drone's overwatch clips
+        // 1.0.47: the overwatch clips - 2026-11-24, the pilot: not on a drone's menu any more (FLEET's CLIPS and the map
+        // window's clip list have them); still on an overwatch sector clicked away from its drone's sign
+        if (clipsOf != null && onClips != null && drone == null) {
             JMenuItem clips = new JMenuItem("Overwatch clips of " + clipsOf + "...");
             clips.addActionListener(e -> onClips.accept(clipsOf));
             menu.add(clips);
@@ -1070,11 +1880,28 @@ class MapView extends JComponent {
                 menu.add(watch);
             }
             // 1.0.51 (the pilot): no right-click WAKE - a sleeping drone wakes from the LINK card
-            JMenuItem fly = new JMenuItem(drone.flown() ? "Connect to " + drone.name() + " (another PC flies: watch only)"
+            // 2026-11-26 (F-218, 16:32: "From the map: connecting to MobileZulu", then "Waiting for the phone..." for good):
+            // a drone with no phone app takes no pilot's Connect - greyed, with why
+            java.util.function.Predicate<String> noApp = fleetOnly;
+            boolean noPhoneApp = noApp != null && noApp.test(drone.name());
+            JMenuItem fly = new JMenuItem(noPhoneApp ? "Connect to " + drone.name() + " - " + FleetCards.FLEET_ONLY
+                    : drone.flown() ? "Connect to " + drone.name() + " (another PC flies: watch only)"
                     : "Connect to " + drone.name() + " and fly");
+            fly.setEnabled(!noPhoneApp);
             fly.addActionListener(e -> onDroneConnect.accept(drone.name(), false));
             menu.add(fly);
             menu.addSeparator();
+        }
+        if (drone == null && fleetPlaceItems != null) { // fleet FD-3: DISPATCH here
+            double[] at = toLatLon(x, y);
+            List<JMenuItem> items = fleetPlaceItems.apply(at[0], at[1]);
+            for (JMenuItem it : items) menu.add(it);
+            if (!items.isEmpty()) menu.addSeparator();
+        }
+        if (drone != null && fleetItems != null) { // fleet G1: FOLLOW GROUP, the floor
+            List<JMenuItem> items = fleetItems.apply(drone.name());
+            for (JMenuItem it : items) menu.add(it);
+            if (!items.isEmpty()) menu.addSeparator();
         }
         int flight = keptAt(x, y);
         if (flight >= 0 && onRemoveKept != null) {
@@ -1082,7 +1909,7 @@ class MapView extends JComponent {
             remove.addActionListener(e -> onRemoveKept.accept(flight));
             menu.add(remove);
         }
-        if (!kept.isEmpty() && onClearKept != null) {
+        if (!kept.isEmpty() && onClearKept != null && tracksShown) { // FLIGHT TRACKS off: not on the map, not in its menu
             JMenuItem clear = new JMenuItem("Remove all " + kept.size() + " earlier flight" + (kept.size() == 1 ? "" : "s") + "...");
             clear.addActionListener(e -> onClearKept.run());
             menu.add(clear);
@@ -1108,7 +1935,7 @@ class MapView extends JComponent {
         double[] here = toLatLon(x, y); // 1.0.51 (the pilot): the clicked point's grid to the clipboard
         String grid = Coordinates.format(coordinateFormat.get(), here[0], here[1]);
         JMenuItem copyGrid = new JMenuItem("Copy grid (" + grid + ")");
-        copyGrid.addActionListener(e -> ClipboardCopy.copy(grid, this, new java.awt.Point(x, y))); // F-114: a busy clipboard is said there
+        copyGrid.addActionListener(e -> ClipboardCopy.copy(grid, this, new java.awt.Point(x, y))); // F-114: a busy clipboard is said there; Q-73: through the door
         menu.add(copyGrid);
         if (pins != null) {
             Pins.Pin hit = pinAt(x, y);
@@ -1133,23 +1960,10 @@ class MapView extends JComponent {
             }
             menu.addSeparator();
         }
-        // the map picture is chosen with the toolbar's MAP TYPE (the minimap takes the map window's choice)
-        JMenuItem followItem = new JMenuItem("Follow drone");
-        followItem.addActionListener(e -> setFollow(true));
-        menu.add(followItem);
-        JMenuItem homeItem = new JMenuItem("Centre on launch point");
-        homeItem.setEnabled(track != null && track.home() != null);
-        homeItem.addActionListener(e -> centreOn(track.home().lat(), track.home().lon(), Math.max(zoom, 15)));
-        menu.add(homeItem);
-        JMenuItem fit = new JMenuItem("Fit whole flight");
-        fit.setEnabled(track != null && !track.isEmpty());
-        fit.addActionListener(e -> fitTrack());
-        menu.add(fit);
-        if (onAreaSelected != null) {
-            menu.addSeparator();
-            JMenuItem download = new JMenuItem("Download this view offline...");
-            download.addActionListener(e -> onAreaSelected.accept(visibleArea()));
-            menu.add(download);
+        // 2026-11-24, the pilot: no "Follow drone", "Centre on launch point", "Fit whole flight" or "Download this view
+        // offline" here any more (the map window's DOWNLOAD AREA and Alt + drag still save an area for offline use)
+        while (menu.getComponentCount() > 0 && menu.getComponent(menu.getComponentCount() - 1) instanceof javax.swing.JSeparator) {
+            menu.remove(menu.getComponentCount() - 1); // nothing after the last item: no line at the bottom
         }
         return menu;
     }
@@ -1203,7 +2017,7 @@ class MapView extends JComponent {
 
     /** Enter: the line, arrow or measurement ends at its last point. */
     void finishTool() {
-        if (tool == Tool.RULER || tool == Tool.LINE || tool == Tool.ARROW) finishDrawing(false);
+        if (tool == Tool.RULER || tool == Tool.LINE || tool == Tool.ARROW || tool == Tool.ROUTE) finishDrawing(false);
         else cancelTool();
     }
 
@@ -1452,6 +2266,10 @@ class MapView extends JComponent {
             case ARROW -> {
                 if (graphics != null) graphics.add(MapGraphics.Item.arrow(graphics.nextName(MapGraphics.Kind.ARROW, null), pts, drawColor, drawWidth));
             }
+            case ROUTE -> { // fleet RT-1: the route is the route window's (MapWindow)
+                RouteHost h = routeHost;
+                if (h != null) h.drawn(pts);
+            }
             default -> {
             }
         }
@@ -1610,7 +2428,7 @@ class MapView extends JComponent {
      */
     void placeAt(double lat, double lon) {
         MapGraphics.LatLon at = new MapGraphics.LatLon(lat, lon);
-        if (tool == Tool.RULER || tool == Tool.LINE || tool == Tool.ARROW) {
+        if (tool == Tool.RULER || tool == Tool.LINE || tool == Tool.ARROW || tool == Tool.ROUTE) {
             drawing.add(at);
         } else if (graphics != null) {
             graphics.add(MapGraphics.Item.symbol(graphics.nextName(MapGraphics.Kind.SYMBOL, symbolUnit), at, symbolUnit, symbolAffiliation, symbolEchelon));
@@ -1682,9 +2500,21 @@ class MapView extends JComponent {
 
             FlightTrack.Point home = track == null ? null : track.home();
             if (home != null) MapPlaceLayer.paintRings(g, home, proj);
-            if (oldTrack != null) MapTrackLayer.paintOldTrack(g, oldTrackPath, oldTrackName, proj);
-            MapTrackLayer.paintKept(g, kept, keptPaths, proj);
-            MapTrackLayer.paintTrack(g, trackPath, proj);
+            boolean tracks = tracksShown; // FLIGHT TRACKS: off, no flight line (the drones stay)
+            if (tracks && oldTrack != null) MapTrackLayer.paintOldTrack(g, oldTrackPath, proj);
+            if (tracks) MapTrackLayer.paintKept(g, kept, keptPaths, proj);
+            if (group != null) { // fleet G4; FL-14: the floor's - / + on the label where this PC flies the group
+                GroupFloor f = groupFloor;
+                groupHoverArea = forPicture ? null : MapGroupLayer.hoverArea(group, proj);
+                groupFloorButtons = MapGroupLayer.paint(g, group, proj, f != null && f.shown(), groupHover || forPicture);
+            } else {
+                groupFloorButtons = null;
+            }
+            Overlay demoLayer = forPicture ? null : overlay; // WEDGE DEMO (2026-11-26, Q-99): its wedge where a group is drawn
+            if (demoLayer != null) demoLayer.under(g, proj);
+            if (route != null) MapRouteLayer.paint(g, route, routePlanned, routeSelected, proj); // fleet RT-1
+            if (route != null && !obstacles.isEmpty()) MapRouteLayer.paintObstacles(g, obstacles, proj); // fleet RT-14
+            if (tracks) MapTrackLayer.paintTrack(g, trackPath, proj);
             if (home != null) MapPlaceLayer.paintHome(g, home, proj);
             FlightTrack.Point last = track == null ? null : track.last();
             if (pins != null) MapPlaceLayer.paintPins(g, allPins(), last, home, proj);
@@ -1693,12 +2523,27 @@ class MapView extends JComponent {
             if (cameraView != null && !forPicture && connected) GroundViewLayer.paintCameraView(g, cameraView, proj);
             if (!forPicture) GroundViewLayer.paintDetections(g, detections, proj);
             if (!forPicture) paintObserved(g, proj);
-            paintNetDrones(g, proj);
-            if (last != null) paintDrone(g, last, proj);
-            else if (!forPicture && replayPath == null) paintNoPosition(g, w, h);
-            // an overwatch alert over everything else on the map (1.0.50, the pilot: it was under the drone's label)
-            if (!forPicture) GroundViewLayer.paintOverwatch(g, overwatchMarks, proj);
+            // 2026-11-26 (the pilot: "Make the drone icons be always on top in the map. and the piloted drone is above
+            // everything else"): what stood over the signs goes under them - the overwatch views and their detection
+            // lines, the picked drone's rings, the guided point, the flown drone's accuracy - and the flight paths
+            if (!forPicture) GroundViewLayer.paintOverwatchViews(g, overwatchMarks, proj);
             if (!forPicture && highlighted != null) paintHighlight(g, proj);
+            paintGuided(g, proj); // GUIDED POINT: where the drone flown here goes, and how high
+            boolean flownShown = last != null && flownDrawn(last, proj);
+            if (flownShown) paintAccuracy(g, last, proj.toScreen(last.lat(), last.lon()));
+            paintPaths(g, proj, flownShown);
+            paintTraceLabel(g, proj);
+            // the signs: every other drone's; an overwatch alert's mark over them (1.0.50, the pilot: an alert over the
+            // rest); the drone flown here over all of it
+            paintNetDrones(g, proj);
+            if (demoLayer != null) demoLayer.over(g, proj); // WEDGE DEMO: its drones over the others, under the flown one
+            if (!forPicture) GroundViewLayer.paintOverwatchAlerts(g, overwatchMarks, proj);
+            if (last != null) paintDrone(g, last, proj);
+            else if (!forPicture && replayPath == null && demoLayer == null) paintNoPosition(g, w, h); // WEDGE DEMO: its lead is the one flown
+            // the drones' tags over the signs: the hovered drone's name and state (2026-11-26: its neighbours' signs
+            // too), then the picked drone's name, which makes way for it (nameHidden)
+            paintHoverTag(g, proj);
+            if (!forPicture && highlighted != null) paintPickedName(g, proj);
 
             paintAirspaceTop(g, proj);
             paintScale(g, h);
@@ -1850,7 +2695,191 @@ class MapView extends JComponent {
         return null;
     }
 
-    /** The picked drone: its camera's ground outlined bright (when it has one), rings round it and its name. */
+    // ---- the drones' name tags (2026-11-26, the pilot: "Make it so that when close by the drone the less detailed name
+    // tag disappears ... so the less detailed nametag does not overlap with either the detailed name tag of that drone
+    // or a drone very close by"; "have animation play for the detailed name tag showing up"). Two tags: the picked
+    // drone's name (small, one line) and the hovered drone's name and state (detailed). F-157 hid the small one only for
+    // ANOTHER drone hovered within 200 px of it: the picked drone hovered itself kept both, one over the other, and a
+    // long state line reached past 200 px
+
+    /** A drone under the cursor this close (px) is hovered: its detailed tag shows. */
+    static final int HOVER_PX = 14;
+    /** The picked drone's small name goes while the cursor is this close (px): before its detailed tag comes, after it goes. */
+    static final int NAME_NEAR_PX = HOVER_PX + 6;
+    /** The small name keeps this far (px) off a detailed tag. */
+    static final int TAG_MARGIN_PX = 6;
+    /** The picked drone's small name also goes while the cursor is on it or this close (px) to it (2026-11-26, the pilot). */
+    static final int NAME_BOX_PX = 6;
+    /** The detailed tag fades in and grows out of its sign this long (ms), eased; it goes at once. */
+    static final int TAG_IN_MS = 180;
+    /** It grows from this size (of its own). */
+    static final double TAG_IN_SCALE = 0.85;
+
+    /** The picked drone's small name for its sign at (x, y), on a map w wide: where it is painted. */
+    static Rectangle nameTag(FontMetrics fm, double x, double y, String name, int w) {
+        int tw = fm.stringWidth(name) + 10;
+        int bx = (int) x + 18, by = (int) y - fm.getHeight() / 2 - 1;
+        if (bx + tw > w - 4) bx = (int) x - 18 - tw;
+        return new Rectangle(bx, by, tw, fm.getHeight() + 2);
+    }
+
+    /** The hovered drone's tag, its name over its state (null: none), for its sign at (x, y): where it is painted. */
+    static Rectangle detailTag(FontMetrics fm, double x, double y, String line1, String line2, int w) {
+        int tw = Math.max(fm.stringWidth(line1), line2 == null ? 0 : fm.stringWidth(line2)) + 10;
+        int bx = (int) x + 13, by = (int) y - fm.getHeight();
+        if (bx + tw > w - 4) bx = (int) x - 13 - tw; // near the right edge: the label on the left
+        return new Rectangle(bx, by, tw, (line2 == null ? 1 : 2) * fm.getHeight() + 2);
+    }
+
+    /**
+     * The small name (painted at name, its drone's sign at) is hidden: it would come within TAG_MARGIN_PX of the
+     * detailed tag shown (null: none) - its own drone's or another's - or the cursor (null: off the map) is on its way
+     * to the drone or on the name itself (cursorHides).
+     */
+    static boolean nameHidden(Rectangle name, Rectangle detail, Point2D at, Point2D cursor) {
+        if (cursorHides(name, at, cursor)) return true;
+        if (name == null || detail == null) return false;
+        Rectangle clear = new Rectangle(detail);
+        clear.grow(TAG_MARGIN_PX, TAG_MARGIN_PX);
+        return clear.intersects(name);
+    }
+
+    /**
+     * The cursor (null: off the map) hides the small name: within NAME_NEAR_PX of its drone (at), or on the name's box
+     * or within NAME_BOX_PX of it (2026-11-26, the pilot: "Make the mini name tag disappear when also hovering above and
+     * close to the name tag and the drone"). Back once the cursor has left both.
+     */
+    static boolean cursorHides(Rectangle name, Point2D at, Point2D cursor) {
+        if (cursor == null) return false;
+        if (at != null && at.distance(cursor) <= NAME_NEAR_PX) return true;
+        if (name == null) return false;
+        Rectangle near = new Rectangle(name);
+        near.grow(NAME_BOX_PX, NAME_BOX_PX);
+        return near.contains(cursor.getX(), cursor.getY());
+    }
+
+    /** How far the detailed tag has come in, ms after the hover began: 0 to 1 over TAG_IN_MS, eased out; 1 after. */
+    static double tagIn(long ms) {
+        return ms >= TAG_IN_MS ? 1 : DroneViewWindow.easeOut(ms / (double) TAG_IN_MS);
+    }
+
+    /** Where the cursor is on the map (null: off it); whether it hides the picked drone's name (cursorHides). */
+    private volatile Point cursorAt;
+    private boolean nearPicked;
+    /** The detailed tag's clock (ms; the tests set their own) and when its hover began. */
+    java.util.function.LongSupplier tagClock = System::currentTimeMillis;
+    private long tagFrom;
+    /** Where the detailed tag was painted last, full size (Swing thread; null: none): all that is repainted while it comes in. */
+    private Rectangle tagArea;
+    /** The detailed tag coming in: runs for TAG_IN_MS from a hover, then stops. */
+    private final javax.swing.Timer tagTimer = new javax.swing.Timer(15, e -> tagTick());
+
+    /** The mouse is on another drone's sign now (null: none): its tag comes in afresh; the last one goes at once. */
+    private void hoverTo(String name) {
+        hoveredNet = name;
+        tagArea = null;
+        if (name == null) {
+            tagTimer.stop();
+        } else {
+            tagFrom = tagClock.getAsLong();
+            tagTimer.restart();
+        }
+        repaint();
+    }
+
+    /** A frame of the tag coming in: its own area repainted; the last one (at full size) stops the timer. */
+    void tagTick() {
+        Rectangle r = tagArea;
+        if (r != null) repaint(r.x - 2, r.y - 2, r.width + 4, r.height + 4);
+        if (tagIn(tagClock.getAsLong() - tagFrom) >= 1) tagTimer.stop();
+    }
+
+    /** The detailed tag is still coming in (its timer runs); false: nothing animates, nothing repaints for it. */
+    boolean tagComing() {
+        return tagTimer.isRunning();
+    }
+
+    /** The detailed tag as last painted (null: none). */
+    Rectangle tagArea() {
+        return tagArea;
+    }
+
+    /** The cursor at (x, y) hides the picked drone's name: near the drone, or on the name (cursorHides). */
+    private boolean nearPicked(int x, int y) {
+        String drone = highlighted;
+        double[] at = positionOf(drone);
+        if (at == null) return false;
+        MapProjection proj = projection();
+        Point2D s = proj.toScreen(at[0], at[1]);
+        Rectangle name = nameTag(getFontMetrics(Theme.headingFont(11f)), s.getX(), s.getY(), DroneNames.map(drone), proj.w());
+        return cursorHides(name, s, new Point(x, y));
+    }
+
+    /** The hovered drone's tag, over every sign and alert: coming in for TAG_IN_MS, a picture's at once. */
+    private void paintHoverTag(Graphics2D g, MapProjection proj) {
+        tagArea = null;
+        String over = hoveredNet;
+        if (over == null) return;
+        for (NetDrone d : netDrones) {
+            if (!d.name().equals(over)) continue;
+            Point2D s = proj.toScreen(d.lat(), d.lon());
+            if (s.getX() < -40 || s.getY() < -40 || s.getX() > proj.w() + 40 || s.getY() > proj.h() + 40) return;
+            g.setFont(Theme.headingFont(11f));
+            String line1 = DroneNames.map(d.name()), line2 = d.state(); // "Drone Alpha" (2026-11-24, the pilot)
+            Rectangle r = detailTag(g.getFontMetrics(), s.getX(), s.getY(), line1, line2, proj.w());
+            tagArea = r;
+            Color c2 = d.kind() == Kind.LOST ? LOST_COLOR : d.kind() == Kind.OUT_OF_ACTION ? OUT_OF_ACTION_COLOR
+                    : d.watchesBlind() ? Theme.WARN : Theme.MUTED;
+            double t = forPicture ? 1 : tagIn(tagClock.getAsLong() - tagFrom);
+            // it grows out of its sign's side: the left edge, or the right where it stands left of the sign
+            paintDetailTag(g, r, line1, signColor(d), line2, c2, r.x < s.getX() ? r.x + r.width : r.x, s.getY(), t);
+            return;
+        }
+    }
+
+    /**
+     * The detailed tag in r: the name in c1 over the state in c2, t (0..1) of the way in - faded and grown from
+     * TAG_IN_SCALE round (ax, ay). In full it is painted straight, no alpha or scale left: as sharp as ever.
+     */
+    static void paintDetailTag(Graphics2D g0, Rectangle r, String line1, Color c1, String line2, Color c2, double ax, double ay, double t) {
+        if (t >= 1) {
+            paintDetailTag(g0, r, line1, c1, line2, c2);
+            return;
+        }
+        if (t <= 0) return;
+        Graphics2D g = (Graphics2D) g0.create();
+        try {
+            java.awt.Composite was = g.getComposite();
+            g.setComposite(was instanceof AlphaComposite a && a.getRule() == AlphaComposite.SRC_OVER
+                    ? a.derive(a.getAlpha() * (float) t) : AlphaComposite.SrcOver.derive((float) t));
+            double k = TAG_IN_SCALE + (1 - TAG_IN_SCALE) * t;
+            g.translate(ax, ay);
+            g.scale(k, k);
+            g.translate(-ax, -ay);
+            paintDetailTag(g, r, line1, c1, line2, c2);
+        } finally {
+            g.dispose();
+        }
+    }
+
+    /** The detailed tag in r, as it stands. */
+    static void paintDetailTag(Graphics2D g, Rectangle r, String line1, Color c1, String line2, Color c2) {
+        g.setFont(Theme.headingFont(11f));
+        FontMetrics fm = g.getFontMetrics();
+        g.setColor(BOX);
+        g.fillRect(r.x, r.y, r.width, r.height);
+        g.setColor(c1);
+        g.drawString(line1, r.x + 5, r.y + fm.getAscent());
+        if (line2 != null) {
+            g.setColor(c2);
+            g.drawString(line2, r.x + 5, r.y + fm.getHeight() + fm.getAscent());
+        }
+    }
+
+    /**
+     * The picked drone: its camera's ground outlined bright (when it has one) and rings round it - under the signs
+     * (2026-11-26), its name over them (paintPickedName).
+     */
     private void paintHighlight(Graphics2D g0, MapProjection proj) {
         String drone = highlighted;
         double[] at = positionOf(drone);
@@ -1880,18 +2909,76 @@ class MapView extends JComponent {
             g.setColor(Color.WHITE);
             g.setStroke(new BasicStroke(2f));
             g.draw(new java.awt.geom.Ellipse2D.Double(s.getX() - 15, s.getY() - 15, 30, 30));
-            g.setFont(Theme.headingFont(11f));
-            FontMetrics fm = g.getFontMetrics();
-            int tw = fm.stringWidth(drone) + 10;
-            int bx = (int) s.getX() + 18, by = (int) s.getY() - fm.getHeight() / 2 - 1;
-            if (bx + tw > proj.w() - 4) bx = (int) s.getX() - 18 - tw;
-            g.setColor(BOX);
-            g.fillRect(bx, by, tw, fm.getHeight() + 2);
-            g.setColor(Color.WHITE);
-            g.drawString(drone, bx + 5, by + fm.getAscent() + 1);
         } finally {
             g.dispose();
         }
+    }
+
+    /** The picked drone's name right of its sign: a drone's tag, over the signs - while nothing hides it (nameHidden). */
+    private void paintPickedName(Graphics2D g0, MapProjection proj) {
+        String drone = highlighted;
+        double[] at = positionOf(drone);
+        if (at == null) return;
+        Graphics2D g = (Graphics2D) g0.create();
+        try {
+            Point2D s = proj.toScreen(at[0], at[1]);
+            g.setFont(Theme.headingFont(11f));
+            FontMetrics fm = g.getFontMetrics();
+            String shownName = DroneNames.map(drone); // "Drone Alpha" (2026-11-24, the pilot)
+            Rectangle tag = nameTag(fm, s.getX(), s.getY(), shownName, proj.w());
+            // F-157 (2026-11-25) and 2026-11-26 (the pilot): a detailed tag shows where this name would be - its own
+            // drone's or one close by - or the cursor is on its way to it, or on the name: hidden meanwhile (the rings
+            // still mark it)
+            if (nameHidden(tag, tagArea, s, cursorAt)) return;
+            g.setColor(BOX);
+            g.fillRect(tag.x, tag.y, tag.width, tag.height);
+            g.setColor(Color.WHITE);
+            g.drawString(shownName, tag.x + 5, tag.y + fm.getAscent() + 1);
+        } finally {
+            g.dispose();
+        }
+    }
+
+    /** The guided point's colour: the GUIDED cyan, apart from the route's and the drones' signs. */
+    static final Color GUIDED_COLOR = new Color(0x3ad6e0);
+
+    /** GUIDED POINT (2026-11-24): a ringed cross where the drone flown here goes in GUIDED, its height beside it. */
+    private void paintGuided(Graphics2D g, MapProjection proj) {
+        GuidedHost gh = guided;
+        double[] p = gh == null ? null : gh.point();
+        if (p == null) return;
+        Point2D s = proj.toScreen(p[0], p[1]);
+        if (s.getX() < -40 || s.getY() < -40 || s.getX() > proj.w() + 40 || s.getY() > proj.h() + 40) return;
+        paintGuidedMark(g, s.getX(), s.getY(), Math.round(p[2]) + " M");
+    }
+
+    static void paintGuidedMark(Graphics2D g, double x, double y, String label) {
+        java.awt.geom.Ellipse2D ring = new java.awt.geom.Ellipse2D.Double(x - 9, y - 9, 18, 18);
+        Path2D cross = new Path2D.Double();
+        cross.moveTo(x - 14, y);
+        cross.lineTo(x - 5, y);
+        cross.moveTo(x + 5, y);
+        cross.lineTo(x + 14, y);
+        cross.moveTo(x, y - 14);
+        cross.lineTo(x, y - 5);
+        cross.moveTo(x, y + 5);
+        cross.lineTo(x, y + 14);
+        g.setColor(new Color(0, 0, 0, 170));
+        g.setStroke(new BasicStroke(4.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(ring);
+        g.draw(cross);
+        g.setColor(GUIDED_COLOR);
+        g.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(ring);
+        g.draw(cross);
+        g.setFont(Theme.headingFont(11f));
+        FontMetrics fm = g.getFontMetrics();
+        String t = "GUIDED " + label;
+        int tw = fm.stringWidth(t) + 8, bx = (int) x + 16, by = (int) y - fm.getHeight() / 2;
+        g.setColor(BOX);
+        g.fillRect(bx, by, tw, fm.getHeight());
+        g.setColor(GUIDED_COLOR);
+        g.drawString(t, bx + 4, by + fm.getAscent());
     }
 
     /** The other drones on the network: a sign each by what it is doing (Kind), its name and state. */
@@ -1900,33 +2987,72 @@ class MapView extends JComponent {
             Point2D s = proj.toScreen(d.lat(), d.lon());
             if (s.getX() < -40 || s.getY() < -40 || s.getX() > proj.w() + 40 || s.getY() > proj.h() + 40) continue;
             Color c = signColor(d);
-            if (!Double.isNaN(d.headingDeg())) paintNetHeading(g, c, s.getX(), s.getY(), d.headingDeg());
-            paintNetSign(g, d.kind(), c, s.getX(), s.getY());
+            // 2026-11-24, the pilot's SIGNAL icons: an arrow sign turns with the drone (its heading pointer is the arrow
+            // itself); a resting one stays upright, its camera's way as the short pointer it had
+            DroneIcons.Sign sign = d.sign();
+            if (!sign.turns() && !Double.isNaN(d.headingDeg())) paintNetHeading(g, c, s.getX(), s.getY(), d.headingDeg());
+            DroneIcons.paintSign(g, sign, s.getX(), s.getY(), 1, sign.turns() ? d.headingDeg() : Double.NaN, ownColor(d, sign));
             if (d.watchesBlind()) paintBlind(g, s.getX(), s.getY());
+            DroneIcons.paintBadges(g, d.allBadges(), s.getX(), s.getY(), 1); // SAFE TO AUTOLAUNCH, LOW BATTERY ...
             if (d.queued() != null) paintQueued(g, d.queued(), s.getX(), s.getY());
-            if (!d.name().equals(hoveredNet)) continue; // the sign alone; its name and state while the mouse is on it
-            g.setFont(Theme.headingFont(11f));
-            FontMetrics fm = g.getFontMetrics();
-            String line1 = d.name(), line2 = d.state();
-            int tw = Math.max(fm.stringWidth(line1), line2 == null ? 0 : fm.stringWidth(line2)) + 10;
-            int bx = (int) s.getX() + 13, by = (int) s.getY() - fm.getHeight();
-            if (bx + tw > proj.w() - 4) bx = (int) s.getX() - 13 - tw; // near the right edge: the label on the left
-            g.setColor(BOX);
-            g.fillRect(bx, by, tw, (line2 == null ? 1 : 2) * fm.getHeight() + 2);
-            g.setColor(c);
-            g.drawString(line1, bx + 5, by + fm.getAscent());
-            if (line2 != null) {
-                g.setColor(d.kind() == Kind.LOST ? LOST_COLOR : d.kind() == Kind.OUT_OF_ACTION ? OUT_OF_ACTION_COLOR
-                        : d.watchesBlind() ? Theme.WARN : Theme.MUTED);
-                g.drawString(line2, bx + 5, by + fm.getHeight() + fm.getAscent());
-            }
+            // the sign alone; its name and state while the mouse is on it (paintHoverTag, 2026-11-26: over the signs
+            // after it, not under them)
         }
     }
 
-    /** A drone's sign colour: its Kind's; the flown one yellow; 1.0.64: an overwatch that sees nothing in the warning colour. */
+    /**
+     * The colour a drone's sign is drawn in, and its flight path: the sign's own - a blind overwatch's in the warning
+     * colour, a follower out of its place in its flags' (DroneIcons.followerColor).
+     */
+    static Color ownColor(NetDrone d, DroneIcons.Sign sign) {
+        Color own = d.watchesBlind() ? Theme.WARN : sign == DroneIcons.Sign.FOLLOWER ? DroneIcons.followerColor(d.badges()) : null;
+        return own != null ? own : sign.color();
+    }
+
+    /**
+     * 2026-11-26 (the pilot: "make the colours of the follower drones trace different than the piloted drones"): a
+     * follower's sign and the flown drone's are one blue (2026-11-24) - its path is lilac; a follower out of its place
+     * or lost keeps its flags' colour, as its sign does; every other drone's path in its sign's colour.
+     */
+    static Color pathColor(NetDrone d, DroneIcons.Sign sign) {
+        Color own = ownColor(d, sign);
+        return sign == DroneIcons.Sign.FOLLOWER && own.equals(DroneIcons.Sign.FOLLOWER.color()) ? FOLLOWER_PATH_COLOR : own;
+    }
+
+    /** A follower's flight path (FLIGHT PATHS): lilac, apart from the flown drone's blue. */
+    static final Color FOLLOWER_PATH_COLOR = new Color(0xce93d8);
+
+    /** A drone's sign colour: its Kind's; 1.0.64: an overwatch that sees nothing in the warning colour. */
     static Color signColor(NetDrone d) {
         if (d.watchesBlind()) return Theme.WARN;
-        return d.kind() == Kind.ACTIVE && d.flown() ? Theme.WARN : kindColor(d.kind());
+        return kindColor(d.kind()); // a flown one too: never yellow (2026-11-24, the pilot) - its sign's frame says flown
+    }
+
+    /** The badge's green: SAFE TO AUTOLAUNCH (the SIGNAL set's OK green). */
+    static final Color RESERVE_COLOR = DroneIcons.OK;
+
+    /**
+     * 2026-11-24, the pilot ("when a drone is marked as safe to launch give it a additional icon in the map"): the SIGNAL
+     * set's launch badge - a green disc with a white up-arrow - at the sign's upper left.
+     */
+    static void paintReserveBadge(Graphics2D g, double x, double y) {
+        DroneIcons.paintBadge(g, DroneIcons.Badge.LAUNCH, x, y, 1);
+    }
+
+    /** 2026-11-24, the pilot ("give drones following a master drone a diffrent icon"): the SIGNAL set's FOLLOWER. */
+    static void paintFollowerSign(Graphics2D g, Color c, double x, double y) {
+        DroneIcons.paintSign(g, DroneIcons.Sign.FOLLOWER, x, y, 1, Double.NaN, c);
+    }
+
+    /** The armed-with-no-pilot sign's colour (the SIGNAL set's ARMED red). */
+    static final Color ARMED_ALONE_COLOR = DroneIcons.Sign.ARMED.color();
+
+    /**
+     * 2026-11-24, the pilot ("when a drone is armed but not piloted it must have a uniqe icon"): the SIGNAL set's ARMED -
+     * NO PILOT, a red arrow in four rotor arcs.
+     */
+    static void paintArmedAloneSign(Graphics2D g, double x, double y) {
+        DroneIcons.paintSign(g, DroneIcons.Sign.ARMED, x, y, 1, Double.NaN);
     }
 
     /** 1.0.64: the eye crossed out - it overwatches but sees nothing (blind was a log line only); also FLEET's row. */
@@ -1964,110 +3090,20 @@ class MapView extends JComponent {
 
     /**
      * A queued mode, beside the sign at x, y: a yellow arrow from it to the mode's sign, smaller (2026-11-10, the pilot:
-     * "When a mode is cued but not set make a arrow ... from the current mode symbol to the set mode symbol").
+     * "When a mode is cued but not set make a arrow ... from the current mode symbol to the set mode symbol"; drawn as
+     * the SIGNAL set's badge_queued since 2026-11-24).
      */
     static void paintQueued(Graphics2D g, Kind to, double x, double y) {
-        double ax = x + 11, bx = x + 19;
-        g.setColor(new Color(0, 0, 0, 150));
-        g.setStroke(new BasicStroke(3.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.draw(new java.awt.geom.Line2D.Double(ax, y, bx, y));
-        g.setColor(Theme.WARN);
-        g.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.draw(new java.awt.geom.Line2D.Double(ax, y, bx - 2, y));
-        Path2D head = new Path2D.Double();
-        head.moveTo(bx + 2, y);
-        head.lineTo(bx - 3, y - 3.5);
-        head.lineTo(bx - 3, y + 3.5);
-        head.closePath();
-        g.fill(head);
-        java.awt.geom.AffineTransform saved = g.getTransform();
-        g.translate(bx + 11, y);
-        g.scale(0.72, 0.72);
-        paintNetSign(g, to, kindColor(to), 0, 0);
-        g.setTransform(saved);
+        DroneIcons.paintQueued(g, DroneIcons.of(to, false, false, false), x, y, 1);
     }
 
     /**
-     * One drone's sign, 18 px across, told apart by shape as well as colour: an arrow (ACTIVE: awake, flown), a diamond
-     * (STANDBY), a circle with a crescent moon (ASLEEP: deep sleep) or an eye (OVERWATCH), a red triangle with "!"
-     * (LOST), a circle with "?" (UNKNOWN), a grey square with an X (OUT OF ACTION).
+     * One drone's sign in the SIGNAL set (2026-11-24, the pilot's icons): an arrow (ACTIVE), a circle with a white mark
+     * (STANDBY's pause bars, DEEP SLEEP's moon, OVERWATCH's eye, UNKNOWN's "?"), a triangle with "!" (LOST), a square with
+     * an X (OUT OF ACTION) - in colour c. Also FLEET's rows.
      */
-    static void paintNetSign(Graphics2D g, Kind kind, Color c, double x, double y) { // also the fleet cards' badge (1.0.52)
-        java.awt.Shape body;
-        boolean solid = kind == Kind.ACTIVE || kind == Kind.STANDBY || kind == Kind.LOST || kind == Kind.OUT_OF_ACTION;
-        switch (kind) {
-            case ACTIVE -> { // an arrow, pointing up: the drone in flight
-                Path2D arrow = new Path2D.Double();
-                arrow.moveTo(x, y - 9.5);
-                arrow.lineTo(x + 7.5, y + 8);
-                arrow.lineTo(x, y + 4);
-                arrow.lineTo(x - 7.5, y + 8);
-                arrow.closePath();
-                body = arrow;
-            }
-            case STANDBY -> {
-                Path2D diamond = new Path2D.Double();
-                diamond.moveTo(x, y - 9);
-                diamond.lineTo(x + 9, y);
-                diamond.lineTo(x, y + 9);
-                diamond.lineTo(x - 9, y);
-                diamond.closePath();
-                body = diamond;
-            }
-            case LOST -> {
-                Path2D triangle = new Path2D.Double();
-                triangle.moveTo(x, y - 9.5);
-                triangle.lineTo(x + 9.5, y + 7.5);
-                triangle.lineTo(x - 9.5, y + 7.5);
-                triangle.closePath();
-                body = triangle;
-            }
-            case OUT_OF_ACTION -> body = new java.awt.geom.Rectangle2D.Double(x - 7.5, y - 7.5, 15, 15);
-            default -> body = new java.awt.geom.Ellipse2D.Double(x - 9, y - 9, 18, 18);
-        }
-        g.setStroke(new BasicStroke(3f));
-        g.setColor(new Color(0, 0, 0, 150));
-        g.draw(body);
-        g.setColor(Theme.alpha(c, solid ? 200 : 90));
-        g.fill(body);
-        g.setColor(kind == Kind.ACTIVE || kind == Kind.STANDBY ? Color.WHITE : c);
-        g.setStroke(new BasicStroke(kind == Kind.ACTIVE || kind == Kind.STANDBY ? 1.2f : 1.6f));
-        g.draw(body);
-        switch (kind) {
-            case ASLEEP -> { // a crescent moon: a disc with a disc taken out of its right side
-                java.awt.geom.Area moon = new java.awt.geom.Area(new java.awt.geom.Ellipse2D.Double(x - 5.5, y - 5.5, 11, 11));
-                moon.subtract(new java.awt.geom.Area(new java.awt.geom.Ellipse2D.Double(x - 2, y - 7.5, 11, 11)));
-                g.setColor(Color.WHITE);
-                g.fill(moon);
-            }
-            case OVERWATCH -> { // an eye: two arcs and the pupil
-                Path2D eye = new Path2D.Double();
-                eye.moveTo(x - 6.5, y);
-                eye.quadTo(x, y - 6.5, x + 6.5, y);
-                eye.quadTo(x, y + 6.5, x - 6.5, y);
-                eye.closePath();
-                g.setColor(Color.WHITE);
-                g.setStroke(new BasicStroke(1.4f));
-                g.draw(eye);
-                g.fill(new java.awt.geom.Ellipse2D.Double(x - 2.2, y - 2.2, 4.4, 4.4));
-            }
-            case OUT_OF_ACTION -> { // an X: down, no longer with us
-                g.setColor(Color.WHITE);
-                g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g.draw(new java.awt.geom.Line2D.Double(x - 3.8, y - 3.8, x + 3.8, y + 3.8));
-                g.draw(new java.awt.geom.Line2D.Double(x + 3.8, y - 3.8, x - 3.8, y + 3.8));
-            }
-            case LOST, UNKNOWN -> {
-                g.setFont(Theme.headingFont(kind == Kind.LOST ? 11f : 12f));
-                FontMetrics fm = g.getFontMetrics();
-                String mark = kind == Kind.LOST ? "!" : "?";
-                g.setColor(Color.WHITE);
-                double my = kind == Kind.LOST ? y + 2.5 : y; // the triangle's middle sits low
-                g.drawString(mark, (float) (x - fm.stringWidth(mark) / 2.0), (float) (my + fm.getAscent() / 2.0 - 1.5));
-            }
-            default -> {
-            }
-        }
+    static void paintNetSign(Graphics2D g, Kind kind, Color c, double x, double y) {
+        DroneIcons.paintSign(g, DroneIcons.of(kind, false, false, false), x, y, 1, Double.NaN, c);
     }
 
     /** The phone's accuracy round its point: a faint disc, the drone is somewhere in it. */
@@ -2215,45 +3251,54 @@ class MapView extends JComponent {
         return moving ? last.courseDeg() : -1;
     }
 
-    private void paintDrone(Graphics2D g, FlightTrack.Point last, MapProjection proj) {
-        Point2D c = proj.toScreen(last.lat(), last.lon());
-        if (liveAsleep && !connected) { // asleep on time, or heard of since: its newer sign says so, never LAST KNOWN
+    /** The drone flown here is drawn this much bigger than the network's (its arrow was 23 px, theirs 18). */
+    static final double FLOWN_SCALE = 1.25;
+
+    /**
+     * The drone flown here is drawn at its track's last point - not when another sign of it stands in: F-156 (2026-11-25,
+     * the pilot) not connected, and its own live sign is on the map (its fleet report or the network); asleep on time or
+     * heard of since, its newer sign or alert close by (never LAST KNOWN).
+     */
+    private boolean flownDrawn(FlightTrack.Point last, MapProjection proj) {
+        if (!connected && liveTracked()) return false;
+        if (liveAsleep && !connected) {
+            Point2D c = proj.toScreen(last.lat(), last.lon());
             for (NetDrone d : netDrones) {
-                if (proj.toScreen(d.lat(), d.lon()).distance(c) < 60) return; // its sign stands in
+                if (proj.toScreen(d.lat(), d.lon()).distance(c) < 60) return false; // its sign stands in
             }
             for (OverwatchMark m : overwatchMarks) {
-                if (proj.toScreen(m.lat(), m.lon()).distance(c) < 60) return; // its alert stands in
+                if (proj.toScreen(m.lat(), m.lon()).distance(c) < 60) return false; // its alert stands in
             }
         }
-        paintAccuracy(g, last, c);
+        return true;
+    }
+
+    /** The flown drone's position is old: the link or the flight controller gone, or nothing new for STALE_MS. */
+    private boolean flownStale(FlightTrack.Point last, long ageMs) {
+        return ageMs > STALE_MS || (fcLost && !last.phone()) || !connected;
+    }
+
+    /** The flown drone's sign colour (its path's too): the FLOWN blue, grey when its position is old. */
+    private Color flownColor(FlightTrack.Point last) {
+        return flownStale(last, System.currentTimeMillis() - last.timeMs()) ? Theme.MUTED : DroneIcons.Sign.FLOWN.color();
+    }
+
+    /** The drone flown here, over every other sign (its accuracy is drawn under them, with the map). */
+    private void paintDrone(Graphics2D g, FlightTrack.Point last, MapProjection proj) {
+        if (!flownDrawn(last, proj)) return;
+        Point2D c = proj.toScreen(last.lat(), last.lon());
         long age = System.currentTimeMillis() - last.timeMs();
-        boolean stale = age > STALE_MS || (fcLost && !last.phone()) || !connected;
+        boolean stale = flownStale(last, age);
         int heading = arrowHeading(headingDeg, stale, last);
-        AffineTransform saved = g.getTransform();
-        g.translate(c.getX(), c.getY());
-        java.awt.Shape arrow;
-        if (heading < 0) { // which way it looks isn't known: a round mark, never a wrong way (1.0.62)
-            arrow = new Ellipse2D.Double(-8, -8, 16, 16);
-        } else {
-            g.rotate(Math.toRadians(heading));
-            Path2D a = new Path2D.Double();
-            a.moveTo(0, -13);
-            a.lineTo(8.5, 10);
-            a.lineTo(0, 5.5);
-            a.lineTo(-8.5, 10);
-            a.closePath();
-            arrow = a;
-        }
-        g.setColor(new Color(0, 0, 0, 140));
-        g.setStroke(new BasicStroke(4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.draw(arrow);
-        Color accent = headingHeld && heading >= 0 ? new Color(Theme.ACCENT.getRed(), Theme.ACCENT.getGreen(), Theme.ACCENT.getBlue(), 110) : Theme.ACCENT;
-        g.setColor(stale ? Theme.MUTED : accent);
-        g.fill(arrow);
-        g.setColor(Color.WHITE);
-        g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.draw(arrow);
-        g.setTransform(saved);
+        // 2026-11-24, the pilot's SIGNAL icons: FLOWN BY YOU - the yellow arrow in its frame, a little bigger than the
+        // others; which way it looks not known: a round mark, never a wrong way (1.0.62); stale grey, a held heading faint
+        Color flown = DroneIcons.Sign.FLOWN.color();
+        if (headingHeld && heading >= 0) flown = DroneIcons.alpha(flown, 0.5);
+        // 2026-12-01 (F-244): lost while flown here - its own red LOST sign stands where its track ends (F-055), and this
+        // grey arrow, drawn over every sign, left 6 px of it showing. Its LOST sign stands in for the grey arrow; LAST
+        // KNOWN and its age stay over it (the place to start looking)
+        if (!(stale && lostSignAt(c, proj)))
+            DroneIcons.paintFlown(g, c.getX(), c.getY(), FLOWN_SCALE, heading < 0 ? Double.NaN : heading, stale ? Theme.MUTED : flown);
         if (last.phone()) { // the phone's GPS, not the drone's
             g.setFont(Theme.headingFont(10.5f));
             g.setColor(Color.WHITE);
@@ -2273,6 +3318,39 @@ class MapView extends JComponent {
      * track's last point (an overwatch alert, a check, its phone's position): no LAST KNOWN on it (1.0.50).
      */
     private volatile boolean liveAsleep;
+
+    /** F-156: the name of the drone the track is of (null: not known). */
+    private volatile String liveName;
+
+    void setLiveName(String name) {
+        if (java.util.Objects.equals(name, liveName)) return;
+        liveName = name;
+        repaint();
+    }
+
+    /** F-156: the track's drone has a live sign of its own on the map (heard: not asleep, lost or unknown). */
+    boolean liveTracked() {
+        String n = liveName;
+        if (n == null || n.isEmpty()) return false;
+        for (NetDrone d : netDrones) if (d.name().equalsIgnoreCase(n) && !d.stale()) return true;
+        return false;
+    }
+
+    /** 2026-12-01 (F-244): how near the flown drone's last point a LOST sign of it lies under its arrow, in pixels. */
+    static final int LOST_UNDER_PX = 24;
+
+    /**
+     * 2026-12-01 (F-244): the track's drone is LOST on the map, its sign where the grey arrow at c would cover it. Only
+     * its own sign: another drone's, and its own LOST sign elsewhere, leave the arrow as it was.
+     */
+    private boolean lostSignAt(Point2D c, MapProjection proj) {
+        String n = liveName;
+        if (n == null || n.isEmpty()) return false;
+        for (NetDrone d : netDrones) {
+            if (d.kind() == Kind.LOST && d.name().equalsIgnoreCase(n) && proj.toScreen(d.lat(), d.lon()).distance(c) < LOST_UNDER_PX) return true;
+        }
+        return false;
+    }
 
     void setLiveAsleep(boolean on) {
         if (liveAsleep == on) return;
@@ -2335,7 +3413,7 @@ class MapView extends JComponent {
     }
 
     static String distanceText(double m) {
-        return m >= 1000 ? String.format(Locale.ROOT, "%.2f KM", m / 1000) : String.format(Locale.ROOT, "%.0f M", m);
+        return Math.round(m) >= 1000 ? String.format(Locale.ROOT, "%.2f KM", m / 1000) : String.format(Locale.ROOT, "%.0f M", m); // rounded first (2026-11-25, AG-UI)
     }
 
     private void paintScale(Graphics2D g, int h) {
@@ -2381,7 +3459,7 @@ class MapView extends JComponent {
      * edge; a pilot saw a dark map for ten minutes on a PC with internet. Said where LOADING MAP stands; the LINK card
      * has IT'S DOWN - RESUME.
      */
-    static final String HELD_TEXT = "MAP WAITS - A DRONE MAY BE FLYING";
+    static final String HELD_TEXT = "MAP SLOWED - A DRONE MAY BE FLYING"; // 2026-11-24: slowed (NetBudget), no longer stopped
 
     /**
      * I-008: the held chip says until when ("MAP PAUSED UNTIL 22:40 - A DRONE MAY BE FLYING"), and a click on it asks
@@ -2390,7 +3468,7 @@ class MapView extends JComponent {
      * when the map waits is the hold's own rule (TileCache, PossiblyFlying), untouched.
      */
     static String heldText(String until) {
-        return until == null ? HELD_TEXT : "MAP PAUSED UNTIL " + until + " - A DRONE MAY BE FLYING";
+        return until == null ? HELD_TEXT : "MAP SLOWED UNTIL " + until + " - A DRONE MAY BE FLYING";
     }
 
     /** When the hold ends ("22:40"), or null: this PC's flag (tests: their own). */
@@ -2406,7 +3484,7 @@ class MapView extends JComponent {
     }
 
     private Rectangle paintHeldChip(Graphics2D g, int w) {
-        paintChip(g, w, heldText(heldUntil.get()), false);
+        paintChip(g, w, heldText(heldUntil.get()), cache.loading()); // tiles still come, slowly: turning while they do
         return loadingChip;
     }
 
@@ -2541,8 +3619,8 @@ class MapView extends JComponent {
     }
 
     private void paintAttribution(Graphics2D g, TileSource src, int w, int h, boolean zoomButtons) {
-        String note = cache.isOffline() || cache.isHeld() ? "SAVED TILES ONLY" : null, why = null;
-        if (cache.isHeld()) { // 1.0.50: say why nothing new loads (PossiblyFlying)
+        String note = cache.isOffline() ? "SAVED TILES ONLY" : cache.isHeld() ? "SLOWED" : null, why = null;
+        if (cache.isHeld()) { // 1.0.50: say why new tiles come slowly (PossiblyFlying; 2026-11-24: slowed, not stopped)
             why = de.droiddrone.pc.PossiblyFlying.reasonNow();
             if (why == null) why = "drone may be flying";
         }

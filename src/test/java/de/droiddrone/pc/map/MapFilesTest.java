@@ -77,10 +77,14 @@ class MapFilesTest {
         assertEquals(0, cells.fetch(OpenCellId.Tile.at(59.91, 10.75), "key").errorCode(), "landed: asked (offline in the test)");
     }
 
+    /** 2026-11-24: slowed, not stopped (SlowedNetworkTest) - with no turn in the budget, no request goes out. */
     @Test
-    void heightsAreNotLookedUpWhilePossiblyFlying() throws Exception {
+    void heightsWaitTheirTurnWhilePossiblyFlying() throws Exception {
         boolean[] held = {true};
-        Elevation e = new Elevation("test", true, () -> held[0]); // network on: held alone must stop it
+        Elevation e = new Elevation("test", true, () -> held[0]); // network on: the budget alone must stop it
+        e.budget = new de.droiddrone.pc.NetBudget();
+        e.slowedTurnMs = 100;
+        e.budget.tryTake(true, 1024); // another request is out: no turn
         Double[] got = {0.0};
         java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
         e.lookup(59.91, 10.75, z -> {

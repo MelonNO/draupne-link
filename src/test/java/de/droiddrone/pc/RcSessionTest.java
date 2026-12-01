@@ -808,9 +808,45 @@ class RcSessionTest {
         assertEquals("READING FC", s.waitingFor());
         fcArmed[0] = true; // the state arrives: armed
         assertEquals(1, ticks(s, rec, FLYING, 10), "armed: the sticks as they are, at once");
+        // 2026-11-27 B12 (Q-99 demo): a first CONNECT - no link came back, so no LINK BACK; the rule as before
+        assertEquals("FC armed - sticks live.", events.get(events.size() - 1));
+        assertEquals(new RcSession.Banner(RcSession.ARMED_START_BANNER, now[0]), s.lastResumeBanner());
+        assertTrue(ARM_AUX1.on(rec.frames.get(0)), "the arm switch on, as the pilot has it");
+    }
+
+    /**
+     * 2026-11-27 B12 (Q-99 demo; the DEMO bench scene: a fresh CONNECT to the wedge's armed lead said "LINK BACK - ARMED -
+     * STICKS LIVE"): a first CONNECT to an armed drone says ARMED - STICKS LIVE, the sticks live at once as before; LINK
+     * BACK only once the link was lost on this session (unheard) and is back. Said once: a later start with no loss in
+     * between (the radio unplugged a while) is no LINK BACK again.
+     */
+    @Test
+    void linkBackIsSaidOnlyWhenTheLinkCameBack() throws java.io.IOException {
+        RcRecorder rec = new RcRecorder();
+        RcSession s = lossSession(rec, ARM_AUX1, RcSession.FC_READ_WAIT_MS);
+        fcArmed[0] = true; // connected to a drone armed in the air
+        assertEquals(1, ticks(s, rec, FLYING, 10), "armed: the sticks as they are, at once");
+        assertEquals("FC armed - sticks live.", events.get(events.size() - 1));
+        assertEquals(new RcSession.Banner(RcSession.ARMED_START_BANNER, now[0]), s.lastResumeBanner());
+        assertTrue(ARM_AUX1.on(rec.frames.get(0)));
+
+        // the link lost while armed: the sticks go on; the radio pulled out meanwhile (gone past the blip window)
+        unheard[0] = true;
+        ticks(s, rec, FLYING, 1000);
+        s.onInput(null);
+        assertFalse(s.isRcEnabled());
+        now[0] += RcSession.RESUME_WINDOW_MS + 500;
+        unheard[0] = false; // the link back, the radio back, the drone still armed
+        assertEquals(1, ticks(s, rec, FLYING, 10), "the sticks live at once");
         assertEquals("Link back - FC armed - sticks live.", events.get(events.size() - 1));
         assertEquals(new RcSession.Banner(RcSession.ARMED_RESUME_BANNER, now[0]), s.lastResumeBanner());
-        assertTrue(ARM_AUX1.on(rec.frames.get(0)), "the arm switch on, as the pilot has it");
+
+        // the radio alone out and back, the link heard all along: armed, sticks live - no LINK BACK
+        s.onInput(null);
+        now[0] += RcSession.RESUME_WINDOW_MS + 500;
+        assertEquals(1, ticks(s, rec, FLYING, 10));
+        assertEquals("FC armed - sticks live.", events.get(events.size() - 1));
+        assertEquals(new RcSession.Banner(RcSession.ARMED_START_BANNER, now[0]), s.lastResumeBanner());
     }
 
     @Test
@@ -892,5 +928,49 @@ class RcSessionTest {
         // ARM not known, or a range over the whole stick: nothing
         assertNull(RcSession.idleSticks(radio, null));
         assertNull(RcSession.idleSticks(radio, new ArmSwitch(4, List.of(new int[]{900, 2100}))));
+    }
+
+    /**
+     * Fleet FL-6: the group's new lead, its report armed and flying - the sticks live at once, as they are, without
+     * waiting for its own telemetry (READING FC); never with the radio's ARM off; its telemetry's DISARMED wins; 3 s at most.
+     */
+    @Test
+    void theNewLeadsSticksGoLiveOnTheGroupsWord() {
+        RcMapper five = new RcMapper(new String[]{"axis0", "axis1", "axis2", "axis3", "axis4"});
+        ArmSwitch aux1 = new ArmSwitch(4, List.of(new int[]{1700, 2100}));
+        boolean[] disarmed = {false};
+        java.util.function.Supplier<RcSession> make = () -> new RcSession(new NoLink().link, five, events::add,
+                new RcSession.Inputs(() -> now[0], () -> true, () -> false, () -> disarmed[0], aux1, () -> false, RcSession.FC_READ_WAIT_MS));
+        Joystick.State flying = new Joystick.State(new float[]{0, 0, 0, 0.2f, 1f}, new boolean[0]);
+        Joystick.State armOff = new Joystick.State(new float[]{0, 0, 0, 0.2f, -1f}, new boolean[0]);
+
+        RcSession cold = make.get();
+        cold.onInput(flying);
+        assertFalse(cold.isRcEnabled(), "a new link: READING FC");
+        assertEquals("READING FC", cold.waitingFor());
+
+        RcSession lead = make.get();
+        lead.handedOver();
+        lead.onInput(flying);
+        assertTrue(lead.isRcEnabled(), "the group's word: live at once");
+        assertEquals(RcSession.NEW_LEAD_BANNER, lead.lastResumeBanner().text());
+
+        RcSession off = make.get();
+        off.handedOver();
+        off.onInput(armOff);
+        assertFalse(off.isRcEnabled(), "ARM off on the radio: that frame would disarm it in the air");
+
+        disarmed[0] = true;
+        RcSession down = make.get();
+        down.handedOver();
+        down.onInput(flying);
+        assertFalse(down.isRcEnabled(), "its own telemetry says DISARMED: that counts");
+        disarmed[0] = false;
+
+        RcSession late = make.get();
+        late.handedOver();
+        now[0] += RcSession.HANDED_OVER_MS;
+        late.onInput(flying);
+        assertFalse(late.isRcEnabled(), "the word lasts 3 s");
     }
 }

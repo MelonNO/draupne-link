@@ -66,6 +66,24 @@ public enum ArmedCheck {
 
     /** The question's text for an action that stops the sticks ("Standby mode", "DEEP SLEEP", ...); null when nothing is asked. */
     public String question(String action) {
+        return question(action, false);
+    }
+
+    /**
+     * As above; arduPilot: an ArduPilot drone (2026-11-24, the pilot: STANDBY while flying "is stale information and says
+     * betaflight it should just keep the drone loitering if in the air") - its phone holds it: LOITER where it is, a
+     * route in AUTO flies on, ArduPilot's battery failsafe still lands it.
+     */
+    public String question(String action, boolean arduPilot) {
+        if (arduPilot && this != CLEAR) {
+            String head = switch (this) {
+                case ARMED -> "The drone is ARMED.";
+                case MAY_FLY -> "The drone was armed moments ago and may still be flying.";
+                default -> "Not known yet if the drone is armed.";
+            };
+            return head + "\n" + action + ": it holds in LOITER where it is (a route in AUTO flies on). "
+                    + "ArduPilot's battery failsafe still brings it down.";
+        }
         return switch (this) {
             case CLEAR -> null;
             case ARMED -> "The drone is ARMED.\n" + action + " stops the sticks: Betaflight failsafe takes over (GPS rescue, land or drop, as set).";
@@ -74,6 +92,14 @@ public enum ArmedCheck {
             case NOT_KNOWN -> "Not known yet if the drone is armed.\n" + action
                     + " stops the sticks: in the air, Betaflight failsafe takes over (GPS rescue, land or drop, as set).";
         };
+    }
+
+    /**
+     * Q-3 (2026-11-25, the pilot): the question when an ArduPilot drone that answers is sent home first (SendHome) - LOST
+     * DRONE, OUT OF ACTION. Null when nothing is asked.
+     */
+    public String questionSentHome(String action) {
+        return this == CLEAR ? null : "The drone is ARMED.\n" + action + ": it is sent home (RTL), then the link ends.";
     }
 
     /** The question's title; null when nothing is asked. */

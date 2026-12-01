@@ -344,6 +344,69 @@ class StreamRecorderTest {
         assertArrayEquals(new int[]{15, 160}, framesAndWidth(files.get(1)), "the second, from its key frame 1");
     }
 
+    /** How the phone's restarted stream (key frame 1 again, the same size) and its config come to the PC. */
+    private enum SameConfigRestart { KEY_FRAME_FIRST, CONFIG_FIRST, NO_CONFIG }
+
+    /**
+     * F-107 (2026-11-25, test day, AG-REC; the lab's logs): one flight's recording came as three files within 22 s - a new
+     * one at every restart of the phone's stream (a tier's step, a resent config), the picture's size the same. A restart
+     * under the same config goes on in the file in hand; only another config begins a new one.
+     */
+    private void aRestartAtTheSameSizeStaysInOneFile(Path dir, SameConfigRestart how) throws Exception {
+        TestStreams.Stream s = TestStreams.h264(320, 240, 30, 10, true); // key frames at 0, 10, 20; each one its own picture
+        VideoPipeline pipeline = new VideoPipeline(new NoScreen(), () -> 40);
+        pipeline.setKeyFrameSender(() -> { });
+        pipeline.setConfigRequester(() -> { });
+        java.util.List<Path> files = new java.util.concurrent.CopyOnWriteArrayList<>();
+        pipeline.setRecordingFileListener(files::add);
+        java.util.concurrent.atomic.AtomicInteger copies = new java.util.concurrent.atomic.AtomicInteger(), copied = new java.util.concurrent.atomic.AtomicInteger();
+        pipeline.setRecordingTap(new VideoPipeline.RecordingTap() { // the OSD copy's side: a file of its own per raw file
+            public void fileStarted(Path rawFile, boolean hevc, int width, int height, byte[] codecConfig) { copies.incrementAndGet(); }
+            public void frame(byte[] data, boolean keyFrame, long arrivedMs) { copied.incrementAndGet(); }
+            public void fileEnded() {}
+        });
+        pipeline.startRecording(dir);
+        pipeline.onVideoConfig(320, 240, false, false, s.codecConfig());
+        feed(pipeline, s, 0, 10, 1);
+        if (how == SameConfigRestart.CONFIG_FIRST) pipeline.onVideoConfig(320, 240, false, false, s.codecConfig());
+        feed(pipeline, s, 10, 15, 1); // the restart: numbered from key frame 1 again
+        if (how == SameConfigRestart.KEY_FRAME_FIRST) pipeline.onVideoConfig(320, 240, false, false, s.codecConfig());
+        if (how == SameConfigRestart.NO_CONFIG) Thread.sleep(VideoPipeline.CONFIG_WAIT_MS + 200); // none comes: on under the one in hand
+        feed(pipeline, s, 15, 20, 6);
+        Thread.sleep(300);
+        pipeline.stopRecording();
+        pipeline.close();
+        if (how == SameConfigRestart.NO_CONFIG) {
+            // no config came: it may be another size whose config was lost - its frames in a file of their own, the
+            // file in hand left whole (as before F-107's fix)
+            assertEquals(2, files.size(), how + ": " + files);
+            assertEquals(10, framesAndWidth(files.get(0))[0], how + ": the first stream's frames only");
+            assertEquals(10, framesAndWidth(files.get(1))[0], how + ": the restart's, from its key frame 1");
+            assertEquals(2, copies.get(), how + ": the OSD copy follows");
+            return;
+        }
+        assertEquals(1, files.size(), how + ": one file for the stream at one size: " + files);
+        assertEquals(1, mkvFiles(dir).size(), how + ": " + mkvFiles(dir));
+        assertEquals(1, copies.get(), how + ": one OSD copy too");
+        assertEquals(20, copied.get(), how + ": every frame in it");
+        assertArrayEquals(new int[]{20, 320}, framesAndWidth(files.get(0)), how + ": every frame, before the restart and after it");
+    }
+
+    @Test
+    void aRestartAtTheSameSizeStaysInOneFileItsKeyFrameFirst(@TempDir Path dir) throws Exception {
+        aRestartAtTheSameSizeStaysInOneFile(dir, SameConfigRestart.KEY_FRAME_FIRST);
+    }
+
+    @Test
+    void aRestartAtTheSameSizeStaysInOneFileItsConfigFirst(@TempDir Path dir) throws Exception {
+        aRestartAtTheSameSizeStaysInOneFile(dir, SameConfigRestart.CONFIG_FIRST);
+    }
+
+    @Test
+    void aRestartWhoseConfigNeverCameGetsAFileOfItsOwn(@TempDir Path dir) throws Exception {
+        aRestartAtTheSameSizeStaysInOneFile(dir, SameConfigRestart.NO_CONFIG);
+    }
+
     /** A recording tap whose first frame() holds the record thread up to 3 s: a slow disk. */
     private static final class SlowTap implements VideoPipeline.RecordingTap {
         final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);

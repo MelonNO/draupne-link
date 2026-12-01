@@ -108,6 +108,34 @@ class FlightRecordTest {
         }
     }
 
+    /**
+     * 2026-11-25 (test day, AG-REC): a recording's second file in the same second is named "-2" (VideoRecording.newFile) -
+     * a stream restarted at another size right after the first began. Both have the same stamp, and "-2" comes first in
+     * the folder ('-' before '.'): the parts were played the later first, and PREVIOUS FLIGHTS' clock (the last part
+     * begun by then) never reached the main one. The parts go in the order the record made them.
+     */
+    @Test
+    void twoPartsBegunInTheSameSecondPlayInTheOrderTheyWereMade(@TempDir Path root) throws IOException {
+        Path tracks = Files.createDirectories(root.resolve("Tracks")), videos = Files.createDirectories(root.resolve("Videos"));
+        Path logs = Files.createDirectories(root.resolve("logs"));
+        FlightRecord r = FlightRecord.start(tracks, "MobileAlpha", "192.0.2.7", "1.0.71", FlightFiles.at("2026-11-17T08:00:40"));
+        Path first = rename(FlightFiles.recording(videos, "2026-11-17T08:00:42", 1, i -> row(true)), "flight-2026-11-17_08-00-42-MobileAlpha.mkv");
+        Files.move(videos.resolve("flight-2026-11-17_08-00-42.csv"), videos.resolve("flight-2026-11-17_08-00-42-MobileAlpha.csv"));
+        Path second = rename(FlightFiles.recording(videos, "2026-11-17T08:00:42", 300, i -> row(true)), "flight-2026-11-17_08-00-42-MobileAlpha-2.mkv");
+        Files.move(videos.resolve("flight-2026-11-17_08-00-42.csv"), videos.resolve("flight-2026-11-17_08-00-42-MobileAlpha-2.csv"));
+        r.video(first);
+        r.video(second);
+        r.armed(FlightFiles.at("2026-11-17T08:00:50"));
+        r.end(FlightRecord.DISCONNECT, FlightFiles.at("2026-11-17T08:05:45"));
+        FlightRecord.flush();
+
+        List<FlightLibrary.Flight> flights = FlightLibrary.scan(tracks, videos, logs);
+        assertEquals(1, flights.size());
+        FlightLibrary.Flight f = flights.get(0);
+        assertEquals(List.of(first, second), f.parts().stream().map(FlightLibrary.Part::video).toList(), "in the order they were made");
+        assertEquals(first, f.video(), "the flight's first recording is its first part");
+    }
+
     /** The lost flight: two connections ten seconds apart, the second one's video in parts. Each is its own flight. */
     @Test
     void connectionsCloseInTimeStayTwoFlightsWithAllTheirParts(@TempDir Path root) throws IOException {
@@ -332,6 +360,26 @@ class FlightRecordTest {
         r.end(FlightRecord.DISCONNECT, FlightFiles.at("2026-11-17T09:00:11"));
         assertEquals(0, FlightKeeper.deleteUnarmed(r, track, List.of()));
         assertTrue(Files.exists(track));
+    }
+
+    /**
+     * 2026-11-25 (test day, AG-LINK): the PC app killed in flight, started again two minutes later. What the window hands
+     * the "possibly flying" flag from the record it recovers (MainWindow.recoverFlights): the drone may still fly.
+     */
+    @Test
+    void aFlightKilledArmedTellsThePossiblyFlyingFlagAtTheNextStart(@TempDir Path root) throws IOException {
+        Path tracks = Files.createDirectories(root.resolve("Tracks"));
+        long wall = System.currentTimeMillis();
+        FlightRecord r = FlightRecord.start(tracks, "MobileAlpha", "192.0.2.7", "1.0.72", wall - 300_000);
+        r.armed(wall - 200_000);
+        r.armed(wall - 120_000); // last seen armed 2 min ago
+        FlightRecord.flush();
+        r.abandon(); // the app was killed
+        List<FlightRecord> kept = FlightKeeper.recover(tracks);
+        assertEquals(1, kept.size());
+        de.droiddrone.pc.PossiblyFlying flag = new de.droiddrone.pc.PossiblyFlying(de.droiddrone.pc.MonoClock::ms);
+        assertTrue(flag.recovered(kept.get(0).label(), kept.get(0).armedLastMs(), wall));
+        assertTrue(flag.reason().startsWith("MobileAlpha was lost armed 2 min ago"), flag.reason());
     }
 
     /** The PC restarted for an update while the lost drone's path was on the screen. */

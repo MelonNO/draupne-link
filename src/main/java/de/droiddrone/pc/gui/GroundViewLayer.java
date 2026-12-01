@@ -104,15 +104,15 @@ final class GroundViewLayer {
     }
 
     /**
-     * The overwatch drones: the camera's view in the alert colour (orange-red, pale) and its edge, the detection's
-     * direction dashed from the drone, rings pulsing out from the drone while its alert is on, and its name. A clip
-     * playing shows its view as it was, in the camera view's own pale yellow.
+     * The overwatch drones' ground, under every drone's sign (2026-11-26, the pilot: "Make the drone icons be always on
+     * top in the map"): the camera's view in the alert colour (orange-red, pale) and its edge, and the detection's
+     * direction dashed from the drone; a calm overwatch's view in teal. A clip playing shows its view as it was, in the
+     * camera view's own pale yellow. Its mark over the signs: paintOverwatchAlerts.
      */
-    static void paintOverwatch(Graphics2D g0, List<MapView.OverwatchMark> marks, MapProjection proj) {
+    static void paintOverwatchViews(Graphics2D g0, List<MapView.OverwatchMark> marks, MapProjection proj) {
         if (marks.isEmpty()) return;
         Graphics2D g = (Graphics2D) g0.create();
         try {
-            double phase = (System.currentTimeMillis() % 1400) / 1400.0;
             for (MapView.OverwatchMark m : marks) {
                 if (m.watching()) { // a drone in OVERWATCH, no alert (1.0.50): the ground its camera watches, calm teal
                     if (m.view() == null) continue; // its eye (the drone's sign) stands for it
@@ -145,6 +145,26 @@ final class GroundViewLayer {
                     g.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1, new float[]{7, 5}, 0));
                     g.draw(new Line2D.Double(d, e));
                 }
+            }
+        } finally {
+            g.dispose();
+        }
+    }
+
+    /**
+     * An overwatch alert's mark at its drone (a calm one has none - its eye sign stands for it): rings pulsing out while
+     * the alert is on, a disc with an eye, and its name. Over the other drones' signs (1.0.50, the pilot: an alert over
+     * the rest of the map), under the drone flown here and the drones' tags (2026-11-26).
+     */
+    static void paintOverwatchAlerts(Graphics2D g0, List<MapView.OverwatchMark> marks, MapProjection proj) {
+        if (marks.isEmpty()) return;
+        Graphics2D g = (Graphics2D) g0.create();
+        try {
+            double phase = (System.currentTimeMillis() % 1400) / 1400.0;
+            for (MapView.OverwatchMark m : marks) {
+                if (m.watching()) continue;
+                Color c = m.replay() ? new Color(255, 236, 160) : MapView.ALERT;
+                Point2D d = proj.toScreen(m.lat(), m.lon());
                 if (m.alert()) {
                     for (int i = 0; i < 2; i++) {
                         double p = (phase + i * 0.5) % 1.0;

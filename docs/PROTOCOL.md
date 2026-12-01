@@ -19,6 +19,7 @@ These notes were worked out from the upstream source. File references are relati
 - **Patched copies (DRAUPNE Link 1.0.33 / DRAUPNE Flight pc.26, `flight-app/overlay/Common`, compiled into both apps):** the resend timer of a session is cancelled when the next session starts (upstream's timer task cancelled the *new* session's timer, so from the first reconnect on no acknowledged packet was ever resent, on either side); no empty `RequestPackets`; the client side (the PC, or the phone over a relay) takes the far side's answer to its own `Connect` while it still counts the old session as up (a new session has begun there). The server side keeps upstream's rule.
 - **pc.31 / DRAUPNE Link 1.0.39 transport fixes (both apps):** a timed-out session is never revived by a stray packet (`addPacket` checks `isConnected()`), and with no session the phone takes nothing but a keyed `Connect`; a gap in the numbered packets is waited for 1.5 × ping (at least 30 ms, at least 4 packets counted) with `RequestPackets` before it is skipped, the next packet found across the wrap, and a late copy of a skipped packet is not acknowledged; `Connect` is no longer resent by the acknowledgement timer (the PC has its own schedule); the phone ignores a repeat `Connect` from the pilot within 1 s of a session's start; `sendPacket` tries once and logs at most every 2 s. No session id: packets of an old session still in flight are made rarer, not impossible.
 - **The pilot's own re-Connect (pc.26):** a keyed `Connect` from the connected PC's own address and port starts a new session on the phone at once (the PC counts the link lost after 2 s of silence; before, the Connect was dropped until the phone's 4 s timer ran out). Another PC takes the session over only after 10 s of silence from the pilot (was 1 s), and never while the flight controller reports armed. pc.31: the same rule after the session's 4 s timeout too (before, any keyed PC took it then, armed or not), and "armed" counts unknown as armed (no fresh status, FC re-initialising, mode ids unread, MAVLink). pc.38 (`Takeover`): a `Connect` from the pilot's own address on a **new port** (a second DRAUPNE Link on that PC or behind its NAT) starts a session at once only while the FC is known DISARMED; otherwise it is answered PILOT_AT until the pilot has been silent 2 s. The phone's durations (pilot silence, armed freshness, the idle sticks' timing, the video watchdog) run on `SystemClock.elapsedRealtime`.
+- **Fleet hand-over (FL-6, phone app with the fleet):** a follower its commander has told to lead (`FleetCmd` LEAD, sent by the group on DISCARD LEAD or a silent lead) takes a keyed `Connect` from that commander's address for 5 s even where the rules above say no (armed, last flown by another PC): `FleetCommandGate.leadConnect`. Once, and for nobody else. The PC's link to the new lead (`ControlLink.handOver`) sends sticks as soon as the phone answers the `Connect`, before the `Config` is taken.
 - **After a loss (1.0.33):** the PC sends `Connect` every 150 ms for 5 s (then 500 ms), the `Config` every 250 ms the moment the phone answers, keeps the flight controller's state (FcInfo, mode names) for 60 s and the video config, and keeps sending stick frames and pings whether or not the phone is heard. Once READY again it asks FcInfo and BoxNames once more, and asks for the stream again only if no video fragment came within 1.5 s of the link's return (the phone's stream usually never stopped), or when telemetry comes but no video for 3 s.
 - Ping/Pong: the controller sends `Ping(toEndPoint=true, timeMs)` every 500 ms, and the end point echoes it as `Pong`. From DRAUPNE Link 1.0.49 / pc.38 `timeMs` is the sender's monotonic ms (`UdpSender.pingClockMs`), not the wall clock: only the sender reads it back.
 
@@ -71,7 +72,7 @@ These notes were worked out from the upstream source. File references are relati
 - **Recordings:** an AAC track (the frames copied) in `flight-....mkv` and `flight-...-osd.mkv`, timestamps counted per frame from the first one's arrival on the video's clock (again from the arrival when the count is 250 ms behind it: a pause, or frames lost). `max_interleave_delta` 1 s.
 
 ## Observation (DRAUPNE Link 1.0.48 + DRAUPNE Flight 2.3.0-pc.37)
-A PC watches up to six idle drones at once and flies none of them; CONNECT on a tile opens an ordinary pilot connection. Codes 0x50-0x52 and record 0x40FE-0x40FF belong to it (0x40FF unused, reserved; 0x53-0x55 are the video's since 1.0.70, 0x56-0x57 unused). Shared code: `Common/.../Observe` (both apps). Sent only to a phone that said pc.37 or newer in its `NAME_REPLY`; an older app drops the packets.
+A PC watches up to six idle drones at once and flies none of them; CONNECT on a tile opens an ordinary pilot connection. Codes 0x50-0x52 and record 0x40FE-0x40FF belong to it (0x40FF unused, reserved; 0x53-0x55 are the video's since 1.0.70, 0x56 `BEEP`, 0x57 the sleeping phone's camera picture's `SNAPSHOT_GET` since 2026-11-25). Shared code: `Common/.../Observe` (both apps). Sent only to a phone that said pc.37 or newer in its `NAME_REPLY`; an older app drops the packets.
 - **`OBSERVE [0x50][key UTF][width u16][height u16][fps u8][maxKbps u16][flags u8][detection u8]`** PC to phone, on the link port from the PC's own socket for that phone (not its link port), unnumbered, once a second and at once when the tile's picture changes or it needs a config. The grid's picture is 640x360, 15 fps, 1000 kbit/s; the selected or enlarged tile asks for the PC's NORMAL (its camera size, 30 fps, its bitrate limit). Flags: bit 0 the sound wanted (off after the tile has been muted 10 s), bit 1 send the video config again and a key frame (none yet, or the pipeline asks), bit 2 send the sound's config again. `detection` = the motion detection's sensitivity for that drone (0-3, as `DETECTION_SET`).
 - **`OBSERVE_STATE [0x51][state u8][width u16][height u16][fps u8][observers u8]`** phone to PC, the answer to every OBSERVE (from the answer thread, never the receive thread) and once to each observer when the observation ends: 0 streaming, 1 refused - a pilot is connected (or was heard within 10 s, except for that same PC: its *back to the grid*), 2 ended - a pilot connected, 3 refused - 3 observers already, 4 refused - not in normal power mode (STANDBY, a sleep), 5 stopped (the answer to OBSERVE_STOP), 6 refused or ended - the flight controller isn't known DISARMED (unknown counts as armed). pc.45 appends `[flags u8]` (9 bytes; a PC before it reads the first 8 and ignores the rest, and an 8-byte state from an older phone reads as flags 0): bit 0 **sound heard**.
 - **Sound heard (pc.45, a muted tile's speaking highlight):** while observers are in the table but none wants the sound (flags bit 0 off: every tile muted 10 s), the phone opens the microphone and only listens - each buffer through the same 120 Hz high-pass into `Common/.../VoiceActivity` (the PC's own rule: 9 dB over the background and at least -50 dBFS, 2 frames to start, held 600 ms), at the lowest priority, nothing encoded or sent. Same gate as the sound (no pilot, FC DISARMED, normal power), started and stopped on the video starter thread; it ends when an observer asks for the sound again (the sound itself takes over the microphone) or the observation ends. The phone sends `OBSERVE_STATE` (streaming) with bit 0 to each observer at once when it starts hearing, again every 250 ms while it does, and once with bit 0 off when it stops; every OBSERVE's answer carries the bit too. The PC holds a "heard" 1 s after the last one (a lost report doesn't blink the ring), drops it at once on a state without it, and lights the tile's ring when its own mix hears that phone or the phone says so. The virtual drone does the same on its generated sound (not on a recording's AAC).
@@ -133,7 +134,177 @@ See the table in `Spectate.java`. `PILOT_VIEW [0x76][version u8 = 1][flags u8][r
 
 **Fleet management (DRAUPNE Link 1.0.52 + DRAUPNE Flight pc.40, shared `Common/.../FleetProtocol`):** a PC changes a phone's power mode without a link session, and every phone says how it is doing where it already answers.
 - **Status block** `[ver u8 = 1][battery % u8, 255 unknown][charging u8][signal u8: 0-4 bars, 255 unknown][gpsFix u8: 0 none, 1 fix, 255 unknown][sats u8, 255 unknown][battery temp i16, 0.1 C, -32768 unknown][mode u8: 0-3, 255 unknown][checkIntervalMin u8, 0 unknown][token i32: the last FLEET_MODE taken, 0 none]` (14 bytes). It follows the `NAME_REPLY`'s power byte (whether or not there is a fix) and the `SleepHello`'s floorReason (byte 8 on). An older PC stops reading before it; from an older phone it is absent and the PC shows "-". The FC's GPS counts while read in the last 10 s (deep sleep: unknown); signal is Android's `SignalStrength.getLevel()` (API 28 on).
+- **Flight block (2026-11-24, after the `NAME_REPLY`'s status block; `FleetProtocol.Flight`):** `[0x46 'F'][heading i16, 0.1 deg, -1 none][the FC's mode u8, 255 none][flags u8]` - which way the drone points and its mode, for the PCs' map: an ArduPilot FC's yaw (its course while it moves) and its mode, fresh; a Betaflight FC's attitude yaw within 2 s, no mode; else none. **Flags (Q-2, 2026-11-25), ArduPilot only:** bit 0 `UNATTENDED` - its pilot left it on purpose (the PC's clean `Disconnect` while armed: the phone's `UnattendedHold`), bit 1 `SENT_HOME` - and the hold sent it home (RTL after 10 min or at the low battery warning, or ArduPilot already on its way home or down when that was due), only with bit 0. A PC's map writes UNATTENDED, or UNATTENDED - SENT HOME (RTL), for a drone whose position block says armed and flown by no PC. The PC reads the block only behind a whole position block with a fix and the status block. An older PC stops reading after the status block (one of 2026-11-24 after the mode: the flags are left unread); an older phone sends no block (heading and mode none) or one without the flags byte (read as 0).
 - **Where block (pc.40, after the status block of a `SleepHello`, byte 22 on):** `[ver u8 = 1][key UTF][name UTF][source u8: 0 none, 1 FC GPS, 2 phone][lat i32 1e-7][lon i32 1e-7][age s u16]`. A sleeping drone doesn't move, so its last fix counts whatever its age. The PC (key checked) lists the phone and draws it on the map from its check-in alone (`NameService.heardAsleep`) - also a phone asleep since before any name scan reached it. An older PC stops reading before it.
-- **`FLEET_MODE [0x58][key UTF][token i32][mode u8: 1 standby, 2 deep sleep, 3 overwatch][checkIntervalMin u8][sensitivity u8][flags u8][owToken i32][pcPort u16]`**, PC to the phone's link port, keyed like the names. Sensitivity, flags and owToken are `POWER_MODE` mode 3's, read for mode 3 only; checkIntervalMin as `SleepCheck` (255 always listening). The PC (`FleetManager`) queues it per phone and sends it at every chance until the phone's status carries its token: with each name scan the phone answers (from the scan's socket), and to a sleeping phone's hello ahead of `SleepAnswer` (from the socket that took the hello: the name service's, or an open link's). The phone takes each token once, in any state but a pilot session, and only with the FC known disarmed - refused, it isn't taken and the PC keeps it queued. Taken, `pcPort` and the sender's address become the PC the phone checks in with and calls with overwatch alerts, and the mode goes through `PowerMode.request` as the PC's `POWER_MODE` would. Never sent to a phone that said an older build; the PC refuses to queue while that drone is armed or may be flying here, or while this PC is connected to it (the LINK card does it then). The queue is kept in the settings (`fleet.queue`).
+- **`FLEET_MODE [0x58][key UTF][token i32][mode u8: 1 standby, 2 deep sleep, 3 overwatch][checkIntervalMin u8][sensitivity u8][flags u8][owToken i32][pcPort u16]`** (mode 3, 2026-11-25: then the drone's detection areas `[n] n x [x][y][w][h][level]`, as the link's `POWER_MODE` mode 3 has them - an older phone stops reading at pcPort, an older PC sends none and the phone keeps its own), PC to the phone's link port, keyed like the names. Sensitivity, flags and owToken are `POWER_MODE` mode 3's, read for mode 3 only; checkIntervalMin as `SleepCheck` (255 always listening). The PC (`FleetManager`) queues it per phone and sends it at every chance until the phone's status carries its token: with each name scan the phone answers (from the scan's socket), and to a sleeping phone's hello ahead of `SleepAnswer` (from the socket that took the hello: the name service's, or an open link's). The phone takes each token once, in any state but a pilot session, and only with the FC known disarmed - refused, it isn't taken and the PC keeps it queued. Taken, `pcPort` and the sender's address become the PC the phone checks in with and calls with overwatch alerts, and the mode goes through `PowerMode.request` as the PC's `POWER_MODE` would. Never sent to a phone that said an older build; the PC refuses to queue while that drone is armed or may be flying here, or while this PC is connected to it (the LINK card does it then). The queue is kept in the settings (`fleet.queue`).
+- **Camera picture (2026-11-25, shared `Common/.../SleepSnapshot`; the pilot: a picture with each check-in of deep sleep and overwatch, every 30 min, in the map's hover view).** The sleeping phone keeps one small JPEG (the motion detection's picture, about 320x180, quality 70 / 55 / 40 until it is 20 KB or less): taken again when the last try is 30 min old (a check 30 s early counts) - in overwatch from its camera's pictures, in deep sleep with the camera opened for it at a check-in (watch-only, the picture 1.5 s after the first, closed after 6 s at most) - and dropped when a new sleep begins. Not in deep sleep after overwatch's floor (battery, heat). Each `SleepHello` then ends with `[0x53][id i64: the phone's wall time when taken][age s u32][size u32]` after the Where block (after the sleep notice's where there is one - the phone's notices carry none); none taken: no block. A check-in or notice with no block in deep sleep or overwatch is a new sleep: the PC drops its picture of that drone too; one of standby keeps it (the phone keeps its picture through standby). A PC that hasn't that id sends `SNAPSHOT_GET [0x57][key UTF][id i64]` ahead of its `SleepAnswer` and holds back "sleep on" (as behind a `FLEET_MODE`) while the pieces come (2 s); the phone sends `SNAPSHOT_PIECE [0x59][id i64][size u32][offset u32][up to 1024 bytes]` from its link socket to the asker, then a hello 0.3 s later, which the PC answers "sleep on". Asked three times without the whole picture, the PC leaves that id for 10 min; while a drone may fly here the GET waits for a turn of the PC's background budget (`NetBudget`). The PC keeps the newest picture per drone name while it runs (`SnapshotStore`). An older PC reads its bytes as before and never asks; an older phone sends no block and is never asked.
 
 **Remote update (DRAUPNE Link 1.0.41 + DRAUPNE Flight pc.32):** the PC sends `REMOTE_UPDATE [0x77][version UTF][APK url UTF][SHA-256 UTF]` (unnumbered, again each second until answered); the phone answers in its stats with record `0x40F7 PHONE_UPDATE [state u8: 1 downloading, 2 installing, 3 a tap needed on the phone, 4 failed, 5 refused - not disarmed, 6 already that version][percent u8][text UTF]`, twice a second while one runs and for 30 s after the last change, last in its packet. The phone takes it only for a newer version and with the flight controller known to be disarmed, checks the SHA-256, installs, and opens again by itself. **From pc.38 (H9):** the phone asks the flight controller before every 64 KB of the download and stops the moment it isn't a fresh DISARMED - the record then says 5 (refused - not disarmed) with "the download stopped" in its text; state 2 (installing) is set right before the APK goes to Android's installer (it was set after), and states 2 and 3 are reported for as long as they last (5 min at most), not only 30 s. The PC refuses to arm while the phone's latest `PHONE_UPDATE` says 2 or 3 and is still being reported (the install ends the phone app and the sticks with it). **The take-back (pc.56-beta, F-070b, `UpdateWithdraw`):** an install that waits - for Android, or for the tap on its "update this app?" - is abandoned (its install session, so a tap on the prompt installs nothing) the moment the FC is not known disarmed (asked once a second), when the phone no longer reports state 2 or 3 for a remote one (the 5 min are over), and at the app's next start when an earlier run left one. Once Android says the session is gone, the record says 5 with "FC not known disarmed: update taken back", or 4 with "no tap on the phone in 5 min: taken back" ("not installed in 5 min: taken back" when Android never answered). An install Android has already begun can't be taken back and stays 2 to the PC.
+
+## ArduPilot (the `fleet` branch: DRAUPNE Flight 2.3.0-pc.58-fleet)
+
+- **The pilot leaves on purpose (2026-11-24, `UnattendedHold`).** No new packet: the PC's clean `Disconnect` (type 9,
+  unnumbered, three times 20 ms apart - DISCONNECT, STANDBY while armed, the program closed) received while an
+  ArduPilot drone is armed leaves the drone to what it does instead of the link-loss rule's brake and return: AUTO,
+  GUIDED, LOITER, POSHOLD, BRAKE, ALT_HOLD, RTL, Smart RTL, Auto RTL and LAND are left as they are; any other mode goes
+  once to LOITER (ALT_HOLD without GNSS); the sticks are held centred and the phone keeps heartbeating the FC as its
+  ground station (no GCS failsafe). ArduPilot's own failsafes (its battery's) stay in charge. It ends when the drone
+  disarms, when a pilot's session starts again (a new one taken within the old one's 4 s, or one up after it ended) or
+  when the fleet role takes the drone (follower, reserve). A PC that goes silent without a `Disconnect` - a link lost -
+  gets `ArduLinkLossRule` as before. A PC that wants a drone held where it is sends LOITER (`FcCommand`) before its
+  `Disconnect`; a drone flying a route needs nothing.
+
+- **Protocol choice.** DRAUPNE Link's Config asks for the FC protocol by AUTO (was MSP). The phone takes MAVLink for a
+  board that calls itself ArduPilot / PX4 on USB, or one that sends an autopilot's MAVLink heartbeat while MSP has had
+  no answer (`MavlinkSniff`, CRC-checked; the parser switches, the port is not restarted). The phone addresses the FC
+  by the system id of its heartbeat (upstream sent to 1).
+- **`FcCommand` 0x30** (PC to phone, unnumbered, the pilot's session only, sent twice): `[0x30][kind u8][args]` - MODE
+  `[1][custom mode i32, 0..255]`, MISSION_START `[2]`, PAUSE `[3]` (LOITER), CONTINUE `[4]` (AUTO), GO_LOOK
+  `[5][lat i32 1e-7 deg][lon i32]` (DO_REPOSITION in GUIDED at the height it has, then DO_SET_ROI_LOCATION on the
+  ground; 0 / 0 or off the globe is no place: refused, and the PC's writer sends a NaN or off-globe place so), BARO_CAL
+  `[6]` (below). Shorter than its kind needs, another kind, or a mode outside 0..255: ignored. The answer is telemetry
+  record **0x40E0** `[MAV_CMD u16][MAV_RESULT u8]` (255: no MAVLink FC).
+- **BARO_CAL** (`FcCommand` kind 6, fleet Q-7, 2026-11-25): the barometer calibrated where the drone stands -
+  MAV_CMD_PREFLIGHT_CALIBRATION (241) with param3 1, the barometer alone. Only with the FC known DISARMED; not known
+  disarmed, nothing goes to the FC and the answer is 0x40E0 `[241][2 DENIED]` at once. The PC sends it inside a
+  `FleetCmd` to a reserve on the ground at its launch, before its height check (8 m off the map's ground) and the
+  arming - after hours at rest its barometer drifts: once its phone reports awake (not to one filed asleep, nor to one
+  already up), once more 1 s later (a datagram may be lost). It reads no answer: it counts the calibration done with a
+  report at least 3 s after the last send (the height then), and says "barometer calibrated on the ground" in the log.
+  An older phone doesn't know kind 6 and drops it; the PC knows such a phone by its reports without a role (FleetStatus
+  below, `roleSaid` false) and says "barometer not calibrated (older phone app)" instead. The height check runs all the
+  same.
+- **`MavTunnel` 0x32** (both ways, unnumbered, the pilot's session only): `[0x32][whole MAVLink 1 / 2 frames]`, split by
+  their headers (a signed MAVLink 2 frame with its 13 signature bytes; a broken tail dropped). PC to FC only
+  parameters, missions, SET_POSITION_TARGET_GLOBAL_INT, ADSB_VEHICLE, LOG_REQUEST_LIST / DATA / END (AP-10, only while
+  the FC is known DISARMED: its heartbeat within 3 s says so - not known counts as armed) and COMMAND_LONG /
+  COMMAND_INT with DO_SET_MODE, MISSION_START, DO_PAUSE_CONTINUE, DO_REPOSITION, DO_SET_ROI_LOCATION / NONE,
+  DO_CHANGE_SPEED, CONDITION_YAW, SET_MESSAGE_INTERVAL, REQUEST_MESSAGE (the command read from payload bytes 28-29; a
+  MAVLink 2 payload trimmed of its trailing zeros reads the missing bytes as 0). Never RC_CHANNELS_OVERRIDE, arming,
+  calibration, motor test or reboot. FC to PC the answers (PARAM_VALUE, MISSION_REQUEST / _INT, MISSION_COUNT,
+  MISSION_ITEM_INT, MISSION_ACK, MISSION_CURRENT, MISSION_ITEM_REACHED, COMMAND_ACK, POSITION_TARGET_GLOBAL_INT,
+  HOME_POSITION, LOG_ENTRY, LOG_DATA) and its HEARTBEAT, one frame a packet, only while the PC sent a tunnel frame in
+  the last 30 s.
+- **`MissionBlock` 0x33** (PC to phone, unnumbered, the pilot's session only; or inside a `FleetCmd`), **in parts**:
+  the phone reads at most 1100 bytes of a datagram (`UdpCommon.packetLength`; a Tailscale path carries about 1250),
+  and a block in one datagram over about 33 items was cut and dropped, nothing said. Each part is a datagram of its
+  own: `[0x33][block id u16][mission type u8: 0 route, 1 fence, 2 rally points][part u8][parts u8][block CRC-32 u32]
+  [items in the block u16][first item u16][items here u8]` then per item `[frame u8][command u16][autocontinue u8]
+  [p1..p4 f32][x i32][y i32][z f32]` (28 bytes), at most 30 items a part: 855 bytes, 921 inside a `FleetCmd` with a
+  64-byte key (`FleetCmd.wrap` refuses anything over 1100). Parts = max(1, ceil(items / 30)), part i starts at item
+  30 i, its length exactly 15 + 28 x its items; at most 1500 items (50 parts). The CRC-32 is over the whole block's
+  `MissionItem.pack` and its type: the phone (`MissionBlock.Assembler`) uploads a block only when every part has come
+  and they make that block; parts may come lost, twice or out of order; a part with other numbers under the same id
+  starts that block anew; a few blocks are gathered at once. An empty route is no block, an empty fence or rally list
+  (one part, no items) clears it. The PC sends every part each second until telemetry record **0x40E1** `[block id
+  u16][state u8][percent u8][reason length u8][ASCII, at most 120]` names the block with a state past 5 (state: 5
+  receiving its parts - percent of the parts, the PC sends them all again; 1 uploading, 2 reading back, 3 done, 4
+  failed), then the first part again after 2 s without a new status (the phone answers every part of a block it has
+  with that block's status; it says an upload's end once).
+  The phone runs the mission protocol with the FC over USB and reads every item back (a route's item 0 is the FC's
+  home: not compared; a parameter sent NaN ("its default") matches what is read back; a frame matches its plain twin - 6 reads back as 3, MISSION as GLOBAL). One upload at a time (`MissionBlockQueue`): a block of the
+  list under way replaces it (the replaced one: failed, "replaced by a newer one"); a block of another list waits its
+  turn, answered as 1 / 0 %; a block the phone has or had is answered with its status and never uploaded again. The
+  PC keeps the newest status per block (`FcTelemetry.getRouteUpload(block)`).
+- **The phone's own rules for an ArduPilot drone:** a ground station's HEARTBEAT to the FC once a second while the PC is
+  heard (3 s) or its link-loss rule runs (`ArduLinkLossRule`: the PC silent 1 s - LOITER, or ALT_HOLD without GNSS; 20 s
+  - Smart RTL, RTL as a lead); the pilot's last frame with the sticks centred fed meanwhile. A step whose mode the FC's
+  heartbeat doesn't show 1.5 s later is asked again; refused three times, LOITER gives way to ALT_HOLD and Smart RTL
+  (no path) to RTL. A LAND or RTL ArduPilot chooses itself (its battery failsafe) ends the rule's steps; the sticks
+  stay centred, also when it was already on its way home or down as the link went. Only the
+  flight controller's heartbeat counts: a ground station's or another component's (MAV_AUTOPILOT_INVALID: a gimbal, an
+  ADS-B receiver, which ArduPilot routes to USB) is skipped (`MavlinkSniff.isFlightController`), on the PC too.
+
+## Fleet packets (the `fleet` branch: a PC and the drones it commands but does not pilot)
+
+Datagram sizes: the phone reads at most 1100 bytes of a datagram (`UdpCommon.packetLength`), a Tailscale path carries
+about 1250. Every fleet datagram fits: a `FleetCmd` is 2 + key (at most 64) + its inner packet - GroupOrder 49, ExitPlan
+25, LAUNCH 26, TRAFFIC at most 197, CLEAR 13, MARK 7, LEAD 4, RETURN 3, ROLE 2, a `MissionBlock` part at most 855 (921 in all;
+`FleetCmd.wrap` refuses over 1100); `FleetStatus` 43 (I-015: its mark id and role after the seq); LAUNCH_STATUS 18; `FcCommand` at most 10; the tunnel carries one
+MAVLink frame (at most 280 bytes) a datagram each way. Only a `MissionBlock` could ever be longer: it goes in parts.
+
+- **`FleetCmd` 0x34** (PC to phone, unnumbered, the drone's commander only - `FleetCommandGate`):
+  `[0x34][key length u8, 1..64][key UTF-8][one inner packet]`. Inner packets: `FcCommand` 0x30, `MissionBlock` 0x33,
+  GROUP `[0x35][GroupOrder]`, EXIT `[0x36][ExitPlan]`, LAUNCH `[0x37][LaunchWire order]`, TRACK `[0x39][seconds u8]`,
+  LEAD `[0x3A][lead u8][RTL height above home dm u16]` (0: RTL_ALT left as it is - the hand-over names the lead before
+  its return height is known; RTL_ALT 0 would be ArduPilot's "home at the height it has"), CLEAR `[0x3B][lat i32][lon
+  i32][height above sea level dm i32]` (0 / 0 or off the globe refused; the PC's writer sends nonsense so), DISBAND
+  `[0x3C]`, MARK `[0x3D][mark id i32][floor dm u16]` (0 clears), RETURN `[0x40][RTL height above home dm u16]` (RT-9 /
+  FD-6: the phone sets RTL_ALT by PARAM_SET and its reports carry what ArduPilot answered; 0 changes nothing; also from
+  the pilot session's PC), ROLE `[0x41][role u8]` (below). The commander: a pilot session's PC, else the PC that
+  piloted or commanded it last; another only with the FC known DISARMED and the commander silent 10 s.
+- **ROLE `0x41`** (I-015, 2026-11-25; `FleetCmd.role` / `readRole`): the role this PC gives the drone - 0 none, 1 HOLD
+  (AUTOLAUNCH's hold), 2 WAITING (DISCARD LEAD's, in the air), 3 ON GROUND (DISCARD LEAD's, on the ground;
+  `FleetStatus.ROLE_*`). The phone keeps it while the app runs (any value; one cut short, `readRole` -1, is dropped)
+  and says it in every report (FleetStatus below), so that a PC started again learns it back. The PC sends it when a
+  fresh report says another role than the drone has here, again at most every 2 s until the reports say it; never to a
+  phone whose reports carry no role (an older one, which has no case for it).
+- **`FleetStatus` 0x38** (phone to its commander, twice a second while commanded): `[0x38][version 1][lat i32 1e-7]
+  [lon i32][height above sea level dm i32][vel east, north, up cm/s i16][battery % u8, 255 not known][flags u8: 1 armed,
+  2 GNSS 3D, 4 landed (known DISARMED: a stale heartbeat is neither), 8 piloted, 16 PC heard, 32 avoiding (Q-28,
+  2026-11-25: a follower held by ArduPilot's own collision avoidance - its phone holds back the group's GUIDED; an older
+  PC skips the bit, an older phone never sets it)][ArduPilot mode u8, 255 not
+  known][follower phase u8, 255 none][error radius dm u16][home height above sea level dm i32][the PC's newest route
+  block u16][its state u8][percent u8][RTL_ALT dm u16, 65535 not known]`, 36 bytes - RTL_ALT as the FC last answered
+  it (PARAM_VALUE), the PC's check that a RETURN is on the drone; an older PC reads 34, a 34-byte report (an older
+  phone) reads as not known. Then `[sequence u16]`, 38 bytes (see Stale datagrams). Then (I-015, 2026-11-25) `[mark id
+  i32: its SAFE TO AUTOLAUNCH mark, 0 none][role u8: the last ROLE]`, 43 bytes - what the phone holds of its role. A
+  drone's first report in a PC's run, with no mark or role there yet, gives them back: the mark while it is not up (and
+  not marked, dispatched or called there already), the role where it still fits (HOLD or WAITING while up, ON GROUND
+  while down and marked); at its start the PC asks the phones FLEET knows for their reports (TRACK, again every 60 s
+  until heard). An older PC reads the first 38 and stops. An older phone's 38-byte report reads as mark 0, role 0 and
+  `roleSaid` false: the PC takes nothing back from it, sends it no ROLE and doesn't say its barometer calibrated
+  (BARO_CAL). Numbers past a field's range are saturated, never wrapped.
+- **LAUNCH_STATUS `0x3E`** (phone to its commander): `[0x3E][LaunchWire status]`. `LaunchWire` order `[version 1][kind
+  u8: 1 launch, 2 cancel][mark id i32][call id u16][approach height dm u16][floor dm u16][column lat i32][lon i32,
+  i32 min = not known][lead sysid u8][join layer u8][join cell u8][min battery % u8][CRC-8]`, 25 bytes; status
+  `[version 1][call id u16][mark id i32][state u8][reason u8][height dm i16][climb cm/s i16][flags u8][sequence u16, 0 none][CRC-8]`,
+  17 bytes. The PC repeats an order at 5 Hz: the same call (call and mark id) within 60 s is answered with the
+  status and changes nothing (a copy after the launch ended was refused as a new call and IN GROUP reported as NOT
+  LAUNCHED). Call and block ids start at a random point at every start of the PC (`RouteSender.randomId`), so a
+  repeat after a restart is not a copy. With the commander silent the phone keeps the FC's ground station heartbeat
+  from the call to the group and the climb goes on (AL-14); on its way to the group (ON THE WAY to IN TRANSIT) the
+  silence is a follower's link loss (AC-37): LOITER after 12 s (TRACK comes every 5 s), RTL after 2 min - until the
+  group's first order: from then on it is a follower and only the follower's rules apply. The group's orders move the
+  launch on (`LaunchSequence.followerOrder`): WAITING FOR TRANSIT and IN TRANSIT at the first, IN GROUP within 3 m
+  sideways and 2 m in height of its order's place. A pilot's session after the climb (a HOLDING reserve, a dispatched
+  drone at YOUR TURN, flown by hand) hands the drone to the pilot's rules (`LaunchSequence.piloted`); its state stays
+  as it was. The climb's DRIFT (3 m) counts from where it stood as it armed, not from the mark. Every MARK is answered
+  with a status of call id 0: the mark's id, markValid, and why not (reason MOVED, NO GPS, FC UNHEALTHY or 45 ARMED);
+  a mark the phone clears by itself (moved while it rests) is told the same way. The status goes again every second
+  while a launch runs and for 10 s after it ended (`LaunchSequence.repeat`); the PC takes a status of an earlier call,
+  or of a mark it no longer holds for the drone, as old and ignores it.
+- **Cut short.** GROUP and EXIT are read within the datagram's own length (`GroupOrder.decode(data, at, len)`,
+  `ExitPlan.decode(data, at, len)`; the PC's made-up phones too): the phone's receive buffer is reused, and a short one
+  was filled out with the bytes of the datagram before it.
+- **Let go by the group.** After DISBAND (or the hand-over: a follower told to lead whose pilot session the phone
+  lets in, which ends the follower also when its DISBAND was lost) the drone is on its own. Q-29 (2026-11-25, the
+  pilot: "Q-2's hold: LOITER until taken, home after 10 min or at low battery"): a follower let go by DISBAND, armed and
+  with no pilot session, is held as a drone its pilot left (`UnattendedHold.groupLetGo`; the map says UNATTENDED) - the
+  group's GUIDED it still flies is asked LOITER 1 s after the DISBAND (ALT_HOLD without GNSS, as Q-2), a hold or a way
+  home or down of its own is left; RTL after 10 minutes or at the low battery warning. Before: LOITER after 1 s, Smart
+  RTL at 20 s. A pilot's session ends the hold, as before. Without the hold (the hand-over's session, disarmed at the
+  DISBAND) the solo link-loss rule's silence counts from the letting go (`ArduLinkLossRule.heardAt`), not from a pilot
+  session minutes before. A GROUP within 1 s of a DISBAND is one sent before it (`FleetCommandGate.lateGroup`): not
+  taken. A follower's LOITER, ALT_HOLD, LAND or RTL is asked again every 1.5 s until the FC's heartbeat shows it
+  (`ModeAsk`), unless ArduPilot chose another mode itself meanwhile. RTL_ALT (LEAD, EXIT, RETURN) goes to the FC on a
+  change only, and again every 2 s while its read-back doesn't show it (`ParamOnce`).
+- **ArduPilot's own stops under a follower** (Q-28, 2026-11-25, the pilot: "Respect avoidance; keep overriding LAND for
+  drones not in the bottom row"). The group's GUIDED target (five a second) takes GUIDED back from the mode the FC
+  shows, except: while ArduPilot's collision avoidance holds the drone - it sends every ground station MAVLink COLLISION
+  (247) unasked, once a second while a threat lasts, with its action and the threat's level; the phone reads it
+  (`group.FcOwnStop`): a word naming an action within 3 s and the FC in that action's mode (hover: LOITER), a high
+  threat, or a stop seen within 2.5 s after a word without an action (ArduPilot names the action in the word after it
+  acted) - ArduPilot resumes GUIDED itself (AVD_F_RCVRY 1), or the phone does once the words stop; and ArduPilot's own
+  LAND (its battery failsafe) under a follower in the bottom row (GroupOrder / ExitPlan `FLAG_BOTTOM_ROW`: nothing under
+  it). Above the bottom row its LAND is still taken back to GUIDED. The reports carry the `avoiding` flag meanwhile.
+- **Stale datagrams.** FleetStatus, GROUP, EXIT, TRAFFIC and the launch status carry the sender's 16-bit sequence,
+  counting up from a random start at every start of the sender (`SeqGate.randomStart`): FleetStatus `[seq u16]` after
+  its 36 bytes; GroupOrder and ExitPlan their own seq field (it began at 0 before); TRAFFIC `[seq u16]` after its
+  entries (196 bytes at most; a version 1 reader reads past it); the launch status in its two spare bytes (0: none).
+  The receiver (`SeqGate`: the PC's GroupLink per drone - only a newer report counts as heard; the phone's FleetRole per
+  commander, its order, plan and traffic) drops anything older than the newest seen by at most 1024 (a delayed
+  datagram; before, a late report overwrote a newer one and a late order moved a follower back, after a DISBAND even
+  made it a follower again); older by more, or after 3 s with nothing newer, is a sender started again. A copy is
+  taken. Older peers stay readable: a datagram without a sequence (an older phone's 36-byte report, an older PC's
+  traffic, 0 in the spare bytes) is always taken; an older reader reads past the new bytes.

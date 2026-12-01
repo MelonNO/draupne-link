@@ -41,7 +41,93 @@ final class FleetCards {
     record Card(String name, boolean virtual, MapView.Kind kind, String badge, double cellVolts, long cellAgeMs, int phonePercent,
                 boolean charging, long nextCheckMs, int intervalMin, long heardAgoMs, int signal, int gpsFix, int sats,
                 int events, long lastEventWall, int phoneTempDeci, int fcTempC, String queued, String note, long queuedAgoMs,
-                boolean blind, String was) {
+                boolean blind, String was, String fc, boolean reserve, double heightM, String state, boolean overdue,
+                boolean follower, int autopilot) {
+        /** Before 2026-11-24's AUTOPILOT signs (autopilot: DroneIcons.AP_* - TAKEOFF while launching, an armed drone's mode). */
+        Card(String name, boolean virtual, MapView.Kind kind, String badge, double cellVolts, long cellAgeMs, int phonePercent,
+             boolean charging, long nextCheckMs, int intervalMin, long heardAgoMs, int signal, int gpsFix, int sats,
+             int events, long lastEventWall, int phoneTempDeci, int fcTempC, String queued, String note, long queuedAgoMs,
+             boolean blind, String was, String fc, boolean reserve, double heightM, String state, boolean overdue, boolean follower) {
+            this(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs, signal,
+                    gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, fc, reserve,
+                    heightM, state, overdue, follower, DroneIcons.AP_NONE);
+        }
+
+        /** This card with its AUTOPILOT sign's code (DroneIcons.AP_*; AP_NONE: none). */
+        Card withAutopilot(int code) {
+            if (code == autopilot) return this;
+            return new Card(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs,
+                    signal, gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, fc, reserve,
+                    heightM, state, overdue, follower, code);
+        }
+
+        /** Before 2026-11-24's follower sign on FLEET's rows. */
+        Card(String name, boolean virtual, MapView.Kind kind, String badge, double cellVolts, long cellAgeMs, int phonePercent,
+             boolean charging, long nextCheckMs, int intervalMin, long heardAgoMs, int signal, int gpsFix, int sats,
+             int events, long lastEventWall, int phoneTempDeci, int fcTempC, String queued, String note, long queuedAgoMs,
+             boolean blind, String was, String fc, boolean reserve, double heightM, String state, boolean overdue) {
+            this(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs, signal,
+                    gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, fc, reserve,
+                    heightM, state, overdue, false);
+        }
+
+        /** This card in a lead's group or not (the follower sign, coloured by its state word when out of its place). */
+        Card withFollower(boolean on) {
+            if (on == follower) return this;
+            return new Card(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs,
+                    signal, gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, fc, reserve,
+                    heightM, state, overdue, on, autopilot);
+        }
+
+        /** Before the SIGNAL icons (2026-11-24): no CHECK-IN OVERDUE badge. */
+        Card(String name, boolean virtual, MapView.Kind kind, String badge, double cellVolts, long cellAgeMs, int phonePercent,
+             boolean charging, long nextCheckMs, int intervalMin, long heardAgoMs, int signal, int gpsFix, int sats,
+             int events, long lastEventWall, int phoneTempDeci, int fcTempC, String queued, String note, long queuedAgoMs,
+             boolean blind, String was, String fc, boolean reserve, double heightM, String state) {
+            this(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs, signal,
+                    gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, fc, reserve,
+                    heightM, state, false);
+        }
+
+        /** 2026-11-24 (the pilot's SIGNAL icons): this card with its check-in overdue (a resting phone not heard on time) or not. */
+        Card withOverdue(boolean on) {
+            if (on == overdue) return this;
+            return new Card(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs,
+                    signal, gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, fc, reserve,
+                    heightM, state, on, follower, autopilot);
+        }
+
+        /**
+         * Before 2026-11-24 (the pilot: "Make the height and state appear in the fleet management"): no height (m above its
+         * home, NaN: not known) nor fleet state word (IN GROUP, HOLDING AT 40 M ...; null: none) on its row.
+         */
+        Card(String name, boolean virtual, MapView.Kind kind, String badge, double cellVolts, long cellAgeMs, int phonePercent,
+             boolean charging, long nextCheckMs, int intervalMin, long heardAgoMs, int signal, int gpsFix, int sats,
+             int events, long lastEventWall, int phoneTempDeci, int fcTempC, String queued, String note, long queuedAgoMs,
+             boolean blind, String was, String fc, boolean reserve) {
+            this(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs, signal,
+                    gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, fc, reserve,
+                    Double.NaN, null);
+        }
+
+        /** Before 2026-11-24: no SAFE TO AUTOLAUNCH badge (fleet AL-1). */
+        Card(String name, boolean virtual, MapView.Kind kind, String badge, double cellVolts, long cellAgeMs, int phonePercent,
+             boolean charging, long nextCheckMs, int intervalMin, long heardAgoMs, int signal, int gpsFix, int sats,
+             int events, long lastEventWall, int phoneTempDeci, int fcTempC, String queued, String note, long queuedAgoMs,
+             boolean blind, String was, String fc) {
+            this(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs, signal,
+                    gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, fc, false);
+        }
+
+        /** Up to 1.0.71: no flight controller type said (fleet PRD AP-1). */
+        Card(String name, boolean virtual, MapView.Kind kind, String badge, double cellVolts, long cellAgeMs, int phonePercent,
+             boolean charging, long nextCheckMs, int intervalMin, long heardAgoMs, int signal, int gpsFix, int sats,
+             int events, long lastEventWall, int phoneTempDeci, int fcTempC, String queued, String note, long queuedAgoMs,
+             boolean blind, String was) {
+            this(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs, signal,
+                    gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, null);
+        }
+
         /** Up to 1.0.70: an UNKNOWN phone's last mode is not said. */
         Card(String name, boolean virtual, MapView.Kind kind, String badge, double cellVolts, long cellAgeMs, int phonePercent,
              boolean charging, long nextCheckMs, int intervalMin, long heardAgoMs, int signal, int gpsFix, int sats,
@@ -71,7 +157,7 @@ final class FleetCards {
             boolean b = on && "OVERWATCH".equals(badge);
             if (b == blind) return this;
             return new Card(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs,
-                    signal, gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, b, was);
+                    signal, gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, b, was, fc, reserve, heightM, state, overdue, follower, autopilot);
         }
 
         /**
@@ -82,7 +168,39 @@ final class FleetCards {
             String w = kind == MapView.Kind.UNKNOWN ? text : null;
             if (java.util.Objects.equals(w, was)) return this;
             return new Card(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs,
-                    signal, gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, w);
+                    signal, gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, w, fc, reserve, heightM, state, overdue, follower, autopilot);
+        }
+
+        /** Fleet PRD AP-1 / GU-1: this card with its drone's flight controller type as last connected (ARDU, BTFL ...), or null. */
+        Card withFc(String type) {
+            String t = type == null || type.isBlank() ? null : type;
+            if (java.util.Objects.equals(t, fc)) return this;
+            return new Card(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs,
+                    signal, gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, t, reserve, heightM, state, overdue, follower, autopilot);
+        }
+
+        /** Fleet AL-1 (2026-11-24, the pilot): this card marked SAFE TO AUTOLAUNCH or not - the map's launch badge on the row. */
+        Card withReserve(boolean on) {
+            if (on == reserve) return this;
+            return new Card(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs,
+                    signal, gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, fc, on,
+                    heightM, state, overdue, follower, autopilot);
+        }
+
+        /** 2026-11-24 (the pilot): its height (m above its home, NaN: not known) and fleet state word (null: none) on its row. */
+        Card withFlight(double height, String word) {
+            String w = word == null || word.isBlank() ? null : word;
+            if (java.util.Objects.equals(w, state) && (Double.compare(height, heightM) == 0)) return this;
+            return new Card(name, virtual, kind, badge, cellVolts, cellAgeMs, phonePercent, charging, nextCheckMs, intervalMin, heardAgoMs,
+                    signal, gpsFix, sats, events, lastEventWall, phoneTempDeci, fcTempC, queued, note, queuedAgoMs, blind, was, fc, reserve,
+                    height, w, overdue, follower, autopilot);
+        }
+
+        /** The row's second line: "62 M  IN GROUP", "62 M", "IN GROUP"; null when there is neither. */
+        String flightLine() {
+            String h = Double.isNaN(heightM) ? null : Math.round(heightM) + " M";
+            if (h == null && state == null) return null;
+            return h == null ? state : state == null ? h : h + "  " + state;
         }
 
         /**
@@ -125,6 +243,14 @@ final class FleetCards {
      * @param overdueMs  for a sleeping phone: how late its check-in is (0 or less: on time)
      * @param saidMode   the mode it last said (0-3, -1 unknown), saidAgeMs how old that word is
      */
+    /** The badge of a drone armed with no pilot's link to it (its own sign, as on the map). */
+    static final String ARMED_NO_PILOT = "ARMED - NO PILOT";
+    /**
+     * 2026-11-26 (F-218): the card's note of a drone with no phone app (Names.Entry.fleetOnly): its PILOTED and power
+     * buttons grey, a press shakes with these words; the map's right-click CONNECT greyed with them.
+     */
+    static final String FLEET_ONLY = "Fleet-only: no phone app to fly";
+
     static Badge badge(boolean connectedHere, boolean asleep, boolean overwatch, long overdueMs, boolean standby, int saidMode,
                        long saidAgeMs, boolean heardRecently, boolean wasFlying) {
         if (connectedHere) return new Badge(MapView.Kind.ACTIVE, "CONNECTED");
@@ -213,6 +339,53 @@ final class FleetCards {
     /** The drone's pack is low: its cell at or under 3.2 V (yellow figures, LOW BATTERY). */
     static boolean cellLow(double v) {
         return de.droiddrone.common.CellVolts.low(v);
+    }
+
+    /** The phone's battery this low (and not charging) counts as low: FLEET's gauge turns red under it. */
+    static final int PHONE_LOW_PERCENT = 20;
+
+    /**
+     * 2026-11-24 (the pilot's SIGNAL icons): the LOW BATTERY badge - the drone's pack low by the pilot's limit (3.2 V a
+     * cell, the gauge's yellow) or its phone under PHONE_LOW_PERCENT and not charging.
+     */
+    /**
+     * A fleet state word that holds the modes back: the drone is out flying (TRANSIT, IN GROUP, HOLDING ...). Not
+     * RESERVE: marked SAFE TO AUTOLAUNCH on the ground it may sleep, overwatch or stand by - and still be called.
+     */
+    static boolean flightBlocksModes(String state) {
+        return state != null && !state.isBlank() && !"RESERVE".equals(state);
+    }
+
+    static boolean lowBattery(Card c) {
+        return c != null && (!Double.isNaN(c.cellVolts()) && cellLow(c.cellVolts())
+                || c.phonePercent() >= 0 && c.phonePercent() < PHONE_LOW_PERCENT && !c.charging());
+    }
+
+    /** A card's corner badges as DroneIcons.Badge bits: SAFE TO AUTOLAUNCH, LOW BATTERY, CHECK-IN OVERDUE, LISTENING, VIRTUAL. */
+    static int badges(Card c) {
+        int b = 0;
+        if (c.reserve()) b |= DroneIcons.Badge.LAUNCH.bit();
+        if (lowBattery(c)) b |= DroneIcons.Badge.BATTERY.bit();
+        if (c.overdue()) b |= DroneIcons.Badge.OVERDUE.bit();
+        else if (c.nextCheckMs() == LISTENING) b |= DroneIcons.Badge.LISTENING.bit();
+        if (c.virtual()) b |= DroneIcons.Badge.VIRTUAL.bit();
+        return b;
+    }
+
+    /** A card's sign in the SIGNAL set: FOLLOWER in a lead's group, ARMED - NO PILOT by its badge, else its kind's. */
+    static DroneIcons.Sign sign(Card c) {
+        DroneIcons.Sign s = DroneIcons.of(c.kind(), false, ARMED_NO_PILOT.equals(c.badge()), c.follower());
+        // AUTOPILOT (2026-11-24): TAKEOFF while launching; a mode's chip for an armed drone nobody flies - as the map
+        DroneIcons.Sign ap = DroneIcons.autopilotSign(DroneIcons.apBits(c.autopilot()));
+        if (ap == null || s == DroneIcons.Sign.FOLLOWER || c.kind() == MapView.Kind.LOST || c.kind() == MapView.Kind.OUT_OF_ACTION) return s;
+        if (ap != DroneIcons.Sign.AP_TAKEOFF && s != DroneIcons.Sign.ARMED) return s;
+        return ap;
+    }
+
+    /** A card's sign colour: a follower out of its place yellow, cut off red (2026-11-24, the pilot); null: its own. */
+    static java.awt.Color signColor(Card c) {
+        if (c.blind()) return Theme.WARN;
+        return sign(c) == DroneIcons.Sign.FOLLOWER ? DroneIcons.followerColor(DroneIcons.followerFlags(c.state())) : null;
     }
 
     /**

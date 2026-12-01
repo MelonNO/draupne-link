@@ -51,13 +51,72 @@ import java.util.function.Consumer;
  * the map) saves the map for offline use, like Mission Planner's prefetch.
  */
 final class MapWindow extends JFrame {
+    /**
+     * The main window this map belongs to (null in tests). 2026-11-25: read with getOwner() before - a JFrame has no
+     * owner, so FLY HERE, GUIDED POINT and the hover views were never on this window's map, only on the small one.
+     */
+    private final MainWindow mainWindow;
+
     static final String BOUNDS_KEY = "mapWindow";
+    /** MAP TOOLS > DRAW > FLIGHT TRACKS (2026-11-25): "false" hides the flight lines on both maps; anything else shows them. */
+    static final String TRACKS_KEY = "map.tracks";
+
+    /** FLIGHT TRACKS as the settings file has it: on unless turned off. */
+    static boolean tracksShown(String value) {
+        return !"false".equalsIgnoreCase(value == null ? null : value.trim());
+    }
+
+    /** MAP TOOLS > DRAW > FLIGHT PATHS (2026-11-26): "false" hides the fading lines behind the drones on both maps. */
+    static final String PATHS_KEY = "map.paths";
+
+    /** FLIGHT PATHS as the settings file has it: on unless turned off, as FLIGHT TRACKS. */
+    static boolean pathsShown(String value) {
+        return tracksShown(value);
+    }
+
     private static final String[] PICTURES = {"TOPO", "WORLD TOPO", "PAPER", "SATELLITE", "OSM"};
     private static final TileSource[] SOURCES = {TileSource.KARTVERKET_TOPO, TileSource.WORLD_TOPO, TileSource.KARTVERKET_RASTER, TileSource.SATELLITE, TileSource.OSM};
 
     private final MapView map;
     private final TileCache cache;
     private final Elevation elevation;
+    /** Fleet PRD area B: the ROUTE window, made at its first use. */
+    private RouteWindow routeWindow;
+
+    /** Fleet G4: the follower group to draw (null: none). */
+    void setGroup(de.droiddrone.pc.air.GroupLink.Picture p) {
+        map.setGroup(p);
+    }
+
+    /** The window's own title (2026-11-26, Q-99 flyable demo: the wedge is DEMO's, its DEMO badge says so - no mark here). */
+    static final String TITLE = "DRAUPNE Link map";
+    /** DEMO's wedge (2026-11-26, Q-99): the slot under the map for its side view. */
+    private final JPanel demoSide = new JPanel(new BorderLayout());
+
+    /** DEMO's wedge side view under the map; null takes it away (the slot hides). */
+    void setDemoSide(javax.swing.JComponent side) {
+        demoSide.removeAll();
+        if (side != null) demoSide.add(side, BorderLayout.CENTER);
+        demoSide.setVisible(side != null);
+        demoSide.revalidate();
+        demoSide.repaint();
+    }
+
+    RouteWindow routes() {
+        if (routeWindow == null) {
+            MainWindow main = mainWindow instanceof MainWindow m ? m : null;
+            // the terrain from the height tiles first, a tile at a time (2026-11-24: the service's one request per node was
+            // "way too slow", and slowed further while a drone may fly)
+            routeWindow = new RouteWindow(this, map, elevation, new de.droiddrone.pc.route.TerrariumLookup(cache),
+                    () -> main == null ? null : main.flownLink(), () -> track,
+                    () -> main != null && main.fleetWatchOnly()); // GU-8: a watching PC sends no route
+            if (main != null) routeWindow.setRallyPlace((lat, lon) -> main.fleetOps.rallyForFlown(lat, lon)); // AC-10
+            if (main != null) routeWindow.setReturnPlan(main.fleetOps::returnForFlown, main.fleetOps::flownReturnOnDrone); // RT-9 / FD-6
+            if (main != null) routeWindow.setOnGo(main::guidedSuperseded); // G4 (review 2026-11-25): its guided point goes
+            if (main != null) routeWindow.setLog(main::logLine); // D11 (review 2026-11-25): FLY HERE stopped by a close, said
+        }
+        return routeWindow;
+    }
     private final MapGraphics graphics;
     private final Pins pins;
     /** MAP TOOLS (1.0.35): the slide-out beside the map, and the elevation profile card under it. */
@@ -105,7 +164,8 @@ final class MapWindow extends JFrame {
 
     MapWindow(JFrame owner, TileCache cache, Elevation elevation, Pins pins, MapGraphics graphics, TileSource source, Coordinates.Format format, String savedBounds,
               Consumer<Map<String, String>> saver, Consumer<TileSource> onSource, Consumer<Coordinates.Format> onFormat, Runnable findDrone) {
-        super("DRAUPNE Link map");
+        super(TITLE);
+        this.mainWindow = owner instanceof MainWindow m ? m : null;
         this.cache = cache;
         this.elevation = elevation;
         this.graphics = graphics;
@@ -124,6 +184,16 @@ final class MapWindow extends JFrame {
 
         map = new MapView(cache);
         map.setPins(pins);
+        // FLY HERE (AUTO) on the right-click: the ArduPilot drone this PC flies (not while only watching)
+        map.setFlyHere(() -> mainWindow instanceof MainWindow m && !m.fleetWatchOnly() ? m.flownArduName() : null,
+                (lat, lon) -> routes().flyHereAuto(lat, lon));
+        // the hover view: the drone's small picture while the mouse rests on its sign
+        if (mainWindow instanceof MainWindow m) {
+            map.setOnHoverDrone(h -> m.hoverDrone(h, this)); // F-102: owned here
+            map.setOnMenu(m::hoverMenu); // 2026-11-26 (Q-90): it moves off the right-click menu
+        }
+        // GUIDED POINT HERE / GUIDED HEIGHT on the right-click, and the point's marker (2026-11-24)
+        if (owner instanceof MainWindow m) map.setGuided(m.guidedHost); // a JFrame has no getOwner(): GUIDED was never on this map
         map.setCoordinateFormat(() -> this.format);
         map.setGraphics(graphics);
         tools = new MapToolsPanel(map);
@@ -167,6 +237,11 @@ final class MapWindow extends JFrame {
         tools.download.setToolTipText("Save the map offline: this view or a box (Alt + drag)");
         tools.download.addActionListener(e -> downloadArea(map.visibleArea()));
         tools.ruler.addActionListener(e -> map.setTool(MapView.Tool.RULER));
+        // fleet PRD RT-1: the ROUTE window opens, the map draws the route's points
+        tools.route.addActionListener(e -> {
+            routes().open();
+            map.setTool(MapView.Tool.ROUTE);
+        });
         tools.line.addActionListener(e -> map.setTool(MapView.Tool.LINE));
         tools.rectangle.addActionListener(e -> map.setTool(MapView.Tool.AREA));
         tools.arrow.addActionListener(e -> map.setTool(MapView.Tool.ARROW));
@@ -209,6 +284,19 @@ final class MapWindow extends JFrame {
         tools.notams.addActionListener(e -> setAirspace(showR, showD, !showN));
         tools.airspaceKey.addActionListener(e -> askAirspaceKey());
         tools.notamPaste.addActionListener(e -> pasteNotams());
+        // FLIGHT TRACKS (MAP TOOLS > DRAW, 2026-11-25): from the settings file, on unless turned off; kept there, and
+        // the main window's map follows
+        tools.setTracksShown(tracksShown(config == null ? null : config.getString(TRACKS_KEY)), false);
+        tools.onTracksShown(on -> {
+            saver.accept(Map.of(TRACKS_KEY, Boolean.toString(on)));
+            onTracksShown.accept(on);
+        });
+        // FLIGHT PATHS (2026-11-26): the same way, under a key of its own
+        tools.setPathsShown(pathsShown(config == null ? null : config.getString(PATHS_KEY)), false);
+        tools.onPathsShown(on -> {
+            saver.accept(Map.of(PATHS_KEY, Boolean.toString(on)));
+            onPathsShown.accept(on);
+        });
         map.setOnViewRested(area -> {
             coverageView(area);
             airspaceView(area);
@@ -319,7 +407,14 @@ final class MapWindow extends JFrame {
         JPanel mapRow = new JPanel(new BorderLayout(6, 0));
         mapRow.setOpaque(false);
         mapRow.add(tools, BorderLayout.WEST);
-        mapRow.add(map, BorderLayout.CENTER);
+        // WEDGE DEMO (2026-11-26, Q-99): its side view under the map, the map's own width; empty and hidden otherwise
+        JPanel mapColumn = new JPanel(new BorderLayout(0, 6));
+        mapColumn.setOpaque(false);
+        mapColumn.add(map, BorderLayout.CENTER);
+        demoSide.setOpaque(false);
+        demoSide.setVisible(false);
+        mapColumn.add(demoSide, BorderLayout.SOUTH);
+        mapRow.add(mapColumn, BorderLayout.CENTER);
         // OVERWATCH (1.0.47): the alert cards and the clip list, right of the map
         MainWindow main = owner instanceof MainWindow m ? m : null;
         clips = main != null ? main.overwatch().index() : new de.droiddrone.pc.overwatch.ClipIndex(de.droiddrone.pc.overwatch.ClipIndex.defaultRoot());
@@ -330,10 +425,22 @@ final class MapWindow extends JFrame {
                 d -> { if (main != null) main.overwatch().closeBadge(d); },
                 () -> { if (main != null) main.itsDownResume(this); });
         if (main != null) overwatchPanel.setCameraTurn(main.cameraTurn()); // each phone's way up (1.0.55)
+        if (main != null) overwatchPanel.setGoLook(main::goLook); // fleet AP-12
         fleetPanel = new FleetManagementPanel(new FleetManagementPanel.Actions() {
             @Override
             public void mode(String phone, int mode, int intervalMin) {
-                if (main != null) main.fleetRequest(phone, mode, intervalMin, fleetPanelComponent());
+                mode(phone, mode, intervalMin, null);
+            }
+
+            @Override
+            public void mode(String phone, int mode, int intervalMin, javax.swing.JComponent pressed) {
+                // F-176 (2026-11-26): a refusal said at the control pressed, here - not under the whole panel
+                if (main != null) main.fleetRequest(phone, mode, intervalMin, pressed != null ? pressed : fleetPanelComponent());
+            }
+
+            @Override
+            public void refused(String phone, String word, String text) {
+                if (main != null) main.logLine(MainWindow.refusedLine(phone, word, text));
             }
 
             @Override
@@ -365,6 +472,28 @@ final class MapWindow extends JFrame {
             @Override
             public void clearOutOfAction(String phone) {
                 if (main != null) main.clearOutOfActionByPilot(phone);
+            }
+
+            @Override
+            public java.util.List<javax.swing.JMenuItem> fleetItems(String phone) {
+                return main == null ? java.util.List.of() : main.fleetItems(phone);
+            }
+        });
+        if (main != null) map.setFleetItems(main::fleetItems); // fleet G1: the map's drones too
+        // GROUP FLIGHT (2026-11-24, the pilot): FLEET's second tab - the group's people, heights, floor, design, reserves
+        if (main != null && main.fleetOps != null) fleetPanel.setGroupPanel(new GroupFlightPanel(main.fleetOps));
+        if (main != null) map.setFleetPlaceItems((lat, lon) -> main.fleetOps.placeItems(lat, lon)); // fleet FD-3: DISPATCH here
+        if (main != null) map.setGroupFloor(new MapView.GroupFloor() { // FL-14: the floor on the group's label
+            public boolean shown() {
+                return main.fleetOps.floorControls();
+            }
+
+            public void step(double deltaM) {
+                main.fleetOps.floor(main.fleetOps.floorM() + deltaM);
+            }
+
+            public void typed() {
+                main.fleetOps.floorTyped();
             }
         });
         if (main != null) fleetPanel.setLastKnown(main::lastKnownLine); // 1.0.71: the selected phone's last grid, from disk
@@ -552,6 +681,11 @@ final class MapWindow extends JFrame {
      * graphics, pins and track on it and the scale bar) and as KML (every drawing, symbol and pin with a point in the
      * box, and the shown track as a line), both under Documents\\DRAUPNE Link\\Exports, named as the pilot says.
      */
+    /** Q-42 (2026-11-25, the suggestion): EXPORT's flight track - none while FLIGHT TRACKS is off, as on the map. */
+    static List<FlightTrack.Point> exportedTrack(FlightTrack track, boolean tracksShown) {
+        return track == null || !tracksShown ? List.of() : track.points();
+    }
+
     private void exportArea(double[] area) {
         java.nio.file.Path dir;
         try {
@@ -573,7 +707,8 @@ final class MapWindow extends JFrame {
         List<MapGraphics.Item> items = graphics.inside(south, north, west, east);
         List<Pins.Pin> inBox = new ArrayList<>();
         for (Pins.Pin p : pins.list()) if (p.lat() >= south && p.lat() <= north && p.lon() >= west && p.lon() <= east) inBox.add(p);
-        List<FlightTrack.Point> pts = track == null ? List.of() : track.points();
+        boolean tracks = map.tracksShown(); // Q-42 (2026-11-25): FLIGHT TRACKS off - none in the export either
+        List<FlightTrack.Point> pts = exportedTrack(track, tracks);
         List<MapGraphics.LatLon> trackPts = new ArrayList<>();
         for (FlightTrack.Point p : pts) if (p.lat() >= south && p.lat() <= north && p.lon() >= west && p.lon() <= east) trackPts.add(new MapGraphics.LatLon(p.lat(), p.lon()));
         if (trackPts.size() >= 2) items = new ArrayList<>(items) {{ add(MapGraphics.Item.line("Flight track", trackPts, 0xffffff, 2)); }};
@@ -594,6 +729,7 @@ final class MapWindow extends JFrame {
             shot.setGraphics(graphics);
             shot.setSource(map.source());
             shot.setFollow(false);
+            shot.setTracksShown(tracks); // FLIGHT PATHS never (2026-11-26): live lines of drones the picture doesn't show
             if (track != null) shot.update(track, null, -1, false, false);
             shot.centreOn((south + north) / 2, (west + east) / 2, zoom);
             javax.imageio.ImageIO.write(shot.picture(Math.max(64, w), Math.max(64, h)), "png", png.toFile());
@@ -862,6 +998,43 @@ final class MapWindow extends JFrame {
     private volatile java.util.List<de.droiddrone.pc.map.Airspace> openAip = java.util.List.of();
     private volatile String airspaceNote;
     private final javax.swing.Timer airspaceTimer = new javax.swing.Timer(60_000, e -> publishAirspace());
+    /**
+     * 2026-11-30 F-238: what PASTE... did ("1 NOTAM added", "1 without an area left out", "NOTAMs removed"), over the
+     * counts in AIRSPACE's line for {@link #AIRSPACE_SAID_MS}. It was written there and the counts went over it at once
+     * (setAirspace, publishAirspace): a NOTAM left out for having no area was never seen. Swing's thread.
+     */
+    private String airspaceSaid;
+    private long airspaceSaidUntil;
+    static final long AIRSPACE_SAID_MS = 10_000;
+    /** 2026-11-30 F-238: the line again once the paste's word is over (one shot). */
+    private final javax.swing.Timer airspaceSaidTimer = oneShot(e -> {
+        airspaceSaid = null; // the last paste's (each restarts this timer)
+        publishAirspace();
+    });
+
+    private static javax.swing.Timer oneShot(java.awt.event.ActionListener a) {
+        javax.swing.Timer t = new javax.swing.Timer(1000, a);
+        t.setRepeats(false);
+        return t;
+    }
+
+    /** 2026-11-30 F-238: PASTE...'s word, over the counts for a while. */
+    private void sayAirspace(String text) {
+        airspaceSaid = text;
+        airspaceSaidUntil = de.droiddrone.pc.MonoClock.ms() + AIRSPACE_SAID_MS;
+        airspaceSaidTimer.setInitialDelay((int) AIRSPACE_SAID_MS);
+        airspaceSaidTimer.restart();
+        publishAirspace();
+    }
+
+    /**
+     * 2026-11-30 F-238: AIRSPACE's line - the paste's word (null: none) over the counts ("R 2, D 1, NOTAM 1" and openAIP's
+     * note; "": none).
+     */
+    static String airspaceLine(String counts, String said) {
+        String text = said == null || said.isEmpty() ? counts : counts.isEmpty() ? said : said + "<br>" + counts;
+        return text.isEmpty() ? " " : status(text); // wrapped to the list's width
+    }
 
     private void setAirspace(boolean r, boolean d, boolean n) {
         showR = r;
@@ -928,7 +1101,9 @@ final class MapWindow extends JFrame {
         if (showN) line.append(line.length() > 0 ? ", " : "").append("NOTAM ").append(n);
         String note = (showR || showD) ? airspaceNote : null;
         if (note != null) line.append(line.length() > 0 ? "<br>" : "").append(note);
-        tools.airspaceStatus.setText(line.length() == 0 ? " " : status(line.toString())); // wrapped to the list's width
+        // 2026-11-30 F-238: PASTE...'s word stays over the counts for its time (it was written over at once)
+        if (airspaceSaid != null && de.droiddrone.pc.MonoClock.ms() >= airspaceSaidUntil) airspaceSaid = null;
+        tools.airspaceStatus.setText(airspaceLine(line.toString(), airspaceSaid));
     }
 
     private static double spread(de.droiddrone.pc.map.Airspace a) {
@@ -981,6 +1156,7 @@ final class MapWindow extends JFrame {
                 javax.swing.JOptionPane.PLAIN_MESSAGE, null, options, options[0]);
         java.time.Instant now = java.time.Instant.now();
         java.util.List<de.droiddrone.pc.map.NotamParser.Notam> kept = new java.util.ArrayList<>();
+        String said = null; // 2026-11-30 F-238: what this paste did, for AIRSPACE's line
         if (choice == 0) {
             java.util.List<de.droiddrone.pc.map.NotamParser.Notam> added = de.droiddrone.pc.map.NotamParser.parse(area.getText());
             java.util.Set<String> ids = new java.util.HashSet<>();
@@ -993,8 +1169,9 @@ final class MapWindow extends JFrame {
             }
             kept.addAll(added);
             int blocks = area.getText().toUpperCase(java.util.Locale.ROOT).split("Q\\)", -1).length - 1;
-            tools.airspaceStatus.setText(status(added.size() + " NOTAM" + (added.size() == 1 ? "" : "s") + " added"
-                    + (blocks > added.size() ? "<br>" + (blocks - added.size()) + " without an area left out" : "")));
+            // 2026-11-30 F-238: said for a while over the counts - written here, the counts went over it at once
+            said = added.size() + " NOTAM" + (added.size() == 1 ? "" : "s") + " added"
+                    + (blocks > added.size() ? "<br>" + (blocks - added.size()) + " without an area left out" : "");
             if (!showN && !added.isEmpty()) {
                 setAirspace(showR, showD, true);
             }
@@ -1005,7 +1182,7 @@ final class MapWindow extends JFrame {
             if (saved == 0) return;
             if (Dialogs.confirm(this, "Remove all " + saved + " saved NOTAMs?", "NOTAMs", javax.swing.JOptionPane.YES_NO_OPTION,
                     javax.swing.JOptionPane.WARNING_MESSAGE) != javax.swing.JOptionPane.YES_OPTION) return;
-            tools.airspaceStatus.setText("NOTAMs removed");
+            said = "NOTAMs removed"; // 2026-11-30 F-238: written over at once as well
         }
         try {
             StringBuilder text = new StringBuilder();
@@ -1013,9 +1190,9 @@ final class MapWindow extends JFrame {
             java.nio.file.Files.createDirectories(notamFile().getParent());
             java.nio.file.Files.writeString(notamFile(), text.toString());
         } catch (java.io.IOException e) {
-            tools.airspaceStatus.setText("NOTAMs not saved: " + e.getMessage());
+            said = "NOTAMs not saved: " + e.getMessage(); // 2026-11-30 F-238: so was this
         }
-        publishAirspace();
+        sayAirspace(said); // 2026-11-30 F-238: the line with it, kept a while (publishAirspace)
     }
 
     // ---- 4G COVERAGE (1.0.44): the cells and the terrain load and the estimate is worked out on a thread of its own
@@ -1438,6 +1615,12 @@ final class MapWindow extends JFrame {
         return tools.ruler;
     }
 
+    /** Fleet TO-3: MAP TOOLS > TOOLS > ROUTE. */
+    javax.swing.JComponent tourRoute() {
+        tools.showGroup(MapToolsPanel.Group.TOOLS, false);
+        return tools.route;
+    }
+
     javax.swing.JComponent tourDraw() {
         tools.showGroup(MapToolsPanel.Group.DRAW, false);
         return tools.line;
@@ -1458,6 +1641,20 @@ final class MapWindow extends JFrame {
 
     void setOnShownChanged(Runnable listener) {
         onShownChanged = listener;
+    }
+
+    /** Told when FLIGHT TRACKS is turned on or off here (the main window's map follows); set by the owner. */
+    private Consumer<Boolean> onTracksShown = on -> { };
+
+    void setOnTracksShown(Consumer<Boolean> listener) {
+        onTracksShown = listener;
+    }
+
+    /** Told when FLIGHT PATHS is turned on or off here (the main window's map follows); set by the owner. */
+    private Consumer<Boolean> onPathsShown = on -> { };
+
+    void setOnPathsShown(Consumer<Boolean> listener) {
+        onPathsShown = listener;
     }
 
     private static CopyableText value() {
@@ -1745,6 +1942,8 @@ final class MapWindow extends JFrame {
                 return;
             }
             map.setOldTrack(t.points(), trackTitle(file.getFileName().toString()));
+            // ON MAP asks to see a flight: with FLIGHT TRACKS off the map would fit a line it doesn't draw - on again, lit
+            if (!map.tracksShown()) tools.setTracksShown(true, true);
             map.fitOldTrack();
             syncFollow();
         } catch (java.io.IOException e) {

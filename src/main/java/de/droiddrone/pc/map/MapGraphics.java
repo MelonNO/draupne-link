@@ -361,7 +361,8 @@ public final class MapGraphics {
 
     /** "245 M" / "1.24 KM", as the map writes distances. */
     public static String distanceText(double m) {
-        return m >= 1000 ? String.format(Locale.ROOT, "%.2f KM", m / 1000) : String.format(Locale.ROOT, "%.0f M", m);
+        // 2026-11-25 (test day, AG-UI): rounded first - 999.7 m read "1000 M"
+        return Math.round(m) >= 1000 ? String.format(Locale.ROOT, "%.2f KM", m / 1000) : String.format(Locale.ROOT, "%.0f M", m);
     }
 
     /** "1 250 M2" under a hectare, "2.4 HA" under a square kilometre, "1.25 KM2" from there. */

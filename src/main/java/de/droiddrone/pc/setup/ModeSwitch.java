@@ -266,6 +266,19 @@ public record ModeSwitch(int aux, Mode low, Mode middle, Mode high) {
      * a switch is only named once.
      */
     public static Purpose[] purposes(de.droiddrone.pc.PcConfig config) {
+        return purposes(config, false);
+    }
+
+    /**
+     * The controller calibration's: as {@link #purposes(de.droiddrone.pc.PcConfig)}, and the fleet's DISCARD LEAD and CALL
+     * RESERVE buttons always (2026-11-24, the pilot: two more buttons in the calibration) - each on its AUX (5, 6 unless
+     * set) when nothing else is there; skipped, it stays off the radio.
+     */
+    public static Purpose[] calibrationPurposes(de.droiddrone.pc.PcConfig config) {
+        return purposes(config, true);
+    }
+
+    private static Purpose[] purposes(de.droiddrone.pc.PcConfig config, boolean fleetAlways) {
         Purpose[] p = new Purpose[MAX_AUX];
         int arm = parseArmAux(config.getString(ARM_KEY));
         de.droiddrone.pc.ArmSwitch read = de.droiddrone.pc.ArmSwitch.parse(config.getString(de.droiddrone.pc.ArmSwitch.KEY));
@@ -289,6 +302,19 @@ public record ModeSwitch(int aux, Mode low, Mode middle, Mode high) {
         int prearm = parsePrearmAux(config.getString(PREARM_KEY));
         if (prearm > 0 && p[prearm - 1] == null) {
             p[prearm - 1] = new Purpose("PREARM", "Flip PREARM up. Needed before ARM.");
+        }
+        // fleet GU-7: the radio's DISCARD LEAD and CALL RESERVE, when the pilot put them on it
+        if (fleetAlways || de.droiddrone.pc.FleetSwitches.onRadio(config)) {
+            int discard = de.droiddrone.pc.FleetSwitches.aux(config.getString(de.droiddrone.pc.FleetSwitches.DISCARD_LEAD_KEY),
+                    de.droiddrone.pc.FleetSwitches.DEFAULT_DISCARD_LEAD_AUX);
+            int reserve = de.droiddrone.pc.FleetSwitches.aux(config.getString(de.droiddrone.pc.FleetSwitches.CALL_RESERVE_KEY),
+                    de.droiddrone.pc.FleetSwitches.DEFAULT_CALL_RESERVE_AUX);
+            if (discard >= 1 && discard <= MAX_AUX && p[discard - 1] == null) {
+                p[discard - 1] = new Purpose("DISCARD LEAD", "Press the DISCARD LEAD button: the lead leaves, the next takes over. Skip if unused.");
+            }
+            if (reserve >= 1 && reserve <= MAX_AUX && p[reserve - 1] == null) {
+                p[reserve - 1] = new Purpose("CALL RESERVE", "Press the CALL RESERVE button: the fastest reserve joins. Press 2, 3 ... times: that many. Skip if unused.");
+            }
         }
         return p;
     }

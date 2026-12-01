@@ -17,9 +17,10 @@ import java.util.function.Supplier;
  * ({@link #LOST_DRONE_WINDOW_MS}) after a link that last said armed went quiet or was closed - two seconds of silent
  * telemetry is no proof of landing (a failsafe, a 4G gap). An armed state the link reports as unknown counts as armed.
  * <p>
- * While it holds, nothing on this PC competes with the sticks and the picture on the network: map tiles and their
- * prefetch, height lookups, OpenCelliD, area downloads, overwatch clips and previews and the phone's remote update
- * wait; overwatch alerts come quietly and raise no window. Everyone reads {@link #now()}; the links attach their
+ * While it holds, nothing on this PC competes with the sticks and the picture on the network: map tiles, height tiles
+ * and height lookups come slowly, one at a time under {@link NetBudget} (2026-11-24, the pilot: "slow it down instead
+ * of stopping entirely"); map prefetch, OpenCelliD, area downloads, overwatch clips and previews and the phone's remote
+ * update wait; overwatch alerts come quietly and raise no window. Everyone reads {@link #now()}; the links attach their
  * flight controller's word ({@link #attach}) and the flag works it out when asked, so it never waits for a refresh.
  * <p>
  * 1.0.50: an ended link's word is kept per DRONE (its name), not per link object - any later link to the same drone
@@ -125,6 +126,26 @@ public final class PossiblyFlying {
         } else if (freshDisarmed(last, before)) {
             ended.remove(l.key(), before); // it ended saying DISARMED after the armed word: down
         }
+    }
+
+    /**
+     * 2026-11-25 (test day, AG-LINK): the app started again with a flight it never closed (FlightKeeper.recover, APP
+     * CLOSED) whose drone was last seen armed within the window - its link ended while armed, as a killed or crashed app
+     * ends it. Kept as an ended link's word is: until a link to it hears DISARMED, IT'S DOWN - RESUME, or the window's
+     * end. Before, the restart forgot it, and the map and the rest went at full speed beside a drone that may fly.
+     * @param drone         its name (or address); blank: nothing kept
+     * @param armedLastWall when it was last seen armed, by the wall clock (ms)
+     * @return whether it holds the flag
+     */
+    public boolean recovered(String drone, long armedLastWall, long nowWall) {
+        if (drone == null || drone.isBlank() || armedLastWall <= 0) return false;
+        long now = clock.getAsLong();
+        Word w = new Word(true, now - Math.max(0, nowWall - armedLastWall));
+        if (w.at() <= 0 || !counts(w, now)) return false;
+        Object key = keyOf(null, drone);
+        Ended before = ended.get(key);
+        if (before == null || before.word().at() <= w.at()) ended.put(key, new Ended(drone, w));
+        return true;
     }
 
     public boolean holds() {

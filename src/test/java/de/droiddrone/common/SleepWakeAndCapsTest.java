@@ -62,6 +62,22 @@ class SleepWakeAndCapsTest {
         assertFalse(SleepWake.holdsAwake(null, 0, gate, true));
     }
 
+    /**
+     * 2026-11-25 (test day, AG-PHONE): CALL RESERVE to a reserve asleep and always listening - the LAUNCH (a fleet
+     * command, keyed its own way: [0x34][key length u8][key]) only asks the power mode's thread to wake the phone; with
+     * no packet lock the phone could sleep again before that ran, and the reserve woke at its next alarm. A keyed fleet
+     * command keeps it awake as a Connect does; another key, or one cut short, does not.
+     */
+    @Test
+    void aKeyedFleetCommandKeepsASleepingReserveAwakeForItsCall() {
+        assertTrue(SleepWake.kind(FleetCmd.PACKET));
+        byte[] call = FleetCmd.wrap(KEY, FleetCmd.mark(7, 40)), other = FleetCmd.wrap("XX", FleetCmd.mark(7, 40));
+        assertTrue(SleepWake.holdsAwake(call, call.length, gate, false), "a fleet command with the key");
+        assertFalse(SleepWake.holdsAwake(other, other.length, gate, true), "another key");
+        assertFalse(SleepWake.holdsAwake(call, 3, gate, true), "cut short");
+        assertFalse(SleepWake.holdsAwake(new byte[]{FleetCmd.PACKET}, 1, gate, true), "the kind alone");
+    }
+
     @Test
     void anOverflowIsSaidOnceAMinuteWithItsCount() {
         DropOldest.Said said = new DropOldest.Said("Answers", 256);

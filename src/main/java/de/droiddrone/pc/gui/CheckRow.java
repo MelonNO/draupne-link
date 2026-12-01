@@ -23,6 +23,7 @@ class CheckRow extends JPanel {
     private final WrappingText detail = WrappingText.fitting("", Theme.font(Font.PLAIN, 15f), Theme.MUTED);
     private final JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
     private final JPanel texts = new JPanel(new BorderLayout(0, 2));
+    private final javax.swing.JLabel title;
     private State state = State.PENDING;
 
     CheckRow(String title) {
@@ -33,7 +34,8 @@ class CheckRow extends JPanel {
         JPanel lightBox = new JPanel(new BorderLayout());
         lightBox.add(light, BorderLayout.NORTH);
         add(lightBox, BorderLayout.WEST);
-        texts.add(Theme.label(title, Theme.font(Font.BOLD, 16f), Theme.TEXT), BorderLayout.NORTH);
+        this.title = Theme.label(title, Theme.font(Font.BOLD, 16f), Theme.TEXT);
+        texts.add(this.title, BorderLayout.NORTH);
         texts.add(detail, BorderLayout.CENTER);
         add(texts, BorderLayout.CENTER);
         add(actions, BorderLayout.EAST);
@@ -93,6 +95,11 @@ class CheckRow extends JPanel {
 
     State getState() {
         return state;
+    }
+
+    /** F-177 (2026-11-26): another title - RC CHECK's rows name the drone's flight controller once it is known. */
+    void setTitle(String text) {
+        title.setText(text);
     }
 
     JButton addAction(String text, Runnable action) {

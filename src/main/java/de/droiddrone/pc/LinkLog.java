@@ -43,7 +43,11 @@ public final class LinkLog implements AutoCloseable {
             // the last picture shown (video.GlassToGlass, evened out) with two of its parts - the phone's, capture to
             // first packet, and the network's - and the highest single picture's figure of the last second; blank
             // without a figure (an older phone app, no picture, watching)
-            + "capture_to_send_ms,video_net_ms,g2g_ms,g2g_max_ms,event";
+            + "capture_to_send_ms,video_net_ms,g2g_ms,g2g_max_ms,"
+            // F-215 (2026-11-26): the frame as it went out to the phone - after the ARM latch kept ARM on and the mode
+            // channel's hold or settling (65535: RC override's "ignore"). "channels" is the radio's frame before both: read
+            // alone, the lab's took a mode channel held at 65535 for the switch's 2000. Blank while no sticks go out
+            + "sent,event";
     /** A phone state older than this is not shown: the phone has stopped reporting. */
     static final long PHONE_STATE_FRESH_MS = 2500;
 
@@ -66,11 +70,22 @@ public final class LinkLog implements AutoCloseable {
         out.newLine();
     }
 
+    /**
+     * 2026-11-26 (the pilot's session): two connections in the same second - DISCARD LEAD's hand-overs 0.6 s apart - got
+     * the same name, and the second log overwrote the first (MobileMike's at 12:54:26). A taken name gets "-2", "-3".
+     */
+    static Path freshFile(Path dir) {
+        String stamp = "link-" + LocalDateTime.now().format(FILE);
+        Path file = dir.resolve(stamp + ".csv");
+        for (int n = 2; Files.exists(file); n++) file = dir.resolve(stamp + "-" + n + ".csv");
+        return file;
+    }
+
     /** A new log in dir (created if needed); older logs beyond {@value #KEEP} are deleted. */
     public static LinkLog open(Path dir) throws IOException {
         Files.createDirectories(dir);
         sortOut(dir, null, f -> false);
-        return new LinkLog(dir.resolve("link-" + LocalDateTime.now().format(FILE) + ".csv"));
+        return new LinkLog(freshFile(dir));
     }
 
     /**
@@ -84,7 +99,7 @@ public final class LinkLog implements AutoCloseable {
      */
     public static LinkLog open(Path dir, Predicate<Path> kept) throws IOException {
         Files.createDirectories(dir);
-        LinkLog log = new LinkLog(dir.resolve("link-" + LocalDateTime.now().format(FILE) + ".csv"));
+        LinkLog log = new LinkLog(freshFile(dir));
         log.kept = kept;
         return log;
     }
@@ -174,6 +189,13 @@ public final class LinkLog implements AutoCloseable {
     /** @param glfwPollMaxMs the slowest GLFW event pump lately ({@link JoystickService#getPollMaxMs}), -1 = not measured */
     public synchronized void sample(ControlLink link, boolean radio, boolean rcOutput, int videoFps, short[] channels,
                                     String path, de.droiddrone.pc.video.VideoPipeline.Stats video, long glfwPollMaxMs) throws IOException {
+        sample(link, radio, rcOutput, videoFps, channels, path, video, glfwPollMaxMs, null);
+    }
+
+    /** @param sent F-215 (2026-11-26): the frame as it went out (RcSession.sentFrame), or null: the "sent" column blank */
+    public synchronized void sample(ControlLink link, boolean radio, boolean rcOutput, int videoFps, short[] channels,
+                                    String path, de.droiddrone.pc.video.VideoPipeline.Stats video, long glfwPollMaxMs,
+                                    short[] sent) throws IOException {
         long now = MonoClock.ms();
         FcTelemetry.PhoneState ps = link.getTelemetry().getPhoneState();
         if (ps != null && now - ps.receivedAt() > PHONE_STATE_FRESH_MS) ps = null;
@@ -230,7 +252,8 @@ public final class LinkLog implements AutoCloseable {
                 lag == null || lag.maxLagMs() < 0 ? "" : lag.maxLagMs(), lag == null ? "" : lag.dropped(),
                 video == null || video.captureToSendMs() < 0 ? "" : video.captureToSendMs(),
                 video == null || video.videoNetMs() < 0 ? "" : video.videoNetMs(),
-                video == null || video.g2gMs() < 0 ? "" : video.g2gMs(), video == null || video.g2gMaxMs() < 0 ? "" : video.g2gMaxMs(), "");
+                video == null || video.g2gMs() < 0 ? "" : video.g2gMs(), video == null || video.g2gMaxMs() < 0 ? "" : video.g2gMaxMs(),
+                !rcOutput || sent == null ? "" : sentFrame(sent), "");
         if (video != null) lastRecovered = video.recovered();
         lastKeyRequests = link.getKeyFrameRequests();
         if (video != null) {
@@ -311,6 +334,16 @@ public final class LinkLog implements AutoCloseable {
 
     private static String flag(boolean b) {
         return b ? "1" : "0";
+    }
+
+    /** F-215: a frame as it went out, space-separated, unsigned as the phone sends it (65535: "ignore", not -1). */
+    static String sentFrame(short[] frame) {
+        StringBuilder sb = new StringBuilder();
+        for (short v : frame) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(v & 0xFFFF);
+        }
+        return sb.toString();
     }
 
     /**

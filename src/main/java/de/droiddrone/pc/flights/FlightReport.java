@@ -40,6 +40,18 @@ public final class FlightReport {
     }
 
     /**
+     * The name the "Save report" dialog offers: {@link #fileName} when that is free in the folder, else with "-2",
+     * "-3" as EXPORT's folders. 2026-11-25 (test day, AG-UI): a fleet's drones take off in the same minute, and the
+     * second drone's report replaced the first one's without a word - the dialog asks nothing.
+     */
+    public static String fileName(FlightLibrary.Flight f, Path dir) {
+        String stamp = "flight-" + f.title().replace(":", "").replace(" ", "_");
+        String name = stamp + "-report.html";
+        for (int n = 2; dir != null && Files.exists(dir.resolve(name)); n++) name = stamp + "-" + n + "-report.html";
+        return name;
+    }
+
+    /**
      * Writes the report whole, then moves it into place (an existing file is replaced). Not on the Swing thread.
      * @param summary      the flight's figures; null: worked out here
      * @param marks        the flight's marks ({@link FlightData#marks}); empty or null: none
@@ -51,7 +63,14 @@ public final class FlightReport {
         Files.createDirectories(target.toAbsolutePath().getParent());
         Path tmp = target.resolveSibling(target.getFileName() + ".part");
         Files.writeString(tmp, html(d, summary, marks, notes, trackPicture), StandardCharsets.UTF_8);
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        try {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException | RuntimeException e) {
+            // 2026-11-25 (test day, AG-UI): not left beside it - a report that couldn't replace a read-only one left
+            // its ".part" in the pilot's Exports
+            Files.deleteIfExists(tmp);
+            throw e;
+        }
         return target;
     }
 

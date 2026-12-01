@@ -30,6 +30,11 @@ public final class NameService {
     static final long SCAN_MS = 5000;
     /** A reply later than this after its query is not waited for. */
     private static final int REPLY_WAIT_MS = 1500;
+    /**
+     * 2026-11-30 F-236: a phone sent a FLEET mode is asked its status again this long after it (the mode reaches it
+     * first), and its answer waited for this long more - the scan's 1.5 s may be nearly over by then.
+     */
+    static final long ASK_AGAIN_MS = 300, ASK_AGAIN_WAIT_MS = 1200;
 
     private final PcConfig config;
     private final Names names;
@@ -333,6 +338,16 @@ public final class NameService {
     }
 
     /**
+     * 2026-11-25: the sleeping phones' camera pictures (SnapshotStore) - asked for at their check-ins on the link port
+     * while no link holds it, their pieces taken here. Null: none asked for.
+     */
+    private volatile SnapshotStore snapshots;
+
+    public void setSnapshots(SnapshotStore store) {
+        snapshots = store;
+    }
+
+    /**
      * Where each phone's drone is (phone app pc.32 on: its NAME_REPLY says), by the phone's name, as of the last scan
      * that heard it; for the map's view of every drone on the network. at = when it was heard (wall clock).
      */
@@ -362,6 +377,15 @@ public final class NameService {
     /** Every phone's last word on where its drone is; kept after it falls silent (the map shows how old). */
     public java.util.List<DronePosition> dronePositions() {
         return new ArrayList<>(positions.values());
+    }
+
+    /**
+     * 2026-11-27 Q-99 demo (the DEMO bench scene, demo-2323 step 8): this drone's last word on its place gone - a demo's or
+     * the tour's drone ended (TourHost.forget, cleanUp), the name already off the name map. Before, its place stayed here
+     * and the map drew every ended DEMO drone on: "?" NOT HEARD, an armed wedge drone as LINK LOST WHILE ARMED.
+     */
+    public void forgetPosition(String name) {
+        if (name != null) positions.keySet().removeIf(k -> k.equalsIgnoreCase(name));
     }
 
     /**
@@ -403,6 +427,25 @@ public final class NameService {
         long[] before = heardHellos.get(ip); // its interval, when the check-in said it already (heardCheckIn)
         heardHellos.put(ip, new long[]{heardAt, powerMode, before == null ? 0 : before[2]});
         return old == null || !ip.equals(old.ip());
+    }
+
+    /**
+     * The address a sleeping phone's check-in (or sleep notice) is filed under. As it came - but in the SITL lab an
+     * emulator phone's own packets reach this PC from 127.0.0.1 (the emulator's NAT), while the PC knows and asks it at
+     * its relay, 127.0.0.x. Before (2026-11-24) such a check-in was left unfiled ("checks in from 127.0.0.1 but is at
+     * 127.0.0.100"): a phone put to OVERWATCH or DEEP SLEEP showed UNKNOWN until it next answered a scan, the PC never
+     * heard it take its FLEET mode, and its check-ins got no answer. A check-in from 127.0.0.1 whose keyed name is a
+     * phone the map has at another loopback address is that phone's. A real phone never sends from loopback: unchanged.
+     * @param d the check-in as it came (SLEEP_HELLO with its status and its keyed name and place, pc.40 on)
+     */
+    public static String sleeperAddress(String ip, byte[] d, String key, Names names) {
+        if (!"127.0.0.1".equals(ip) || d == null || names == null || d.length < 8 + de.droiddrone.common.FleetProtocol.STATUS_BYTES) return ip;
+        de.droiddrone.common.FleetProtocol.Where w = de.droiddrone.common.FleetProtocol.Where.read(d, 8 + de.droiddrone.common.FleetProtocol.STATUS_BYTES,
+                d.length, key);
+        if (w == null || Names.kindOf(w.name) != Names.Kind.PHONE) return ip;
+        Names.Entry e = names.get(w.name);
+        if (e == null || e.ip() == null || !e.ip().startsWith("127.") || e.ip().equals(ip)) return ip;
+        return e.ip();
     }
 
     /**
@@ -598,7 +641,21 @@ public final class NameService {
             long end = MonoClock.ms() + REPLY_WAIT_MS; // 1.0.53: on the wall clock, a clock set back kept this loop going as long
             byte[] buf = new byte[512];
             DatagramPacket packet = new DatagramPacket(buf, buf.length);
+            // 2026-11-30 F-236: the phones sent a FLEET mode in this scan, and when to ask each its status again (MonoClock)
+            java.util.Map<java.net.InetSocketAddress, Long> askAgain = new java.util.HashMap<>();
+            Set<java.net.InetSocketAddress> askedAgain = new HashSet<>();
             while (MonoClock.ms() < end) {
+                long t = MonoClock.ms();
+                for (java.util.Iterator<java.util.Map.Entry<java.net.InetSocketAddress, Long>> it = askAgain.entrySet().iterator(); it.hasNext(); ) {
+                    java.util.Map.Entry<java.net.InetSocketAddress, Long> a = it.next();
+                    if (t < a.getValue()) continue;
+                    it.remove();
+                    try {
+                        socket.send(new DatagramPacket(query, query.length, a.getKey()));
+                    } catch (IOException ignored) {
+                        // taken at its next word then, as before
+                    }
+                }
                 try {
                     packet.setLength(buf.length);
                     socket.receive(packet, 100);
@@ -633,7 +690,9 @@ public final class NameService {
                 if (!claimed.contains(ip)) claimed.add(ip);
                 if (claimed.size() > 1) continue; // a second device with this name: not filed (M3) - see duplicates()
                 if (reply.kind() == Names.Kind.PHONE && reply.position() != null) {
-                    positions.put(reply.name(), keepHeading(new DronePosition(reply.name(), reply.position(), System.currentTimeMillis())));
+                    // its heading as its FC says it now (2026-11-24); none said: the one its camera had asleep, kept
+                    positions.put(reply.name(), keepHeading(new DronePosition(reply.name(), reply.position(), System.currentTimeMillis(),
+                            reply.position().headingDeg())));
                 }
                 String moved = names.seen(reply, ip, host);
                 if (moved != null) log.accept("Names: " + reply.name() + " now at " + ip + " (was " + moved + ").");
@@ -652,6 +711,18 @@ public final class NameService {
                         socket.send(new DatagramPacket(mode, mode.length, packet.getAddress(), packet.getPort()));
                     } catch (IOException ignored) {
                         // again at the next scan
+                    }
+                    // 2026-11-30 F-236: FLEET counts a mode taken from the phone's next status. For a DEEP SLEEP or OVERWATCH
+                    // that was its first check-in, up to 5 min on (QUEUED, the yellow arrow, no watching view on the map),
+                    // though it took the mode at once - unless its sleep notice came (pc.50 on; not the virtual phones, nor
+                    // a notice lost on the way). Its status asked again a moment after the mode, once a scan: its answer
+                    // (in the countdown, its socket still open) carries the mode's token. PC only: every phone app from
+                    // pc.40 answers a NAME_QUERY with its status
+                    java.net.InetSocketAddress at = new java.net.InetSocketAddress(packet.getAddress(), packet.getPort());
+                    if (askedAgain.add(at)) {
+                        long when = MonoClock.ms() + ASK_AGAIN_MS;
+                        askAgain.put(at, when);
+                        end = Math.max(end, when + ASK_AGAIN_WAIT_MS);
                     }
                 }
             }
@@ -789,6 +860,11 @@ public final class NameService {
                 answerSleepCheck(s, packet);
                 continue;
             }
+            if (de.droiddrone.common.SleepSnapshot.isPiece(packet.getData(), packet.getLength())) {
+                SnapshotStore store = snapshots; // 2026-11-25: a sleeping phone's camera picture, asked for at its check-in
+                if (store != null) store.onPiece(packet.getAddress().getHostAddress(), packet.getData(), packet.getLength());
+                continue;
+            }
             if (de.droiddrone.common.OverwatchProtocol.isFromPhone(packet.getData(), packet.getLength())) {
                 ControlLink.OverwatchSink sink = overwatchSink;
                 if (sink != null) sink.offer(packet.getData(), packet.getLength(), packet.getAddress(), packet.getPort());
@@ -809,12 +885,14 @@ public final class NameService {
         if (h == null) return;
         byte[] hello = java.util.Arrays.copyOf(packet.getData(), packet.getLength());
         boolean modeWent = sendFleetMode(s, packet, fleetHello, hello);
+        boolean pictureHeld = askSnapshot(s, packet, snapshots, hello);
         Boolean wake = h.apply(packet.getAddress().getHostAddress(), hello);
         if (wake == null) return;
         // 1.0.64: no "sleep on" behind a queued mode - that answer closes the phone's window, and when the mode's packet
         // was lost and the answer wasn't, the mode waited another interval. Unanswered, the window's next hello (1.5 s
-        // on) has the mode sent again; the window closes by itself at its end
-        if (modeWent && !wake) return;
+        // on) has the mode sent again; the window closes by itself at its end. 2026-11-25: nor while its camera picture
+        // is asked for and on the way (SnapshotStore): the hello after its pieces gets the "sleep on"
+        if ((modeWent || pictureHeld) && !wake) return;
         byte[] answer = {ControlLink.SLEEP_ANSWER, (byte) (wake ? 1 : 0)};
         try {
             s.send(new DatagramPacket(answer, answer.length, packet.getAddress(), packet.getPort()));
@@ -835,6 +913,22 @@ public final class NameService {
             // again at its next hello
         }
         return true;
+    }
+
+    /**
+     * 2026-11-25: a sleeping phone's camera picture this PC hasn't - its GET back to it ahead of the answer.
+     * @return the answer's "sleep on" waits (asked now, or its pieces still on the way)
+     */
+    static boolean askSnapshot(DatagramSocket s, DatagramPacket from, SnapshotStore store, byte[] hello) {
+        SnapshotStore.Reply r = store == null ? SnapshotStore.Reply.NONE : store.onHello(from.getAddress().getHostAddress(), hello);
+        if (r.get() != null) {
+            try {
+                s.send(new DatagramPacket(r.get(), r.get().length, from.getAddress(), from.getPort()));
+            } catch (IOException ignored) {
+                // again at its next hello
+            }
+        }
+        return r.holdSleepOn();
     }
 
     /** A NAME_QUERY with this key from anyone: the reply back to the sender. Used by the open link too. */

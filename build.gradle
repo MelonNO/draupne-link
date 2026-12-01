@@ -26,6 +26,7 @@ dependencies {
     implementation 'com.google.zxing:core:3.5.3'   // QR codes in the phone guide
     implementation 'com.google.code.gson:gson:2.11.0' // parses `tailscale status --json`
     implementation 'com.fazecast:jSerialComm:2.11.0' // talks to Betaflight over USB in the setup wizard
+    implementation 'net.java.dev.jna:jna:5.6.0' // fleet H1: the STM32's USB DFU through Windows' WinUSB (Betaflight to ArduPilot)
     implementation 'org.bytedeco:ffmpeg:7.1-1.5.11'  // video decoding
     runtimeOnly 'org.bytedeco:ffmpeg:7.1-1.5.11:windows-x86_64'
     runtimeOnly 'org.bytedeco:javacpp:1.5.11:windows-x86_64'
@@ -46,6 +47,8 @@ sourceSets {
             srcDir 'upstream/Common/src/main/java'
             srcDir 'flight-app/overlay/Common/src/main/java'
             srcDir 'upstream/Server/src'
+            // fleet: upstream's MAVLink library (plain Java) - the PC builds and reads the same frames the phone does
+            srcDir 'upstream/mavlink/src/main/java'
             exclude '**/server/Main.java'
             exclude '**/common/MediaCodecBuffer.java'
             exclude '**/common/MediaCommon.java'
@@ -97,7 +100,7 @@ tasks.withType(Test).configureEach {
 }
 
 // The test bench's tags (docs/TESTING.md): run by the bench tasks further down, never by `test`.
-def benchTags = ['benchself', 'explore', 'ui', 'badlink', 'edge', 'soak', 'night', 'emulator', 'sitl', 'finding']
+def benchTags = ['benchself', 'explore', 'ui', 'badlink', 'edge', 'soak', 'night', 'emulator', 'sitl', 'finding', 'ardusitl', 'lab']
 // >>> R4, the hardware rig: its two tags are the bench's too - never run by `test`, perfTest, quarantineTest or CI
 benchTags += ['hw', 'hwphone']
 // <<< R4
@@ -193,7 +196,11 @@ def benchTask = { String taskName, String tagExpression, String what ->
     }
 }
 benchTask('benchSelf', 'benchself', "The bench's own parts: the fence, the sandbox, the stand-ins")
-benchTask('benchUi', 'ui & !finding', "The Windows app's scenarios: buttons pressed, every step photographed")
+benchTask('benchUi', 'ui & !finding', "The Windows app's scenarios: buttons pressed, every step photographed").configure {
+    // 2026-11-26 Q-99 demo: DEMO mode's six, its virtual pilot PC and the wedge's ten each open UDP sockets in the app's
+    // JVM - with the fence's security manager Java allows 25 in all (sun.net.ResourceManager), as benchLab found
+    systemProperty 'sun.net.maxDatagramSockets', '1000'
+}
 benchTask('benchLink', 'badlink & !finding', 'The bad-link table: each kind of bad network against each thing the pilot does')
 benchTask('benchEdge', 'edge & !finding', 'Edge cases: kills, broken files, odd names, clocks, many phones')
 benchTask('benchSoak', 'soak & !finding', 'Long runs (BENCH_HOURS): a fleet flying on bad links, watched for growth and loss')
@@ -206,8 +213,22 @@ benchTask('benchSitl', 'sitl & !finding', 'Real Betaflight firmware (SITL) answe
     // UART1 through the forwarder in WSL (tools\sitl\forwarder.py), UART n at this + n - 1; unset: SITL's own 5761
     systemProperty 'bench.sitl.port', System.getenv('BENCH_SITL_PORT') ?: ''
 }
-benchTask('benchFindings', 'finding', 'The tests of bugs found and not fixed yet: each fails until its bug is fixed')
+benchTask('benchFindings', 'finding', 'The tests of bugs found and not fixed yet: each fails until its bug is fixed').configure {
+    // 2026-12-01 (the final round: the F-237 finding scene's DEMO wedge "not started - maximum number of DatagramSockets
+    // reached"): the finding scenes run DEMO too - the same socket room as benchUi's
+    systemProperty 'sun.net.maxDatagramSockets', '1000'
+}
 benchTask('benchExplore', 'explore', "For the bench's author: the app started and looked at, nothing checked")
+// 2026-11-25 (the test night): the SITL lab behind the sealed app - its own FLEET buttons fly real ArduPilot drones run by
+// the real phone app in emulators (bench/ui/Lab*Scenario, de.droiddrone.pc.sitl.LabForBench). Needs the emulator and SITL.
+benchTask('benchLab', 'lab', 'The SITL lab behind the sealed app: its FLEET buttons fly real ArduPilot drones').configure {
+    environment 'DRAUPNE_ARDU_SITL', System.getenv('DRAUPNE_ARDU_SITL') ?: "${System.getenv('LOCALAPPDATA')}/DroidDroneBuild/sitl/copter"
+    maxHeapSize = '3g'
+    systemProperty 'java.net.preferIPv4Stack', 'true'
+    // the fence is a security manager, and with one Java allows 25 UDP sockets in all (sun.net.ResourceManager); the
+    // lab's relays and cameras run in the same JVM as the app - the app's own sockets ran out (test night, 01:36)
+    systemProperty 'sun.net.maxDatagramSockets', '1000'
+}
 
 // >>> R4, the hardware rig (docs/TESTING.md, "Real hardware") ---------------------------------------------------------
 //   gradlew benchHw        -> @Tag("hw"): the Windows app, sealed off as ever, against this bench's one real phone
@@ -262,6 +283,20 @@ tasks.register('benchReport', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'de.droiddrone.bench.BenchReport'
     args benchRootDir.path
+}
+
+// P1 (2026-11-25, SITL flights pressing the buttons): which flight controls (src/test/resources/bench/flight-controls.tsv)
+// the runs' scenes pressed - in a SITL flight in the air, on the ground, only with made-up drones, never - from their
+// census folders alone (no app, no lab). -Pruns=<run folders, comma-separated; a bare name is one of
+// %LOCALAPPDATA%\DraupneBench\runs>; BENCH_ROOT's run when none is given. Writes flight-census.html and
+// flight-census.tsv into the first folder. -PsitlTags=lab,sitl,ardusitl: the tags of the scenes that fly SITL.
+tasks.register('benchCensus', JavaExec) {
+    group = 'bench'
+    description = "The flight controls pressed in SITL flights, from the runs' census (-Pruns=<run folders>): flight-census.html in the first"
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'de.droiddrone.bench.CensusReport'
+    args((project.findProperty('runs') ?: benchRootDir.path).toString())
+    if (project.hasProperty('sitlTags')) systemProperty 'census.sitlTags', project.property('sitlTags').toString()
 }
 
 // By hand, for hours (docs/TESTING.md, "The video decoding fuzzed"): made-up streams and clips through the app's own video
@@ -473,4 +508,46 @@ tasks.register('packageInstaller', Exec) {
             rename { "DRAUPNE-Link-Setup-${version}.exe" }
         }
     }
+}
+
+// fleet AC-14: the random separation cases of the follower group (tag night in pc/air: SeparationSuiteTest's seeds,
+// AIR_SEEDS of them, 30 unless set). A few minutes. gradlew nightSeparation
+tasks.register('nightSeparation', Test) {
+    group = 'bench'
+    description = 'The follower group\'s random separation seeds (tag night in pc/air; AIR_SEEDS, default 30)'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'night' }
+    include '**/pc/air/**'
+    maxParallelForks = 1
+    testLogging { events 'failed'; exceptionFormat 'full' }
+}
+
+// fleet: the PRD's phase gates against real ArduPilot Copter running on this PC (ArduPilot's Windows SITL build in
+// %LOCALAPPDATA%\DroidDroneBuild\sitl\copter, or DRAUPNE_ARDU_SITL). Real time, a few minutes; skipped without SITL.
+tasks.register('fleetSitl', Test) {
+    group = 'bench'
+    description = 'The fleet gates against ArduPilot SITL (tag ardusitl)'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'ardusitl' }
+    include '**/sitl/**'
+    maxParallelForks = 1
+    systemProperty 'bench.build', layout.buildDirectory.get().asFile.path // the SITL lab's phone app (build/flight-bench)
+}
+
+// fleet: the SITL lab for trying and flying DRAUPNE Link by hand (sitl-fleet.ps1): -Psettings=<file>, and for one run
+// -Pphones= -PfleetOnly= -PemulatorMemoryMb= -PemulatorCores= -PemulatorWindows= -Plat= -Plon= -Palt= over the file's values
+tasks.register('sitlFleet', JavaExec) {
+    group = 'bench'
+    description = 'The SITL lab: phone-app drones in emulators and fleet-only drones on ArduPilot SITL (sitl-fleet.ps1)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'de.droiddrone.pc.sitl.SitlLab'
+    systemProperty 'java.net.preferIPv4Stack', 'true'
+    standardInput = System.in
+    def a = [(project.findProperty('settings') ?: 'sitl-lab.settings').toString()]
+    for (k in ['phones', 'fleetOnly', 'emulatorMemoryMb', 'emulatorCores', 'emulatorWindows', 'lat', 'lon', 'alt']) {
+        if (project.hasProperty(k)) a += "${k}=${project.property(k)}".toString()
+    }
+    args a
 }

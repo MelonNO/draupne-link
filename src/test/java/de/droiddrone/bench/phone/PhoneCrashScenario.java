@@ -158,8 +158,12 @@ class PhoneCrashScenario {
                 if (back) {
                     boolean picture = false;
                     long end = System.currentTimeMillis() + 30_000;
+                    // 2026-11-25 (test day): frames shown again - not a new recording file, which a restart at the same
+                    // size no longer starts (F-107: one flight, one file)
+                    Ui.pause(1500);
                     while (!picture && System.currentTimeMillis() < end) {
-                        picture = rig.log().stream().filter(l -> l.contains("Recording to") && l.contains(".mkv")).count() > recordingsBefore;
+                        picture = Ui.edt(() -> de.droiddrone.pc.gui.BenchAccess.shownFps(rig.main())) > 0
+                                || rig.log().stream().filter(l -> l.contains("Recording to") && l.contains(".mkv")).count() > recordingsBefore;
                         Ui.pause(500);
                     }
                     rig.check(picture, "with a picture again");

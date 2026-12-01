@@ -92,7 +92,8 @@ class PictureDelayEndToEndTest {
             List<String> columns = List.of(lines.get(0).split(","));
             String[] row = lines.get(1).split(",", -1);
             assertEquals(columns.size(), row.length);
-            assertEquals(List.of("capture_to_send_ms", "video_net_ms", "g2g_ms", "g2g_max_ms", "event"), columns.subList(columns.size() - 5, columns.size()));
+            // F-215 (2026-11-26): the frame as it went out ("sent") between them and the event
+            assertEquals(List.of("capture_to_send_ms", "video_net_ms", "g2g_ms", "g2g_max_ms", "sent", "event"), columns.subList(columns.size() - 6, columns.size()));
             for (String c : List.of("capture_to_send_ms", "video_net_ms", "g2g_ms", "g2g_max_ms")) {
                 assertTrue(Integer.parseInt(row[columns.indexOf(c)]) >= 0, c + ": " + row[columns.indexOf(c)]);
             }

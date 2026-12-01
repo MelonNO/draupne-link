@@ -35,6 +35,26 @@ final class PowerController {
         /** An observed drone checked in: woken for observation. */
         void observedCheckIn(String ip, String name);
 
+        /**
+         * A reserve called while asleep is to wake at its check-in (2026-11-24: CALL RESERVE queued a FLEET_MODE NORMAL,
+         * which the phone never takes - only STANDBY / DEEP SLEEP / OVERWATCH come that way - and its check-ins were
+         * answered "sleep on": the reserve slept through its call).
+         */
+        default boolean wakeFor(String name) {
+            return false;
+        }
+
+        /**
+         * Such a reserve checked in and is answered "wake". G3 (review 2026-11-25): it stays asleep here until heard
+         * awake ({@link #heardAwake}) - that answer may be lost, and the window's next hello is answered again.
+         */
+        default void wokenFor(String ip, String name) {
+        }
+
+        /** G3: a phone said it is awake (its own answer to the name scan): a reserve's call to wake is done. */
+        default void heardAwake(String name) {
+        }
+
         /** A line for the log. */
         void logLater(String line);
 
@@ -156,6 +176,21 @@ final class PowerController {
 
     void setOwnToken(java.util.function.BiPredicate<String, Integer> own) {
         ownToken = own == null ? (name, token) -> false : own;
+    }
+
+    /**
+     * 2026-11-25 (test day, AG-POWER), Q-1: drones whose hover view asked for live video (VIEW), lower-case names. A
+     * phone in deep sleep or overwatch refuses an observer - only one in standby wakes for it (ObserveGate.wakes) - so
+     * VIEW said WAKING for ever: now its check-in is answered "wake" while the view wants it, as OBSERVATION's - until
+     * it is heard awake (a sleep the pilot sets later, its view still open, is not undone at its first check-in).
+     */
+    private final java.util.Set<String> liveWanted = ConcurrentHashMap.newKeySet();
+
+    /** A hover view's VIEW (on) or its close (off): this drone is to be woken at its check-in while it wants it. */
+    void wantLive(String name, boolean on) {
+        if (name == null) return;
+        if (on) liveWanted.add(name.toLowerCase(Locale.ROOT));
+        else liveWanted.remove(name.toLowerCase(Locale.ROOT));
     }
 
     private void tellCheckIn(String ip, int powerMode, int nextCheckMin) {
@@ -472,7 +507,10 @@ final class PowerController {
         Asleep a = asleepPhones.get(ip);
         if (mode == 0 || mode == 1) {
             saidAwake.put(ip, now);
-            if (a == null || now - lastHeard(a) < AWAKE_WORD_AFTER_MS || !forget(ip)) return;
+            if (a != null && now - lastHeard(a) < AWAKE_WORD_AFTER_MS) return; // an answer from just before
+            if (name != null) host.heardAwake(name); // G3 (review 2026-11-25): a reserve called while asleep is up
+            if (name != null) liveWanted.remove(name.toLowerCase(Locale.ROOT)); // and its VIEW's wake is done (AG-POWER)
+            if (a == null || !forget(ip)) return;
             // this PC's own link is waking it: the window says "Phone awake"
             if (!(phoneAsleep && ip.equals(awaitedIp))) host.logLater(mode == 1 ? a.name() + ": standby." : a.name() + " is awake again.");
             return;
@@ -684,8 +722,13 @@ final class PowerController {
         ControlLink.SleepHello before = asleepHellos.put(ip, h);
         saidAwake.remove(ip);
         tellCheckIn(ip, a.overwatch() ? 3 : 2, a.intervalMin()); // 1.0.64: the scan paces its queries by it
-        if (host.observed(a.name())) { // OBSERVATION (1.0.48): it joins the grid at its check-in
+        // OBSERVATION (1.0.48): it joins the grid at its check-in; a hover's VIEW (Q-1) the same
+        if (host.observed(a.name()) || liveWanted.contains(a.name().toLowerCase(Locale.ROOT))) {
             host.observedCheckIn(ip, a.name());
+            return true;
+        }
+        if (host.wakeFor(a.name())) { // a reserve called while asleep: its launch waits for it awake
+            host.wokenFor(ip, a.name());
             return true;
         }
         // pc.47: an overwatching phone whose camera gives its motion detection no pictures sees nothing - said at once

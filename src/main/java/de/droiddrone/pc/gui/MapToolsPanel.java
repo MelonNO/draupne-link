@@ -31,7 +31,7 @@ import java.util.Map;
  * MAP TOOLS (1.0.35): a thin tab at the map's left edge; pressed, a strip of three flat tabs slides out beside it -
  * DRAW, TOOLS and DATA (1.0.39) - and each of those slides its list out the same way, full height, folding back on
  * the next press. DRAW: LINE, RECTANGLE, ARROW with the colour, width and fill chosen first, SYMBOL with the type,
- * affiliation (the colour) and echelon (the size), ERASER, PLACE AT. TOOLS: the RULER (and KEEP / CLEAR for the
+ * affiliation (the colour) and echelon (the size), ERASER, PLACE AT, FLIGHT TRACKS and FLIGHT PATHS (on / off). TOOLS: the RULER (and KEEP / CLEAR for the
  * measurement), RADIO HORIZON and GCS SEARCH with their heights and frequency (sliding out under the button pressed),
  * 4G COVERAGE (1.0.44: on / off, with the network, the drone's height and the OpenCelliD key), PINS, GO TO. DATA: EXPORT, IMPORT, DOWNLOAD AREA, CLEAR ALL. The
  * tool buttons light up while their tool is on the map.
@@ -69,6 +69,8 @@ final class MapToolsPanel extends JPanel {
     final JButton keep = Theme.secondaryButton("Keep");
     final JButton clearMeasure = Theme.secondaryButton("Clear");
     final JButton horizon = Theme.secondaryButton("Radio horizon");
+    /** Fleet PRD RT-1: a terrain-following route for an ArduPilot drone (the ROUTE window). */
+    final JButton route = Theme.secondaryButton("Route");
     final JButton gcsSearch = Theme.secondaryButton("GCS search");
     /** 4G COVERAGE (1.0.44): on / off, and its fields (the network, the drone's height, the OpenCelliD key, the country file). */
     final JButton coverage = Theme.secondaryButton("Coverage");
@@ -94,6 +96,18 @@ final class MapToolsPanel extends JPanel {
     final JButton eraser = Theme.secondaryButton("Eraser");
     final JButton placeAt = Theme.secondaryButton("Place at...");
     final JButton pins = Theme.secondaryButton("Pins");
+    /**
+     * 2026-11-25 (the pilot: "add a button to toggle flight tracks should be found under draw"): the lines where the
+     * drones flew on the map, on (lit) or off, as AIRSPACE's toggles; kept by the window (onTracksShown).
+     */
+    final JButton flightTracks = Theme.secondaryButton("Flight tracks");
+    private java.util.function.Consumer<Boolean> onTracksShown = on -> { };
+    /**
+     * 2026-11-26 (the pilot: "a new flight trace that follows as a flight path that slowly disappears"): the fading line
+     * behind each drone, on (lit) or off, beside FLIGHT TRACKS and apart from it; kept by the window (onPathsShown).
+     */
+    final JButton flightPaths = Theme.secondaryButton("Flight paths");
+    private java.util.function.Consumer<Boolean> onPathsShown = on -> { };
     final JButton goTo = Theme.secondaryButton("Go to");
     /** 1.0.47: the overwatch clips, per drone (the map window's clip list). */
     final JButton clips = Theme.secondaryButton("Clips");
@@ -175,7 +189,7 @@ final class MapToolsPanel extends JPanel {
             body.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
             bodies.put(g, body);
         }
-        groupTabs.get(Group.DRAW).setToolTipText("Lines, boxes, arrows, NATO symbols, eraser, pins");
+        groupTabs.get(Group.DRAW).setToolTipText("Lines, boxes, arrows, NATO symbols, eraser, pins, flight tracks and paths");
         groupTabs.get(Group.TOOLS).setToolTipText("Ruler, radio horizon, GCS search, coverage, airspace, go to, clips. Results show only while open; airspace stays");
         groupTabs.get(Group.DATA).setToolTipText("Previous flights, export, import, offline maps, clear all");
         clip.add(strip, BorderLayout.WEST);
@@ -198,6 +212,8 @@ final class MapToolsPanel extends JPanel {
         buildData(bodies.get(Group.DATA));
         syncStyle();
         syncSymbol();
+        lit(flightTracks, map.tracksShown());
+        lit(flightPaths, map.pathsShown());
     }
 
     private void buildDraw(JPanel body) {
@@ -294,9 +310,46 @@ final class MapToolsPanel extends JPanel {
         row(body, eraser);
         row(body, placeAt);
         row(body, pins); // the pilot: pins belong with the drawings (1.0.39)
+
+        section(body, "SHOW");
+        flightTracks.setToolTipText("Where the drones flew, on both maps. Lit: shown; the drones always show");
+        flightTracks.addActionListener(e -> setTracksShown(!map.tracksShown(), true));
+        row(body, flightTracks);
+        flightPaths.setToolTipText("A fading line behind each drone: its last minute. Lit: shown");
+        flightPaths.addActionListener(e -> setPathsShown(!map.pathsShown(), true));
+        row(body, flightPaths);
+    }
+
+    /** FLIGHT TRACKS: the map's flight lines shown or hidden, the button lit while shown; tell: the window keeps it. */
+    void setTracksShown(boolean on, boolean tell) {
+        map.setTracksShown(on);
+        lit(flightTracks, on);
+        if (tell) onTracksShown.accept(on);
+    }
+
+    /** Told when the pilot turns FLIGHT TRACKS on or off (true: shown). */
+    void onTracksShown(java.util.function.Consumer<Boolean> listener) {
+        onTracksShown = listener;
+    }
+
+    /** FLIGHT PATHS: the fading lines behind the drones shown or hidden, the button lit while shown; tell: the window keeps it. */
+    void setPathsShown(boolean on, boolean tell) {
+        map.setPathsShown(on);
+        lit(flightPaths, on);
+        if (tell) onPathsShown.accept(on);
+    }
+
+    /** Told when the pilot turns FLIGHT PATHS on or off (true: shown). */
+    void onPathsShown(java.util.function.Consumer<Boolean> listener) {
+        onPathsShown = listener;
     }
 
     private void buildTools(JPanel body) {
+        section(body, "ROUTE");
+        route.setToolTipText("Click points; double-click/Enter ends. Drag a point to move it, right-click for the rest. "
+                + "Flies the set height above the ground");
+        row(body, route);
+        gap(body);
         section(body, "MEASURE");
         ruler.setToolTipText("Click points; double-click/Enter ends, Esc cancels, right-click undoes. Click the first point to close (shows area)");
         row(body, ruler);

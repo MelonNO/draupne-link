@@ -57,6 +57,21 @@ public final class AppRig implements AutoCloseable {
         private boolean madeUpSaveNothing;
         private de.droiddrone.pc.fleet.FlightModel.Procedure failsafe;
         private int packMah;
+        private final Set<String> programs = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+
+        private final List<Path> moreWritable = new ArrayList<>();
+
+        /** More folders the run may write in (a lab scenario: SITL's own, where each drone keeps its eeprom). */
+        public Plan writable(Path... roots) {
+            moreWritable.addAll(List.of(roots));
+            return this;
+        }
+
+        /** More programs the fence lets the run start (a lab scenario: ArduPilot SITL's ArduCopter.elf). */
+        public Plan programs(String... names) {
+            programs.addAll(List.of(names));
+            return this;
+        }
 
         private Plan(String name) {
             this.name = name;
@@ -74,6 +89,19 @@ public final class AppRig implements AutoCloseable {
         }
 
         /** What the made-up drones' Betaflight does when its sticks are lost in the air (Drop unless said). */
+        /**
+         * The fleet's two buttons on the radio, as the pilot's calibrated TX16S has them (2026-11-25, F-101): DISCARD
+         * LEAD on AUX5, CALL RESERVE on AUX6 - mapped to the bench radio's switches 5 and 6 and put on the radio, as the
+         * calibration leaves them when both were pressed. Left out, AUX5 and AUX6 are not mapped (the frame as before).
+         * Never for a hardware run: the frame to a real board stays as it was.
+         */
+        public Plan fleetButtonsOnRadio() {
+            settings.put("aux" + de.droiddrone.pc.FleetSwitches.DEFAULT_DISCARD_LEAD_AUX, "axis" + FakeRadio.AUX5);
+            settings.put("aux" + de.droiddrone.pc.FleetSwitches.DEFAULT_CALL_RESERVE_AUX, "axis" + FakeRadio.AUX6);
+            settings.putAll(de.droiddrone.pc.FleetSwitches.settings(true));
+            return this;
+        }
+
         /** The made-up drones' pack in mAh (1,500 unless said): a flight of hours needs one that lasts. */
         public Plan pack(int mah) {
             packMah = mah;
@@ -243,6 +271,12 @@ public final class AppRig implements AutoCloseable {
 
     private AppRig(Plan plan) throws Exception {
         name = plan.name;
+        // P1 (2026-11-25): the census is the scene's - its file named for it, its first line which test it is; the
+        // radio counted in it; a SITL lab started in the plan's before marks its presses in the air or on the ground
+        String[] test = Census.junitTest();
+        census.named(plan.name, test[0], test[1], test[2]);
+        radio.countIn(census);
+        Census.current(census);
         hardware = plan.hardware;
         if (plan.throughWire && hardware == null) { // R8: the wire's way to the real phone is a hardware run's alone
             throw new IllegalStateException("The scenario \"" + plan.name + "\" asks for its phone through the bench's wire (phoneThroughWire) and is no hardware run: "
@@ -259,12 +293,15 @@ public final class AppRig implements AutoCloseable {
             sandbox = Sandbox.fresh(plan.name, plan.homeOn, plan.appDataOn);
         }
         List<Path> writable = new ArrayList<>(List.of(Sandbox.runRoot()));
+        writable.addAll(plan.moreWritable);
         writable.addAll(sandbox.elsewhere()); // a scenario's own small disk (Plan.homeOn), mounted for it alone
         if (System.getProperty("bench.build") != null) writable.add(Path.of(System.getProperty("bench.build")));
         String javacpp = System.getProperty("org.bytedeco.javacpp.cachedir");
         if (javacpp != null) writable.add(Path.of(javacpp));
         if (hardware == null) { // nothing outside this PC - but for a phone scenario's own reach (Plan.reach: none unless it says one)
-            Fence.up(writable, Set.of("java.exe", "adb.exe", "emulator.exe", "wsl.exe"), plan.reach);
+            Set<String> allowed = new java.util.HashSet<>(Set.of("java.exe", "adb.exe", "emulator.exe", "wsl.exe"));
+            for (String p : plan.programs) allowed.add(p.toLowerCase(java.util.Locale.ROOT));
+            Fence.up(writable, allowed, plan.reach);
         } else { // the same fence with one way through it: the real phone's address at its link port
             Fence.up(writable, Set.of("java.exe", "adb.exe", "emulator.exe", "wsl.exe"), hardware.reach());
         }
@@ -299,7 +336,7 @@ public final class AppRig implements AutoCloseable {
             s.put("setup.phoneDone", "true");
             s.put("tour.offered", "true");
             s.put("tour.seen", BenchAccess.tourSeenAll());
-            for (int axis = 0; axis < 8; axis++) {
+            for (int axis = 0; axis < FakeRadio.AXES; axis++) { // F-101: the eight switches' axes too
                 s.put("axis" + axis + ".min", "-1.0");
                 s.put("axis" + axis + ".center", axis == FakeRadio.THROTTLE || axis >= FakeRadio.AUX1 ? "0.0" : "0.0");
                 s.put("axis" + axis + ".max", "1.0");
@@ -474,6 +511,21 @@ public final class AppRig implements AutoCloseable {
         return false;
     }
 
+    /**
+     * 2026-11-26 (lab-0530, lab-sleep-ground: "the log says the phone is awake" WRONG, its line said 0.2 s before): a
+     * line the app has just said, looked for this long. The app's log reaches its file only after 200 ms without a new
+     * line (AppLog: one buffered file per run of lines), and a connection's start says a line every few tenths for a
+     * second or more - logged() looks at the file as it is.
+     */
+    public boolean loggedWithin(String part, long ms) {
+        long end = System.currentTimeMillis() + ms;
+        while (!logged(part)) {
+            if (System.currentTimeMillis() > end) return false;
+            Ui.pause(200);
+        }
+        return true;
+    }
+
     public void waitForLog(String part, long ms) {
         long end = System.currentTimeMillis() + ms;
         while (!logged(part)) {
@@ -497,11 +549,30 @@ public final class AppRig implements AutoCloseable {
 
     /** The settings file as it is on disk now. */
     public Map<String, String> settingsOnDisk() throws IOException {
+        if (!Files.exists(sandbox.settingsFile())) return new LinkedHashMap<>();
+        return readSettings(Files.readAllLines(sandbox.settingsFile(), StandardCharsets.UTF_8));
+    }
+
+    /**
+     * A settings file's lines as the app means them, in their order: decoded as java.util.Properties (the app writes its
+     * escapes, PcConfig.escape). 2026-11-26 (lab-0200's STANAG scene): read as raw text, "127.0.0.1:62204" came back as
+     * "127.0.0.1\:62204", and a path's every backslash doubled. A line the Properties format can't read is taken as it
+     * stands (key=value, trimmed).
+     */
+    static Map<String, String> readSettings(List<String> lines) {
         Map<String, String> out = new LinkedHashMap<>();
-        if (!Files.exists(sandbox.settingsFile())) return out;
-        for (String line : Files.readAllLines(sandbox.settingsFile(), StandardCharsets.UTF_8)) {
-            int eq = line.indexOf('=');
-            if (eq > 0 && !line.startsWith("#")) out.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+        for (String line : lines) {
+            String code = line.stripLeading();
+            if (code.isEmpty() || code.startsWith("#") || code.startsWith("!")) continue;
+            java.util.Properties one = new java.util.Properties();
+            try {
+                one.load(new java.io.StringReader(line)); // one line: the app writes no line that goes on onto the next
+            } catch (IOException | IllegalArgumentException e) {
+                int eq = line.indexOf('=');
+                if (eq > 0) out.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+                continue;
+            }
+            for (String k : one.stringPropertyNames()) out.put(k, one.getProperty(k).trim());
         }
         return out;
     }
@@ -527,9 +598,31 @@ public final class AppRig implements AutoCloseable {
         }
     }
 
+    /**
+     * 2026-12-01 (lab): what the SITL lab up in this JVM knows is wrong with itself (LabForBench / WedgeLab.faults; null:
+     * no lab) - put first among a scene's problems, so a scene a lab fault spoilt fails with that cause. fin-lab: two
+     * phones on one drone's FC port failed 12 scenes as "FC LOST" / "not armed", the cause said nowhere.
+     */
+    private static volatile java.util.function.Supplier<List<String>> labFaults;
+
+    /** 2026-12-01 (lab): the lab's faults asked for each verdict from now on (null: none - the lab closed). */
+    public static void labFaults(java.util.function.Supplier<List<String>> faults) {
+        labFaults = faults;
+    }
+
     /** Everything that went wrong, asked or not: the scenario's failed checks, errors, freezes, the fence's refusals, errors in the app's log. */
     public List<String> problems() {
-        List<String> all = new ArrayList<>(checks);
+        List<String> all = new ArrayList<>();
+        // 2026-12-01 (lab): the lab's own faults first - the real cause of what follows them
+        java.util.function.Supplier<List<String>> lab = labFaults;
+        if (lab != null) {
+            try {
+                for (String f : lab.get()) all.add("the lab: " + f);
+            } catch (RuntimeException ignored) {
+                // a lab closing under the verdict: nothing to say of it
+            }
+        }
+        all.addAll(checks);
         for (Watch.Problem p : watch.problems()) all.add(p.toString());
         for (Fence.Refusal r : Fence.refusals()) all.add("the fence refused: " + r);
         for (String line : log()) {
@@ -567,16 +660,52 @@ public final class AppRig implements AutoCloseable {
         return this;
     }
 
-    /** Closes the app the way a pilot does - the window's X - and reports whether it went. */
+    /** The app's own words for its X while a drone of its own may be armed: the question's title and its button (ArmedCheck). */
+    static final String CLOSE_ACTION = "Close DRAUPNE Link";
+
+    /** How long the app has to be gone after its X - and again after the bench answered its question. */
+    static final long CLOSE_WAIT_MS = 30_000;
+
+    /**
+     * Closes the app the way a pilot does - the window's X - and reports whether it went. With a drone of its own armed
+     * (or not known yet) the app asks first, "Close DRAUPNE Link while armed?": answered Close DRAUPNE Link, as the pilot
+     * ending a scene would, and said in the film (2026-11-25, F-121: the lab's scenes ended with a drone in the air, the
+     * question stood unanswered and the run said "did not close within 30 s"). It must still be gone within
+     * CLOSE_WAIT_MS of the answer: a real hang still fails.
+     */
     public boolean closeApp() {
         if (main == null || !Ui.edt(main::isDisplayable)) return true;
         SwingUtilities.invokeLater(() -> main.dispatchEvent(new WindowEvent(main, WindowEvent.WINDOW_CLOSING)));
-        long end = System.currentTimeMillis() + 30_000;
+        long end = System.currentTimeMillis() + CLOSE_WAIT_MS;
+        boolean answered = false;
         while (System.currentTimeMillis() < end) {
             if (!Ui.edt(main::isDisplayable)) return true;
+            if (!answered) {
+                Window question = ui.window(CLOSE_ACTION);
+                java.awt.Component close = question == null ? null : closeButton(question);
+                if (close != null) {
+                    answered = true;
+                    String title = Ui.edt(() -> question instanceof java.awt.Dialog d ? d.getTitle() : "");
+                    try {
+                        ui.click(close);
+                        film.remark("Closed while armed: the bench answered the app's question. (\"" + title + "\": " + CLOSE_ACTION + ")");
+                    } catch (RuntimeException | AssertionError e) {
+                        film.remark("The app asked \"" + title + "\" at its X and the bench could not answer it: " + e.getMessage());
+                    }
+                    end = System.currentTimeMillis() + CLOSE_WAIT_MS; // gone within this of the answer, or it hangs
+                }
+            }
             Ui.pause(100);
         }
         return false;
+    }
+
+    /** The question's "Close DRAUPNE Link" button (not "Keep flying"); null while it isn't showing. */
+    private java.awt.Component closeButton(Window question) {
+        for (java.awt.Component c : ui.all(CLOSE_ACTION)) {
+            if (c instanceof javax.swing.AbstractButton && Ui.edt(() -> SwingUtilities.getWindowAncestor(c)) == question) return c;
+        }
+        return null;
     }
 
     /** Ends the scenario: the app closed, the film written; fails if anything went wrong. */
@@ -614,7 +743,9 @@ public final class AppRig implements AutoCloseable {
             web.close();
         } catch (RuntimeException ignored) {
         }
-        census.write(Sandbox.runRoot());
+        // P1: one file per scene, with its result
+        census.write(Sandbox.runRoot(), problems.isEmpty() ? "passed" : "failed (" + problems.size() + " problem" + (problems.size() == 1 ? ")" : "s)"));
+        if (Census.current() == census) Census.current(null);
         watch.close();
         ui.close();
         film.close(problems.isEmpty(), problems);
@@ -700,6 +831,11 @@ public final class AppRig implements AutoCloseable {
         @Override
         public boolean open(java.io.File folderOrFile) {
             return true;
+        }
+
+        @Override
+        public boolean copy(String text) {
+            return true; // Q-73 (2026-11-26): nor the PC's clipboard
         }
     };
 

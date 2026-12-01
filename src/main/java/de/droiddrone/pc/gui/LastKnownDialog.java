@@ -84,7 +84,7 @@ final class LastKnownDialog extends JDialog {
         copy.setToolTipText("Name, grid and time to the clipboard");
         copy.addActionListener(e -> {
             String text = copyText(selected(), format.get());
-            if (text != null) ClipboardCopy.copy(text, copy, null); // F-114: a busy clipboard is said
+            if (text != null) ClipboardCopy.copy(text, copy, null); // F-114: a busy clipboard is said; Q-73: through the door
         });
         JButton show = Theme.secondaryButton("Show on map");
         show.addActionListener(e -> {

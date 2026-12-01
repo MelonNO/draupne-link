@@ -101,6 +101,41 @@ class TourTracesTest {
     }
 
     /**
+     * 2026-11-27 Q-99 demo (the DEMO bench scene, demo-2323): a demo drone's overwatch clip still being written at End demo
+     * (held open, as the hub's writer holds it: no deleting while open) is looked for again and goes once closed - and
+     * the .properties written as it closes goes with it. The pilot's own clips stay.
+     */
+    @Test
+    void aClipStillOpenAtTheCleanUpGoesOnceClosed(@TempDir Path dir) throws Exception {
+        Path clips = Files.createDirectories(dir.resolve("Overwatch"));
+        Path own = Files.writeString(Files.createDirectories(clips.resolve("MobileAlpha")).resolve("own.mp4"), "own");
+        TourTraces t = new TourTraces(List.of("MobileWhiskey"), System.currentTimeMillis(), new HashMap<>(), null);
+        Path folder = Files.createDirectories(clips.resolve("MobileWhiskey"));
+        Path preview = Files.writeString(folder.resolve("20261126-232646-preview.mkv"), "clip");
+        java.nio.channels.FileChannel open = java.nio.channels.FileChannel.open(preview, java.nio.file.StandardOpenOption.WRITE,
+                com.sun.nio.file.ExtendedOpenOption.NOSHARE_DELETE);
+        List<Path> failed = new java.util.ArrayList<>();
+        TourTraces.delete(t.filesToDelete(null, clips, System.currentTimeMillis()), (f, e) -> failed.add(f));
+        assertEquals(List.of(preview), failed, "open: it won't go now");
+        Thread closer = new Thread(() -> {
+            try {
+                Thread.sleep(150);
+                open.close(); // the hub closes it a moment later
+                Files.writeString(folder.resolve("20261126-232646.properties"), "id=1"); // and writes its index
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        closer.start();
+        List<Path> left = t.deleteAgain(null, clips, 50, 400, 200);
+        closer.join();
+        assertEquals(List.of(), left, "nothing of it left");
+        assertFalse(Files.exists(preview));
+        assertFalse(Files.exists(folder.resolve("20261126-232646.properties")), "nor its .properties");
+        assertTrue(Files.exists(own), "the pilot's own clip stays");
+    }
+
+    /**
      * The tour's six drones of the PILOT and OBSERVER steps first, the finale's later (2026-11-09): one tour, one
      * clean-up - the later drones' settings go back to how they were when the tour began.
      */

@@ -49,7 +49,7 @@ public final class ObserverLink implements AutoCloseable {
     private DatagramSocket socket;
     private volatile boolean running;
     private volatile Quality quality = Quality.GRID;
-    private volatile boolean audioWanted = true;
+    private volatile boolean audioWanted;
     private volatile int detection;
     /** Flags for the next OBSERVE (a key frame / config asked for); atomic - a flag set while one is sent isn't lost. */
     private final java.util.concurrent.atomic.AtomicInteger askFlags = new java.util.concurrent.atomic.AtomicInteger();
@@ -82,6 +82,9 @@ public final class ObserverLink implements AutoCloseable {
         this.audio = audio;
         this.audioId = audioId;
         this.events = events;
+        // 2026-11-25 (test day, AG-POWER): no sound mix (the map's hover view, a launch's view): no sound asked - the
+        // phone ran its microphone and sent sound that was dropped here
+        this.audioWanted = audio != null;
     }
 
     /** 1.0.56: each packet the phone sends, for the spectators' mirror (MirrorHost.tile: a copy into a queue). */
@@ -171,7 +174,7 @@ public final class ObserverLink implements AutoCloseable {
     public void setQuality(Quality q) {
         if (q.equals(quality)) return;
         quality = q;
-        askNow(0);
+        askNow(SEND_NOW);
     }
 
     public Quality quality() {
@@ -182,7 +185,7 @@ public final class ObserverLink implements AutoCloseable {
     public void setAudioWanted(boolean on) {
         if (on == audioWanted) return;
         audioWanted = on;
-        askNow(0);
+        askNow(SEND_NOW);
     }
 
     public void setDetection(int sensitivity) {
@@ -197,10 +200,17 @@ public final class ObserverLink implements AutoCloseable {
         askNow(Observe.FLAG_VIDEO_CONFIG);
     }
 
+    /**
+     * 2026-11-25 (test day, AG-POWER): in askFlags only, never on the wire - an ask to go now with no flag of its own (a
+     * new picture or sound). Without it the request loop, woken, found no flag and slept on: the change went with the
+     * next round, up to 2 s later.
+     */
+    private static final int SEND_NOW = 1 << 30;
+
     private void askNow(int flags) {
         Runnable relay = relayAsk;
         if (relay != null) { // a spectator's tile: the pilot PC asks its phone
-            if (flags != 0) relay.run();
+            if ((flags & ~SEND_NOW) != 0) relay.run();
             return;
         }
         askFlags.getAndUpdate(f -> f | flags);
@@ -222,7 +232,7 @@ public final class ObserverLink implements AutoCloseable {
 
     private synchronized void send(long now) {
         if (!running) return;
-        int flags = askFlags.getAndSet(0);
+        int flags = askFlags.getAndSet(0) & ~SEND_NOW;
         if (audioWanted) flags |= Observe.FLAG_AUDIO;
         if (!videoConfigured) flags |= Observe.FLAG_VIDEO_CONFIG;
         Quality q = quality;

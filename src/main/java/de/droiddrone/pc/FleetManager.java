@@ -78,6 +78,16 @@ public final class FleetManager {
         for (Wanted w : parse(saved)) queue.put(id(w.phone()), w);
     }
 
+    /**
+     * 2026-11-25 (test day, AG-POWER): each drone's detection areas (the pilot's, on this PC; null none), sent with an
+     * OVERWATCH - the phone had them only from a pilot's link, and a FLEET overwatch watched without them.
+     */
+    private volatile java.util.function.Function<String, de.droiddrone.common.DetectionAreas> areasOf = phone -> null;
+
+    public void setAreas(java.util.function.Function<String, de.droiddrone.common.DetectionAreas> areas) {
+        areasOf = areas == null ? phone -> null : areas;
+    }
+
     public void setOnTaken(Consumer<Wanted> listener) {
         onTaken = listener == null ? w -> {
         } : listener;
@@ -315,7 +325,9 @@ public final class FleetManager {
         }
         if (expired(w, now)) return null;
         if (build >= 0 && build < FleetProtocol.MIN_PC_BUILD) return null; // it can't take it: the card says why
-        return FleetProtocol.request(key, new FleetProtocol.Request(w.token(), w.mode(), w.intervalMin(), w.sensitivity(), w.flags(), w.owToken(), pcPort));
+        de.droiddrone.common.DetectionAreas areas = w.mode() == ControlLink.POWER_OVERWATCH ? areasOf.apply(phone) : null;
+        return FleetProtocol.request(key, new FleetProtocol.Request(w.token(), w.mode(), w.intervalMin(), w.sensitivity(), w.flags(), w.owToken(), pcPort,
+                areas));
     }
 
     public static String modeName(int mode) {

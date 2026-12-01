@@ -20,7 +20,8 @@ package de.droiddrone.common;
 /**
  * DRAUPNE Flight (pc.50's listening in deep sleep): which packets keep a sleeping phone awake for their handling (the
  * phone's 3 s packet lock). The kinds that can concern a sleeping phone - a Connect, the PC's answer to its check-in, a
- * fleet mode, an observer's request, a spectator's question - and of those only one with this phone's key where the
+ * fleet mode, an observer's request, a spectator's question, a PC's ask for the camera picture (2026-11-25,
+ * {@link SleepSnapshot}), a fleet command (2026-11-25, a reserve's call) - and of those only one with this phone's key where the
  * packet carries one, and the check-in's answer (it carries none) only from the PC the phone checks in with. Before, the
  * kind alone was enough: any datagram that began with one of those bytes kept the phone awake 3 s, key or not.
  * <p>
@@ -34,7 +35,8 @@ public final class SleepWake {
     /** A kind of packet that may concern a sleeping phone (the byte compares of before). */
     public static boolean kind(byte type) {
         return type == UdpCommon.Connect || type == PacketIds.SLEEP_ANSWER || type == FleetProtocol.MODE
-                || type == Observe.OBSERVE || type == Observe.STOP || type == PacketIds.SPECTATE_PILOT_QUERY;
+                || type == Observe.OBSERVE || type == Observe.STOP || type == PacketIds.SPECTATE_PILOT_QUERY
+                || type == SleepSnapshot.GET || type == FleetCmd.PACKET;
     }
 
     /**
@@ -47,9 +49,14 @@ public final class SleepWake {
         byte type = d[0];
         if (type == PacketIds.SLEEP_ANSWER) return fromLastPc && len >= 2;
         if (type == UdpCommon.Connect) return gate.keyMatches(d, len, 4);
-        if (type == FleetProtocol.MODE || type == Observe.OBSERVE || type == Observe.STOP || type == PacketIds.SPECTATE_PILOT_QUERY) {
+        // 2026-11-25: a PC's ask for the camera picture (SleepSnapshot.GET) - awake while its pieces leave
+        if (type == FleetProtocol.MODE || type == Observe.OBSERVE || type == Observe.STOP || type == PacketIds.SPECTATE_PILOT_QUERY
+                || type == SleepSnapshot.GET) {
             return gate.keyMatches(d, len, 1);
         }
+        // 2026-11-25 (test day, AG-PHONE): a fleet command - CALL RESERVE's LAUNCH to a reserve asleep only asks the
+        // power mode's thread to wake it; without the packet lock the phone could sleep again before that ran
+        if (type == FleetCmd.PACKET) return gate.fleetKeyMatches(d, len);
         return false;
     }
 }

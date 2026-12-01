@@ -183,6 +183,23 @@ final class TourTraces {
         return deleted;
     }
 
+    /**
+     * 2026-11-27 Q-99 demo (the DEMO bench scene, demo-2323: an overwatch clip of a demo drone left in Documents after End
+     * demo, "being used by another process"): the tour's files looked for and deleted again after each wait - a clip
+     * still being written when the clean-up ran (OverwatchHub.drop closes it on the hub's own thread a moment later, then
+     * writes its .properties) goes once it is closed. Off the Swing thread.
+     * @return what is still there after the last wait
+     */
+    List<Path> deleteAgain(Path videosDir, Path clipsRoot, long... waitsMs) throws InterruptedException {
+        List<Path> left = List.of();
+        for (long w : waitsMs) {
+            Thread.sleep(w);
+            delete(filesToDelete(videosDir, clipsRoot, System.currentTimeMillis()), (f, e) -> { });
+            left = filesToDelete(videosDir, clipsRoot, System.currentTimeMillis());
+        }
+        return left;
+    }
+
     void restoreLastPosition() throws IOException {
         if (!flown || lastPosition == null) return;
         if (lastPositionBefore == null) Files.deleteIfExists(lastPosition);

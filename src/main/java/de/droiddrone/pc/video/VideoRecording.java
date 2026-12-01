@@ -33,8 +33,13 @@ final class VideoRecording {
     private static final Object REC_STOP = new Object();
     /** A (re)started stream's config came: the file ends, the next one is of this config. */
     private record RecNewFile(VideoPipeline.Config config) {}
-    /** A restarted stream goes on under the config in hand (the same came again, or none came): no new file. */
+    /** A restarted stream goes on under the config in hand (the same came again): on in the file in hand (F-107). */
     private static final Object REC_SAME_CONFIG = new Object();
+    /**
+     * A restarted stream's config never came: it goes on under the config in hand, in a file of its own - it may be
+     * another size whose config was lost, and its frames would spoil the file in hand (2026-11-25, AG-REC).
+     */
+    private static final Object REC_NO_CONFIG = new Object();
     /** About 3 s of video and its sound (47 AAC frames a second beside 30 pictures). */
     static final int RECORD_QUEUE = 480;
     /**
@@ -268,9 +273,14 @@ final class VideoRecording {
         record(new RecNewFile(config));
     }
 
-    /** A restarted stream goes on under the config in hand: its held frames go into the file of it. */
+    /** A restarted stream goes on under the config in hand, which came again: its held frames go on in the file in hand. */
     void sameConfig() {
         record(REC_SAME_CONFIG);
+    }
+
+    /** A restarted stream's config didn't come: its held frames begin a file of their own, of the config in hand. */
+    void noConfig() {
+        record(REC_NO_CONFIG);
     }
 
     /** The HUD's figures for a frame shown (decode thread), for the CSV next to the recording. */
@@ -329,11 +339,11 @@ final class VideoRecording {
     }
 
     /**
-     * The record thread. A file starts at a key frame. A restarted stream (its key frame 1) ends the file in hand at
-     * once, and its first frames are held until its config comes (1.0.49): a new file of that config starts with
-     * them - or, when the config in hand stays (REC_SAME_CONFIG, or none came in RECORD_HOLD_MS), they go into a file
-     * of it. Before, the new stream's key frame went into the old file (another config) and the new file waited for
-     * the next key frame, 2-10 s.
+     * The record thread. A file starts at a key frame. A restarted stream's first frames (from its key frame 1) are
+     * held until its config comes (1.0.49): a new file of that config starts with them - or, when the config in hand
+     * came again (REC_SAME_CONFIG), they go on in the file in hand (F-107, 2026-11-25); when none came (REC_NO_CONFIG,
+     * or none in RECORD_HOLD_MS) they begin a file of the config in hand. Before, the new stream's key frame went into
+     * the old file (another config) and the new file waited for the next key frame, 2-10 s.
      */
     private void recordLoop(Recording r) {
         StreamRecorder recorder = null;
@@ -369,8 +379,11 @@ final class VideoRecording {
                     }
                     continue;
                 }
-                if (item == REC_SAME_CONFIG) {
-                    if (held != null) for (RecFrame h : held) recorder = write(r, recorder, h, fileConfig);
+                if (item == REC_SAME_CONFIG || item == REC_NO_CONFIG) {
+                    if (held != null) {
+                        if (item == REC_NO_CONFIG) recorder = endFile(r, recorder);
+                        for (RecFrame h : held) recorder = write(r, recorder, h, fileConfig);
+                    }
                     held = null;
                     continue;
                 }
@@ -379,7 +392,9 @@ final class VideoRecording {
                     continue;
                 }
                 if (item instanceof RecAudio a) {
-                    long pts = recorder == null ? -1 : recorder.writeAudio(a.data(), a.config(), a.arrivedMs());
+                    // not while a restart's frames are held (F-107: the file stays open meanwhile): sound ahead of them
+                    // would go out of order with the pictures - left out, as when the file was closed for the wait
+                    long pts = recorder == null || held != null ? -1 : recorder.writeAudio(a.data(), a.config(), a.arrivedMs());
                     if (pts >= 0 && r.tapOpen) tap(t -> t.audio(a.data(), pts));
                     continue;
                 }
@@ -390,13 +405,14 @@ final class VideoRecording {
                         held.add(f);
                         continue;
                     }
-                    for (RecFrame h : held) recorder = write(r, recorder, h, fileConfig); // no config came: as the decoder does
+                    recorder = endFile(r, recorder); // no config came (REC_NO_CONFIG): a file of its own
+                    for (RecFrame h : held) recorder = write(r, recorder, h, fileConfig); // under the config in hand, as the decoder does
                     held = null;
                 }
-                if (f.streamStart() && f.keyFrame() && !configCame) { // a restart whose config hasn't come: not into this file
-                    if (recorder != null) closeFile(recorder);
-                    recorder = null;
-                    tapEnded(r);
+                if (f.streamStart() && f.keyFrame() && !configCame) { // a restart whose config hasn't come: held for it
+                    // 2026-11-25 (test day, AG-REC): F-107 - the file in hand stays open: another config ends it (RecNewFile),
+                    // the same one again goes on in it, none at all ends it (REC_NO_CONFIG). It was closed here, so every
+                    // restart at the same size (a tier's step, a resent config) began a new file: three files in 22 s
                     held = new ArrayList<>();
                     held.add(f);
                     continue;
@@ -440,6 +456,14 @@ final class VideoRecording {
             tapEnded(r);
             file = null;
         }
+    }
+
+    /** The file in hand closed (none: nothing to do); the next one starts at a key frame. @return null */
+    private StreamRecorder endFile(Recording r, StreamRecorder recorder) {
+        if (recorder == null) return null;
+        closeFile(recorder); // F-106: a part that got nothing on the disk is deleted
+        tapEnded(r);
+        return null;
     }
 
     /**

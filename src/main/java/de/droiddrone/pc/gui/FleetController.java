@@ -59,6 +59,31 @@ final class FleetController {
             return own;
         }
 
+        /** Fleet FD-2 / FL-10: the drone's fleet state - TRANSIT, YOUR TURN, IN GROUP, CLIMBING ... - or null. */
+        default String fleetState(String phone) {
+            return null;
+        }
+
+        /** Fleet AL-1: marked SAFE TO AUTOLAUNCH (its row gets the map's launch badge, 2026-11-24). */
+        default boolean safeToLaunch(String phone) {
+            return false;
+        }
+
+        /** 2026-11-24 (the pilot): the drone's height, m above its home, for its row; NaN: not known. */
+        default double heightOf(String phone) {
+            return Double.NaN;
+        }
+
+        /** In a lead's group (its row gets the follower sign). */
+        default boolean isFollower(String phone) {
+            return false;
+        }
+
+        /** Called or autolaunched and not up yet: the TAKEOFF sign (FleetOps.takingOff). */
+        default boolean takingOff(String phone) {
+            return false;
+        }
+
         /** The phone's camera pose when this PC was last connected to it, standing (null: none known). */
         default CameraFootprint.Pose lastPose(String phone) {
             return null;
@@ -227,6 +252,7 @@ final class FleetController {
 
     /** A sleeping phone's check-in (any thread): its queued fleet mode to send ahead of the answer, or null. */
     byte[] hello(String ip, byte[] hello) {
+        ip = de.droiddrone.pc.NameService.sleeperAddress(ip, hello, config.getKey(), names); // the SITL lab's 127.0.0.1
         String name = names.nameAt(ip);
         FleetManager f = fleet;
         if (name == null || f == null) return null;
@@ -239,6 +265,7 @@ final class FleetController {
 
     /** The phone took a queued mode: the lists follow at once, not at its next word. */
     void taken(FleetManager.Wanted w) {
+        tookLately.put(w.phone().toLowerCase(Locale.ROOT), new Took(w.mode(), w.intervalMin(), System.currentTimeMillis())); // F-199
         boolean overwatching = w.mode() == ControlLink.POWER_OVERWATCH && w.owToken() != 0;
         if (overwatching && !overwatch.taken(w.owToken())) {
             // 1.0.64: its token is the one in force from now. Not expected: queued before a restart - or in force
@@ -279,6 +306,23 @@ final class FleetController {
     /** 1.0.71: what this PC last knew of every phone, on disk (null: not kept - the tests). */
     private volatile de.droiddrone.pc.LastKnown lastKnown;
 
+    /** Fleet PRD AP-1: the drone's flight controller type as last connected (ARDU, BTFL ...), or null: never connected here. */
+    static String fcOf(de.droiddrone.pc.LastKnown store, String phone) {
+        de.droiddrone.pc.LastKnown.Entry k = store == null ? null : store.get(phone);
+        return k == null || k.fc().isEmpty() ? null : k.fc();
+    }
+
+    /**
+     * The type FLEET shows for this phone: a virtual drone's by what it is - DEMO's ArduPilot ones ARDU, and (2026-11-30,
+     * suspected issues 4 and 6) the virtual fleet's own (VirtualDrone, a virtual Betaflight) BTFL: with no type GROUP
+     * FLIGHT offered them to follow, the right-click to autolaunch - else as last connected here.
+     */
+    static String fcOf(Names.Entry e, de.droiddrone.pc.LastKnown store) {
+        if (e.isVirtual() && de.droiddrone.pc.fleet.ArduShow.DEVICE.equals(e.device())) return de.droiddrone.common.FcInfo.ARDUPILOT_ID;
+        if (e.isVirtual() && de.droiddrone.pc.fleet.VirtualDrone.DEVICE.equals(e.device())) return de.droiddrone.common.FcInfo.BETAFLIGHT_ID;
+        return fcOf(store, e.name());
+    }
+
     void setLastKnown(de.droiddrone.pc.LastKnown store) {
         lastKnown = store;
         // an OUT OF ACTION drone's deep sleep stays queued until its phone is heard, however long that takes
@@ -304,9 +348,32 @@ final class FleetController {
         if (w != null && w.mode() == ControlLink.POWER_DEEP_SLEEP && (w.flags() & FleetProtocol.FLAG_OUT_OF_ACTION) != 0) fleet.cancel(phone);
     }
 
-    /** A card's button: the mode queued for the phone - or refused, said beside the button. */
+    /**
+     * A card's button: the mode queued for the phone - or refused, said beside the button: it shakes (F-176, 2026-11-26;
+     * MainWindow.fleetRequest says its refusals itself, with requestWhy - kept off the video, and in the log).
+     */
     void request(String phone, int mode, int intervalMin, JComponent near) {
-        if (fleet == null) return;
+        String no = requestWhy(phone, mode, intervalMin);
+        if (no != null) NotPossible.say(near, near, refusalTitle(mode, no), no);
+    }
+
+    /** The words over a refusal: "ALREADY DEEP SLEEP" for the mode it is in (F-199), else "NOT NOW". */
+    static String refusalTitle(int mode, String why) {
+        return why != null && why.endsWith(ALREADY) ? "ALREADY " + FleetManager.modeName(mode) : "NOT NOW";
+    }
+
+    /**
+     * As {@link #request}, the refusal returned instead of shown (the BTR scenario's setup asks again and says why;
+     * F-176: MainWindow.fleetRequest says it at the control pressed - with request it went under the whole FLEET panel,
+     * and nothing shook).
+     */
+    String requestWhy(String phone, int mode, int intervalMin) {
+        if (fleet == null) return "no fleet";
+        // 2026-11-26 (F-218, 16:32: OVERWATCH queued for MobileYankee and MobileZulu, never taken): no phone app to take it
+        Names.Entry known = names.get(phone);
+        if (known != null && known.fleetOnly()) return FleetCards.FLEET_ONLY;
+        String in = already(phone, mode, intervalMin); // F-199
+        if (in != null) return in;
         NameService.DronePosition pos = positionOf(phone);
         String reason = PossiblyFlying.reasonNow();
         boolean flyingHere = PossiblyFlying.now() && (connectedTo(phone)
@@ -318,10 +385,7 @@ final class FleetController {
         // F-062: with the phone's own fresh "armed: not known" refused too
         String no = FleetManager.refusal(phone, pos == null ? null : pos.position(), pos == null ? -1 : now - pos.at(), flyingHere,
                 connectedTo(phone), flownElsewhere, fleet.pcBuild(phone));
-        if (no != null) {
-            new LockedNotice(near, near, "NOT NOW", no).pop();
-            return;
-        }
+        if (no != null) return no;
         int sensitivity = 0, flags = 0, owToken = 0;
         if (mode == ControlLink.POWER_OVERWATCH) {
             // as the LINK card's OVERWATCH: the drone's own detection level (OFF counts as NORMAL), its sound in the clip
@@ -340,6 +404,51 @@ final class FleetController {
         host.logLine("Fleet: " + FleetManager.modeName(mode) + " queued for " + phone + " - sent when it listens.");
         nameService.scanSoon(); // an awake phone gets it now
         refresh();
+        return null;
+    }
+
+    /** F-199: what each phone (lower case) last took from this PC's queue: the mode, its check-in interval, when (wall ms). */
+    private record Took(int mode, int intervalMin, long at) {}
+
+    private final Map<String, Took> tookLately = new ConcurrentHashMap<>();
+    /** F-199: the mode a phone took counts as the one it is in this long, whatever the books say yet. */
+    static final long JUST_TOOK_MS = 10_000;
+
+    /**
+     * F-199 (2026-11-26, the pilot's SITL session: DEEP SLEEP pressed 3 s after MobileOscar took it - its card not updated
+     * yet - was queued again, and taken a minute later; a third press said ALREADY and left that one queued): the mode
+     * the phone is in - by the sleep book, a standby left here, or the one it took in the last {@link #JUST_TOOK_MS}, the
+     * same check-in interval - is not queued again, and the same mode queued meanwhile is dropped.
+     * @return "MobileOscar is in DEEP SLEEP already." or null
+     */
+    String already(String phone, int mode, int intervalMin) {
+        if (phone == null || phone.isBlank() || fleet == null) return null;
+        String ip = names == null ? null : names.ipOf(phone);
+        Asleep a = ip == null || power == null ? null : power.asleep(ip);
+        boolean in;
+        if (mode == ControlLink.POWER_STANDBY) in = ip != null && a == null && standbyPhones.containsKey(ip);
+        else in = a != null && (mode == ControlLink.POWER_OVERWATCH || mode == ControlLink.POWER_DEEP_SLEEP)
+                && a.overwatch() == (mode == ControlLink.POWER_OVERWATCH) && a.intervalMin() == intervalMin;
+        Took t = tookLately.get(phone.toLowerCase(Locale.ROOT));
+        if (!in && t != null && t.mode() == mode && t.intervalMin() == intervalMin && System.currentTimeMillis() - t.at() < JUST_TOOK_MS) in = true;
+        if (!in) return null;
+        FleetManager.Wanted w = fleet.wanted(phone);
+        if (w != null && w.mode() == mode) cancel(phone);
+        return phone + " is in " + FleetManager.modeName(mode) + ALREADY;
+    }
+
+    /** F-199: how {@link #already}'s words end (MainWindow says them under ALREADY ...). */
+    static final String ALREADY = " already.";
+
+    /** A mode is queued for this phone, not taken yet. */
+    boolean queued(String phone) {
+        return fleet != null && fleet.wanted(phone) != null;
+    }
+
+    /** This very mode (and check-in interval) is queued for the phone, not taken yet. */
+    boolean queued(String phone, int mode, int intervalMin) {
+        FleetManager.Wanted w = fleet == null ? null : fleet.wanted(phone);
+        return w != null && w.mode() == mode && w.intervalMin() == intervalMin;
     }
 
     /**
@@ -478,6 +587,9 @@ final class FleetController {
                     was = de.droiddrone.pc.LastKnown.wasText(known.mode(), now - (heardAt > 0 ? heardAt : known.modeAt()));
                 }
             }
+            // armed with nobody at its sticks: the map's sign of its own on the row too (2026-11-24, the pilot)
+            if ("ACTIVE".equals(badge.text()) && pos != null && Boolean.TRUE.equals(pos.position().armed()) && !pos.position().flown())
+                badge = new FleetCards.Badge(MapView.Kind.ACTIVE, FleetCards.ARMED_NO_PILOT);
             boolean marked = outOfAction.containsKey(e.name()) && !here;
             if (marked) badge = new FleetCards.Badge(MapView.Kind.OUT_OF_ACTION, "OUT OF ACTION");
             // the drone's battery per cell: live here, else what this PC last read
@@ -522,11 +634,23 @@ final class FleetController {
             if (build < 0) build = FleetProtocol.pcBuild(e.version());
             // the phone this PC flies takes its modes too (2026-11-10, the pilot: "not possible to select standby from the map")
             String note = !here && build >= 0 && build < FleetProtocol.MIN_PC_BUILD ? "Needs phone app pc." + FleetProtocol.MIN_PC_BUILD : null;
+            // fleet FD-2: TRANSIT, YOUR TURN, IN GROUP ... say why its modes wait - not RESERVE: a marked drone on the
+            // ground takes any mode (2026-11-24, the pilot: "When in reserve it must still be possible to change the mode")
+            String flightState = host.fleetState(e.name());
+            if (note == null && FleetCards.flightBlocksModes(flightState)) note = flightState;
+            if (e.fleetOnly()) note = FleetCards.FLEET_ONLY; // 2026-11-26 (F-218): no phone app - no PILOTED, no mode, ever
             if (store != null) store.battery(e.name(), pct, cellAge >= 0 && cellAge < 60_000 ? cell : Double.NaN, now);
             cards.add(new FleetCards.Card(e.name(), e.isVirtual(), badge.kind(), badge.text(), cell, cellAge, pct, charging, next, interval,
                     heardAt <= 0 ? -1 : now - heardAt, signal, fix, sats, events, clips == null ? 0 : clips[1], phoneTemp, fcTemp,
                     wanted == null ? null : FleetManager.modeName(wanted.mode()), note,
-                    wanted == null || wanted.queuedAt() <= 0 ? -1 : Math.max(0, now - wanted.queuedAt())).withWas(marked ? null : was));
+                    wanted == null || wanted.queuedAt() <= 0 ? -1 : Math.max(0, now - wanted.queuedAt())).withWas(marked ? null : was)
+                    .withFc(fcOf(e, store)) // 2026-11-30: a virtual Betaflight drone's BTFL too
+                    .withReserve(host.safeToLaunch(e.name()))
+                    .withOverdue(sleeping != null && power.checkInOverdue(sleeping, now) > 0)
+                    .withFollower(host.isFollower(e.name()))
+                    .withFlight(host.heightOf(e.name()), host.fleetState(e.name())) // the pilot: height and state on the row
+                    .withAutopilot(host.takingOff(e.name()) ? DroneIcons.AP_TAKEOFF // the map's AUTOPILOT sign (2026-11-24)
+                            : FleetCards.ARMED_NO_PILOT.equals(badge.text()) ? DroneIcons.apCodeOf(pos.position().arduMode()) : DroneIcons.AP_NONE));
         }
         return cards;
     }

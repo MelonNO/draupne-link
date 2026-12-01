@@ -33,6 +33,11 @@ import java.util.function.LongSupplier;
  * as they are. And while the flight controller says nothing yet (1.0.64: this PC's app started with the drone in the
  * air - its state takes seconds to arrive on a weak link) the start isn't taken at all: READING FC, until it is
  * known or the link has been heard for {@link #FC_READ_WAIT_MS} without it.
+ * <p>
+ * 2026-12-01 F-247 (the SITL lab: a disarmed ArduPilot drone armed at PILOT UAV, the radio's ARM already on): for an
+ * ArduPilot drone (or one not known yet) with the radio's ARM on, READING FC lasts until the state is known - the give-up
+ * sent ARM on to a drone whose state nobody knew, and ArduPilot armed on it. ARMED then: live, ARM as the radio has it
+ * (or kept on: the ARM latch); DISARMED: the ARM gate holds it (on from the start).
  */
 public class RcSession {
     /** Throttle must be at or below this before RC output starts, so a link-up never spins motors unexpectedly. */
@@ -41,8 +46,17 @@ public class RcSession {
     public static final long RESUME_WINDOW_MS = 2000;
     /** Telemetry older than this says nothing about whether the FC is armed now. */
     public static final long FC_ARMED_FRESH_MS = 2000;
-    /** What the OSD shows for a moment when the sticks went live on an armed drone (see {@link #lastResumeBanner}). */
+    /**
+     * What the OSD shows for a moment when the sticks went live on an armed drone after the link came back (see
+     * {@link #lastResumeBanner}).
+     */
     public static final String ARMED_RESUME_BANNER = "LINK BACK - ARMED - STICKS LIVE";
+    /**
+     * 2026-11-27 B12 (Q-99 demo; the DEMO bench scene: a fresh CONNECT to the wedge's armed lead said LINK BACK): the same
+     * moment with no link that came back - a first CONNECT to an armed drone, the radio back after a gap. The words and the
+     * rule are ARMED_RESUME_BANNER's; only LINK BACK is left out.
+     */
+    public static final String ARMED_START_BANNER = "ARMED - STICKS LIVE";
     /**
      * 1.0.64: with the flight controller's armed state unknown, the sticks don't start before the link has been heard
      * this long without a word of it (see {@link #waitingFor}: READING FC). Then as before: a drone that never says.
@@ -118,6 +132,11 @@ public class RcSession {
     private final long fcReadWaitMs;
     /** The link was up at the last tick; when that tick was (0: none yet). */
     private boolean linkWasUp;
+    /**
+     * 2026-11-27 B12 (Q-99 demo): the link was lost on this session - unheard, or given up after it was up - and the sticks
+     * haven't gone live on an armed drone since: that start says LINK BACK. A first CONNECT, a STANDBY's wake: not.
+     */
+    private boolean linkLost;
     private long lastTickAt;
     /** How long the link has been heard with the flight controller's armed state unknown, ms (0 while it is known). */
     private long fcUnknownHeardMs;
@@ -225,6 +244,7 @@ public class RcSession {
 
     /** No sticks on this link now (given up, or paused): what was watched on it is over, the next start is a new one. */
     private void linkDown() {
+        armLatch = false; // S1: the next start decides it anew
         linkWasUp = false;
         readingFc = false;
         lossWatch = false;
@@ -359,18 +379,537 @@ public class RcSession {
         return fcDisarmedNow.getAsBoolean();
     }
 
+    /** What the OSD shows for a moment when the sticks went live on the group's new lead (see {@link #handedOver}). */
+    public static final String NEW_LEAD_BANNER = "NEW LEAD - STICKS LIVE";
+    /** The hand-over's word lasts this long at most: the link's own telemetry is there by then. */
+    public static final long HANDED_OVER_MS = 3000;
+    /** Until when (this session's clock) the group's report counts as the FC's armed state; 0: never. */
+    private volatile long handedOverUntil;
+
+    /**
+     * Fleet FL-6 / FL-5: this session is the group's new lead, which its fleet report (FleetStatus, fresh: see
+     * LeadHandover.flying) said armed and flying. Until the link's own telemetry says armed or disarmed - for
+     * {@link #HANDED_OVER_MS} at most - that counts as armed: the sticks go live at once, as they are, as after a link
+     * loss in the air. Telemetry that says DISARMED wins at once.
+     */
+    public void handedOver() {
+        handedOverUntil = clock.getAsLong() + HANDED_OVER_MS;
+    }
+
+    /** F-134: the radio's GPS RESCUE switch as this session last had it (null: not seen yet). */
+    public Boolean rescueSwitch() {
+        return rescueKnown ? rescueWas : null;
+    }
+
+    /**
+     * F-134 (2026-11-25, the lab's BTR scene): a hand-over's new session starts from the switch's last position on the
+     * old one - the same radio flies both. Before, a GPS RESCUE flipped on during the hand-over was the new session's
+     * first position - "where it was", no flip - and no RTL went out: the last drone never came home.
+     * Q-37 (2026-11-25, the pilot): the position carried is no flip and no mode asked - a switch already on at DISCARD
+     * LEAD sends the new lead nothing and doesn't stop its way out; only a flip from here counts.
+     */
+    public void carryRescueSwitch(boolean on) {
+        rescueWas = on;
+        rescueKnown = true;
+    }
+
+    /**
+     * 2026-11-24, the pilot: "GPS rescue button does nothing" - Betaflight's GPS RESCUE switch has no ArduPilot twin set
+     * up. On an ArduPilot drone (armGateOn) that is armed: the switch turned on sends RTL; turned off, the mode the mode
+     * switch is at - as ArduPilot's own RTL switch (RCx_OPTION 4) does. Frame indexes (4 = AUX1); below 4: none.
+     */
+    private volatile int rescueIndex = -1, modeSwitchIndex = -1;
+    private volatile java.util.function.IntConsumer rescueMode;
+    private volatile boolean rescueWas, rescueKnown;
+    /** F-118: the GPS RESCUE switch is on now; when the pilot last flipped it (clock ms; 0: not in this session). */
+    private volatile boolean rescueOnNow;
+    private volatile long rescueMovedAt;
+
+    /** @param mode sends the mode to the FC (once per flip: F-085's sending again was taken out, the pilot rejected it) */
+    public void setArduRescue(int rescueIndex, int modeSwitchIndex, java.util.function.IntConsumer mode) {
+        this.rescueIndex = rescueIndex >= 4 ? rescueIndex : -1;
+        this.modeSwitchIndex = modeSwitchIndex >= 4 ? modeSwitchIndex : -1;
+        this.rescueMode = mode;
+    }
+
+    /** ArduPilot's mode for a mode switch value: FLTMODE1..6's bands, the modes Drone setup puts there. */
+    static int modeAt(int pwm) {
+        return de.droiddrone.pc.setup.ardu.ArduPlan.DEFAULT_MODES[modeBand(pwm)];
+    }
+
+    /** The FLTMODE band (0..5) a mode switch value is in (public, 2026-11-26 Q-99 flyable demo: its drones read it so). */
+    public static int modeBand(int pwm) {
+        return pwm <= 1230 ? 0 : pwm <= 1360 ? 1 : pwm <= 1490 ? 2 : pwm <= 1620 ? 3 : pwm <= 1749 ? 4 : 5;
+    }
+
+    /**
+     * F-215 (2026-11-26, the SITL lab: MobileLima at 12:54:20): a mode switch position reaches an ArduPilot drone not
+     * known DISARMED only once it has stood this long. ArduPilot takes any position that stands 200 ms (its switch
+     * debounce): the pilot's flick from POS HOLD down and up again stood 0.28 s at the bottom - ACRO, the roll and pitch
+     * sticks half out - and the drone rolled past 90 deg and hit the ground at 24.5 m/s. 400 ms: twice ArduPilot's, so a
+     * flick never gets there, and a mode chosen on purpose comes 0.4 s later.
+     */
+    public static final long MODE_SETTLE_MS = 400;
+
+    /**
+     * F-215 / Q-94 (2026-11-26, the pilot's answer): the modes a mode kept after a take-over in the air ends at, and the only
+     * ones this PC sends a drone for its mode switch by command (a hold's end, a flick's re-select, GPS RESCUE off, the
+     * pilot's mode again): GPS modes that hold the drone where it is. Never ACRO or STABILIZE - the sticks as they lay
+     * while it flew in GUIDED fly it at once, and STABILIZE with the throttle at the bottom stops the motors of the POS
+     * HOLD after it (ArduPilot's auto_armed). The pilot's answer is this one line; the OSD's and the log's words name POS
+     * HOLD ({@link #MODE_KEPT}).
+     */
+    static final int[] HOLD_ENDS_AT = {de.droiddrone.pc.ArduModes.POSHOLD, de.droiddrone.pc.ArduModes.LOITER};
+
+    /** F-215: a mode {@link #HOLD_ENDS_AT} has. */
+    static boolean holdEndsAt(int mode) {
+        for (int m : HOLD_ENDS_AT) if (m == mode) return true;
+        return false;
+    }
+
+    /** F-215: the mode sent by command for the switch's mode - itself if {@link #HOLD_ENDS_AT} has it, else LOITER (-1: -1). */
+    static int byCommand(int switchMode) {
+        return switchMode < 0 ? -1 : holdEndsAt(switchMode) ? switchMode : de.droiddrone.pc.ArduModes.LOITER;
+    }
+
+    /**
+     * F-114 (2026-11-25, the lab retest): the radio's mode switch - where it stands and when the pilot last moved it.
+     * ArduPilot takes the switch's mode as the pilot's sticks reach a drone it wasn't flying (DISCARD LEAD's new lead
+     * left GUIDED for POS HOLD 1.2 s after the hand-over, and its way out of the group was refused); FleetOps may take
+     * GUIDED back for that way out only while the pilot hasn't moved the switch.
+     */
+    static final class ModeSwitchWatch {
+        private int band = -1;
+        private volatile long movedAt;
+        private volatile int mode = -1;
+        /**
+         * F-215 (2026-11-26): when the switch came to the band it is in; the band it last stood in for MODE_SETTLE_MS
+         * (the first one seen at once) and its mode; it left that band since and hasn't stood still yet; the settles after
+         * a move, counted (each acts once); whether the last of them came back to the band it had left (a flick).
+         */
+        private long bandSince;
+        private int settledBand = -1;
+        private volatile int settledMode = -1;
+        private volatile boolean away;
+        private volatile int settles;
+        private volatile boolean settledBack;
+
+        /** A frame; index: the mode switch's frame index (4 = AUX1; below 4: none). The first position seen is no move. */
+        void frame(short[] ch, int index, long now) {
+            if (ch == null || index < 4 || index >= ch.length) return;
+            int b = modeBand(ch[index]);
+            if (band < 0) { // the first position seen: no move, and where it stands
+                settledBand = b;
+                settledMode = de.droiddrone.pc.setup.ardu.ArduPlan.DEFAULT_MODES[b];
+                bandSince = now;
+            } else if (b != band) {
+                movedAt = now;
+                bandSince = now;
+                away = true;
+            }
+            band = b;
+            mode = de.droiddrone.pc.setup.ardu.ArduPlan.DEFAULT_MODES[b];
+            if (away && now - bandSince >= MODE_SETTLE_MS) { // F-215: it stands - back where it was, or somewhere new
+                settledBack = b == settledBand;
+                settledBand = b;
+                settledMode = mode;
+                away = false;
+                settles++;
+            }
+        }
+
+        /** When the pilot last moved it (clock ms; 0: not in this session). */
+        long movedAt() {
+            return movedAt;
+        }
+
+        /** ArduPilot's mode at the switch's position (-1: not known). */
+        int mode() {
+            return mode;
+        }
+
+        /** F-215: the switch stands where it last settled - not on its way anywhere. */
+        boolean settled() {
+            return band >= 0 && !away;
+        }
+
+        /** F-215: ArduPilot's mode where the switch last stood MODE_SETTLE_MS (the first position seen counts; -1: none). */
+        int settledMode() {
+            return settledMode;
+        }
+
+        /** F-215: how many times it came to stand after a move (this session). */
+        int settles() {
+            return settles;
+        }
+
+        /** F-215: the last settle came back to the band the switch had left: a flick. */
+        boolean settledBack() {
+            return settledBack;
+        }
+    }
+
+    private final ModeSwitchWatch modeSwitch = new ModeSwitchWatch();
+    private volatile int modeSwitchAt = -1;
+
+    /** The radio's mode switch, as a frame index (4 = AUX1); below 4: none. */
+    public void setModeSwitchIndex(int index) {
+        modeSwitchAt = index >= 4 ? index : -1;
+    }
+
+    /** F-114: when the pilot last moved the mode switch in this session (MonoClock ms; 0: not moved). */
+    public long modeSwitchMovedAt() {
+        return modeSwitch.movedAt();
+    }
+
+    /**
+     * F-114: ArduPilot's mode at the mode switch's position (-1: not known). F-215 (2026-11-26): where it stands - a
+     * position passed on the way never reaches ArduPilot, so it is never the drone's mode "that came with the sticks".
+     */
+    public int modeSwitchMode() {
+        return modeSwitch.settledMode();
+    }
+
+    /**
+     * F-118: the mode the pilot's radio asks now (FleetOps sends it again over a way out's late GUIDED; -1: not known):
+     * RTL while GPS RESCUE is on, else LOITER while a taken-over mode is kept (Q-36: what its off sent), else the mode
+     * switch's. Q-37 (2026-11-25): RTL only if the mode switch hasn't moved since its flip - a GPS RESCUE on since before
+     * DISCARD LEAD is no ask of the new lead, and the switch moved since is the pilot's latest (ArduPilot flies it).
+     * F-215 (2026-11-26): it goes by command (FleetOps' pilotModeAgain), so as every mode sent for the switch: where the
+     * switch stands, never a position passed on the way, and only a mode {@link #HOLD_ENDS_AT} has - LOITER for ACRO or
+     * STABILIZE ({@link #byCommand}).
+     */
+    public int pilotModeNow() {
+        if (rescueOnNow && rescueMovedAt >= modeSwitch.movedAt()) return de.droiddrone.pc.ArduModes.RTL;
+        if (modeKeptNow(fcArmedNow.getAsBoolean() || clock.getAsLong() < handedOverUntil)) return de.droiddrone.pc.ArduModes.LOITER;
+        return byCommand(modeSwitch.settledMode());
+    }
+
+    /**
+     * F-118 (2026-11-25, the lab's BTR scene): the pilot asked a mode of the radio since then (MonoClock ms): moved the
+     * mode switch or flipped GPS RESCUE. DISCARD LEAD's new lead is then the pilot's - its way out of the group stops,
+     * and GUIDED is never taken back over it. Q-37 (2026-11-25, the pilot): "GPS RESCUE is on" no longer counts - one
+     * already on at DISCARD LEAD (the old lead sent home with it) cut the new lead's way out, and 3 s later it got RTL.
+     */
+    public boolean pilotAskedModeSince(long since) {
+        return pilotAskedModeSince(modeSwitch.movedAt(), rescueMovedAt, since);
+    }
+
+    static boolean pilotAskedModeSince(long modeMovedAt, long rescueMovedAt, long since) {
+        return modeMovedAt > 0 && modeMovedAt >= since || rescueMovedAt > 0 && rescueMovedAt >= since;
+    }
+
+    /**
+     * The rescue switch this frame: RTL on, the mode switch's mode off (LOITER while a taken-over mode is kept, Q-36;
+     * armed ArduPilot drones only) - sent once, on the flip, while the FC is known armed (or a new lead just handed over,
+     * F-134). 2026-11-25 (test day, AG-TIDY): F-085's sending again until telemetry showed the mode, and its NOT
+     * CONFIRMED on the OSD, were taken out (the pilot rejected them) - their leftovers with them.
+     */
+    private void rescue(short[] ch, boolean fcArmed, boolean fcDisarmed, long now) {
+        java.util.function.IntConsumer m = rescueMode;
+        int i = rescueIndex;
+        if (m == null || ch == null || i < 4 || i >= ch.length || !armGateOn.getAsBoolean()) return;
+        boolean on = ch[i] > ArmThrottleGate.ON_ABOVE_US;
+        rescueOnNow = on;
+        // F-085 taken out (2026-11-25, the pilot rejected it): no resending until the mode shows, no NOT CONFIRMED - the
+        // switch acts on its flip, once, while the FC is known armed, as before
+        if (rescueKnown && on != rescueWas) {
+            rescueMovedAt = now; // F-118: the pilot asked a mode
+            // F-134: a new lead just handed over counts as armed for it too, as for its sticks (its group said it flies)
+            if (fcArmed || !fcDisarmed && now < handedOverUntil) {
+                int mi = modeSwitchIndex;
+                // Q-36 (2026-11-25, the pilot: "LOITER"): off while a taken-over mode is kept (Q-4) sent the switch's mode
+                // - ACRO or STABILIZE perhaps, the throttle low: the very case Q-4 keeps out. LOITER until the switch moves
+                boolean kept = !on && modeKeptNow(true);
+                // F-215 (2026-11-26): off is the switch's mode where it stands (not a position passed on the way), and by
+                // command only a mode HOLD_ENDS_AT has - LOITER for ACRO or STABILIZE, which only the switch itself gives
+                int sw = mi >= 4 && mi == modeSwitchAt && modeSwitch.settledMode() >= 0 ? modeSwitch.settledMode()
+                        : mi >= 4 && mi < ch.length ? modeAt(ch[mi]) : de.droiddrone.pc.ArduModes.POSHOLD;
+                int mode = on ? de.droiddrone.pc.ArduModes.RTL : kept ? de.droiddrone.pc.ArduModes.LOITER : byCommand(sw);
+                events.accept(on ? "GPS RESCUE on: RTL." : kept ? "GPS RESCUE off: LOITER (mode kept)."
+                        : mode != sw ? "GPS RESCUE off: LOITER - " + de.droiddrone.pc.ArduModes.name(sw, 2) + " only by the mode switch."
+                        : "GPS RESCUE off: " + de.droiddrone.pc.ArduModes.name(mode, 2) + "."); // 2 = MAV_TYPE_QUADROTOR
+                // 2026-11-26 (lab-1710, lab-unattended): not within ArduPilot's own switch debounce of a mode channel
+                // change this PC sent - that change would take its mode over it (rescueAfterModeOut)
+                rescuePending = -1;
+                if (modeOutChangedAt != 0 && now - modeOutChangedAt < RESCUE_AFTER_MODE_OUT_MS) {
+                    rescuePending = mode;
+                    rescuePendingAt = modeOutChangedAt + RESCUE_AFTER_MODE_OUT_MS;
+                } else {
+                    m.accept(mode);
+                }
+            }
+        }
+        rescueWas = on;
+        rescueKnown = true;
+    }
+
+    /**
+     * 2026-11-26 (lab-1710, lab-unattended): GPS RESCUE's mode is sent no sooner than this after the mode channel's value
+     * going out changed band - and RTL again this long after any such change while GPS RESCUE is the pilot's latest ask.
+     * ArduPilot takes a mode switch position that has stood 200 ms (its debounce) as a mode of its own, over any mode a
+     * command set meanwhile: the take-over's hold ended with POS HOLD by command and the switch's 2000 out (17:34:07.667,
+     * the app's clock), the pilot's GPS RESCUE 56 ms later sent RTL (ArduPilot: RTL by GCS at 17:34:07.037), and 171 ms
+     * after it ArduPilot's switch debounce gave POS HOLD by RC (17:34:07.208, ModeReason RC_COMMAND) - the drone hung in
+     * POS HOLD for 5 min with GPS RESCUE on; the scene's "RTL lands it" timed out. {@link #MODE_SETTLE_MS}: twice
+     * ArduPilot's debounce, as for the switch itself - a margin for the frame's and the command's ways to the drone. Once
+     * per flip or change, never sent again until the mode shows (F-085's way, which the pilot rejected).
+     */
+    static final long RESCUE_AFTER_MODE_OUT_MS = MODE_SETTLE_MS;
+    /** When the mode channel's value going out last changed band, from "ignore" too (clock ms; 0: not in this session). */
+    private long modeOutChangedAt;
+    /** The mode channel's value as it last went out (MODE_CHANNEL_KEPT: "ignore"), once one has (the session's first is no change). */
+    private short modeOutWas;
+    private boolean modeOutSeen;
+    /** A GPS RESCUE mode waiting out ArduPilot's debounce of a mode channel change (-1: none), and when it goes. */
+    private int rescuePending = -1;
+    private long rescuePendingAt;
+
+    /**
+     * 2026-11-26 (lab-1710): after a frame went out - a mode channel change in it (its band, or a value after "ignore") holds
+     * a GPS RESCUE mode waiting back until ArduPilot has acted on it, and asks RTL again after it while GPS RESCUE is the
+     * pilot's latest ask (on, flipped since the mode switch last moved: pilotModeNow's rule); a waiting mode due goes now,
+     * if its flip still stands and the FC isn't known disarmed. The session's first value is no change: what ArduPilot had
+     * before it isn't known, and a drone whose switch nobody moved gets no mode of it.
+     */
+    private void rescueAfterModeOut(short[] out, boolean fcArmed, boolean fcDisarmed, long now) {
+        int i = modeSwitchAt;
+        if (out != null && i >= 4 && i < out.length) {
+            short v = out[i];
+            if (v != MODE_CHANNEL_KEPT && modeOutSeen && (modeOutWas == MODE_CHANNEL_KEPT || modeBand(v) != modeBand(modeOutWas))) {
+                modeOutChangedAt = now;
+                if (rescuePending >= 0) rescuePendingAt = now + RESCUE_AFTER_MODE_OUT_MS;
+                else if (rescueOnNow && rescueMovedAt > 0 && rescueMovedAt >= modeSwitch.movedAt()) {
+                    rescuePending = de.droiddrone.pc.ArduModes.RTL;
+                    rescuePendingAt = now + RESCUE_AFTER_MODE_OUT_MS;
+                }
+            }
+            modeOutWas = v;
+            modeOutSeen = true;
+        }
+        if (rescuePending < 0 || now < rescuePendingAt) return;
+        int mode = rescuePending;
+        rescuePending = -1;
+        // the flip still the pilot's latest: GPS RESCUE as it was flipped, the mode switch not moved since
+        boolean stands = (mode == de.droiddrone.pc.ArduModes.RTL) == rescueOnNow && rescueMovedAt >= modeSwitch.movedAt();
+        java.util.function.IntConsumer m = rescueMode;
+        if (stands && m != null && !fcDisarmed && (fcArmed || now < handedOverUntil)) m.accept(mode);
+    }
+
+    /** ArduPilot's arm rule as Betaflight's (ArmThrottleGate), and whether it applies now (an ArduPilot drone); null: none. */
+    private volatile ArmThrottleGate armGate;
+    private volatile BooleanSupplier armGateOn = () -> false;
+    /** The radio's ARM switch as it came this frame, before the gate (ArduPilot's AUX). */
+    private volatile boolean arduArmOn;
+
+    /**
+     * 2026-12-01 F-247 (the SITL lab): an ArduPilot drone, as its MAVLink records say (setArduArmGate's supplier) or the
+     * phone's FcInfo, which says so as soon as the phone has found the FC. Phone apps before pc.66 send ArduPilot's
+     * first record only once they have read its whole config - seconds after the pilot's stick frames can reach it: the
+     * gate was off then, and an ARM turned on in that time went through unjudged.
+     */
+    private boolean arduGateOn() {
+        if (armGateOn.getAsBoolean()) return true;
+        de.droiddrone.common.FcInfo f = link == null ? null : link.getFcInfo();
+        return f != null && (f.getFcVariant() == de.droiddrone.common.FcInfo.FC_VARIANT_ARDUPILOT
+                || f.getFcVariant() == de.droiddrone.common.FcInfo.FC_VARIANT_PX4);
+    }
+
+    /** 2026-12-01 F-247: the phone's FcInfo says Betaflight or INAV - not ArduPilot: its own ARM rules judge an ARM. */
+    private boolean knownNotArdu() {
+        if (armGateOn.getAsBoolean()) return false;
+        de.droiddrone.common.FcInfo f = link == null ? null : link.getFcInfo();
+        return f != null && (f.getFcVariant() == de.droiddrone.common.FcInfo.FC_VARIANT_BETAFLIGHT
+                || f.getFcVariant() == de.droiddrone.common.FcInfo.FC_VARIANT_INAV);
+    }
+
+    /**
+     * 2026-12-01 F-247: the radio's ARM is on (the ARM gate's channel, as the radio has it - not as the gate lets it out)
+     * for a drone that is ArduPilot, or not known yet - the sticks wait for its state (see the class comment): never the
+     * give-up's ARM on to a drone nobody knows, nor the gate's ARM OFF (it would disarm one in the air).
+     */
+    private boolean arduArmOnStateUnknown(boolean radioArmOn) {
+        return armGate != null && radioArmOn && !knownNotArdu();
+    }
+
+    /**
+     * 2026-11-24 (the pilot: "When connecting to a drone that is armed such a drone loitering the drone gets dissarmed in
+     * air" - SITL: ARM switch, 44 m up): the sticks went live at once on an armed drone, as the radio had them, and a
+     * radio with ARM off sent the drone ARM OFF. Taken over armed with the radio's ARM off, ARM now goes out ON (as the
+     * drone has it) until the pilot turns ARM on - from then on the switch is the pilot's again, OFF disarms. Let go
+     * too when the flight controller says DISARMED (landed).
+     */
+    private volatile boolean armLatch;
+    /** The last frame given to the link (tests). */
+    private volatile short[] lastSent;
+
+    short[] lastSent() {
+        return lastSent;
+    }
+
+    private int latchIndex = -1;
+    private short latchValue;
+
+    public static final String ARM_LATCH = "ARMED DRONE, ARM SWITCH OFF: KEPT ARMED - TURN ARM ON";
+
+    /** ARM is kept on for an armed drone taken over with the radio's ARM off: the words for the pilot; null: not. */
+    public String armLatchWhy() {
+        return armLatch ? ARM_LATCH : null;
+    }
+
+    /** Where ARM is in the frame, its ON value, and whether the radio has it on: {index, on value, on 1/0}; null: not known. */
+    private int[] armOf(short[] ch) {
+        ArmThrottleGate g = armGate;
+        // 2026-12-01 F-247: ArduPilot as the gate counts it (its FcInfo too), so the latch reads the gate's channel
+        if (g != null && arduGateOn() && g.armIndex() < ch.length) {
+            return new int[]{g.armIndex(), 2000, ch[g.armIndex()] > ArmThrottleGate.ON_ABOVE_US ? 1 : 0};
+        }
+        ArmSwitch a = armSwitch;
+        if (a == null || a.isUnknown(ch) || a.channel() >= ch.length || a.ranges().isEmpty()) return null;
+        int[] r = a.ranges().get(0);
+        return new int[]{a.channel(), (r[0] + r[1]) / 2, a.on(ch) ? 1 : 0};
+    }
+
+    static final String ARM_KEPT_LOG = "Armed drone, radio ARM off: kept armed. Turn ARM on to take the switch over.";
+
+    /**
+     * Going live on an armed drone: with the radio's ARM off, ARM is kept on (see armLatch). 2026-11-26 (red
+     * anArmedDroneTakenOverWithArmOffStaysArmed): called before rcEnabled is set, and says nothing itself - true: kept,
+     * the caller logs ARM_KEPT_LOG after its "sticks live" line, as before.
+     */
+    private boolean latchIfArmOff(short[] ch) {
+        int[] a = ch == null ? null : armOf(ch);
+        if (a == null || a[2] == 1) return false;
+        latchIndex = a[0];
+        latchValue = (short) a[1];
+        armLatch = true;
+        return true;
+    }
+
+    /** The frame as it goes out while ARM is kept on; the latch let go once the radio's ARM is on, or the drone disarmed. */
+    private short[] withLatch(short[] ch, boolean fcDisarmed) {
+        if (!armLatch || ch == null) return ch;
+        int[] a = armOf(ch);
+        if (fcDisarmed || a != null && a[2] == 1) {
+            armLatch = false;
+            if (!fcDisarmed) events.accept("ARM on: the switch is yours again.");
+            return ch;
+        }
+        if (latchIndex < 0 || latchIndex >= ch.length) return ch;
+        short[] out = ch.clone();
+        out[latchIndex] = latchValue;
+        return out;
+    }
+
+    /**
+     * 2026-11-24, the pilot ("it should only arm if throttle is at the bottom"): an ArduPilot drone's ARM switch (the
+     * frame's armIndex) reaches it only when turned on with the throttle at the bottom.
+     */
+    public void setArduArmGate(int armIndex, BooleanSupplier arduPilot) {
+        setArduArmGate(armIndex, -1, arduPilot);
+    }
+
+    /** As above, and the radio's PREARM switch (frame index; below 4: none) must be on when ARM is turned on. */
+    public void setArduArmGate(int armIndex, int prearmIndex, BooleanSupplier arduPilot) {
+        // S7 (review 2026-11-25): whether the radio carries PREARM is the mapping's word - seen on once let the first
+        // ARM without PREARM through
+        armGate = armIndex < 4 ? null : new ArmThrottleGate(armIndex, prearmIndex, prearmIndex >= 4 ? mapper.isMapped(prearmIndex) : null);
+        armGateOn = arduPilot == null ? () -> false : arduPilot;
+    }
+
+    /** ARM is held off (throttle up, PREARM off, or on from the start) - the words for the pilot; null: not held. */
+    public String armHeldWhy() {
+        ArmThrottleGate g = armGate;
+        return g == null || !g.held() ? null : g.heldForSwitch() ? ARM_HELD_SWITCH : g.heldForPrearm() ? ARM_HELD_PREARM : ARM_HELD;
+    }
+
+    public static final String ARM_HELD = "THROTTLE WAS UP: ARM OFF, THROTTLE DOWN, ARM AGAIN";
+    public static final String ARM_HELD_PREARM = "PREARM WAS OFF: ARM OFF, PREARM ON, ARM AGAIN";
+    public static final String ARM_HELD_SWITCH = "ARM SWITCH ON: TURN IT OFF FIRST";
+
+    /**
+     * What the OSD's notice line shows for this session now (MainWindow, each refresh); null: nothing. ARM held first,
+     * then ARM kept on (S10, review 2026-11-25: the latch was a log line only - ARM OFF did nothing and the pilot never
+     * saw why).
+     */
+    public String osdWhy() {
+        String held = armHeldWhy();
+        return held != null ? held : armLatchWhy();
+    }
+
+    /** The radio's ARM switch is on (an ArduPilot drone's AUX, as the gate reads it). */
+    public boolean isArduArmSwitchOn() {
+        return armGate != null && arduGateOn() && arduArmOn; // 2026-12-01 F-247: as the gate counts ArduPilot
+    }
+
+    private volatile FleetSwitches fleetSwitches;
+    private volatile java.util.function.IntConsumer fleetSwitch = e -> { };
+
+    /** Fleet E4 / FA4: the radio's DISCARD LEAD / CALL RESERVE switches, and who hears them (must not block). */
+    public void setFleetSwitches(FleetSwitches switches, java.util.function.IntConsumer listener) {
+        fleetSwitch = listener == null ? e -> { } : listener;
+        fleetSwitches = switches;
+    }
+
     /** Called on every input tick (the RC rate); sends immediately. state is null when the joystick is gone. */
     public void onInput(Joystick.State state) {
         // judged as the flight controller will see it: channels the radio doesn't carry are padded or unknown (ArmSwitch.on)
-        short[] channels = state == null ? null : mapper.map(state.axes(), state.buttons());
+        onFrame(state, state == null ? null : mapper.map(state.axes(), state.buttons()));
+    }
+
+    private int standIns;
+
+    /**
+     * 2026-11-26 (Q-99 flyable demo): stand-in sticks while no radio is there - DEMO's wedge keys, the channels as a radio's
+     * mapping gives them (AETR, then AUX) - through every rule a radio's frame goes through. Its "axes" move a hair each
+     * tick, as a live radio's always do: keys held still are no frozen radio.
+     */
+    public void onStandIn(short[] channels) {
+        float[] axes = new float[channels.length + 1];
+        for (int i = 0; i < channels.length; i++) axes[i] = channels[i];
+        axes[channels.length] = (standIns++ & 1) * 1e-3f;
+        onFrame(new Joystick.State(axes, new boolean[0]), channels.clone());
+    }
+
+    private void onFrame(Joystick.State state, short[] channels) {
         long now = clock.getAsLong();
         boolean beep = channels != null && beepNow(now);
         beeping = beep;
         if (channels != null) channels = withBeeper(channels, beeperChannel, beep);
+        ArmThrottleGate gate = armGate;
+        // 2026-12-01 F-247: the radio's own ARM on the gate's channel, before the gate holds it OFF (the start rule's)
+        boolean radioArduArmOn = channels != null && gateIndexOn(channels);
+        // 2026-12-01 F-247: on for any drone not known to be Betaflight or INAV - before, only from ArduPilot's first record,
+        // which phone apps before pc.66 send seconds after the pilot's frames can reach it. Until the FC says, all it can
+        // do is keep an ARM turned on OFF, as it went out before (DISARMED and ARMED come with the FC's kind known)
+        if (gate != null && channels != null && (arduGateOn() || !knownNotArdu())) {
+            arduArmOn = channels.length > 0 && gateIndexOn(channels);
+            channels = channels.clone(); // the frame as it goes out; the radio's own array untouched
+            boolean gateDisarmed = fcDisarmedNow.getAsBoolean();
+            // 2026-12-01 F-247: a group's new lead handed over counts as flying until its own word (FL-6) - ARM turned on
+            // is not held OFF for that word: OFF would disarm it in the air
+            boolean mayFly = !gateDisarmed && now < handedOverUntil;
+            // S6 (review 2026-11-25): the FC's ARMED too - only that, or the switch off, ends a hold (not a telemetry gap)
+            if (gate.apply(channels, PcConfig.THROTTLE_INDEX, THROTTLE_SAFE_MAX, gateDisarmed, fcArmedNow.getAsBoolean(), mayFly))
+                events.accept(gate.heldForSwitch() ? "ARM refused: the ARM switch was already on. ARM off, then ARM."
+                        : gate.heldForPrearm() ? "ARM refused: PREARM is off. ARM off, PREARM on, then ARM."
+                        : "ARM refused: throttle not at the bottom. ARM off, throttle down, then ARM.");
+        }
         lastChannels = channels;
+        modeSwitch.frame(channels, modeSwitchAt, now); // F-114: when the pilot last moved the mode switch
+        int settles = modeSwitch.settles(); // F-215: a settle acts in its own frame only (not later, when sticks come back)
+        settledNow = settles != settlesSeen;
+        settlesSeen = settles;
+        // fleet E4 / FA4: DISCARD LEAD and CALL RESERVE flipped on the radio (a few compares; the listener hands off)
+        FleetSwitches fs = fleetSwitches;
+        if (fs != null && channels != null) {
+            int ev = fs.onFrame(channels, channels.length, now);
+            if (ev != FleetSwitches.NONE) fleetSwitch.accept(ev);
+        }
         radioPresent = state != null;
         noteInput(state, now);
         if (!linkUp.getAsBoolean()) {
+            if (linkWasUp) linkLost = true; // 2026-11-27 B12: up at the last tick and given up now - lost, not a first start
             if (rcEnabled) events.accept("Link given up - RC output off until link back and throttle low.");
             rcEnabled = false;
             lostAt = 0; // a link that was down long enough to notice: Betaflight has failed safe, no quick resume
@@ -380,7 +919,11 @@ public class RcSession {
         }
         // 1.0.64: what the link and the flight controller say this tick (a few volatile reads: nothing waits)
         boolean unheard = sticksUnheard.getAsBoolean();
+        if (unheard) linkLost = true; // 2026-11-27 B12: the link was READY and is not heard now (ControlLink.sticksUnheard)
         boolean fcArmed = fcArmedNow.getAsBoolean(), fcDisarmed = fcDisarmedNow.getAsBoolean();
+        rescue(channels, fcArmed, fcDisarmed, now); // the GPS RESCUE switch on an ArduPilot drone
+        // fleet FL-6: a new lead the group's report said armed and flying - until the link's own telemetry says
+        boolean leadArmed = !fcArmed && !fcDisarmed && now < handedOverUntil;
         if (!linkWasUp || fcArmed || fcDisarmed) fcUnknownHeardMs = 0;
         else if (!unheard) fcUnknownHeardMs += Math.min(MAX_TICK_MS, Math.max(0, now - lastTickAt));
         linkWasUp = true;
@@ -404,23 +947,49 @@ public class RcSession {
             // waits: see waitingFor()
         } else if (!rcEnabled) {
             boolean blip = lostAt != 0 && now - lostAt <= RESUME_WINDOW_MS;
+            // S1 (review 2026-11-25): a blip resumes with ARM kept on as it was (it was let go in the blip, and ARM went
+            // out OFF: a disarm in the air); any other start decides it anew below
+            if (!blip) armLatch = false;
             if (blip) {
                 rcEnabled = true;
                 events.accept("Joystick back after " + (now - lostAt) + " ms - RC output resumed.");
             } else if (fcArmed) {
                 // armed and flying without sticks: every frame withheld is a frame of failsafe, and a frame with the
-                // arm switch off would disarm it in the air - the pilot's sticks as they are, now
+                // arm switch off would disarm it in the air - the pilot's sticks as they are, now, ARM kept on if off.
+                // 2026-11-26 (red anArmedDroneTakenOverWithArmOffStaysArmed): ARM kept on before the sticks are live -
+                // rcEnabled first let another thread (the window's OSD, the test) see live sticks without the latch
+                boolean kept = latchIfArmOff(channels);
                 rcEnabled = true;
-                banner = new Banner(ARMED_RESUME_BANNER, now);
-                events.accept("Link back - FC armed - sticks live.");
-            } else if (fcReadWaitMs > 0 && !fcDisarmed && (unheard || fcUnknownHeardMs < fcReadWaitMs)) {
+                // 2026-11-27 B12 (Q-99 demo): LINK BACK only when the link came back (lost on this session after it was
+                // heard); a first CONNECT to an armed drone says the rest - the rule above is the same either way
+                banner = new Banner(linkLost ? ARMED_RESUME_BANNER : ARMED_START_BANNER, now);
+                events.accept(linkLost ? "Link back - FC armed - sticks live." : "FC armed - sticks live.");
+                linkLost = false; // said: a later start with no loss in between is no LINK BACK
+                if (kept) events.accept(ARM_KEPT_LOG);
+                keepModeAtStart(true);
+            } else if (leadArmed && leadArmOn(channels)) {
+                // the same for the group's new lead (FL-6): its fleet report said armed and flying a moment ago, and
+                // its own telemetry (ArduPilot's heartbeat, once a second, twice) would keep the sticks 1 - 2 s. Not
+                // with the radio's ARM off: that frame would disarm it in the air - its own telemetry decides then
+                boolean kept = latchIfArmOff(channels); // 2026-11-26 (red anArmedDroneTakenOverWithArmOffStaysArmed): as above
+                rcEnabled = true;
+                banner = new Banner(NEW_LEAD_BANNER, now);
+                events.accept("New lead - sticks live.");
+                if (kept) events.accept(ARM_KEPT_LOG);
+                keepModeAtStart(true);
+            } else if (fcReadWaitMs > 0 && !fcDisarmed && (unheard || fcUnknownHeardMs < fcReadWaitMs
+                    || arduArmOnStateUnknown(radioArduArmOn))) {
                 // 1.0.64: the flight controller hasn't said yet (the app just started, or the link is out). Armed in
                 // the air, "throttle down, arm off" obeyed would be an arm-off frame: a disarm in flight. Not taken
                 // until its state is known, or the link has been heard for fcReadWaitMs without it
+                // 2026-12-01 F-247 (the SITL lab): never that give-up with an ArduPilot drone's ARM on - it went live on
+                // the throttle alone, sent ARM on to a drone whose state wasn't known, and ArduPilot armed on it. Its
+                // first word decides: ARMED (taken over in the air) goes live as above, DISARMED goes to the ARM gate
                 reading = true;
             } else if (channels[PcConfig.THROTTLE_INDEX] <= THROTTLE_SAFE_MAX && (armSwitch == null || !armSwitch.on(channels))) {
                 rcEnabled = true;
                 events.accept(armSwitch == null ? "Throttle low - RC output enabled." : "Throttle low, arm switch off - RC output enabled.");
+                keepModeAtStart(false);
             }
             if (rcEnabled || !blip) lostAt = 0;
         }
@@ -432,7 +1001,25 @@ public class RcSession {
             if (idle != null && link.sendIdleSticks(idle)) idleSentAt = now;
         }
         if (rcEnabled && frozenHolds(now)) return;
-        if (rcEnabled) link.sendRc(channels);
+        // S1: not while a blip may still resume (RESUME_WINDOW_MS): the latch is kept for it
+        if (!rcEnabled && (lostAt == 0 || now - lostAt > RESUME_WINDOW_MS)) armLatch = false;
+        if (rcEnabled) {
+            short[] out = withModeSwitch(withLatch(channels, fcDisarmed), fcArmed, fcDisarmed, now);
+            lastSent = out;
+            link.sendRc(out);
+            rescueAfterModeOut(out, fcArmed, fcDisarmed, now); // 2026-11-26 (lab-1710): GPS RESCUE after ArduPilot's switch debounce
+        } else {
+            rescueAfterModeOut(null, fcArmed, fcDisarmed, now);
+        }
+    }
+
+    /**
+     * F-215 (2026-11-26): the frame as it last went out to the phone - after the ARM latch and the mode channel's hold
+     * and settling - while sticks go out; null while they don't. The link log's "sent" column: its "channels" are the
+     * radio's frame before both, and a reading of it alone took 0xFFFF's hold for the switch's 2000.
+     */
+    public short[] sentFrame() {
+        return rcEnabled ? lastSent : null;
     }
 
     /**
@@ -521,6 +1108,189 @@ public class RcSession {
         boolean throttle = ch[PcConfig.THROTTLE_INDEX] > THROTTLE_SAFE_MAX;
         boolean arm = armSwitch != null && armSwitch.on(ch);
         return throttle && arm ? "THROTTLE DOWN, ARM OFF" : arm ? "ARM SWITCH OFF" : "THROTTLE DOWN";
+    }
+
+    /**
+     * Q-4 (2026-11-25, the pilot: taking over a drone in the air keeps its mode until the pilot moves the mode switch).
+     * ArduPilot takes the mode switch's position at the pilot's first frames when it differs from what it had: a drone
+     * loitering, taken over with the switch at ACRO or STABILIZE, went manual at once - perhaps with the throttle at the
+     * bottom. As the ARM latch for ARM: decided at this session's first start, armed (taken over) or not; until the
+     * switch moves, the frames carry the mode channel as RC override's "ignore this channel" (UINT16_MAX) - the phone
+     * passes it on (Mavlink.setRcChannelsOverride) and ArduPilot keeps its mode. Ends when the switch moves, or with a
+     * fresh DISARMED (landed: the next arming is the switch's). ArduPilot drones only: never in a Betaflight frame.
+     * <p>
+     * F-215 / Q-94 (2026-11-26, the SITL lab): "moves" ended it at the first frame the switch was out of its band, and that
+     * frame went out as it was. MobileLima's pilot flicked the switch from POS HOLD down and up again to end it (the OSD
+     * said MOVE THE MODE SWITCH): 0.28 s at the bottom - ACRO, the sticks as they lay while it was flown out in GUIDED; it
+     * rolled, never recovered and hit the ground at 24.5 m/s. MobileNovember's flick through the middle gave STABILIZE
+     * with the throttle at the bottom, and the POS HOLD after it kept its motors at idle (ArduPilot's auto_armed): a fall
+     * at 15 m/s. Now it ends only once the switch has moved and stands {@link #MODE_SETTLE_MS} at a mode
+     * {@link #HOLD_ENDS_AT} has (the pilot's answer to Q-94: POS HOLD or LOITER, never ACRO or STABILIZE) - and that mode
+     * goes by command too: ArduPilot changes mode only when its channel changes, and the value it kept through the hold
+     * may be that band already (MobileLima's 2000).
+     */
+    static final short MODE_CHANNEL_KEPT = (short) 0xFFFF;
+    /** F-215 / Q-94 (2026-11-26): the OSD's word while the mode is kept - POS HOLD on the switch ends it. */
+    public static final String MODE_KEPT = "MODE KEPT - SWITCH TO POS HOLD";
+    /** The log's word as the hold begins (F-215, 2026-11-26: the lab scenes look for it). */
+    public static final String MODE_KEPT_LOG = "Taken over in the air: its mode is kept until the mode switch moves to POS HOLD.";
+    private volatile boolean modeKept;
+    /** Volatile: pilotModeNow (Q-36) reads them off the stick thread. */
+    private volatile boolean modeKeptDecided;
+    /** F-215 (2026-11-26): the switch's settles when the hold began - one since, at a mode HOLD_ENDS_AT has, ends it. */
+    private volatile int modeKeptSettles;
+    /** The mode fresh telemetry shows (ArduModes; -1 not known), for the OSD's word; null: none. */
+    private volatile java.util.function.IntSupplier modeKeptFcMode;
+    /** F-215: the mode channel's value as it last went out (never "ignore"); -1: none in this session yet. */
+    private int modeSent = -1;
+    /** F-215: the switch's settles as last seen, and whether this frame brought one. */
+    private int settlesSeen;
+    private boolean settledNow;
+    /** F-215: sends the FC a mode for the mode switch (MainWindow: FcCommand.mode); null: setArduRescue's. */
+    private volatile java.util.function.IntConsumer modeCommand;
+
+    /** Q-4: the FC's mode now (fresh telemetry; -1 not known) - the OSD says MODE KEPT only while it differs from the switch's. */
+    public void setModeKeptFcMode(java.util.function.IntSupplier fcMode) {
+        modeKeptFcMode = fcMode;
+    }
+
+    /**
+     * F-215 (2026-11-26): how a mode goes to the FC for the mode switch - a hold's end, a flick's re-select, the first
+     * value after "ignore" (MainWindow: FcCommand.mode on the flown link). Without one, GPS RESCUE's (setArduRescue).
+     */
+    public void setModeCommand(java.util.function.IntConsumer command) {
+        modeCommand = command;
+    }
+
+    private void keepModeAtStart(boolean armed) {
+        if (modeKeptDecided) return;
+        modeKeptDecided = true;
+        // 2026-11-25 (test day, AG-REVIEW): a move since this session began (waiting for the FC's state) is the pilot's
+        // mode already - F-118 stops the new lead's way out for it - so nothing is kept over it. F-215 (2026-11-26): once
+        // it stands at a mode HOLD_ENDS_AT has; still on its way, or at ACRO or STABILIZE, kept as any take-over in the air
+        modeKept = armed && modeSwitchAt >= 4 && !pilotsModeStands();
+        modeKeptSettles = modeSwitch.settles();
+        if (modeKept) events.accept(MODE_KEPT_LOG);
+    }
+
+    /** F-215: the pilot moved the mode switch in this session and it stands at a mode {@link #HOLD_ENDS_AT} has. */
+    private boolean pilotsModeStands() {
+        return modeSwitch.movedAt() != 0 && modeSwitch.settled() && holdEndsAt(modeSwitch.settledMode());
+    }
+
+    /** F-215: the hold ends now - the switch came to stand since it began, at a mode {@link #HOLD_ENDS_AT} has. */
+    private boolean holdEnds() {
+        return modeSwitch.settles() != modeKeptSettles && modeSwitch.settled() && holdEndsAt(modeSwitch.settledMode());
+    }
+
+    /**
+     * Q-36 (2026-11-25): the drone keeps its taken-over mode now - the hold on, and (F-215) not ending this frame. Not
+     * started yet (GPS RESCUE flipped in a hand-over's first frame, before the sticks go live): as keepModeAtStart will
+     * decide it for an armed drone.
+     */
+    private boolean modeKeptNow(boolean armed) {
+        if (!modeKeptDecided) return armed && modeSwitchAt >= 4 && !pilotsModeStands();
+        return modeKept && !holdEnds();
+    }
+
+    /** An ArduPilot drone's frame (its telemetry says so, or the group handed it over): the hold applies. */
+    private boolean modeKeptApplies() {
+        return armGateOn.getAsBoolean() || handedOverUntil > 0;
+    }
+
+    /**
+     * F-215 (2026-11-26): the frame's mode channel as it goes out.
+     * <ul>
+     *   <li>Q-4's hold: "ignore" until {@link #holdEnds} - then the switch's value, and its mode by command.</li>
+     *   <li>An ArduPilot drone not known DISARMED: a position the switch passes on its way never goes out - the value that
+     *   went out last ("ignore" if none yet) until the new one has stood {@link #MODE_SETTLE_MS}. A flick back to the band
+     *   it left changes nothing on the channel, so ArduPilot changes nothing: in the air, its mode goes by command - a drone
+     *   in GUIDED, RTL or AUTO taken back with a flick, as the pilot does (not when it shows that mode already). The first
+     *   value after "ignore" in the air by command too: what ArduPilot kept isn't known.</li>
+     *   <li>A Betaflight frame, or a drone known DISARMED: as the radio has it.</li>
+     * </ul>
+     */
+    private short[] withModeSwitch(short[] ch, boolean fcArmed, boolean fcDisarmed, long now) {
+        if (ch == null) return null;
+        if (modeKept && fcDisarmed) modeKept = false; // landed: the next arming is the switch's
+        int i = modeSwitchAt;
+        if (i < 4 || i >= ch.length) return ch;
+        boolean ardu = modeKeptApplies();
+        if (modeKept) {
+            if (holdEnds()) {
+                modeKept = false;
+                int m = modeSwitch.settledMode();
+                events.accept("Mode switch at " + de.droiddrone.pc.ArduModes.name(m, 2) + ": the mode is the switch's again.");
+                if (ardu) {
+                    toFc(m);
+                    modeSent = ch[i];
+                    return ch;
+                }
+            } else if (ardu) {
+                short[] out = ch.clone();
+                out[i] = MODE_CHANNEL_KEPT;
+                return out;
+            }
+        }
+        if (!ardu || fcDisarmed) {
+            modeSent = ch[i];
+            return ch;
+        }
+        if (!modeSwitch.settled()) { // on its way: not one position it passes goes out
+            short[] out = ch.clone();
+            out[i] = modeSent < 0 ? MODE_CHANNEL_KEPT : (short) modeSent;
+            return out;
+        }
+        boolean first = modeSent < 0;
+        modeSent = ch[i];
+        int m = modeSwitch.settledMode();
+        boolean flying = fcArmed || now < handedOverUntil;
+        if (flying && (first || settledNow && modeSwitch.settledBack()) && fcModeNow() != m) {
+            int c = byCommand(m);
+            String sw = de.droiddrone.pc.ArduModes.name(m, 2);
+            events.accept("Mode switch " + (first ? "at " : "back at ") + sw + ": " + de.droiddrone.pc.ArduModes.name(c, 2)
+                    + " by command" + (c != m ? " - " + sw + " only by moving the switch." : "."));
+            toFc(c);
+        }
+        return ch;
+    }
+
+    /** F-215: the FC's mode as fresh telemetry shows it (-1: not known). */
+    private int fcModeNow() {
+        java.util.function.IntSupplier fc = modeKeptFcMode;
+        return fc == null ? -1 : fc.getAsInt();
+    }
+
+    /** F-215: a mode to the FC for the mode switch (setModeCommand's, else GPS RESCUE's); nothing without either. */
+    private void toFc(int mode) {
+        java.util.function.IntConsumer c = modeCommand;
+        if (c == null) c = rescueMode;
+        if (c != null && mode >= 0) c.accept(mode);
+    }
+
+    /** Q-4: the OSD's word while the drone's mode is kept and differs from the switch's; null: not. */
+    public String modeKeptWhy() {
+        if (!modeKept || !modeKeptApplies()) return null;
+        int now = fcModeNow();
+        return now >= 0 && now == modeSwitch.settledMode() ? null : MODE_KEPT;
+    }
+
+    /**
+     * The radio's ARM is on, for the group's new lead (FL-6): Betaflight's switch when known, else ArduPilot's - the
+     * gate's channel, whether or not the new link has said yet that it is an ArduPilot drone. Neither set up: as before.
+     * 2026-11-25 (test day, AG-LINK): without a Betaflight switch the radio's ARM OFF went to the armed new lead at once -
+     * ArduPilot's ARM gate counts only once its telemetry is in, and the latch with it.
+     */
+    private boolean leadArmOn(short[] ch) {
+        if (armSwitch != null) return armSwitch.on(ch);
+        ArmThrottleGate g = armGate;
+        return g == null || g.armIndex() >= ch.length || ch[g.armIndex()] > ArmThrottleGate.ON_ABOVE_US;
+    }
+
+    private boolean gateIndexOn(short[] ch) {
+        ArmThrottleGate g = armGate;
+        int i = g == null ? -1 : g.armIndex();
+        return i >= 0 && i < ch.length && ch[i] > ArmThrottleGate.ON_ABOVE_US;
     }
 
     /** 1.0.71: the radio's ARM switch is on, as the last frame read from it has it; false while that isn't known. */

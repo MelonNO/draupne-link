@@ -94,6 +94,12 @@ public final class SessionGate {
         return keyAt + 2 + n <= len && key.equals(new String(d, keyAt + 2, n, StandardCharsets.UTF_8));
     }
 
+    /** Whether a fleet command's key ([0x34][length u8][key], FleetCmd) is this phone's (2026-11-25 AG-PHONE: SleepWake). */
+    public boolean fleetKeyMatches(byte[] d, int len) {
+        FleetCmd c = FleetCmd.read(d, len);
+        return c != null && key.equals(c.key);
+    }
+
     /** How long the pilot has been silent. */
     public long silentMs(long now) {
         return now - lastPilotMs;
@@ -143,6 +149,17 @@ public final class SessionGate {
         if (pilotKnown && !samePc && !Takeover.allowed(sameAddress, disarmed.getAsBoolean(), silentMs(now))) return Verdict.SPECTATOR;
         lastPilotMs = now; // heard from: no takeover in its first half second
         sessionStartedMs = now;
+        return Verdict.NEW_SESSION;
+    }
+
+    /**
+     * Fleet FL-6: a session the fleet's hand-over rule lets in where {@link #noSession} said SPECTATOR
+     * (FleetCommandGate.leadConnect: the group's own PC taking its follower as the new lead). Started now, with this id.
+     */
+    public Verdict leadSession(long now, long sessionId) {
+        lastPilotMs = now;
+        sessionStartedMs = now;
+        liveIdIs(sessionId);
         return Verdict.NEW_SESSION;
     }
 

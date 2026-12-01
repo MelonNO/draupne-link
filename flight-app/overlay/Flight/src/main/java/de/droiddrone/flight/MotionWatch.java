@@ -123,7 +123,17 @@ final class MotionWatch {
     }
 
     static boolean wanted() {
-        return overwatch > 0 || sensitivity > 0 && SystemClock.elapsedRealtime() - requestedAt < REQUEST_FRESH_MS;
+        return overwatch > 0 || snapshot || sensitivity > 0 && SystemClock.elapsedRealtime() - requestedAt < REQUEST_FRESH_MS;
+    }
+
+    /**
+     * 2026-11-25: deep sleep's camera picture for the PCs (SnapshotTaker) - the detection's picture is switched on for
+     * it while its run lasts; that run ticks this class itself (as overwatch does).
+     */
+    private static volatile boolean snapshot;
+
+    static void snapshot(boolean on) {
+        snapshot = on;
     }
 
     /**
@@ -347,6 +357,8 @@ final class MotionWatch {
                 resultAt = SystemClock.elapsedRealtime();
                 Sink k = sink;
                 if (k != null) k.onPicture(y, u, v, width, height, r, wall, arrival); // pc.36: before the buffers are reused
+                // 2026-11-25: the sleeping phone's picture for the PCs' map (back at once unless asleep and one is due)
+                SnapshotTaker.offer(y, u, v, width, height, wall, arrival);
             } catch (RuntimeException e) {
                 log("Motion detection error: " + e);
             } finally {

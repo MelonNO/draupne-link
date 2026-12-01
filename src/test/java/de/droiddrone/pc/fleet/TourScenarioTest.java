@@ -50,7 +50,7 @@ class TourScenarioTest {
         assertEquals(4, s.drones().stream().map(VirtualDrone::name).distinct().count(), "four names");
         // where the pilot put them, looking where the pilot said
         for (int i = 0; i < 4; i++) {
-            double[] want = de.droiddrone.pc.map.Coordinates.parse(TourScenario.PLACES.get(i).at());
+            double[] want = FleetLayout.moved(TourScenario.PLACES.get(i).at()); // drawn round DRAWN_AT, now round LAUNCH
             double[] at = s.drones().get(i).position();
             assertTrue(Math.hypot((at[0] - want[0]) * 111_320, (at[1] - want[1]) * 55_000) < 3, "drone " + i + " in its place");
         }

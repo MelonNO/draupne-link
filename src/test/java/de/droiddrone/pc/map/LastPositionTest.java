@@ -61,4 +61,26 @@ class LastPositionTest {
         b.close();
         assertEquals(lost, Files.readString(file), "the lost drone's position is still the one in the file");
     }
+
+    /**
+     * 2026-11-26 Q-99 demo: a DEMO flight's track is saved (END DEMO deletes it) but never writes last-position.txt -
+     * that file stays the pilot's real drone's, armed or not, while it flies and at its close.
+     */
+    @Test
+    void aDemoFlightLeavesTheRealDronesLastPositionAlone(@TempDir Path dir) throws Exception {
+        FlightTrack real = new FlightTrack(dir);
+        long t = System.currentTimeMillis() - 60_000;
+        for (int i = 0; i < 5; i++) real.sample(fix(59.95, 10.80 + i * 0.001, t + i * 1000L), true);
+        real.close();
+        Path file = dir.resolve("last-position.txt");
+        String lost = Files.readString(file);
+
+        FlightTrack demo = new FlightTrack(dir);
+        demo.leaveLastPosition();
+        for (int i = 0; i < 5; i++) demo.sample(fix(60.40, 11.20 + i * 0.001, t + 30_000 + i * 1000L), true); // armed
+        demo.close();
+        assertNotNull(demo.file(), "the demo flight's track is saved");
+        assertTrue(Files.readString(demo.file()).contains("60.4"), "with its points");
+        assertEquals(lost, Files.readString(file), "last-position.txt is still the real drone's");
+    }
 }

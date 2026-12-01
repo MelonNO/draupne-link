@@ -466,6 +466,36 @@ public class ControlLink {
 
     private boolean watchPilotPc;
 
+    /**
+     * Fleet FL-6 (call before start): this link is the group's hand-over to its new lead - the pilot's sticks must be on
+     * it within 500 ms. Until the link is first READY, two things differ, nothing after:
+     * <ul>
+     * <li>The session thread turns every {@link #HANDOVER_TICK_MS} rather than {@link #SESSION_TICK_MS}: the Config goes
+     * out the moment the phone's answer is in, and READY is seen the moment it is.</li>
+     * <li>The sticks go as soon as the phone's session is up (its answer to the Connect) - the phone takes stick frames
+     * from then on, the Config's round trip is not waited for. Until the phone's version is read they go in the layout
+     * every phone app takes (no sequence), as to an older app.</li>
+     * </ul>
+     * And its Connects go at the pace of a reconnect ({@link #CONNECT_FAST_MS}). The pings and the stick path itself are
+     * as on any link.
+     */
+    public void handOver() {
+        handOver = true;
+    }
+
+    private volatile boolean handOver;
+    /** The session thread's turn while a hand-over's link comes up. */
+    static final long HANDOVER_TICK_MS = 5;
+
+    private long sessionTickMs() {
+        return handOver && !everReady ? HANDOVER_TICK_MS : SESSION_TICK_MS;
+    }
+
+    /** A hand-over's link before its first READY: the phone's session is up (its answer came), the version not refused. */
+    private boolean handOverLive() {
+        return handOver && !everReady && !versionMismatch && isConnected();
+    }
+
     /** Connected as a spectator on purpose, rather than turned into one because another PC flies. */
     public boolean isWatchOnly() {
         return watchOnly;
@@ -578,6 +608,11 @@ public class ControlLink {
                     onSleepHello(d, packet.getLength());               // not a sign of the link, which is down on purpose
                     continue;
                 }
+                if (de.droiddrone.common.SleepSnapshot.isPiece(d, packet.getLength())) { // 2026-11-25: its camera picture,
+                    SnapshotStore s = snapshots;                                          // asked for at its check-in: nor this
+                    if (s != null) s.onPiece(remoteIp.getHostAddress(), d, packet.getLength());
+                    continue;
+                }
                 lastReceivedAt = MonoClock.ms();
                 if (packet.getLength() > 0 && d[0] == UdpCommon.Connect) {
                     // the phone's answer is this link's own Connect sent back: a damaged one is none - the buffer refuses
@@ -628,6 +663,22 @@ public class ControlLink {
     }
 
     /**
+     * 2026-11-25: the sleeping phones' camera pictures (the window's SnapshotStore) - asked for at their check-ins on
+     * this port, their pieces taken here. Null: none asked for.
+     */
+    private volatile SnapshotStore snapshots;
+
+    public void setSnapshots(SnapshotStore store) {
+        snapshots = store;
+    }
+
+    /** A check-in's ask for its camera picture (SnapshotStore.Reply.NONE without a store). */
+    private SnapshotStore.Reply snapshotAsk(InetAddress from, byte[] hello) {
+        SnapshotStore s = snapshots;
+        return s == null || from == null ? SnapshotStore.Reply.NONE : s.onHello(from.getHostAddress(), hello);
+    }
+
+    /**
      * 1.0.47: where a phone's overwatch packets go (OverwatchHub.offer: a copy into its queue, nothing more). They come
      * from the phone's own overwatch socket, never the link's port, so they arrive here as foreign packets.
      */
@@ -655,6 +706,11 @@ public class ControlLink {
             if (sink != null) sink.offer(packet.getData(), packet.getLength(), packet.getAddress(), packet.getPort());
             return;
         }
+        if (de.droiddrone.common.SleepSnapshot.isPiece(packet.getData(), packet.getLength())) {
+            SnapshotStore s = snapshots; // 2026-11-25: another phone's camera picture, asked for at its check-in
+            if (s != null) s.onPiece(packet.getAddress().getHostAddress(), packet.getData(), packet.getLength());
+            return;
+        }
         if (packet.getLength() >= 6 && packet.getData()[0] == SLEEP_HELLO) {
             java.util.function.BiFunction<String, byte[], Boolean> h = foreignSleepHandler;
             byte[] hello = java.util.Arrays.copyOf(packet.getData(), packet.getLength());
@@ -666,8 +722,15 @@ public class ControlLink {
             } catch (IOException ignored) {
                 // again at its next hello
             }
+            // 2026-11-25: its camera picture, when this PC hasn't that one - asked for ahead of the answer too
+            SnapshotStore.Reply picture = snapshotAsk(packet.getAddress(), hello);
+            try {
+                if (picture.get() != null) socket.send(new DatagramPacket(picture.get(), picture.get().length, packet.getAddress(), packet.getPort()));
+            } catch (IOException ignored) {
+                // again at its next hello
+            }
             Boolean wake = h == null ? null : h.apply(from, hello);
-            if (wake != null && sleepAnswerDue(mode != null, wake)) {
+            if (wake != null && sleepAnswerDue(mode != null || picture.holdSleepOn(), wake)) {
                 try {
                     socket.send(new DatagramPacket(new byte[]{SLEEP_ANSWER, (byte) (wake ? 1 : 0)}, 2, packet.getAddress(), packet.getPort()));
                 } catch (IOException ignored) {
@@ -982,7 +1045,7 @@ public class ControlLink {
                 } else if (!connected) {
                     boolean phoneHoldsOldSession = now - ownSessionNamedAt < RECENT_SESSION_MS;
                     long every = mismatch ? VERSION_RETRY_MS : phoneHoldsOldSession ? OWN_SESSION_RETRY_MS
-                            : lostAt > 0 && now - lostAt < RECONNECT_FAST_MS ? CONNECT_FAST_MS : CONNECT_MS;
+                            : lostAt > 0 && now - lostAt < RECONNECT_FAST_MS || handOver && !everReady ? CONNECT_FAST_MS : CONNECT_MS;
                     long sinceRound = connectRoundAt == 0 ? Long.MAX_VALUE : now - connectRoundAt;
                     // F-001: the phone heard again after a try's id was kept for not being heard - the new id at once,
                     // not at the next turn of the pace
@@ -997,7 +1060,7 @@ public class ControlLink {
                         sendConnect();
                         lastConnect = now;
                     }
-                    Thread.sleep(SESSION_TICK_MS);
+                    Thread.sleep(sessionTickMs());
                 } else if (!configReceived) {
                     if (now - lastConfig >= (mismatch ? VERSION_RETRY_MS : CONFIG_RETRY_MS)) {
                         decideForcedTier(now); // ROBUST set: the first config already carries the small size
@@ -1010,7 +1073,7 @@ public class ControlLink {
                         profileSends = Math.max(profileSends, PROFILE_REPEATS);
                         nextProfileSend = now + PROFILE_REPEAT_MS;
                     }
-                    Thread.sleep(SESSION_TICK_MS);
+                    Thread.sleep(sessionTickMs());
                 } else {
                     boolean refreshUnanswered = fcRefreshAskedAt > 0 && now - fcRefreshAskedAt >= FC_REFRESH_RETRY_MS;
                     if (refreshFc || refreshUnanswered) { // the same FC, most likely: its state was kept, and is asked for once more
@@ -1254,6 +1317,13 @@ public class ControlLink {
                     if (v != null && spectator == null) v.onRoundTrip(pingMs, clock); // 1.0.70: the picture delay's "link at its best"
                 }
             }
+            case de.droiddrone.common.MavTunnel.PACKET -> { // fleet: the FC's answers through the phone's tunnel
+                if (!tunnelListeners.isEmpty() && spectator == null) {
+                    byte[] frames = new byte[buffer.getRemaining()];
+                    buffer.read(frames, 0, frames.length);
+                    for (java.util.function.Consumer<byte[]> t : tunnelListeners) t.accept(frames);
+                }
+            }
             case UdpCommon.ConfigReceived -> {
                 if (!configReceived) readyAt = MonoClock.ms();
                 configReceived = true;
@@ -1488,8 +1558,18 @@ public class ControlLink {
     private volatile boolean dormant;
 
     public void setDormant(boolean dormant) {
+        setDormant(dormant, false);
+    }
+
+    /** As above; overwatch: the phone overwatches (F-200, 2026-11-26: it was logged "Phone in DEEP SLEEP" all the same). */
+    public void setDormant(boolean dormant, boolean overwatch) {
         this.dormant = dormant;
-        if (dormant) log("Phone in DEEP SLEEP: quiet until it is woken.");
+        if (dormant) log(dormantLine(overwatch));
+    }
+
+    /** The log's line for a phone gone quiet (dormant). */
+    static String dormantLine(boolean overwatch) {
+        return "Phone in " + (overwatch ? "OVERWATCH" : "DEEP SLEEP") + ": quiet until it is woken.";
     }
 
     /**
@@ -1570,15 +1650,19 @@ public class ControlLink {
         java.util.function.BiFunction<String, byte[], byte[]> f = fleetHello;
         byte[] mode = f == null || remoteIp == null ? null : f.apply(remoteIp.getHostAddress(), java.util.Arrays.copyOf(d, len));
         if (mode != null) udpSender.sendPacket(mode); // a fleet mode queued for this dormant phone: ahead of the answer
+        // 2026-11-25: its camera picture, when this PC hasn't that one - asked for ahead of the answer too
+        SnapshotStore.Reply picture = snapshotAsk(remoteIp, java.util.Arrays.copyOf(d, len));
+        if (picture.get() != null) udpSender.sendPacket(picture.get());
         boolean wake = !dormant;
-        if (sleepAnswerDue(mode != null, wake)) udpSender.sendPacket(new byte[]{SLEEP_ANSWER, (byte) (wake ? 1 : 0)});
+        if (sleepAnswerDue(mode != null || picture.holdSleepOn(), wake)) udpSender.sendPacket(new byte[]{SLEEP_ANSWER, (byte) (wake ? 1 : 0)});
     }
 
     /**
      * 1.0.64: no "sleep on" for a hello that got a fleet mode. The answer closes the phone's window at once: with the
      * mode packet lost and the answer through, the mode waited a whole check interval more. Unanswered, the phone's
      * next hellos of the same window (1.5 s apart) get the mode again, and "sleep on" once it shows the mode taken.
-     * "Wake" goes as ever.
+     * "Wake" goes as ever. 2026-11-25: the same for a hello whose camera picture this PC asked for (SnapshotStore):
+     * the window stays open for its pieces, and the hello after them gets the "sleep on".
      */
     static boolean sleepAnswerDue(boolean modeSent, boolean wake) {
         return wake || !modeSent;
@@ -1656,7 +1740,10 @@ public class ControlLink {
         packetData.daos.writeByte(SettingsCommon.usbSerialPortIndex);
         packetData.daos.writeBoolean(SettingsCommon.useNativeSerialPort);
         packetData.daos.writeUTF(SettingsCommon.nativeSerialPort);
-        packetData.daos.writeByte(FcCommon.FC_PROTOCOL_MSP);
+        // fleet AP-1: AUTO - the phone takes MAVLink for a board that calls itself ArduPilot / PX4 on USB, or that sends
+        // a MAVLink heartbeat while MSP gets no answer (MavlinkSniff); Betaflight and INAV boards answer MSP as before.
+        // The phone applies a change of it only with its FC known disarmed (F-070a)
+        packetData.daos.writeByte(FcCommon.FC_PROTOCOL_AUTO);
         packetData.daos.writeByte(SettingsCommon.mavlinkTargetSysId);
         packetData.daos.writeByte(SettingsCommon.mavlinkGcsSysId);
         packetData.daos.writeByte(SettingsCommon.MavlinkUdpBridge.disabled);
@@ -2008,7 +2095,7 @@ public class ControlLink {
         if (channels.length < 4 || channels.length > FcCommon.MAX_SUPPORTED_RC_CHANNEL_COUNT) {
             throw new IllegalArgumentException("RC channel count must be 4.." + FcCommon.MAX_SUPPORTED_RC_CHANNEL_COUNT);
         }
-        if (!sticksWanted() || !(everReady || configReceived && isConnected())) return false;
+        if (!sticksWanted() || !(everReady || configReceived && isConnected() || handOverLive())) return false;
         short[] frame = padForRxMap(channels);
         try {
             int build = telemetry.getPhonePcBuild();
@@ -2119,6 +2206,97 @@ public class ControlLink {
         }
     }
 
+    /** Fleet: where the FC's answers through the phone's tunnel go (MavTunnel); null: nobody listens. */
+    private final java.util.List<java.util.function.Consumer<byte[]>> tunnelListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** Fleet: one more listener of the tunnel (a MavSession's TunnelWire, the Mission Planner bridge). */
+    public void addTunnelListener(java.util.function.Consumer<byte[]> listener) {
+        if (listener != null) tunnelListeners.add(listener);
+    }
+
+    public void removeTunnelListener(java.util.function.Consumer<byte[]> listener) {
+        tunnelListeners.remove(listener);
+    }
+
+    /**
+     * Fleet (MavTunnel): whole MAVLink frames for an ArduPilot FC, through the phone - this PC's own pilot session only,
+     * the phone app pc.65-fleet on. Unnumbered (sent once): MAVLink's mission and parameter protocols ask again themselves.
+     * @return false: not sent (no such session, not ArduPilot, an older phone app)
+     */
+    public boolean sendTunnel(byte[] frames) {
+        if (frames == null || frames.length == 0 || spectator != null || watchOnly || !isConnected()) return false;
+        if (telemetry.getPhonePcBuild() < FC_COMMAND_MIN_PC_BUILD) return false;
+        FcInfo fc = fcInfo;
+        if (fc == null || fc.getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT) return false;
+        try {
+            UdpPacketData p = new UdpPacketData(de.droiddrone.common.MavTunnel.PACKET);
+            p.daos.write(frames, 0, frames.length);
+            byte[] data = p.getData();
+            socket.send(new DatagramPacket(data, data.length, remoteIp, remotePort));
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Fleet RT-8: a whole route for the phone to upload to its ArduPilot FC (MissionBlock), this PC's own pilot session
+     * only. One datagram (IP fragments it over 4G); the caller sends it again until the phone's status names the block.
+     */
+    public boolean sendMissionBlock(byte[] packet) {
+        return sendTunnelLike(packet);
+    }
+
+    private boolean sendTunnelLike(byte[] packet) {
+        if (packet == null || spectator != null || watchOnly || !isConnected()) return false;
+        if (telemetry.getPhonePcBuild() < FC_COMMAND_MIN_PC_BUILD) return false;
+        FcInfo fc = fcInfo;
+        if (fc == null || fc.getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT) return false;
+        try {
+            socket.send(new DatagramPacket(packet, packet.length, remoteIp, remotePort));
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** Fleet AP-6: the first phone app that takes FcCommand: 2.3.0-pc.65-fleet (the fleet joined with main; was pc.58-fleet - main released pc.58 to pc.64 without it, so 58 would let RTL / LAND go to a phone that drops them). */
+    public static final int FC_COMMAND_MIN_PC_BUILD = 65;
+
+    /**
+     * Fleet AP-6 / G2: the pilot's command to an ArduPilot flight controller (FcCommand: a mode, mission START / PAUSE /
+     * CONTINUE), in this PC's own pilot session only - never as a spectator or watcher. Sent twice (unnumbered: one lost
+     * and the button would do nothing; a mode set twice is the same mode). The FC's answer comes back as
+     * {@link FcTelemetry#getLastCommandAck()}.
+     * @return true if sent
+     */
+    public boolean sendFcCommand(byte[] command) {
+        if (command == null || spectator != null || watchOnly || !isConnected()) return false;
+        if (telemetry.getPhonePcBuild() < FC_COMMAND_MIN_PC_BUILD) return false;
+        FcInfo fc = fcInfo;
+        if (fc == null || fc.getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT) return false;
+        try {
+            for (int i = 0; i < 2; i++) socket.send(new DatagramPacket(command, command.length, remoteIp, remotePort));
+            log("Command to the FC: " + describe(command));
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static String describe(byte[] c) {
+        de.droiddrone.common.FcCommand k = de.droiddrone.common.FcCommand.read(c, c.length);
+        if (k == null) return "?";
+        return switch (k.kind) {
+            case de.droiddrone.common.FcCommand.MODE -> ArduModes.name(k.mode, 0);
+            case de.droiddrone.common.FcCommand.MISSION_START -> "START";
+            case de.droiddrone.common.FcCommand.PAUSE -> "PAUSE";
+            case de.droiddrone.common.FcCommand.CONTINUE -> "CONTINUE";
+            case de.droiddrone.common.FcCommand.GO_LOOK -> "GO LOOK";
+            default -> "?";
+        };
+    }
+
     static byte[] idleSticksFrame(short[] frame) throws IOException {
         UdpPacketData packetData = new UdpPacketData(IDLE_STICKS);
         packetData.daos.writeByte(frame.length);
@@ -2201,7 +2379,7 @@ public class ControlLink {
      * purpose, or refused for the version. What RcSession's gate waits for; see {@link #sendRc}.
      */
     public boolean sticksWanted() {
-        return running && spectator == null && !versionMismatch && !dormant && (everReady || getState() == State.READY);
+        return running && spectator == null && !versionMismatch && !dormant && (everReady || getState() == State.READY || handOverLive());
     }
 
     /** The link has been READY once since start(). */
@@ -2283,6 +2461,15 @@ public class ControlLink {
         if (getState() != State.READY || isLinkStalled()) return false; // a stalled link explains the silence itself
         long now = MonoClock.ms();
         return now - readyAt > FC_GRACE_MS && telemetry.msSinceFcData(now) > FC_SILENCE_MS;
+    }
+
+    /**
+     * 2026-11-30 F-239: how long since the phone took this session's Config - its FC's port may reopen then
+     * (Udp.checkConfigUpdate -> serial.restart). Long.MAX_VALUE: not taken yet.
+     */
+    public long msSinceReady(long now) {
+        long r = readyAt;
+        return r == 0 ? Long.MAX_VALUE : now - r;
     }
 
     public State getState() {

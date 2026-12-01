@@ -191,8 +191,10 @@ public final class Coordinates {
             int half = digits.length() / 2;
             double unit = Math.pow(10, 5 - half);
             double e = Integer.parseInt(digits.substring(0, half)) * unit, nn = Integer.parseInt(digits.substring(half)) * unit;
+            // 2026-11-25 (test day, AG-UI): the zone first - zone 0 threw here, and PLACE AT said nothing at all
+            if (zone < 1 || zone > 60) return null;
             int e100 = COLUMNS[(zone - 1) % 3].indexOf(col) + 1;
-            if (e100 < 1 || zone < 1 || zone > 60) return null;
+            if (e100 < 1) return null;
             int rowIndex = ROWS.indexOf(row);
             if (rowIndex < 0) return null;
             int n100 = Math.floorMod(rowIndex - (zone % 2 == 0 ? 5 : 0), 20);

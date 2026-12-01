@@ -324,7 +324,8 @@ class OverwatchHubTest {
         assertEquals(90.0, hub.watched().get(0).pose().headingDeg());
         sent.clear();
         receive(hub, alert(TOKEN, 2, 0));
-        assertEquals(1, hub.watched().size(), "an alert with the old token now is another overwatch's");
+        assertEquals(1, hub.watched().size(), "an alert with the old token now: still this PC's own (F-212)");
+        assertEquals(next, hub.watched().get(0).token(), "the new one stays in force");
 
         // the phone's own packets say it took the queued one before FLEET hears so: in force at once, with its view
         OverwatchHub early = hub();
@@ -504,6 +505,33 @@ class OverwatchHubTest {
         assertEquals(OverwatchProtocol.CMD_ACK, ack.cmd);
         assertEquals(foreign, ack.token, "answered with that overwatch's token");
         assertEquals(1, hub.views().size());
+        assertTrue(logs.stream().anyMatch(l -> l.contains("another PC")), logs.toString());
+    }
+
+    /**
+     * F-212 (2026-11-26, the pilot's SITL session: "MobileNovember: overwatch set by another PC" after two OVERWATCH
+     * requests from this PC - the LINK card's, then the BTR scenario's): a token this PC issued is its own for a while
+     * after another took its place - a late packet with it is this drone's overwatch, nothing said, the newer token kept.
+     */
+    @Test
+    void aTokenThisPcIssuedLatelyStaysItsOwn() throws Exception {
+        OverwatchHub hub = hub(); // MobileAlpha overwatches with TOKEN (the LINK card's)
+        hub.setOurPhone((name, from) -> true);
+        int next = 0x7E57;
+        hub.nowOverride = 1_000_000;
+        hub.expect("MobileAlpha", next, null); // the BTR scenario's OVERWATCH
+        receive(hub, alert(next, 1, 0)); // the phone took it: its packets say so first
+        assertEquals(next, hub.watched().get(0).token());
+        hub.nowOverride = 1_000_000 + 60_000;
+        receive(hub, alert(TOKEN, 2, 0)); // a late packet with the LINK card's token
+        assertTrue(logs.stream().noneMatch(l -> l.contains("another PC")), logs.toString());
+        assertEquals(1, hub.watched().size());
+        assertEquals(next, hub.watched().get(0).token(), "the newer token stays in force");
+        assertTrue(sent.stream().map(p -> OverwatchProtocol.readCommand(p, p.length)).anyMatch(c -> c != null && c.token == TOKEN),
+                "answered with the token it came with");
+        // long after it was replaced: no longer known as this PC's - another PC's, as before
+        hub.nowOverride = 1_000_000 + OverwatchHub.OWN_TOKEN_MS + 1;
+        receive(hub, alert(TOKEN, 3, 0));
         assertTrue(logs.stream().anyMatch(l -> l.contains("another PC")), logs.toString());
     }
 

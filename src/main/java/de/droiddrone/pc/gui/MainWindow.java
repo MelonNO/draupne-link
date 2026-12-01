@@ -156,6 +156,366 @@ public class MainWindow extends JFrame {
     private Connection connection;
     private RcSession session;
     private final AlertSound alertSound = new AlertSound();
+    /** Fleet PRD G1 / FL-1 / FL-6: FOLLOW GROUP from the right-click menus, DISCARD LEAD from the radio. */
+    final FleetOps fleetOps = new FleetOps(new FleetOps.Host() {
+        @Override
+        public String flownPhone() {
+            return flownArduPhone(); // 2026-11-26 (Q-99 flyable demo): out of here - DEMO's wedge asks it too
+        }
+
+        @Override
+        public String flownAny() { // 2026-11-27 Q-99 demo, shared world: the drone flown here whatever its FC (CALL RESERVE's why)
+            return flownLink() == null ? null : flownName;
+        }
+
+        @Override
+        public boolean flownArmed() {
+            de.droiddrone.pc.ControlLink l = flownLink();
+            return l != null && l.getTelemetry().isArmedNow(MonoClock.ms(), 3000);
+        }
+
+        @Override
+        public boolean flownNotKnownYet() { // F-197 (2026-11-26): its flight controller not identified yet
+            de.droiddrone.pc.ControlLink l = flownLink();
+            return l != null && (l.getFcInfo() == null || l.getFcInfo().getFcVariant() == FcInfo.FC_VARIANT_UNKNOWN);
+        }
+
+        @Override
+        public long[] fcLinkAges(String phone) {
+            // 2026-11-30 F-239: the flown drone's link - its phone reopens the FC's port on our Config, and a mark in that
+            // gap was refused (FleetOps holds and resends it). Not ArduPilot: its phone's refusal stands at once
+            de.droiddrone.pc.ControlLink l = flownLink();
+            String name = flownName;
+            if (l == null || phone == null || name == null || !phone.equalsIgnoreCase(name)) return null;
+            FcInfo fc = l.getFcInfo();
+            if (fc != null && fc.getFcVariant() != FcInfo.FC_VARIANT_UNKNOWN && fc.getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT) return null;
+            long now = MonoClock.ms();
+            return new long[]{l.msSinceReady(now), l.getTelemetry().msSinceFcData(now)};
+        }
+
+        @Override
+        public String holdAbove(double heightM) {
+            de.droiddrone.pc.ControlLink l = flownLink();
+            if (l == null) return "no link";
+            if (realFlownInDemo()) return DemoGate.NOT_WHILE_DEMO; // 2026-11-26 (Q-99, safety): no floor of DEMO's for it
+            double[] at = flownPosition();
+            if (at == null) return "its place isn't known (no GPS)";
+            // never lower: a drone already above the floor holds at its height
+            double rel = l.getTelemetry().getAltitude() == null ? Double.NaN : l.getTelemetry().getAltitude().meters();
+            double h = Double.isNaN(rel) ? heightM : Math.max(heightM, rel);
+            de.droiddrone.pc.setup.ardu.TunnelWire wire = new de.droiddrone.pc.setup.ardu.TunnelWire(l);
+            try (de.droiddrone.pc.setup.ardu.MavSession s = new de.droiddrone.pc.setup.ardu.MavSession(wire, false)) {
+                if (!s.openTunnel(3000)) return "no heartbeat through the phone";
+                // DO_REPOSITION (192): -1 speed as set, 1 = change to GUIDED; frame 6 = height over home
+                int r = s.commandInt(192, -1, 1, (int) Math.round(at[0] * 1e7), (int) Math.round(at[1] * 1e7), (float) h, 6, 3000);
+                if (r == 0) guidedSuperseded(l); // G4: it holds here now, not at its guided point
+                return r == 0 ? null : r < 0 ? "ArduPilot didn't answer" : "ArduPilot refused (" + r + ")";
+            } catch (Exception e) {
+                return e.getMessage();
+            }
+        }
+
+        @Override
+        public String flyOutTo(String drone, double lat, double lon, double altAmsl, double speedMs) {
+            return flyOutTo(drone, lat, lon, altAmsl, speedMs, false);
+        }
+
+        @Override
+        public String flyOutTo(String drone, double lat, double lon, double altAmsl, double speedMs,
+                               java.util.function.BooleanSupplier takeGuided) {
+            de.droiddrone.pc.ControlLink l = flownLink();
+            if (l == null || drone == null || !drone.equalsIgnoreCase(flownPhone())) return "not flown here";
+            if (realFlownInDemo()) return DemoGate.NOT_WHILE_DEMO; // 2026-11-26 (Q-99, safety): no point over made-up ground
+            String why = GuidedPoint.flyOut(new de.droiddrone.pc.setup.ardu.TunnelWire(l), lat, lon, altAmsl, speedMs, takeGuided);
+            if (why == null) guidedSuperseded(l); // G4: it goes there now, not to a guided point
+            return why;
+        }
+
+        @Override
+        public boolean pilotModeAgain() {
+            // F-118: as the pilot's radio asks it now - RTL, LOITER while a taken-over mode is kept (Q-36), or the switch's
+            RcSession s = session;
+            de.droiddrone.pc.ControlLink l = flownLink();
+            if (s == null || l == null) return false;
+            int mode = s.pilotModeNow();
+            return mode >= 0 && l.sendFcCommand(de.droiddrone.common.FcCommand.mode(mode));
+        }
+
+        @Override
+        public String flyOutTo(String drone, double lat, double lon, double altAmsl, double speedMs, boolean takeGuided) {
+            // F-114 (2026-11-25): DISCARD LEAD's new lead out of the group from here - only the drone named, on its link
+            de.droiddrone.pc.ControlLink l = flownLink();
+            if (l == null || drone == null || !drone.equalsIgnoreCase(flownPhone())) return "not flown here";
+            if (realFlownInDemo()) return DemoGate.NOT_WHILE_DEMO; // 2026-11-26 (Q-99, safety): no point over made-up ground
+            String why = GuidedPoint.flyOut(new de.droiddrone.pc.setup.ardu.TunnelWire(l), lat, lon, altAmsl, speedMs, takeGuided);
+            if (why == null) guidedSuperseded(l); // G4: it goes there now, not to a guided point
+            return why;
+        }
+
+        @Override
+        public boolean takeGuidedBack(long sinceMonoMs) {
+            // F-114 (the lab retest): out of GUIDED only for the switch's mode, the switch not moved since DISCARD LEAD
+            RcSession s = session;
+            if (s == null) return false;
+            return GuidedPoint.takeGuidedBack(s.pilotAskedModeSince(sinceMonoMs), flownArduMode()); // F-118: never over the pilot's mode
+        }
+
+        @Override
+        public int pilotSwitchMode() {
+            RcSession s = session;
+            return s == null ? -1 : s.modeSwitchMode();
+        }
+
+        @Override
+        public boolean pilotAskedMode(long sinceMonoMs) {
+            RcSession s = session;
+            return s != null && s.pilotAskedModeSince(sinceMonoMs);
+        }
+
+        @Override
+        public int flownArduMode() {
+            de.droiddrone.pc.ControlLink l = flownLink();
+            if (l == null) return -1;
+            de.droiddrone.pc.FcTelemetry t = l.getTelemetry();
+            de.droiddrone.pc.FcTelemetry.Status st = t.getStatus();
+            return st != null && MonoClock.ms() - st.receivedAt() < RcSession.FC_ARMED_FRESH_MS ? t.getArduMode() : -1;
+        }
+
+        @Override
+        public boolean flownMode(int mode) {
+            de.droiddrone.pc.ControlLink l = flownLink();
+            return l != null && l.sendFcCommand(de.droiddrone.common.FcCommand.mode(mode));
+        }
+
+        @Override
+        public double[] flownPosition() {
+            // its own GPS from the start of the link (it may still be on the ground: CALL RESERVE before take-off), else
+            // the phone's, else its flight's track
+            de.droiddrone.pc.ControlLink l = flownLink();
+            if (l != null) {
+                de.droiddrone.pc.FcTelemetry.Gps g = l.getTelemetry().getGps();
+                if (g != null && g.positionOk() && g.fix() >= 1) return new double[]{g.latDeg(), g.lonDeg()};
+                de.droiddrone.pc.FcTelemetry.PhonePosition ph = l.getTelemetry().getPhonePosition();
+                if (ph != null && ph.positionOk()) return new double[]{ph.latDeg(), ph.lonDeg()};
+            }
+            FlightTrack t = liveTrack;
+            FlightTrack.Point p = t == null ? null : t.last();
+            return p == null ? null : new double[]{p.lat(), p.lon()};
+        }
+
+        @Override
+        public java.net.InetSocketAddress addressOf(String phone) {
+            String ip = names.ipOf(phone);
+            // a virtual fleet's drone listens on its own port (VirtualFleet): before, its fleet commands went to the link port
+            java.net.InetSocketAddress a = ip == null ? null : new java.net.InetSocketAddress(ip, de.droiddrone.pc.fleet.VirtualFleet.portOf(ip, config.getPort()));
+            return DemoGate.reach(demoWedgeUp(), a); // 2026-11-26 (Q-99, safety): no real phone while DEMO's wedge is up
+        }
+
+        @Override
+        public boolean virtualOnly() {
+            return demoWedgeUp(); // 2026-11-26 (Q-99, safety): the made-up ground's time - its GroupLink sends to loopback only
+        }
+
+        @Override
+        public String key() {
+            return config.getKey();
+        }
+
+        @Override
+        public void log(String line) {
+            logLine(line);
+        }
+
+        @Override
+        public void alert(String text) {
+            logLine("! " + text);
+            alertSound.update(text, MonoClock.ms());
+        }
+
+        @Override
+        public void flyNow(String phone) {
+            if (!connectedTo(phone)) connectFromMap(phone, false);
+        }
+
+        @Override
+        public void handOver(String phone, boolean flying) {
+            handOverTo(phone, flying);
+        }
+
+        @Override
+        public void wake(String phone) {
+            // only a phone resting here (standby, deep sleep, overwatch): an awake one never confirms NORMAL - it stayed
+            // queued for 15 min (2026-11-24: CALL RESERVE, and the queued NORMAL in FLEET's way meanwhile)
+            String ip = names.ipOf(phone);
+            if (ip == null || power.asleep(ip) == null) return;
+            if (demoWedgeUp() && DemoGate.real(ip)) return; // 2026-11-26 (Q-99, safety): no call of DEMO's wakes a real one
+            // 2026-11-24: not as a FLEET_MODE NORMAL (the phone takes none: it slept through its call) - its next
+            // check-in is answered "wake", as OBSERVATION's are
+            if (launchWake.call(phone, System.currentTimeMillis())) logLine(phone + ": woken at its next check-in, for its launch.");
+        }
+
+        @Override
+        public long checkInWaitMs(String phone) {
+            // a phone resting here: until its next check-in (always listening: it hears the order at once); before,
+            // FLEET's card - which read a sleeper heard a moment ago as awake (2026-11-24: "distance is the only factor")
+            String ip = names.ipOf(phone);
+            Asleep asleep = ip == null ? null : power.asleep(ip);
+            if (asleep != null) {
+                long now = System.currentTimeMillis();
+                return asleep.listening() ? 0 : Math.max(0, power.nextCheck(asleep, now) - now);
+            }
+            if (fleets == null) return -1;
+            for (FleetCards.Card c : fleets.cards()) {
+                if (!c.name().equalsIgnoreCase(phone)) continue;
+                if (c.nextCheckMs() == FleetCards.LISTENING) return 0;
+                return c.nextCheckMs() >= 0 ? c.nextCheckMs() : c.heardAgoMs() >= 0 && c.heardAgoMs() < 30_000 ? 0 : -1;
+            }
+            return -1;
+        }
+
+        @Override
+        public boolean confirm(String question) {
+            return Dialogs.confirm(MainWindow.this, question, "SAFE TO AUTOLAUNCH",
+                    javax.swing.JOptionPane.YES_NO_OPTION) == javax.swing.JOptionPane.YES_OPTION;
+        }
+
+        @Override
+        public boolean outOfAction(String phone) {
+            return isOutOfAction(phone);
+        }
+
+        @Override
+        public int gpsFix(String phone) { // fleet AL-11
+            if (fleets != null) for (FleetCards.Card c : fleets.cards()) if (c.name().equalsIgnoreCase(phone)) return c.gpsFix();
+            return -1;
+        }
+
+        @Override
+        public String fcType(String phone) { // 2026-11-30: SAFE TO AUTOLAUNCH greyed for another FC than ArduPilot (AP-1's type)
+            FleetCards.Card c = fleetCard(phone);
+            return c == null ? null : c.fc();
+        }
+
+        @Override
+        public boolean lost(String phone) { // 2026-11-30: ... and for a drone FLEET reads LOST (AL-1: a landed drone only)
+            FleetCards.Card c = fleetCard(phone);
+            return c != null && c.kind() == MapView.Kind.LOST;
+        }
+
+        /** 2026-11-30: the drone's FLEET card now; null: none. */
+        private FleetCards.Card fleetCard(String phone) {
+            List<FleetCards.Card> cards = fleets == null || phone == null ? null : fleets.cards();
+            if (cards != null) for (FleetCards.Card c : cards) if (c.name().equalsIgnoreCase(phone)) return c;
+            return null;
+        }
+
+        @Override
+        public double[] knownPlace(String phone) { // a sleeping reserve's place: its name reply, else its last known place
+            double[] said = reportedPlace(phone);
+            if (said != null) return said;
+            de.droiddrone.pc.LastKnown.Entry k = lastKnown.get(phone);
+            return k != null && k.hasPlace() ? new double[]{k.lat(), k.lon()} : null;
+        }
+
+        @Override
+        public List<FleetOps.Airborne> airborne() { // armed, nobody at its sticks, heard within 30 s (2026-11-24)
+            long now = System.currentTimeMillis();
+            List<FleetOps.Airborne> out = new ArrayList<>();
+            for (NameService.DronePosition d : nameService.dronePositions()) {
+                Names.Position p = d.position();
+                if (p == null || !Boolean.TRUE.equals(p.armed()) || p.flown()) continue;
+                if (now - d.at() + p.ageS() * 1000L > 30_000) continue;
+                out.add(new FleetOps.Airborne(d.name(), p.lat(), p.lon()));
+            }
+            return out;
+        }
+
+        @Override
+        public boolean lowBattery(String phone) {
+            if (fleets != null) for (FleetCards.Card c : fleets.cards()) if (c.name().equalsIgnoreCase(phone)) return FleetCards.lowBattery(c);
+            return false;
+        }
+
+        @Override
+        public boolean asleep(String phone) { // filed asleep here (deep sleep, overwatch) until heard awake
+            String ip = names.ipOf(phone);
+            return ip != null && power.asleep(ip) != null;
+        }
+
+        @Override
+        public boolean resting(String phone) { // the pilot's P1 (14:15): filed asleep, a wake queued, or FLEET's card resting
+            if (asleep(phone) || launchWake.wanted(phone, System.currentTimeMillis())) return true;
+            if (fleets != null) for (FleetCards.Card c : fleets.cards()) {
+                if (c.name().equalsIgnoreCase(phone)) return c.nextCheckMs() >= 0 // a countdown, or LISTENING
+                        || c.kind() == MapView.Kind.STANDBY || c.kind() == MapView.Kind.ASLEEP || c.kind() == MapView.Kind.OVERWATCH;
+            }
+            return false;
+        }
+
+        @Override
+        public List<String> fleetPhones() { // I-015: FLEET's drones - their roles learned back after a start
+            List<String> out = new ArrayList<>();
+            if (fleets != null) for (FleetCards.Card c : fleets.cards()) out.add(c.name());
+            return out;
+        }
+
+        @Override
+        public de.droiddrone.pc.map.Elevation elevation() {
+            return demoWedgeUp() ? null : elevation; // 2026-11-26 (Q-99 flyable demo): see terrain()
+        }
+
+        /**
+         * 2026-11-26 (Q-99 flyable demo): while DEMO's wedge drones fly, the ground under them is theirs - level, at
+         * WedgeDrones.GROUND - as the tour's show has its own (TourArdu): the map's real heights would stand the group's
+         * floor on ground those drones don't have.
+         */
+        @Override
+        public de.droiddrone.pc.route.TerrainSource terrain() {
+            return demoWedgeUp() ? (la, lo) -> de.droiddrone.pc.fleet.WedgeDrones.GROUND : de.droiddrone.pc.route.TerrainStore.onDisk();
+        }
+
+        private de.droiddrone.pc.route.TerrariumLookup tiles;
+
+        @Override
+        public synchronized de.droiddrone.pc.route.TerrainFill.Lookup terrainTiles() {
+            if (demoWedgeUp()) return null; // Q-99: see terrain()
+            if (tiles == null && tileCache != null) tiles = new de.droiddrone.pc.route.TerrariumLookup(tileCache);
+            return tiles;
+        }
+
+        @Override
+        public boolean confirmTitled(String title, String text) {
+            javax.swing.JTextArea area = new javax.swing.JTextArea(text);
+            area.setEditable(false);
+            area.setFont(Theme.monoFont(java.awt.Font.PLAIN, 13f));
+            return Dialogs.confirm(MainWindow.this, area, title, javax.swing.JOptionPane.OK_CANCEL_OPTION) == javax.swing.JOptionPane.OK_OPTION;
+        }
+
+        @Override
+        public boolean watchOnly() {
+            return fleetWatchOnly(); // GU-8
+        }
+
+        @Override
+        public String ask(String question, String now) {
+            return Dialogs.input(MainWindow.this, question, now); // FL-14: the floor typed
+        }
+
+        @Override
+        public de.droiddrone.pc.air.AirParams design(de.droiddrone.pc.air.AirParams now) {
+            return GroupDesignPanel.show(MainWindow.this, now); // FL-9
+        }
+
+        @Override
+        public void view(String phone) {
+            if (DroneViewWindow.open(MainWindow.this, phone, addressOf(phone), config.getKey()) == null) logLine(FleetOps.SMALL_VIEW + phone + " - not reachable now.");
+        }
+    });
+
+    /** Fleet: the FOLLOW GROUP items of the right-click menus (FLEET rows, the map's drones). */
+    List<javax.swing.JMenuItem> fleetItems(String phone) {
+        return fleetOps.items(phone);
+    }
     /** Settings keys the template names (PcConfig): the phone's address, the controller, OSD and video on/off. */
     static final String IP_KEY = "ip";
     static final String JOYSTICK_KEY = "joystick";
@@ -406,6 +766,14 @@ public class MainWindow extends JFrame {
     private final GlyphButton stillButton = new GlyphButton(GlyphButton.Glyph.STILL, "Still");
     /** MUTE (1.0.45): the phone's live sound on this PC, on or off; per phone (AUDIO_MUTED_KEY). */
     private final GlyphButton muteButton = new GlyphButton(GlyphButton.Glyph.SOUND, "Mute");
+    /** Fleet PRD AP-6: LOITER / RTL / LAND / GO for an ArduPilot drone, the backup to the radio's mode switch. */
+    private final ArduModeBar arduModes = new ArduModeBar(c -> {
+        Connection k = connection;
+        boolean sent = k != null && k.getLink().sendFcCommand(c);
+        if (!sent) logLine("Mode buttons: no ArduPilot drone of this PC's own connected (phone app pc."
+                + ControlLink.FC_COMMAND_MIN_PC_BUILD + " or newer).");
+        return sent;
+    });
     static final String AUDIO_MUTED_KEY = "audio.muted";
     private boolean audioMuted;
     /**
@@ -445,6 +813,29 @@ public class MainWindow extends JFrame {
         return demo != null;
     }
 
+    /** 2026-11-26 (Q-99 flyable demo): DEMO's wedge drones are up (any thread: a read of two fields). */
+    private boolean demoWedgeUp() {
+        DemoMode d = demo;
+        return d != null && d.wedgeUp();
+    }
+
+    /** 2026-11-26 (Q-99, safety): a link to a real (not loopback) drone or PC is open - the wedge doesn't come up then. */
+    private boolean realLinked() {
+        return connection != null && DemoGate.real(config.getString(IP_KEY));
+    }
+
+    /** Q-99 (safety): DEMO's wedge is up and the drone flown here is real - nothing of its fleet logic goes to that one. */
+    private boolean realFlownInDemo() {
+        return demoWedgeUp() && realLinked();
+    }
+
+    /** Q-99: the wedge's keys as a frame while one of its drones is flown here (null: not); the radio's thread. */
+    private short[] demoKeySticks() {
+        DemoMode d = demo;
+        WedgeDemo w = d == null ? null : d.wedge();
+        return w == null ? null : w.keySticks(flownName);
+    }
+
     /** This PC watches that pilot PC as SPECTATOR now (DEMO mode's card). */
     boolean demoWatching(String pilotPc) {
         Connection c = connection;
@@ -462,6 +853,7 @@ public class MainWindow extends JFrame {
         DemoMode d = new DemoMode(this);
         if (!d.start()) return;
         demo = d;
+        DemoSaves.begin(AppPaths.dataDir(), MainWindow::demoRoots, lastKnown, this::logLine); // 2026-11-26 Q-99 demo: its flights save
         demoBadge.setVisible(true);
         if (mapWindow != null) mapWindow.setDemoStrip(d.strip());
         updatePhoneList();
@@ -475,7 +867,194 @@ public class MainWindow extends JFrame {
         demoBadge.setVisible(false);
         if (mapWindow != null) mapWindow.setDemoStrip(null);
         d.close();
+        endDemoSaves(); // 2026-11-26 Q-99 demo: what DEMO's flights saved, deleted - nothing else
         updatePhoneList();
+    }
+
+    /**
+     * 2026-11-26 Q-99 demo: END DEMO's part for its saved flights - a link still open to a DEMO drone ends first (its
+     * files closed), then exactly what DemoSaves noted goes, and its flights leave the map.
+     */
+    private void endDemoSaves() {
+        DemoSaves s = DemoSaves.current();
+        if (s == null) return;
+        if (connection != null && liveDemo == s) {
+            disconnect();
+            awaitVideoClosed(VIDEO_CLOSE_MS); // the recording is closed before it is deleted
+        }
+        if (liveTrack != null) liveTrack.flush();
+        liveDemo = null;
+        List<Path> written = s.end(line -> SwingUtilities.invokeLater(() -> logLine(line)), task -> { // the retry's line too
+            Timer later = new Timer((int) DemoSaves.RETRY_MS, e -> {
+                Thread t = new Thread(task, "demoSavesRetry");
+                t.setDaemon(true);
+                t.start();
+            });
+            later.setRepeats(false);
+            later.start();
+        });
+        Set<Path> gone = new HashSet<>(written);
+        if (keptFlights.removeIf(k -> k.file() != null && gone.contains(DemoSaves.normal(k.file())))) saveKeptFlights();
+        if (liveTrack != null && liveTrack.file() != null && gone.contains(DemoSaves.normal(liveTrack.file()))) {
+            liveTrack = null;
+            track = null;
+        }
+        pushKept();
+    }
+
+    /**
+     * DEMO's wedge (2026-11-26, Q-99 flyable demo): what it needs from this window - DEMO's fleet, the radio's channels,
+     * the map window's parts, the window's own CONNECT and fleet logic (FleetOps), the tour's clean-up of its drones.
+     */
+    WedgeDemo.Host wedgeHost(Supplier<de.droiddrone.pc.fleet.Fleet> fleet) {
+        return new WedgeDemo.Host() {
+            @Override
+            public de.droiddrone.pc.fleet.Fleet fleet() {
+                return fleet.get();
+            }
+
+            @Override
+            public int armIndex() { // as connect() wires the session's ARM gate: 3 + its AUX
+                int armAux = de.droiddrone.pc.setup.ModeSwitch.parseArmAux(config.getString(de.droiddrone.pc.setup.ModeSwitch.ARM_KEY));
+                return armAux > 0 ? 3 + armAux : -1;
+            }
+
+            @Override
+            public int modeIndex() { // and its mode switch
+                de.droiddrone.pc.setup.ModeSwitch modeSw = de.droiddrone.pc.setup.ModeSwitch.parse(config.getString(de.droiddrone.pc.setup.ModeSwitch.KEY));
+                return 3 + (modeSw != null ? modeSw.aux() : 2);
+            }
+
+            @Override
+            public MapView map() {
+                showMapWindow();
+                MapWindow w = mapWindowIfOpen();
+                return w == null ? null : w.map();
+            }
+
+            @Override
+            public double[] place() { // 2026-11-27 Q-99 demo, shared world: by DEMO's launch point, with its six and the scenario
+                return de.droiddrone.pc.fleet.WedgeDrones.rowPlace(de.droiddrone.pc.fleet.FleetLayout.launch());
+            }
+
+            @Override
+            public javax.swing.JLayeredPane cardLayer() {
+                MapWindow w = mapWindowIfOpen();
+                return w == null ? null : w.getLayeredPane();
+            }
+
+            @Override
+            public void sideView(JComponent view) {
+                MapWindow w = mapWindowIfOpen();
+                if (w != null) w.setDemoSide(view);
+            }
+
+            @Override
+            public void noteDrones(List<String> names) {
+                tourHost.begin(names);
+            }
+
+            @Override
+            public void forgetDrones(List<String> names) {
+                fleetOps.forgetDrones(names);
+                tourHost.forget(names);
+            }
+
+            @Override
+            public void scanNames() {
+                nameService.scanSoon();
+            }
+
+            @Override
+            public boolean namesKnown(List<String> drones) {
+                return tourNamesKnown(drones);
+            }
+
+            // 2026-11-27 Q-99 demo, shared world: no CONNECT of the wedge's own any more - the pilot flies one (PILOT UAV)
+            @Override
+            public String flown() {
+                return flownArduPhone();
+            }
+
+            @Override
+            public List<javax.swing.JMenuItem> items(String phone) {
+                return fleetOps.allItems(phone);
+            }
+
+            @Override
+            public de.droiddrone.pc.air.GroupLink.Picture picture() {
+                return fleetOps.picture();
+            }
+
+            @Override
+            public boolean isFollower(String phone) {
+                return fleetOps.isFollower(phone);
+            }
+
+            @Override
+            public boolean isMarked(String phone) {
+                return fleetOps.isMarked(phone);
+            }
+
+            @Override
+            public void log(String line) {
+                logLine(line);
+            }
+
+            @Override
+            public void endAsked() {
+                endDemo();
+            }
+
+            @Override
+            public boolean realLinked() {
+                return MainWindow.this.realLinked(); // 2026-11-26 (Q-99, safety): then the wedge doesn't come up
+            }
+
+            @Override
+            public boolean fleetBusy() {
+                return fleetOps.busy(); // Q-99 (safety): nor while the fleet logic has drones out
+            }
+
+            @Override
+            public List<javax.swing.JRootPane> keyPanes() {
+                // the map window's, where the wedge is seen (as the old wedge demo's): this window's P and S are MARK and STILL
+                MapWindow w = mapWindowIfOpen();
+                return w == null ? List.of() : List.of(w.getRootPane());
+            }
+
+            @Override
+            public boolean radioPresent() {
+                JoystickService.Snapshot snap = service.getSnapshot();
+                return snap != null && snap.state() != null;
+            }
+
+            @Override
+            public int prearmIndex() {
+                int p = de.droiddrone.pc.setup.ModeSwitch.parsePrearmAux(config.getString(de.droiddrone.pc.setup.ModeSwitch.PREARM_KEY));
+                return p > 0 ? 3 + p : -1;
+            }
+
+            @Override
+            public void fleetSwitch(int event) {
+                fleetOps.onSwitch(event);
+            }
+
+            @Override
+            public List<String> logLines() { // 2026-11-27 B13a (Q-99 demo): DEMO CONTROLS' lines of a wedge drone
+                return new ArrayList<>(recentLog);
+            }
+        };
+    }
+
+    /**
+     * The ArduPilot drone this PC flies (FleetOps' lead), or null. flownName, not fcPhone: a VIRTUAL drone of the SITL lab
+     * is a real phone app and ArduPilot (2026-11-24: CALL RESERVE said "no drone flown here" while one was flown - fcPhone
+     * is empty for VIRTUAL ones, as their data is not kept). Out of FleetOps' host (2026-11-26, Q-99: DEMO's wedge asks too).
+     */
+    private String flownArduPhone() {
+        de.droiddrone.pc.ControlLink l = flownLink();
+        return l == null || l.getFcInfo() == null || l.getFcInfo().getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT ? null : flownName;
     }
     /** The LOG card: the boot animation grows a piece of the mark into it. */
     private JComponent logCard;
@@ -498,6 +1077,11 @@ public class MainWindow extends JFrame {
     /** DRAUPNE names (1.0.35): the devices seen on the Tailscale network, and the service that keeps asking them. */
     private final Names names;
     private final NameService nameService;
+    /**
+     * 2026-11-25: each sleeping drone's camera picture from its check-ins, for the map's hover view - kept while this
+     * PC runs, whatever link is open (the name service and each link ask for them and take their pieces).
+     */
+    private final de.droiddrone.pc.SnapshotStore snapshots;
     private final JLabel phoneLabel = Theme.label("PHONE", Theme.headingFont(11f), Theme.MUTED);
     /** The phone to fly (as a spectator: the pilot PC to watch), by name; the address comes from the name map. */
     private final JComboBox<String> phoneCombo = new JComboBox<>();
@@ -549,6 +1133,10 @@ public class MainWindow extends JFrame {
     /** The connected phone's name (or the watched PC's), big on the LINK card while connected (the pilot, 1.0.51). */
     private final JLabel connectedNameLabel = Theme.label("", Theme.headingFont(20f), Theme.TEXT);
     private String connectedName;
+    /** The connected real phone's name, whose flight controller type LastKnown keeps (fleet PRD AP-1); null: a made-up one. */
+    private String fcPhone;
+    /** The drone this PC connected to last, VIRTUAL ones too (the fleet's "flown here"; fcPhone is for what is kept). */
+    private volatile String flownName;
     private final JLabel phoneValue = statValue();
     private final JLabel phoneAppValue = statValue();
     private final JLabel phoneBatteryValue = statValue();
@@ -605,8 +1193,66 @@ public class MainWindow extends JFrame {
      * unless the test bench asks for them, which has nothing but made-up drones to test the saving with.
      */
     static boolean savesNothing(Names.Entry e) {
-        return e != null && e.isVirtual() && !Boolean.getBoolean("draupne.bench.madeUpSaves");
+        // 2026-11-26 Q-99 demo: nor while DEMO runs - its drones save, so PREVIOUS FLIGHTS, the debrief and LAST KNOWN
+        // can be shown; DemoSaves notes all of it and END DEMO deletes exactly that
+        return e != null && e.isVirtual() && !Boolean.getBoolean("draupne.bench.madeUpSaves") && !DemoSaves.saves(e.name());
     }
+
+    /**
+     * 2026-11-26 Q-99 demo: whether a link to this drone counts in this PC's "possibly flying" flag (PossiblyFlying:
+     * map tiles slowed, clips, previews and downloads held, alerts quiet while one may fly). DEMO's made-up drones don't
+     * - nothing real is in the air. The SITL lab's and the virtual fleet program's count as before (their tests check
+     * it), and so does everything while the lab runs beside DEMO.
+     */
+    static boolean countsAsFlying(Names.Entry target, boolean demoRunning, boolean labRunning) {
+        return !(demoRunning && !labRunning && target != null && target.isVirtual());
+    }
+
+    /**
+     * 2026-12-01 (F-246): what a link tells this PC's "possibly flying" flag; null: it is not attached. A link made to
+     * watch (WATCH, a spectator's) flies nothing here: attached, the watched drone's ARMED held this PC after STOP
+     * WATCHING as if a drone of its own was lost armed (SLOWED, IT'S DOWN - RESUME, 10 min). A pilot's link that turns
+     * spectator (another PC flies that phone) keeps the last word of its own flight controller - nothing when it never
+     * flew here, the lost-drone window as before when it did: the watched drone's words never count. A link that flies
+     * is read as before.
+     */
+    static java.util.function.Supplier<PossiblyFlying.Word> flyingWord(ControlLink link) {
+        if (link.isWatchOnly()) return null;
+        java.util.concurrent.atomic.AtomicReference<PossiblyFlying.Word> own = new java.util.concurrent.atomic.AtomicReference<>(PossiblyFlying.Word.NOTHING);
+        return () -> {
+            if (link.isSpectator()) return own.get();
+            PossiblyFlying.Word w = PossiblyFlying.of(link.getTelemetry().getStatus());
+            if (link.isSpectator()) return own.get(); // turned spectator meanwhile: that word may be the watched drone's
+            own.set(w);
+            return w;
+        };
+    }
+
+    /** 2026-11-26 Q-99 demo: the SITL lab runs (its lock, its BTR link, or its switch here). */
+    private boolean labRunning() {
+        return de.droiddrone.pc.SitlLabLock.livePid() > 0
+                || de.droiddrone.pc.fleet.LabBtrLink.labAlive(System.currentTimeMillis()) || sitlLab.running();
+    }
+
+    /** 2026-11-26 Q-99 demo: the folders DEMO's flights write in (a DEMO ledger's path elsewhere is never deleted). */
+    private static List<Path> demoRoots() {
+        List<Path> out = new ArrayList<>();
+        try {
+            out.add(FlightTrack.defaultDir());
+        } catch (IOException ignored) {
+            // no Tracks folder: no track there
+        }
+        try {
+            out.add(AppPaths.videosDir());
+        } catch (IOException ignored) {
+            // no Videos folder: no recording there
+        }
+        out.add(AppPaths.dataDir().resolve("logs"));
+        return out;
+    }
+
+    /** 2026-11-26 Q-99 demo: this connection's DemoSaves when it is to a DEMO drone (its files noted), else null. */
+    private DemoSaves liveDemo;
 
     public static void open(PcConfig config, Path configFile, JoystickService service) {
         Theme.install();
@@ -709,9 +1355,12 @@ public class MainWindow extends JFrame {
         });
         nameService =new NameService(config, names, Tailscale::status, config.getPort(), true, this::save, this::logLine);
         nameService.setSleepHandler(this::onSleepCheck);
+        snapshots = new de.droiddrone.pc.SnapshotStore(config::getKey, names);
+        nameService.setSnapshots(snapshots); // the link port while no link holds it (2026-11-25)
         FleetManager fleet = new FleetManager(config.getKey(), config.getPort(), config.getString(FLEET_QUEUE_KEY), this::save, this::logLine);
         fleets = new FleetController(fleet, config, names, nameService, overwatch, power, standbyPhones, outOfAction, new FleetHost());
         fleet.setOnTaken(fleets::taken);
+        fleet.setAreas(detection::areasFor); // 2026-11-25 (test day, AG-POWER): a FLEET overwatch takes the drone's areas
         nameService.setFleet(fleet, fleets::hello);
         stanagStreams = new StanagController(config, new StanagHost(), SwingUtilities::invokeLater);
         nameService.setStanag(stanagStreams::announced); // the other PCs hear where this one streams to (a clash is warned of)
@@ -781,10 +1430,16 @@ public class MainWindow extends JFrame {
         graphics.onProblem(this::logLine);
         if (graphics.brokenMovedTo() != null) logLine("graphics.kml unreadable: moved to " + graphics.brokenMovedTo().getFileName() + "; map starts without graphics.");
         miniMap.setPins(pins);
+        miniMap.setOnHoverDrone(this::hoverDrone); // the drone's small picture while the mouse rests on its sign (2026-11-24)
+        miniMap.setOnMenu(this::hoverMenu); // 2026-11-26 (Q-90): it moves off the right-click menu
+        miniMap.setFlyHere(() -> fleetWatchOnly() ? null : flownArduName(), (lat, lon) -> mapWindow().routes().flyHereAuto(lat, lon));
+        miniMap.setGuided(guidedHost); // GUIDED POINT HERE / GUIDED HEIGHT on the right-click, its marker (2026-11-24)
         miniMap.setCoordinateFormat(() -> coordinateFormat);
         miniMap.setGraphics(graphics);
         miniMap.setSource(mapSource);
         miniMap.setOnSourceChosen(this::setMapSource); // the minimap's right-click choice is saved and shared too
+        miniMap.setTracksShown(MapWindow.tracksShown(config.getString(MapWindow.TRACKS_KEY))); // FLIGHT TRACKS (MAP TOOLS > DRAW)
+        miniMap.setPathsShown(MapWindow.pathsShown(config.getString(MapWindow.PATHS_KEY))); // FLIGHT PATHS (2026-11-26)
         // bound on the video view, not the window, so the keys also work while it is in the full-screen window
         bindKey(KeyEvent.VK_F3, this::toggleMapWindow);
         bindKey(KeyEvent.VK_F2, () -> {
@@ -844,13 +1499,20 @@ public class MainWindow extends JFrame {
         menu.setBorder(BorderFactory.createLineBorder(Theme.ACCENT, 1));
         addMenuItem(menu, "First-time setup", SetupWizard.menuLine(SetupWizard.finishedOnce(config)), () -> SetupWizard.open(this));
         addMenuItem(menu, "Set up a new drone", "Another drone and phone", () -> DroneSetup.openNewDrone(this));
+        // fleet PRD area H: an ArduPilot flight controller on USB (a Betaflight board goes through Drone setup as before)
+        addMenuItem(menu, "ArduPilot drone setup", "ArduPilot board on USB", () -> ArduSetupPages.open(this));
+        addMenuItem(menu, "ArduPilot flight logs", "After landing: the drone's own log", () -> ArduLogsDialog.open(this)); // fleet AP-10
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));
+            // fleet PRD TO-5: the tour's ArduPilot and fleet steps on their own
+            addMenuItem(menu, "Fleet demo", "ArduPilot drones, routes, groups, reserves: virtual", () -> Tour.fleetDemo(this));
+            addMenuItem(menu, "Mission Planner bridge", mpBridge.menuLine(), mpBridge::toggle); // fleet AP-11
         }
         menu.addSeparator();
         addMenuItem(menu, "Tour", "Buttons and map, one by one", () -> Tour.start(this));
         // DEMO mode (2026-11-10, the pilot; it takes the Overwatch demo's place): everything virtual up, nothing in the way
-        if (demo == null) addMenuItem(menu, "Demo mode", "Every virtual drone and scene up, to show what it does", this::startDemo);
+        // 2026-11-26 (Q-99 flyable demo): the wedge to fly is part of it - SETUP > Wedge demo went, one entry for both
+        if (demo == null) addMenuItem(menu, "Demo mode", "Every virtual drone and scene up, and a wedge to fly", this::startDemo);
         else addMenuItem(menu, "End demo", "Every demo drone and what it left gone", this::endDemo);
         return menu;
     }
@@ -978,6 +1640,12 @@ public class MainWindow extends JFrame {
     }
 
     /** TOOLS: where the position comes from, tests, and what this is (FIND DRONE is on the map, the motor test in Drone setup). */
+    /** Reserves called while asleep: their check-ins are answered "wake" until they are heard awake (G3, LaunchWake). */
+    private final LaunchWake launchWake = new LaunchWake();
+
+    /** TOOLS > SITL lab (dev builds only). */
+    private final SitlLabSwitch sitlLab = new SitlLabSwitch(line -> SwingUtilities.invokeLater(() -> logLine(line)));
+
     private JPopupMenu toolsMenu() {
         JPopupMenu menu = styledMenu();
         menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or the phone's",
@@ -987,10 +1655,16 @@ public class MainWindow extends JFrame {
                     if (mapWindow != null) mapWindow.setPreferPhone(preferPhone);
                 }));
         menu.addSeparator();
-        menu.add(new MenuRows.WindowRow("RC check", "What Betaflight reads, why it won't arm", () -> RcCheckDialog.open(this)));
+        menu.add(new MenuRows.WindowRow("RC check", RcCheckDialog.MENU_LINE, () -> RcCheckDialog.open(this)));
         menu.add(new MenuRows.SwitchRow("Latency test", "Measures the real video delay",
                 latencyMeter != null, this::setLatencyTest));
         if (advanced) menu.add(new MenuRows.WindowRow("Virtual fleet", "Virtual drones, no hardware needed", this::openVirtualFleet));
+        // the SITL lab (2026-11-24, the pilot): only in a build run from the source tree, which has the lab's script
+        if (SitlLabSwitch.available()) menu.add(new MenuRows.SwitchRow("SITL lab", "6 SITL drones on emulated phones",
+                sitlLab.running(), on -> sitlLab.set(on)));
+        // the lab's BTR scenario (2026-11-25, the pilot: it replaces the tour's BTR crash while the lab runs)
+        if (SitlLabSwitch.available()) menu.add(new MenuRows.WindowRow("BTR scenario", "The lab's BTR: overwatch, reserves, crash",
+                () -> LabBtrScenario.open(this)));
         if (advanced) menu.add(new MenuRows.WindowRow("Reset setup", "Settings back to a fresh install", () -> ResetSetup.ask(this)));
         menu.addSeparator();
         menu.add(new MenuRows.SwitchRow("Advanced", "Shows the settings few pilots need",
@@ -1228,7 +1902,7 @@ public class MainWindow extends JFrame {
         rows.add(folded(lostDroneButton, 14), c);
         // 1.0.50: a drone lost armed holds this PC's downloads, previews and clips for 10 min - the pilot who knows it
         // is down ends that here (never while a link here says armed)
-        itsDownButton.setToolTipText("Drone lost armed: downloads wait 10 min. Press once it is down");
+        itsDownButton.setToolTipText("Drone lost armed: downloads slowed for 10 min. Press once it is down");
         itsDownButton.addActionListener(e -> itsDownResume(this));
         rows.add(folded(itsDownButton, 14), c);
         rows.add(folded(itsDownLine, 6), c);
@@ -1292,7 +1966,7 @@ public class MainWindow extends JFrame {
         log.setEditable(false);
         log.setLineWrap(true);
         log.setWrapStyleWord(true);
-        log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        log.setFont(Theme.monoFont(Font.PLAIN, 12.5f)); // the app's mono (2026-11-24: the generic one was a serif Courier, hard to read)
         log.setBackground(Theme.PANEL);
         log.setForeground(Theme.TEXT);
         JScrollPane scroll = new JScrollPane(log);
@@ -1341,7 +2015,8 @@ public class MainWindow extends JFrame {
         JButton copy = textButton("COPY", "Copy the log");
         Timer reset = new Timer(1500, e -> copy.setText("COPY"));
         reset.setRepeats(false);
-        copy.addActionListener(e -> ClipboardCopy.copy(log.getText(), copy, null, () -> { // F-114: a busy clipboard is said
+        // F-114: a busy clipboard is tried again and said; Q-73: through the door (ClipboardCopy -> Outside.copy)
+        copy.addActionListener(e -> ClipboardCopy.copy(log.getText(), copy, null, () -> {
             copy.setText("COPIED");
             reset.restart();
         }, null));
@@ -1349,6 +2024,33 @@ public class MainWindow extends JFrame {
     }
 
     static final String BEEPER_TIP = "BEEPER: hold to make the drone beep, to find it. Disarmed only, 10 s max";
+    /** F-177: BEEPER on an ArduPilot drone - greyed, this its tooltip. */
+    static final String BEEPER_ARDUPILOT = "BEEPER off: ArduPilot ignores it - Betaflight only";
+
+    /**
+     * F-177 (2026-11-26): why BEEPER is greyed for this flight controller, or null: it may beep. BEEPER is AUX14 up -
+     * Betaflight's BEEPER mode; on a resting phone, Betaflight's lost-receiver beep (the phone holds back idle sticks an
+     * ArduPilot drone never gets). ArduPilot has no BEEPER mode, and AUX14 is its RC18, past its 16 channels. Its own
+     * ways - PLAY_TUNE, or a Lost Copter Sound switch (RCx_OPTION 30) - aren't open from here: the phone's tunnel passes
+     * no PLAY_TUNE (MavTunnel.toFc), and Drone setup puts no such switch. It said "beeps while DISARMED" all the same.
+     */
+    static String beeperWhyNot(FcInfo fc) {
+        return fc != null && fc.getFcVariant() == FcInfo.FC_VARIANT_ARDUPILOT ? BEEPER_ARDUPILOT : null;
+    }
+
+    /** F-177: BEEPER greyed for an ArduPilot drone, its tooltip saying why; back as it was for any other. */
+    private void refreshBeeper() {
+        Connection c = connection;
+        String off = c == null ? null : beeperWhyNot(c.getLink().getFcInfo());
+        if (off != null) {
+            if (beeperButton.isEnabled()) beeperButton.setEnabled(false); // lets go of a press too (the button's model)
+            if (!off.equals(beeperButton.getToolTipText())) beeperButton.setToolTipText(off);
+        } else if (!beeperButton.isEnabled()) {
+            beeperButton.setEnabled(true);
+            RcSession s = session;
+            beeperButton.setToolTipText(s == null || s.beeperOff() == null ? BEEPER_TIP : s.beeperOff());
+        }
+    }
 
     /** The log line for a BEEPER press: it beeps, or why not. */
     static String beeperPressedText(RcSession s) {
@@ -1418,6 +2120,12 @@ public class MainWindow extends JFrame {
             // 1.0.71 (the pilot: it beeps when "beeper is pressed", in standby too): no stick frames go while the phone
             // rests, so BEEPER asks the phone itself (phone app pc.54) - it lets Betaflight miss its receiver that long
             Connection linked = connection;
+            // F-177: an ArduPilot drone ignores BEEPER - greyed (refreshBeeper); a press before that is said, not sent
+            String arduOff = held && linked != null ? beeperWhyNot(linked.getLink().getFcInfo()) : null;
+            if (arduOff != null) {
+                logLine(arduOff + ".");
+                return;
+            }
             if (linked != null && !linked.getLink().isSpectator() && sticksPaused() && held != beepAsked) {
                 beepAsked = held;
                 boolean sent = linked.getLink().sendBeep(held ? (int) (RcSession.BEEPER_MAX_MS / 1000) : 0);
@@ -1465,6 +2173,9 @@ public class MainWindow extends JFrame {
         stillButton.setToolTipText("Still (S): the picture as PNG files, with and without the OSD");
         stillButton.addActionListener(e -> stillSaver.save());
         videoBar.add(stillButton);
+        videoBar.add(Box.createVerticalStrut(8));
+        arduModes.setAlignmentX(CENTER_ALIGNMENT);
+        videoBar.add(arduModes); // shown only while an ArduPilot drone is connected
         videoBar.add(Box.createVerticalGlue());
         video.add(videoBar, BorderLayout.EAST);
         videoView.setToolTipText("Double-click: video only    F11: full screen    F2: OSD    M: sound    P: mark    S: still");
@@ -1739,6 +2450,7 @@ public class MainWindow extends JFrame {
      * PHONE list's choice too; its FLEET row is selected either way.
      */
     void pickedOnMap(String phone) {
+        pickedPhone = phone;
         if (mapWindow != null) mapWindow.selectFleet(phone);
         boolean pilot = !observerRole() && !ROLE_SPECTATOR.equals(roleCombo.getSelectedItem()) && observation == null;
         if (connection != null || !pilot || phone == null) return;
@@ -1854,12 +2566,16 @@ public class MainWindow extends JFrame {
             return false;
         }
         // the switch steps are named after what Drone setup put on them (ARM, flight modes, GPS rescue)
+        // ... and the fleet's DISCARD LEAD and CALL RESERVE buttons always (2026-11-24, the pilot)
+        ModeSwitch.Purpose[] purposes = ModeSwitch.calibrationPurposes(config);
         Map<String, String> result = CalibrationDialog.run(owner == null ? this : owner, service, snap.selected(), snap.state(),
-                ModeSwitch.purposes(config));
+                purposes);
         if (result == null) {
             logLine("Calibration cancelled.");
             return false;
         }
+        result = new java.util.LinkedHashMap<>(result);
+        result.putAll(fleetButtons(purposes, result));
         if (save(result)) {
             save(Map.of(DroneSetup.RADIO_REDO_KEY, "false")); // the switches Drone setup wrote are now the right ones
             rebuildMapper();
@@ -1868,6 +2584,21 @@ public class MainWindow extends JFrame {
             return true;
         }
         return false;
+    }
+
+    /**
+     * The fleet's buttons after a calibration: on the radio when the pilot set DISCARD LEAD or CALL RESERVE (its AUX got
+     * a control), off when both were skipped. Their AUX numbers stay as saved (5, 6 unless set).
+     */
+    static Map<String, String> fleetButtons(ModeSwitch.Purpose[] purposes, Map<String, String> result) {
+        boolean set = false;
+        for (int i = 0; i < purposes.length; i++) {
+            ModeSwitch.Purpose p = purposes[i];
+            if (p == null || !(p.title().equals("DISCARD LEAD") || p.title().equals("CALL RESERVE"))) continue;
+            String spec = result.get(PcConfig.CHANNEL_NAMES[PcConfig.THROTTLE_INDEX + 1 + i]);
+            if (spec != null && !spec.isBlank()) set = true;
+        }
+        return Map.of(de.droiddrone.pc.FleetSwitches.ON_RADIO_KEY, set ? "true" : "false");
     }
 
     private String mappingSummary() {
@@ -1894,6 +2625,14 @@ public class MainWindow extends JFrame {
             return;
         }
         if (refuseDuplicate(target)) return;
+        // 2026-11-26 (Q-99 flyable demo, safety): while DEMO's wedge is up its fleet logic stands on made-up ground - no
+        // link to a real drone or pilot PC then (a hand-over comes here too)
+        String demoNo = DemoGate.connectRefusal(demoWedgeUp(), target.ip(), watch);
+        if (demoNo != null) {
+            logLine(demoNo);
+            Dialogs.message(this, demoNo, "Demo", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
         if (!save(Map.of(IP_KEY, target.ip()))) return;
         // 1.0.71 (the pilot: the mark comes off "by hand, asked on connect"): flying a drone marked OUT OF ACTION asks first
         if (!watch && isOutOfAction(target.name())) {
@@ -1906,20 +2645,27 @@ public class MainWindow extends JFrame {
         nameService.pause(target.ip()); // the link takes the port on its peer's side, and answers name queries there meanwhile
         boolean wantVideo = !"false".equalsIgnoreCase(config.getString(VIDEO_KEY));
         ControlLink[] linkRef = new ControlLink[1];
-        // 1.0.64: the last connection's pipeline ends on its own thread - never two of them on the one view
-        awaitVideoClosed(VIDEO_CLOSE_MS);
+        // 1.0.64: the last connection's pipeline ends on its own thread - never two of them on the one view. FL-6: not
+        // waited for in a hand-over (the sticks first): its link is closed, nothing more comes to it
+        if (!handingOver) awaitVideoClosed(VIDEO_CLOSE_MS);
         videoView.clear(); // and no picture it handed over while ending
         video = wantVideo ? new VideoPipeline(videoView, () -> linkRef[0] == null ? -1 : linkRef[0].getPing()) : null;
         try {
-            connection = Connection.open(config, video);
+            connection = handingOver ? Connection.openHandOver(config, video) : Connection.open(config, video);
             linkRef[0] = connection.getLink();
             ControlLink flown = connection.getLink();
             // this PC's "possibly flying" flag (1.0.49): every background download waits while this drone may fly
             // kept per drone (1.0.50): a reconnect to it that hears DISARMED ends a lost-drone window at once
-            PossiblyFlying.pc().attach(flown, target.name(), () ->PossiblyFlying.of(flown.getTelemetry().getStatus()));
+            // 2026-11-26 Q-99 demo: not for DEMO's made-up drones (nothing real flies); the lab's and the fleet's as before
+            // 2026-12-01 (F-246): never a spectator's link (flyingWord: null) - it flies nothing here
+            java.util.function.Supplier<PossiblyFlying.Word> word = flyingWord(flown);
+            if (word != null && countsAsFlying(target, demo != null, labRunning()))
+                PossiblyFlying.pc().attach(flown, target.name(), word);
             connection.getLink().setNameReply(nameService::replyPacket);
             connection.getLink().setEvents(this::logLine);
             connectedName = target.name() + (target.isVirtual() ? " (VIRTUAL)" : "");
+            fcPhone = target.isVirtual() ? null : target.name();
+            flownName = target.name();
             startLiveAudio(connection.getLink(), video, target.name());
             if (video != null) video.setHardwareDecode(hardwareDecode);
             if (video != null) video.attach(connection.getLink());
@@ -1944,7 +2690,39 @@ public class MainWindow extends JFrame {
         session = new RcSession(connection.getLink(), mapper, msg -> SwingUtilities.invokeLater(() -> logLine(msg)),
                 ArmSwitch.parse(config.getString(ArmSwitch.KEY)));
         RcSession s = session;
+        if (handingOver) { // F-134: the same radio flies the new lead - its switches go on from where they were
+            Boolean rescue = handOverRescue;
+            if (rescue != null) s.carryRescueSwitch(rescue);
+            if (handOverFlying) s.handedOver(); // from its first frame, not after connect() returns
+        }
         s.setFrozenStopMs(config.getRadioFrozenStopS() * 1000L);
+        if (!watch) s.setFleetSwitches(de.droiddrone.pc.FleetSwitches.from(config), fleetOps::onSwitch); // fleet E4 / FA4
+        // an ArduPilot drone arms only with the throttle at the bottom, as Betaflight (2026-11-24, the pilot)
+        int armAux = de.droiddrone.pc.setup.ModeSwitch.parseArmAux(config.getString(de.droiddrone.pc.setup.ModeSwitch.ARM_KEY));
+        if (!watch && armAux > 0) {
+            ControlLink gated = connection.getLink();
+            // PREARM too (2026-11-24, the pilot: "The prearm button does nothing"): set up as Betaflight's, needed before ARM
+            int prearmAux = de.droiddrone.pc.setup.ModeSwitch.parsePrearmAux(config.getString(de.droiddrone.pc.setup.ModeSwitch.PREARM_KEY));
+            // GPS RESCUE (2026-11-24, the pilot: "GPS rescue button does nothing"): RTL on an ArduPilot drone
+            int rescueAux = de.droiddrone.pc.setup.ModeSwitch.parseRescueAux(config.getString(de.droiddrone.pc.setup.ModeSwitch.RESCUE_KEY));
+            de.droiddrone.pc.setup.ModeSwitch modeSw = de.droiddrone.pc.setup.ModeSwitch.parse(config.getString(de.droiddrone.pc.setup.ModeSwitch.KEY));
+            int modeAux = modeSw != null ? modeSw.aux() : 2;
+            s.setModeSwitchIndex(3 + modeAux); // F-114: when the pilot moves it (DISCARD LEAD's new lead on its way out)
+            // F-215 (2026-11-26): the switch's mode by command where the channel can't say it - a hold's end, a flick back
+            s.setModeCommand(mode -> gated.sendFcCommand(de.droiddrone.common.FcCommand.mode(mode)));
+            s.setModeKeptFcMode(() -> { // Q-4 (2026-11-25, AG-LINK): the OSD says MODE KEPT while it differs from the switch's
+                de.droiddrone.pc.FcTelemetry t = gated.getTelemetry();
+                de.droiddrone.pc.FcTelemetry.Status st = t.getStatus();
+                return st != null && MonoClock.ms() - st.receivedAt() < RcSession.FC_ARMED_FRESH_MS ? t.getArduMode() : -1;
+            });
+            if (rescueAux > 0 && rescueAux != armAux && rescueAux != prearmAux && rescueAux != modeAux)
+                // sent once on the switch's flip (2026-11-25, AG-TIDY: F-085's sending again was taken out, the pilot rejected it)
+                s.setArduRescue(3 + rescueAux, 3 + modeAux, mode -> gated.sendFcCommand(de.droiddrone.common.FcCommand.mode(mode)));
+            s.setArduArmGate(3 + armAux, prearmAux > 0 && prearmAux != armAux ? 3 + prearmAux : -1, () -> {
+                de.droiddrone.pc.FcTelemetry.Status st = gated.getTelemetry().getStatus();
+                return gated.getTelemetry().fromArduPilot() || st != null && st.isArduPilot();
+            });
+        }
         // BEEPER only where Drone setup put it, and never on a channel ARM or the radio uses (1.0.49)
         s.setBeeperSetUp("true".equalsIgnoreCase(config.getString(RcSession.BEEPER_KEY)));
         beeperButton.setToolTipText(s.beeperOff() == null ? BEEPER_TIP : s.beeperOff());
@@ -1956,7 +2734,10 @@ public class MainWindow extends JFrame {
         }
         // STANDBY / DEEP SLEEP: no sticks, and a WAKE starts with the throttle-low rule (not a radio blip's quick resume)
         service.setInputListener(state -> {
-            if (sticksPaused()) s.onPaused(state); else s.onInput(state);
+            // 2026-11-26 (Q-99 flyable demo): no radio and a DEMO wedge drone flown - its keys stand in for the sticks
+            short[] keys = state == null && !sticksPaused() ? demoKeySticks() : null;
+            if (keys != null) s.onStandIn(keys);
+            else if (sticksPaused()) s.onPaused(state); else s.onInput(state);
         });
         if (!watch && WindowsTuning.keepAwake(true)) logLine("PC and screen stay awake while connected.");
         power.wanted = ControlLink.POWER_NORMAL;
@@ -1968,6 +2749,7 @@ public class MainWindow extends JFrame {
         toldNotFlying = false;
         connection.getLink().setForeignSleepHandler(this::onSleepCheck); // another phone's check-in: sleep on
         connection.getLink().setFleetHello(fleets::hello); // and a fleet mode queued for it goes ahead (1.0.52)
+        connection.getLink().setSnapshots(snapshots); // and its camera picture is asked for (2026-11-25)
         connection.getLink().setOverwatchSink(overwatch::offer); // the link holds the link port now (1.0.47)
         connection.getLink().setMirrorHost(mirror.mirrorHost()); // and spectators' mirror asks (1.0.56)
         if (watch && Names.kindOf(target.name()) != Names.Kind.PHONE && target.ip() != null) {
@@ -2017,6 +2799,9 @@ public class MainWindow extends JFrame {
         flightRecord = null;
         lostWhileArmed = false;
         endedByLostDrone = false;
+        // 2026-11-26 Q-99 demo: a DEMO drone's flight saves (savesNothing), every file of it noted for END DEMO
+        liveDemo = target.isVirtual() ? DemoSaves.current() : null;
+        if (liveDemo != null && linkLog != null) liveDemo.note(linkLog.file());
         if (savesNothing(target)) {
             liveTrack = new FlightTrack(null); // 1.0.71: a made-up drone's flight is kept in memory only
             liveVirtual = true;
@@ -2034,6 +2819,10 @@ public class MainWindow extends JFrame {
                 flightRecord = record;
                 de.droiddrone.pc.flights.FlightRecord.live(record);
                 liveTrack.setFileListener(record::track);
+                if (liveDemo != null) { // 2026-11-26 Q-99 demo: the record names its files; last-position.txt stays the pilot's
+                    liveDemo.noteRecord(record);
+                    liveTrack.leaveLastPosition();
+                }
                 if (linkLog != null) record.linkLog(linkLog.file());
                 for (Path made : liveRecordings) record.video(made);
             } catch (IOException e) {
@@ -2127,6 +2916,20 @@ public class MainWindow extends JFrame {
         show(lostDroneButton, false);
         lostDroneShow.reset();
         modeAsked = ControlLink.POWER_NORMAL;
+        boolean wasArdu = connection != null && connection.getLink().getTelemetry().fromArduPilot();
+        // F-188: the phone hears the disconnect only over a link that's up
+        boolean heard = connection == null || (connection.getLink().getState() == ControlLink.State.READY
+                && !connection.getLink().isLinkStalled());
+        // 2026-11-26 (the pilot's session): a phone put to sleep - its drone disarmed, its link down by then - was said to
+        // fly its link-loss rule home. Its last word DISARMED: nothing flies
+        FcTelemetry.Status lastSt = connection == null ? null : connection.getLink().getTelemetry().getStatus();
+        // F-200 (2026-11-26, the pilot's SITL session): its armed state not known on the link yet - a drone on the ground
+        // was said to hold in LOITER. Then the drone's own fleet report (landed or disarmed), else its phone's own word
+        String leaving = config.getString(Names.PHONE_NAME_KEY);
+        boolean disarmed = disarmedAtDisconnect(lastSt == null || !lastSt.armedKnown() ? null : lastSt.armed(),
+                connection == null ? null : fleetOps.reportsDown(leaving), connection == null ? null : phoneSaysArmed(leaving));
+        // 2026-12-01 (F-246): STOP WATCHING said "No more sticks: Betaflight fails safe." - a spectator sends none
+        boolean watching = connection != null && (connection.getLink().isSpectator() || connection.getLink().isWatchOnly());
         if (connection != null) {
             if (fleets != null) fleets.pilotLeft(); // before connection goes: which phone, and that it was the pilot's link
             PossiblyFlying.pc().detach(connection.getLink()); // armed at the end: the flag stays for the lost-drone window
@@ -2146,7 +2949,7 @@ public class MainWindow extends JFrame {
         closeVideo(ended);
         videoView.setStatsSource(null);
         videoView.clear();
-        logLine("Disconnected. No more sticks: Betaflight fails safe.");
+        logLine(disconnectWords(watching, wasArdu, heard, disarmed));
         endFlightRecord();
         if (backToGrid) {
             backToGrid = false;
@@ -2161,6 +2964,16 @@ public class MainWindow extends JFrame {
         }
         setLinkEditable(true);
         slowRefreshedAt = 0; // 1.0.64: the card's idle state at the next refresh, not a slow round later
+    }
+
+    /**
+     * The map's line for a drone heard lately and not asleep. Q-2 (2026-11-25, the pilot): UNATTENDED while its pilot left
+     * it on purpose in the air - its phone holds it, and sends it home (RTL) after 10 minutes or at low battery.
+     */
+    static String activeDoing(Names.Position p, String pilot) {
+        if (Boolean.TRUE.equals(p.armed()) && !p.flown() && p.unattended()) return p.sentHome() ? "UNATTENDED - SENT HOME (RTL)" : "UNATTENDED";
+        return Boolean.TRUE.equals(p.armed()) && !p.flown() ? "ARMED - NO PILOT"
+                : (Boolean.TRUE.equals(p.armed()) ? "ARMED - " : "") + (p.flown() ? "FLOWN" + (pilot == null ? "" : " BY " + pilot) : "IDLE");
     }
 
     /** What a flight is called in its files: the phone's name, or without one the address it is flown by. */
@@ -2254,8 +3067,10 @@ public class MainWindow extends JFrame {
         if (l == null) return;
         RcSession s = session;
         try {
+            // F-215 (2026-11-26): and the frame as it went out (the ARM latch, the mode channel's hold and settling)
             l.sample(c.getLink(), service.getSnapshot().selected() != null, s != null && s.isRcEnabled(),
-                    vs == null ? 0 : vs.shownFps(), s == null ? null : s.getLastChannels(), phonePath, vs, service.getPollMaxMs());
+                    vs == null ? 0 : vs.shownFps(), s == null ? null : s.getLastChannels(), phonePath, vs, service.getPollMaxMs(),
+                    s == null ? null : s.sentFrame());
         } catch (IOException e) {
             try {
                 l.close(); // not only dropped: its file handle, and the older logs sorted out as at any close
@@ -2334,6 +3149,8 @@ public class MainWindow extends JFrame {
                 || power.wanted == ControlLink.POWER_STANDBY)) liveAsleep = true;
         if (w != null) w.map().setLiveAsleep(liveAsleep);
         miniMap.setLiveAsleep(liveAsleep);
+        if (w != null) w.map().setLiveName(livePhone); // F-156: its own live sign stands in for the last point flown
+        miniMap.setLiveName(livePhone);
         if (w != null) w.setHeadingHeld(headingHeld);
         miniMap.setHeadingHeld(headingHeld);
         if (w != null) w.update(track, gps, heading, fcLost, connected);
@@ -2413,6 +3230,8 @@ public class MainWindow extends JFrame {
             mapWindow.setPreferPhone(preferPhone);
             mapWindow.map().setVirtualDrone(videoView.isVirtual()); // a virtual drone flown now: its map says so too
             mapWindow.setOnShownChanged(this::updateFlightLayout);
+            mapWindow.setOnTracksShown(miniMap::setTracksShown); // FLIGHT TRACKS off there: off here too
+            mapWindow.setOnPathsShown(miniMap::setPathsShown); // FLIGHT PATHS too
             if (demo != null) mapWindow.setDemoStrip(demo.strip());
             pushKept();
             refreshNetwork();
@@ -2484,6 +3303,48 @@ public class MainWindow extends JFrame {
         }, tileCache, mapSource, pins);
     }
 
+    /**
+     * F-200 (2026-11-26): whether the drone let go of is known disarmed - its link's word (null: not known), else its own
+     * fresh fleet report (reportDown TRUE: landed or disarmed), else its phone's fresh name reply (phoneArmed).
+     */
+    static boolean disarmedAtDisconnect(Boolean linkArmed, Boolean reportDown, Boolean phoneArmed) {
+        if (linkArmed != null) return !linkArmed;
+        if (reportDown != null) return reportDown;
+        return Boolean.FALSE.equals(phoneArmed);
+    }
+
+    /** F-200: the phone's own fresh word (its name reply, 30 s at most) on whether its drone is armed; null: none. */
+    Boolean phoneSaysArmed(String phone) {
+        if (phone == null || phone.isBlank()) return null;
+        for (NameService.DronePosition d : nameService.dronePositions()) {
+            if (!d.name().equalsIgnoreCase(phone) || d.position() == null) continue;
+            return System.currentTimeMillis() - d.at() < 30_000 ? d.position().armed() : null;
+        }
+        return null;
+    }
+
+    /**
+     * What the drone does once this PC lets go. 2026-11-24: an ArduPilot drone's phone holds it (UnattendedHold) - not
+     * Betaflight's failsafe. F-188 (2026-11-26, the LOST DRONE scene): with the link down the phone never hears the
+     * disconnect - its own link-loss rule flies it (ArduLinkLossRule: LOITER, home once silent HOME_AFTER_MS); before,
+     * the log said it held in LOITER.
+     */
+    static String disconnectWords(boolean wasArdu, boolean heard, boolean disarmed) {
+        if (disarmed) return "Disconnected."; // its last word DISARMED: nothing flies (2026-11-26, the pilot's session)
+        if (!wasArdu) return "Disconnected. No more sticks: Betaflight fails safe.";
+        return heard ? "Disconnected. Its phone holds it: LOITER where it is (a route in AUTO flies on)."
+                : "Disconnected, link down: its phone's link-loss rule flies it - LOITER, home "
+                + de.droiddrone.common.ArduLinkLossRule.HOME_AFTER_MS / 1000 + " s after the loss.";
+    }
+
+    /**
+     * 2026-12-01 (F-246): as above, or for a spectator's link (watching) that the watching ended - STOP WATCHING said
+     * "No more sticks: Betaflight fails safe." of a flight it sent no sticks to.
+     */
+    static String disconnectWords(boolean watching, boolean wasArdu, boolean heard, boolean disarmed) {
+        return watching ? "Stopped watching." : disconnectWords(wasArdu, heard, disarmed);
+    }
+
     /** LOST DRONE: FIND DRONE opens and the last known position's MGRS is on the clipboard, ready to send to a phone. */
     private void lostDrone() {
         // 1.0.52 (the pilot): the drone is down and gone - OUT OF ACTION (1.0.71; before: CRASHED) on the map, the fleet
@@ -2500,9 +3361,10 @@ public class MainWindow extends JFrame {
             // may be on its way home, and ending the link ends the tries to get it back. "Keep trying" the default
             ControlLink l = c.getLink();
             LostDroneAsk ask = LostDroneAsk.of(l.getState(), l.isLinkStalled(), l.isFcLost(), l.getTelemetry().getStatus(), MonoClock.ms());
+            boolean home = de.droiddrone.pc.SendHome.answersArmed(l, MonoClock.ms()); // Q-3 (2026-11-25, AG-LINK): RTL first
             if (ask != LostDroneAsk.NOTHING) {
                 String[] options = {ask.keep(), "End link - lost"};
-                int choice = Dialogs.option(this, ask.question(), ask.title(),
+                int choice = Dialogs.option(this, ask.question(home), ask.title(),
                         JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
                 if (choice != 1) {
                     logLine(ask == LostDroneAsk.LINK_BACK ? "LOST DRONE: link is back - kept." : "LOST DRONE: not ended - still trying.");
@@ -2519,18 +3381,39 @@ public class MainWindow extends JFrame {
                     logLine("LOST DRONE " + ask.confirmedIn() + ": confirmed.");
                 }
             }
+            if (home && connection == c && de.droiddrone.pc.SendHome.answersArmed(l, MonoClock.ms())) {
+                // Q-3 (2026-11-25, the pilot): an ArduPilot drone that still answers goes home first - the link ends once
+                // its RTL shows (its phone then leaves a drone going home alone), the "may be flying" hold stays
+                logLine("LOST DRONE: " + name + " sent home (RTL).");
+                FlightTrack itsTrack = track; // its own, should another drone's link come meanwhile
+                de.droiddrone.pc.SendHome.start(l, () -> connection == c, this::logLine, linked -> {
+                    // 2026-11-25 (test day, AG-TIDY): the link changed while it went home - LOST DRONE completes all the
+                    // same and ends no link (before: never, nothing said); a link to this drone again is the pilot's
+                    if (!linked && pilotLinkedTo(name)) logLine("LOST DRONE: " + name + " linked again - not marked.");
+                    else lostDroneEnd(name, true, linked, itsTrack);
+                });
+                return;
+            }
         }
-        if (connection != null) {
+        lostDroneEnd(name, false, true, track);
+    }
+
+    /**
+     * LOST DRONE's end: the link ends (endLink), OUT OF ACTION, FIND DRONE (sentHome: Q-3, the hold stays).
+     * @param lostTrack its track (bound to this drone: as it is now, and its own newer place once it checks in, 2026-11-20)
+     */
+    private void lostDroneEnd(String name, boolean sentHome, boolean endLink, FlightTrack lostTrack) {
+        if (endLink && connection != null) {
             logLine("LOST DRONE: link to " + name + " ended.");
             endedByLostDrone = true;
             disconnect();
         }
-        markOutOfAction(name, "lost");
-        // bound to this drone: its track as it is now, and its own newer place once it checks in (2026-11-20)
-        FlightTrack lostTrack = track;
+        markOutOfAction(name, "lost", sentHome);
         FindDroneDialog d = FindDroneDialog.openFor(this, name, lostTrack, () -> lastKnown.get(name), tileCache, mapSource, pins);
         String mgrs = d.mgrs();
         if (mgrs != null) {
+            // Q-73 (2026-11-26, the pilot): through the door - the clipboard as before; the sealed bench's record, so a
+            // SITL scene can press End link - lost (LabLostScenario). F-114: a busy clipboard is tried again, and said
             ClipboardCopy.copy(mgrs, null, null, () -> logLine("LOST DRONE: last position " + mgrs + " copied."),
                     () -> logLine("LOST DRONE: last position " + mgrs + " - not copied: " + ClipboardCopy.BUSY));
         } else {
@@ -2572,16 +3455,42 @@ public class MainWindow extends JFrame {
      * @return whether it was newly marked
      */
     boolean markOutOfAction(String name, String why) {
+        return markOutOfAction(name, why, false);
+    }
+
+    /** This PC's pilot link (not a spectator's) is to that drone now. */
+    private boolean pilotLinkedTo(String name) {
+        Connection c = connection;
+        return c != null && !c.getLink().isSpectator() && name.equalsIgnoreCase(config.getString(Names.PHONE_NAME_KEY));
+    }
+
+    /**
+     * @param sentHome Q-3 (2026-11-25, the pilot): it was sent home (RTL) and still flies - its "may be flying" hold
+     *                 stays; with its link still here, the question was asked already and the link ends now
+     */
+    private boolean markOutOfAction(String name, String why, boolean sentHome) {
         if (name == null || name.isBlank() || isOutOfAction(name)) return false;
         Connection c = connection;
-        if (c != null && !c.getLink().isSpectator() && name.equalsIgnoreCase(config.getString(Names.PHONE_NAME_KEY))) {
-            if (!confirmEndWhileArmed("Mark " + name + " OUT OF ACTION")) return false;
+        if (pilotLinkedTo(name)) {
+            ControlLink l = c.getLink();
+            boolean home = !sentHome && de.droiddrone.pc.SendHome.answersArmed(l, MonoClock.ms()); // Q-3: RTL first
+            if (!sentHome && !confirmEndWhileArmed("Mark " + name + " OUT OF ACTION", home)) return false;
+            if (home) {
+                logLine("OUT OF ACTION: " + name + " sent home (RTL).");
+                de.droiddrone.pc.SendHome.start(l, () -> connection == c, this::logLine, linked -> {
+                    // 2026-11-25 (test day, AG-TIDY): the link changed while it went home - marked all the same, no link
+                    // ended (before: never, nothing said); a link to this drone again is the pilot's
+                    if (linked || !pilotLinkedTo(name)) markOutOfAction(name, why, true);
+                    else logLine("OUT OF ACTION: " + name + " linked again - not marked.");
+                });
+                return true;
+            }
             logLine("OUT OF ACTION: link to " + name + " ended.");
             disconnect();
         }
         outOfAction.put(name, System.currentTimeMillis());
         saveOutOfAction();
-        boolean held = PossiblyFlying.pc().markDown(name);
+        boolean held = !sentHome && PossiblyFlying.pc().markDown(name); // Q-3: sent home, it still flies: held
         logLine(name + ": OUT OF ACTION - " + ("lost".equals(why) ? "LOST DRONE" : "marked by the pilot") + "."
                 + (held ? " Not flying any more: downloads resume." : ""));
         if (fleets != null) {
@@ -2651,7 +3560,7 @@ public class MainWindow extends JFrame {
         PossiblyFlying flag = PossiblyFlying.pc();
         boolean show = flag.resumable();
         String why = show ? flag.reason() : null;
-        if (why != null) itsDownLine.setText("<html><div style='width:220px'>Downloads wait: " + why + ".</div></html>");
+        if (why != null) itsDownLine.setText("<html><div style='width:220px'>Downloads slowed: " + why + ".</div></html>");
         if (shown(itsDownButton) != show) {
             show(itsDownButton, show);
             show(itsDownLine, show);
@@ -2686,6 +3595,32 @@ public class MainWindow extends JFrame {
         refreshItsDown();
     }
 
+    /** The link GUIDED is handed back to the pilot on, and its rule (one per connection). */
+    private ControlLink handBackLink;
+    private de.droiddrone.pc.GuidedHandBack guided;
+
+    /** GUIDED on take-over goes to POS HOLD (GuidedHandBack): in GUIDED the sticks do nothing. */
+    private void guidedToPosHold(ControlLink link, long now) {
+        if (link.isSpectator() || link.isWatchOnly()) return;
+        if (link != handBackLink) {
+            handBackLink = link;
+            guided = new de.droiddrone.pc.GuidedHandBack();
+        }
+        FcTelemetry t = link.getTelemetry();
+        FcTelemetry.Status st = t.getStatus();
+        boolean armed = t.fromArduPilot() && st != null && now - st.receivedAt() < 2000 && st.armed();
+        // S9 (review 2026-11-25): asked again until telemetry shows POS HOLD, the pilot told if it never does
+        switch (guided.step(armed, t.getArduMode(), fleetOps.newLeadLeaving(), now)) {
+            case SEND -> link.sendFcCommand(de.droiddrone.common.FcCommand.mode(de.droiddrone.pc.ArduModes.POSHOLD));
+            case TAKEN -> logLine("Taken over in GUIDED: POS HOLD - fly it.");
+            case FAILED -> logLine("Taken over in GUIDED: POS HOLD not taken in "
+                    + de.droiddrone.pc.GuidedHandBack.GIVE_UP_MS / 1000 + " s - move the mode switch to fly it.");
+            default -> { }
+        }
+        String stuck = guided.why();
+        if (stuck != null) fleetOps.safetyNotice(stuck);
+    }
+
     /** 1.0.71: why the drone is not armed while ARM is on - said once in the log (ArmWhy). */
     private final de.droiddrone.pc.ArmWhy armWhy = new de.droiddrone.pc.ArmWhy();
 
@@ -2696,9 +3631,18 @@ public class MainWindow extends JFrame {
         RcSession flying = link.isSpectator() || state != ControlLink.State.READY ? null : session;
         if (flying != null) { // the pilot: a drone that would not arm "showed nothing"
             boolean fresh = st != null && now - st.receivedAt() < 2000;
-            String why = armWhy.check(flying.isArmSwitchOn(), flying.waitingFor(), fresh, fresh && st.armed(),
-                    fresh ? st.blockers().stream().map(FcTelemetry.Blocker::osdName).toList() : List.of(), now);
+            String held = flying.armHeldWhy(); // ARM turned on with the throttle up: held off here, the pilot told why
+            // 2026-11-24, the pilot: "When trying to arm without prearm the user needs to get an OSD warning" (and the
+            // throttle's) - on the OSD while it holds, the log says it once
+            // S10 (review 2026-11-25): and ARM kept on (the latch) - RcSession.osdWhy
+            String osd = flying.osdWhy();
+            if (osd == null) osd = flying.modeKeptWhy(); // Q-4 (2026-11-25, AG-LINK): taken over in the air, its mode kept
+            if (osd != null) fleetOps.safetyNotice(osd);
+            String why = armWhy.check(flying.isArmSwitchOn() || flying.isArduArmSwitchOn(), held != null ? held : flying.waitingFor(), fresh, fresh && st.armed(),
+                    fresh ? st.blockers().stream().map(FcTelemetry.Blocker::osdName).toList() : List.of(),
+                    st != null && st.isArduPilot() ? "ArduPilot" : "Betaflight", now);
             if (why != null) logLine(why);
+            guidedToPosHold(link, now);
         }
         boolean armedNow = st != null && st.armed() && now - st.receivedAt() < 2000;
         if (armedNow) {
@@ -2824,6 +3768,15 @@ public class MainWindow extends JFrame {
                 case ARMED_AT_LOSS -> "The drone was armed when the link was lost: it may still be flying." + ends;
                 case NOT_KNOWN_AT_LOSS -> "Not known if the drone was armed when the link was lost." + ends;
             };
+        }
+
+        /**
+         * Q-3 (2026-11-25, the pilot): an ArduPilot drone that still answers, armed, is sent home (RTL) first
+         * (SendHome) - said in the question.
+         */
+        String question(boolean sentHome) {
+            String q = question();
+            return q != null && sentHome ? q + "\nIt is sent home (RTL) first." : q;
         }
 
         /** The default answer's button. */
@@ -3663,11 +4616,17 @@ public class MainWindow extends JFrame {
         }
         refreshLink(slow); // the link's state, its pill, the power modes, LOST DRONE: every time; its texts slow
         if (slow) refreshPowerMarks();
+        if (slow) { // fleet GU-5 / GU-9: the OSD's fleet figures, here at 4 a second - never in the picture's paint
+            de.droiddrone.pc.ControlLink flown = flownLink();
+            fleetOps.refreshOsd(flown == null ? null : flown.getTelemetry(), now);
+        }
         alertSound.update(stickWarning(), System.currentTimeMillis());
         refreshAudio();
+        refreshBeeper();
         refreshObservation();
         videoView.keepOsdFresh(); // a STANAG stream's (or a recording's) OSD goes on with this window minimized
         if (slow) refreshMap();
+        if (slow) refreshGroupSigns(); // 2026-11-27 B9 (Q-99 demo): the group's signs at each of its reports, not once a second
         refreshOverwatch(slow);
         if (slow) refreshItsDown();
         // keeps the HUD (and the latency test's time code) live even when no video frames arrive
@@ -3710,6 +4669,9 @@ public class MainWindow extends JFrame {
         return 0.5f + 0.5f * (float) Math.sin(System.currentTimeMillis() / 160.0);
     }
 
+    /** 2026-11-27 Q-99 demo: the controller card's line while DEMO's keys stand in for the radio and the sticks go out. */
+    static final String DEMO_KEYS_LIVE = "RC OUTPUT: LIVE - DEMO KEYS";
+
     private void refreshController(JoystickService.Snapshot snap) {
         leftGimbal.setDisconnected(snap.selected() == null);
         rightGimbal.setDisconnected(snap.selected() == null);
@@ -3736,7 +4698,11 @@ public class MainWindow extends JFrame {
             setLabel(calibrationLabel, "CALIBRATED", Theme.OK);
         }
 
-        if (snap.selected() == null) {
+        if (snap.selected() == null && session != null && session.isRcEnabled() && demoKeySticks() != null) {
+            // 2026-11-27 Q-99 demo (the DEMO bench scene): DEMO's keys fly the drone - it blinked NO CONTROLLER - PLUG IN THE
+            // RADIO (USB) in red the whole time the keys flew it
+            setLabel(rcStateLabel, DEMO_KEYS_LIVE, Theme.OK);
+        } else if (snap.selected() == null) {
             setLabel(rcStateLabel, "NO CONTROLLER - PLUG IN THE RADIO (USB)", Theme.alpha(Theme.BAD, Math.round(110 + 145 * pulse())));
         } else if (session == null) {
             setLabel(rcStateLabel, "RC OUTPUT: NOT CONNECTED", Theme.MUTED);
@@ -4008,6 +4974,11 @@ public class MainWindow extends JFrame {
                 !spectator && power.awaitingWake, spectator ? -1 : wakeInMs(), spectator ? null : l.getTier(),
                 // F-019: CONNECTING until this connection's first link, LINK LOST only after one was up
                 !spectator && !l.wasEverReady(), linkHistory));
+        // fleet GU-5 / GU-8 / GU-9: the fleet's figures - this PC's own drone's as last worked out in the refresh (no work
+        // here, on the picture's path), a spectator's the pilot PC's as mirrored; a watcher of a drone has none.
+        // Before the PINS check: with the pins off the fleet's elements went too.
+        OsdFleet fleet = spectator ? mirror.fleetOsdShown() : l.isWatchOnly() ? null : fleetOps.osd();
+        if (fleet != null) d = d.withFleet(fleet);
         if (!videoView.getOsdLayout().isOn(OsdElement.PINS) || miniMap == null) return d;
         // the pins the maps show (watching: the pilot PC's), from the pose of when the picture was taken
         FcTelemetry t = l.getTelemetry();
@@ -4153,14 +5124,14 @@ public class MainWindow extends JFrame {
         });
         // 1.0.56 (the pilot): STANDBY joins them for a phone in DEEP SLEEP or OVERWATCH - queued for its next check
         standbyButton.setToolTipText("Standby at its next check");
-        standbyButton.addActionListener(e -> askPower(ControlLink.POWER_STANDBY));
+        standbyButton.addActionListener(e -> askPower(ControlLink.POWER_STANDBY, standbyButton));
         deepSleepButton.setToolTipText("Phone sleeps, checking in every CHECK EVERY. Not connected: queued for its next check");
-        deepSleepButton.addActionListener(e -> askPower(ControlLink.POWER_DEEP_SLEEP));
+        deepSleepButton.addActionListener(e -> askPower(ControlLink.POWER_DEEP_SLEEP, deepSleepButton));
         buttons.add(deepSleepButton);
         buttons.add(overwatchButton);
         overwatchButton.setToolTipText("<html>DEEP SLEEP with the camera watching: motion calls this PC (map window) and is recorded.<br>"
                 + "Not connected: queued for its next check. Disarmed only; ~15-25 h on a 5000 mAh phone</html>");
-        overwatchButton.addActionListener(e -> askPower(ControlLink.POWER_OVERWATCH));
+        overwatchButton.addActionListener(e -> askPower(ControlLink.POWER_OVERWATCH, overwatchButton));
         JPanel sleepButtons = new JPanel(new GridLayout(1, 1, 0, 6));
         sleepButtons.setOpaque(false);
         sleepButtons.add(buttons);
@@ -4201,10 +5172,18 @@ public class MainWindow extends JFrame {
      * @return true to go on
      */
     private boolean confirmEndWhileArmed(String action) {
+        return confirmEndWhileArmed(action, false);
+    }
+
+    /** @param sentHome Q-3: the drone is sent home (RTL) first - the question says so */
+    private boolean confirmEndWhileArmed(String action, boolean sentHome) {
         ArmedCheck check = armedCheck();
         if (!check.asks()) return true;
         String[] options = {"Keep flying", action};
-        int choice = Dialogs.option(this, check.question(action), check.title(action), JOptionPane.DEFAULT_OPTION,
+        de.droiddrone.pc.ControlLink fl = flownLink();
+        boolean ardu = fl != null && fl.getFcInfo() != null && fl.getFcInfo().getFcVariant() == FcInfo.FC_VARIANT_ARDUPILOT;
+        String question = sentHome ? check.questionSentHome(action) : check.question(action, ardu);
+        int choice = Dialogs.option(this, question, check.title(action), JOptionPane.DEFAULT_OPTION,
                 JOptionPane.WARNING_MESSAGE, null, options, options[0]);
         if (choice == 1) {
             logLine(action + " " + check.confirmedIn() + ": confirmed.");
@@ -4226,19 +5205,20 @@ public class MainWindow extends JFrame {
         return st != null && st.armed() && MonoClock.ms() - st.receivedAt() < 2000;
     }
 
-    private void askPower(int mode) {
+    /**
+     * A power button pressed - the LINK card's, or FLEET's for the phone flown here (F-176: pressed is the control
+     * pressed, in whichever window; it was always the LINK card's button, so FLEET's DEEP SLEEP and OVERWATCH shook it and
+     * said why in the main window).
+     */
+    private void askPower(int mode, JComponent pressed) {
         if (demoPower(mode)) return;
-        JButton pressed = mode == ControlLink.POWER_STANDBY ? standbyButton : mode == ControlLink.POWER_OVERWATCH ? overwatchButton : deepSleepButton;
         String phone = config.getString(Names.PHONE_NAME_KEY);
-        int current = chosenPowerMode();
-        if (current == mode && mode != ControlLink.POWER_STANDBY) {
-            NotPossible.shake(pressed);
-            new LockedNotice(pressed, videoView, "ALREADY " + PowerController.modeWord(mode), phone + " is already in " + PowerController.modeWord(mode) + ".").pop();
-            return;
-        }
-        if (connection != null && !connection.getLink().isSpectator() && !power.phoneAsleep && !powerIdle(connection.getLink())) {
-            NotPossible.shake(pressed);
-            new LockedNotice(pressed, videoView, "WAIT", "The phone is changing mode.").pop();
+        Connection linked = connection;
+        boolean spectator = linked != null && linked.getLink().isSpectator();
+        String[] no = powerRefusal(mode, chosenPowerMode(), phone, linked != null, spectator, power.phoneAsleep,
+                linked == null || powerIdle(linked.getLink()), fcArmedNow());
+        if (no != null) {
+            refused(pressed, mode, no[0], no[1]);
             return;
         }
         if (connection != null && power.phoneAsleep && !connection.getLink().isSpectator()) {
@@ -4252,11 +5232,6 @@ public class MainWindow extends JFrame {
             // 1.0.52 (the pilot): the mode changes without connecting - queued, sent when the phone next listens
             if (!phone.isEmpty() && !ROLE_SPECTATOR.equals(roleCombo.getSelectedItem())) fleetRequest(phone, mode, power.intervalFor(mode), pressed);
             if (mode != ControlLink.POWER_STANDBY) showIntervalFor(mode == ControlLink.POWER_OVERWATCH);
-            return;
-        }
-        if (fcArmedNow()) {
-            NotPossible.shake(pressed);
-            new LockedNotice(pressed, videoView, "ARMED", "No sleep while the drone is armed: disarm first.").pop();
             return;
         }
         // telemetry stale right after an arm: it may still fly, and every power mode stops the sticks - ask, as DISCONNECT does
@@ -4284,6 +5259,57 @@ public class MainWindow extends JFrame {
                 : "DEEP SLEEP asked: drops the link and sleeps. " + listens + ".");
     }
 
+    /**
+     * F-176 (2026-11-26): why a power press - DEEP SLEEP, OVERWATCH or STANDBY on the LINK card, or FLEET's for the phone
+     * flown here - is refused now: {title, words}; null: it goes on (asked of the phone, queued for its next check, or
+     * asked first while the drone may still fly). askPower's order: the mode it is in, a mode change under way, then -
+     * linked to the phone awake - the drone armed.
+     * @param connected a link to the chosen phone (a pilot's or a spectator's)
+     * @param idle      the linked phone in no power mode, none asked of it
+     */
+    static String[] powerRefusal(int mode, int current, String phone, boolean connected, boolean spectator, boolean phoneAsleep,
+                                 boolean idle, boolean armed) {
+        String word = PowerController.modeWord(mode);
+        if (current == mode && mode != ControlLink.POWER_STANDBY) return new String[]{"ALREADY " + word, phone + " is already in " + word + "."};
+        if (connected && !spectator && !phoneAsleep && !idle) return new String[]{"WAIT", "The phone is changing mode."};
+        if (!connected || phoneAsleep && !spectator) return null; // queued for its next check
+        if (armed) {
+            return new String[]{"ARMED", (mode == ControlLink.POWER_STANDBY ? "No standby" : "No sleep") + " while the drone is armed: disarm first."};
+        }
+        return null;
+    }
+
+    /** F-176: a power press refused, said where it was pressed ({@link #sayRefused}). */
+    private void refused(JComponent pressed, String phone, int mode, String title, String text) {
+        sayRefused(pressed, videoView, phone, PowerController.modeWord(mode), title, text, this::logLine);
+    }
+
+    /** The same for the chosen phone (the LINK card's buttons). */
+    private void refused(JComponent pressed, int mode, String title, String text) {
+        refused(pressed, config.getString(Names.PHONE_NAME_KEY), mode, title, text);
+    }
+
+    /**
+     * F-176 (2026-11-26, the SITL lab: OVERWATCH refused in the air with no word on screen, on the LINK card and on
+     * FLEET's row): a power press refused - DEEP SLEEP, OVERWATCH, STANDBY or CHECK EVERY, on the LINK card or a FLEET
+     * row - is said where it was pressed: the control pressed shakes, the words go under it (over it with no room under)
+     * in its own window, kept off the video when that is in the same window; and a line in the log.
+     * @return the words are up (false: no room for them in that window - the log says it all the same)
+     */
+    static boolean sayRefused(JComponent pressed, Component video, String phone, String word, String title, String text,
+                              java.util.function.Consumer<String> log) {
+        if (log != null) log.accept(refusedLine(phone, word, text));
+        if (pressed == null) return false;
+        Window at = SwingUtilities.getWindowAncestor(pressed);
+        boolean videoBeside = video != null && at != null && SwingUtilities.getWindowAncestor(video) == at;
+        return NotPossible.say(pressed, videoBeside ? video : pressed, title, text);
+    }
+
+    /** F-176: a refused press's line in the log - "MobileAlpha: OVERWATCH refused - No sleep while the drone is armed: disarm first." */
+    static String refusedLine(String phone, String word, String text) {
+        return (phone == null || phone.isBlank() ? "" : phone + ": ") + word + " refused - " + text;
+    }
+
     // ------------------------------------------------------------------ OVERWATCH SLEEP (1.0.47)
 
     /**
@@ -4291,18 +5317,18 @@ public class MainWindow extends JFrame {
      * picture; then a new token, and where the drone stands and looks - remembered, so an alert after a restart of this
      * PC still draws the camera's view on the map.
      */
-    private boolean prepareOverwatch(JButton pressed) {
+    private boolean prepareOverwatch(JComponent pressed) {
         ControlLink link = connection.getLink();
         int build = link.getTelemetry().getPhonePcBuild();
         if (build >= 0 && build < 36) {
-            new LockedNotice(pressed, videoView, "UPDATE THE PHONE APP", "OVERWATCH needs DRAUPNE Flight " + OverwatchProtocol.MIN_PHONE_VERSION
-                    + ": UPDATE PHONE APP.").pop();
+            refused(pressed, ControlLink.POWER_OVERWATCH, "UPDATE THE PHONE APP", "OVERWATCH needs DRAUPNE Flight "
+                    + OverwatchProtocol.MIN_PHONE_VERSION + ": UPDATE PHONE APP.");
             return false;
         }
         FcTelemetry.PhonePower pp = link.getTelemetry().getPhonePower();
         if (pp != null && build >= 36 && (pp.caps() & CAP_OVERWATCH) == 0) {
-            new LockedNotice(pressed, videoView, "NO PICTURE TO WATCH", "This phone's camera gives motion detection no picture: "
-                    + "it can't overwatch. Use DEEP SLEEP.").pop();
+            refused(pressed, ControlLink.POWER_OVERWATCH, "NO PICTURE TO WATCH", "This phone's camera gives motion detection no picture: "
+                    + "it can't overwatch. Use DEEP SLEEP.");
             return false;
         }
         String name = config.getString(Names.PHONE_NAME_KEY);
@@ -4778,6 +5804,7 @@ public class MainWindow extends JFrame {
      * or the link's for another phone): listed and drawn, then {@link PowerController#checkIn} remembers and answers it.
      */
     private Boolean onSleepCheck(String ip, byte[] d) {
+        ip = de.droiddrone.pc.NameService.sleeperAddress(ip, d, config.getKey(), names); // the SITL lab's 127.0.0.1 (2026-11-24)
         // pc.40: who and where it is - listed and drawn even when no scan reached it before it slept (the tour's drones)
         if (d.length >= 8 + FleetProtocol.STATUS_BYTES) {
             FleetProtocol.Where where = FleetProtocol.Where.read(d,
@@ -4818,6 +5845,23 @@ public class MainWindow extends JFrame {
                 power.clear(ip);
                 logLine(name + " checked in: woken for observation.");
             });
+        }
+
+        @Override
+        public boolean wakeFor(String name) {
+            return launchWake.wanted(name, System.currentTimeMillis());
+        }
+
+        @Override
+        public void wokenFor(String ip, String name) {
+            // G3 (review 2026-11-25): the call and its sleep record stay until it is heard awake - both went at the
+            // first "wake", and with that one lost the window's next hello got "sleep on" or no answer
+            if (launchWake.answered(name, System.currentTimeMillis())) logLater(name + " checked in: woken for its launch.");
+        }
+
+        @Override
+        public void heardAwake(String name) {
+            launchWake.heardAwake(name);
         }
 
         @Override
@@ -5097,12 +6141,17 @@ public class MainWindow extends JFrame {
      * closed whole first.
      */
     private void recoverFlights() {
+        // 2026-11-26 Q-99 demo: a DEMO the app never ended (killed) - its flights go first, never recovered as real ones
+        DemoSaves.leftOvers(AppPaths.dataDir(), MainWindow::demoRoots, this::logLine);
         try {
             Path tracks = FlightTrack.defaultDir();
             for (de.droiddrone.pc.flights.FlightRecord r : de.droiddrone.pc.flights.FlightKeeper.recover(tracks)) {
                 String when = java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(r.startMs()), java.time.ZoneId.systemDefault())
                         .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
                 logLine("Flight " + (r.label().isEmpty() ? "" : r.label() + " ") + when + " was not closed (app or PC stopped): kept.");
+                // 2026-11-25 (test day, AG-LINK): armed within the lost-drone window - it may still fly, as after a link loss
+                if (PossiblyFlying.pc().recovered(r.label(), r.armedLastMs(), System.currentTimeMillis()))
+                    logLine(r.label() + " may still be flying: downloads slowed (IT'S DOWN - RESUME ends it).");
                 Path file = r.track();
                 if (file == null || !Files.isRegularFile(file)) continue;
                 boolean there = false;
@@ -5228,6 +6277,11 @@ public class MainWindow extends JFrame {
                 liveTrack = liveVirtual ? new FlightTrack(null) : new FlightTrack(FlightTrack.defaultDir());
                 liveTrack.setProblemListener(this::logLine);
                 if (!liveVirtual) liveTrack.setLabel(de.droiddrone.pc.flights.FlightRecord.fileLabel(phone));
+                DemoSaves demoSaves = liveVirtual ? null : liveDemo;
+                if (demoSaves != null) { // 2026-11-26 Q-99 demo: watching DEMO's pilot PC - this track is DEMO's too
+                    liveTrack.setFileListener(demoSaves::note);
+                    liveTrack.leaveLastPosition();
+                }
             } catch (IOException e) {
                 liveTrack = new FlightTrack(null);
             }
@@ -5263,11 +6317,16 @@ public class MainWindow extends JFrame {
             liveShown = st == ControlLink.State.READY || st == ControlLink.State.SPECTATING;
         }
         List<MapView.NetDrone> drones = new ArrayList<>();
+        Map<String, Long> placeAt = new HashMap<>(); // 2026-11-27 B9 (Q-99 demo): when each sign's place was heard
+        List<de.droiddrone.pc.flights.ClosestApproach.Other> airborne = new ArrayList<>(); // AC-14
         for (NameService.DronePosition d : nameService.dronePositions()) {
             if (liveShown && d.name().equalsIgnoreCase(flying)) continue; // shown live already
-            if (observedNames.contains(d.name())) continue; // OBSERVATION draws it, numbered
             Names.Position p = d.position();
             long age = now - d.at() + p.ageS() * 1000L;
+            if (Boolean.TRUE.equals(p.armed()) && age <= 10_000 && !d.name().equalsIgnoreCase(flying) && !VirtualFleet.isVirtual(names.ipOf(d.name()))) {
+                airborne.add(new de.droiddrone.pc.flights.ClosestApproach.Other(d.name(), p.lat(), p.lon(), Double.NaN));
+            }
+            if (observedNames.contains(d.name())) continue; // OBSERVATION draws it, numbered
             String ip = names.ipOf(d.name());
             Asleep sleeping = ip == null ? null : power.asleep(ip);
             String pilot = p.pilotIp().isEmpty() ? null : names.nameAt(p.pilotIp());
@@ -5310,7 +6369,7 @@ public class MainWindow extends JFrame {
                 doing = (wasFlying ? "LINK LOST" + (Boolean.TRUE.equals(p.armed()) ? " WHILE ARMED" : "") : "NOT HEARD - UNKNOWN") + " - " + Names.agoText(now - age, now);
             } else {
                 kind = MapView.Kind.ACTIVE;
-                doing = (Boolean.TRUE.equals(p.armed()) ? "ARMED - " : "") + (p.flown() ? "FLOWN" + (pilot == null ? "" : " BY " + pilot) : "IDLE");
+                doing = activeDoing(p, pilot);
             }
             // a mode queued here: the sign stays as confirmed, an arrow to the queued one beside it (2026-11-10, the pilot)
             FleetManager.Wanted queuedMode = fleets == null ? null : fleets.manager().wanted(d.name());
@@ -5321,7 +6380,9 @@ public class MainWindow extends JFrame {
                         + FleetCards.queuedAgo(queuedMode.queuedAt() <= 0 ? -1 : now - queuedMode.queuedAt()).toUpperCase(Locale.ROOT);
             }
             // 1.0.71: what this PC knows of every phone's place is kept on disk (never a made-up drone's)
-            if (!VirtualFleet.isVirtual(ip) || Boolean.getBoolean("draupne.bench.madeUpSaves")) lastKnown.place(d.name(), p.lat(), p.lon(), d.at() - p.ageS() * 1000L);
+            // 2026-11-26 Q-99 demo: a DEMO drone's too (LAST KNOWN shown in the demo; END DEMO puts its line back)
+            if (!VirtualFleet.isVirtual(ip) || Boolean.getBoolean("draupne.bench.madeUpSaves") || DemoSaves.saves(d.name()))
+                lastKnown.place(d.name(), p.lat(), p.lon(), d.at() - p.ageS() * 1000L);
             Long outAt = outOfAction.get(d.name());
             if (outAt != null) { // 1.0.71: it stays until the pilot clears it - a phone heard again is still out of action
                 kind = MapView.Kind.OUT_OF_ACTION;
@@ -5330,18 +6391,46 @@ public class MainWindow extends JFrame {
                 blind = false;
             }
             if (kind == MapView.Kind.UNKNOWN) { // 1.0.71 (the pilot: "show last mode when unknown"): what it was, first
-                de.droiddrone.pc.LastKnown.Entry known = VirtualFleet.isVirtual(ip) ? null : lastKnown.get(d.name());
+                // 2026-11-26 Q-99 demo: in DEMO a made-up drone's last mode is kept too (END DEMO takes it off)
+                de.droiddrone.pc.LastKnown.Entry known = VirtualFleet.isVirtual(ip) && !DemoSaves.on() ? null : lastKnown.get(d.name());
                 String was = known == null ? null : de.droiddrone.pc.LastKnown.wasText(known.mode(), age);
                 if (was != null) doing = was + " - " + doing;
             }
             if (kind == MapView.Kind.LOST) queued = null;
             String state = (VirtualFleet.isVirtual(ip) ? "VIRTUAL - " : "") + doing;
+            String fleetState = fleetOps.stateOf(d.name()); // fleet FD-2: TRANSIT, YOUR TURN, IN GROUP ... on its label
+            if (fleetState != null) state = state + " - " + fleetState;
             // F-055: the sign where its track ends, when that is newer than the network's place of it
             FlightTrack lt = liveTrack;
-            double[] at = signPlace(d.name(), p.lat(), p.lon(), d.at() - p.ageS() * 1000L, liveTrackDrone, lt == null ? null : lt.last());
+            FlightTrack.Point end = lt == null ? null : lt.last();
+            long scanAt = d.at() - p.ageS() * 1000L;
+            double[] at = signPlace(d.name(), p.lat(), p.lon(), scanAt, liveTrackDrone, end);
+            // 2026-11-27 B9 (Q-99 demo): a drone of the group stands where its newest group report has it, when that is
+            // newer (twice a second) - the name scan's place is up to 5 s old: the followers' signs trailed the group's
+            // outline and jumped 48-69 m. Everything else on the sign stays the scan's
+            long atWall = end != null && liveTrackDrone != null && d.name().equalsIgnoreCase(liveTrackDrone) && end.timeMs() > scanAt
+                    ? end.timeMs() : scanAt;
+            double[] report = fleetOps.groupPlace(d.name(), now);
+            at = groupSignPlace(at, atWall, report);
+            placeAt.put(d.name(), report != null && report[2] > atWall ? (long) report[2] : atWall);
+            // armed with nobody at its sticks (its phone has no pilot's link): a sign of its own (2026-11-24, the pilot)
+            boolean armedAlone = Boolean.TRUE.equals(p.armed()) && !p.flown();
+            // its corner badges (2026-11-24, the pilot's SIGNAL icons): LOW BATTERY by its FLEET card, CHECK-IN OVERDUE or
+            // LISTENING while it rests, VIRTUAL for the lab's and demo's
+            int badges = (VirtualFleet.isVirtual(ip) ? DroneIcons.Badge.VIRTUAL.bit() : 0);
+            if (sleeping != null && power.checkInOverdue(sleeping, now) > 0) badges |= DroneIcons.Badge.OVERDUE.bit();
+            else if (sleeping != null && sleeping.listening()) badges |= DroneIcons.Badge.LISTENING.bit();
+            if (fleets != null) for (FleetCards.Card fc : fleets.cards()) {
+                if (fc.name().equalsIgnoreCase(d.name()) && FleetCards.lowBattery(fc)) badges |= DroneIcons.Badge.BATTERY.bit();
+            }
+            if (fleetOps.isFollower(d.name())) badges |= DroneIcons.followerFlags(fleetOps.stateOf(d.name())); // out of its place
+            // AUTOPILOT (2026-11-24): TAKEOFF from the call / AUTOLAUNCH on, else an armed drone nobody flies by its mode
+            badges |= DroneIcons.apBits(fleetOps.takingOff(d.name()) ? DroneIcons.AP_TAKEOFF
+                    : armedAlone ? DroneIcons.apCodeOf(p.arduMode()) : DroneIcons.AP_NONE);
             drones.add(new MapView.NetDrone(d.name(), at[0], at[1], state, kind, p.flown(), pilot, queued, d.headingDeg(),
-                    blind && kind == MapView.Kind.OVERWATCH));
+                    blind && kind == MapView.Kind.OVERWATCH, fleetOps.isMarked(d.name()), fleetOps.isFollower(d.name()), armedAlone, badges));
         }
+        networkAirborne = airborne;
         // the flown drone's own place too (the network says nothing of it while this PC flies it)
         if (connection != null && !liveVirtual && !connection.getLink().isSpectator() && flying != null && !flying.isEmpty()) {
             FlightTrack.Point at = liveTrack == null ? null : liveTrack.last();
@@ -5370,6 +6459,60 @@ public class MainWindow extends JFrame {
             }
         }
         lastKnown.saveIfDue(now);
+        // 2026-11-27 B9 (Q-99 demo): kept, for the group's drones to move on between these rounds (refreshGroupSigns)
+        netOwn = List.copyOf(drones);
+        netPlaceAt = placeAt;
+        showNetDrones(drones);
+        if (!power.noneAsleep() && connection == null && !phoneCombo.isPopupVisible()) updatePhoneList(); // the countdowns
+    }
+
+    /**
+     * 2026-11-27 B9 (Q-99 demo): the sign's place - the group's newest report {lat, lon, wall ms} when it is newer than the
+     * place known (the name scan's, or the track's end).
+     */
+    static double[] groupSignPlace(double[] known, long knownAtWall, double[] report) {
+        return report != null && report[2] > knownAtWall ? new double[]{report[0], report[1]} : known;
+    }
+
+    /**
+     * 2026-11-27 B9 (Q-99 demo): the drones on the map as of the last round (this PC's own, not a mirror's), and when each
+     * one's place was heard (wall clock).
+     */
+    private List<MapView.NetDrone> netOwn = List.of();
+    private Map<String, Long> netPlaceAt = Map.of();
+
+    /**
+     * 2026-11-27 B9 (Q-99 demo): every SLOW_REFRESH_MS between the once-a-second rounds - a group's drone whose report came
+     * since is moved to it, nothing else of it changed: its phone reports twice a second, and its sign follows each
+     * report (a sign moved once a second still jumped twice a drone's step).
+     */
+    private void refreshGroupSigns() {
+        List<MapView.NetDrone> own = netOwn;
+        if (own.isEmpty() || mirror.isMirroring() || !fleetOps.active()) return;
+        long now = System.currentTimeMillis();
+        List<MapView.NetDrone> moved = null;
+        Map<String, Long> at = null;
+        for (int i = 0; i < own.size(); i++) {
+            MapView.NetDrone d = own.get(i);
+            Long known = netPlaceAt.get(d.name());
+            double[] r = known == null ? null : fleetOps.groupPlace(d.name(), now);
+            if (r == null || r[2] <= known || r[0] == d.lat() && r[1] == d.lon()) continue;
+            if (moved == null) {
+                moved = new ArrayList<>(own);
+                at = new HashMap<>(netPlaceAt);
+            }
+            moved.set(i, new MapView.NetDrone(d.name(), r[0], r[1], d.state(), d.kind(), d.flown(), d.pilot(), d.queued(),
+                    d.headingDeg(), d.blind(), d.reserve(), d.follower(), d.armedAlone(), d.badges()));
+            at.put(d.name(), (long) r[2]);
+        }
+        if (moved == null) return;
+        netOwn = List.copyOf(moved);
+        netPlaceAt = at;
+        showNetDrones(moved);
+    }
+
+    /** The other drones onto both maps (and the spectators' mirror). */
+    private void showNetDrones(List<MapView.NetDrone> drones) {
         // 1.0.56: kept for the spectators' mirror; a spectator shows the pilot PC's drones instead (and flies none)
         List<MapView.NetDrone> shownDrones = mirror.drones(drones);
         java.util.function.BiConsumer<String, Boolean> onDrone = mirror.isMirroring() ? (n, w) -> {
@@ -5378,13 +6521,14 @@ public class MainWindow extends JFrame {
         miniMap.setOnClearOutOfAction(this::clearOutOfActionByPilot);
         miniMap.setOnDronePicked(this::pickedOnMap);
         miniMap.setOnMarkOutOfAction(n -> markOutOfAction(n, "marked"));
+        miniMap.setFleetOnly(this::fleetOnly); // 2026-11-26 (F-218): no CONNECT for a drone with no phone app
         if (mapWindow != null) {
             mapWindow.map().setNetDrones(shownDrones, onDrone);
             mapWindow.map().setOnClearOutOfAction(this::clearOutOfActionByPilot);
             mapWindow.map().setOnDronePicked(this::pickedOnMap);
             mapWindow.map().setOnMarkOutOfAction(n -> markOutOfAction(n, "marked"));
+            mapWindow.map().setFleetOnly(this::fleetOnly); // F-218
         }
-        if (!power.noneAsleep() && connection == null && !phoneCombo.isPopupVisible()) updatePhoneList(); // the countdowns
     }
 
     // ------------------------------------------------------------------ FLEET MANAGEMENT (1.0.52)
@@ -5394,28 +6538,78 @@ public class MainWindow extends JFrame {
     private FleetController fleets;
 
     /** True when this PC's pilot link is to that phone. */
+    /**
+     * The BTR scenario's setup (2026-11-25, the pilot: "the setup does not work" - it asked once, and FLEET refused two of
+     * the three without a word in the log): this phone to OVERWATCH, always listening. Null once it is; else what holds
+     * it, for the card - asked again each time this is called.
+     */
+    String scenarioOverwatch(String phone) {
+        if (overwatchesListening(phone)) return null;
+        if (connectedTo(phone)) {
+            if (fcArmedNow()) return "CONNECTED HERE AND ARMED: LAND AND DISARM IT";
+            disconnect(); // flown here and on the ground: let go, so FLEET can put it to sleep
+            return "DISCONNECTED - OVERWATCH NEXT";
+        }
+        if (fleets == null) return "NO FLEET";
+        // its own phone's fresh word: armed (the lab lands it), or disarmed - then this PC's "it may still fly" from when
+        // it was flown here earlier lets go of it (as IT'S DOWN would, for this drone only)
+        NameService.DronePosition dp = null;
+        for (NameService.DronePosition d : nameService.dronePositions()) if (d.name().equalsIgnoreCase(phone)) dp = d;
+        Names.Position said = dp == null ? null : dp.position();
+        boolean fresh = said != null && System.currentTimeMillis() - dp.at() < 30_000;
+        if (fresh && Boolean.TRUE.equals(said.armed())) return "FLYING - THE LAB LANDS IT, WAIT";
+        if (fresh && Boolean.FALSE.equals(said.armed())) PossiblyFlying.pc().markDown(phone);
+        // the same OVERWATCH queued: its phone takes it at its next word; anything else queued from before is replaced
+        if (fleets.queued(phone, ControlLink.POWER_OVERWATCH, de.droiddrone.common.SleepCheck.ALWAYS)) return "OVERWATCH ASKED - WAITING FOR ITS PHONE";
+        String why = fleets.requestWhy(phone, ControlLink.POWER_OVERWATCH, de.droiddrone.common.SleepCheck.ALWAYS);
+        return why == null ? "OVERWATCH ASKED" : why.toUpperCase(Locale.ROOT);
+    }
+
+    /** In OVERWATCH, always listening, by this PC's sleep book (F-212: the BTR scenario asks no second OVERWATCH of it). */
+    boolean overwatchesListening(String phone) {
+        String ip = names.ipOf(phone);
+        PowerController.Asleep a = ip == null ? null : power.asleep(ip);
+        return a != null && a.overwatch() && a.listening();
+    }
+
     private boolean connectedTo(String phone) {
         return fleets.connectedTo(phone);
     }
 
-    /** A card's button: the mode queued for the phone - or refused, said beside the button. */
+    /**
+     * A card's button: the mode queued for the phone - or refused, said beside the button. F-176 (2026-11-26): near is
+     * the control pressed (FLEET's button or EVERY, in the map window; the LINK card's button) - it shakes and the words
+     * go under it, in its own window (they went under the whole FLEET panel, with no room there; FLEET's DEEP SLEEP and
+     * OVERWATCH on the phone flown here shook the LINK card's button instead).
+     */
     void fleetRequest(String phone, int mode, int intervalMin, JComponent near) {
         if (connection != null && !connection.getLink().isSpectator() && connectedTo(phone)) {
             // the phone this PC flies (2026-11-10, the pilot: "If connected to a phone in pilot mode, it is not possible to
             // select standby from the map"): as the LINK card's STANDBY MODE, DEEP SLEEP and OVERWATCH
             if (mode == ControlLink.POWER_STANDBY) {
                 if (fcArmedNow()) {
-                    new LockedNotice(near, near, "ARMED", "No standby while the drone is armed: disarm first.").pop();
+                    refused(near, phone, mode, "ARMED", "No standby while the drone is armed: disarm first.");
                     return;
                 }
                 if (confirmEndWhileArmed("Standby mode")) disconnectToStandby();
                 refreshConnectText();
             } else {
-                askPower(mode);
+                askPower(mode, near);
             }
             return;
         }
-        if (fleets != null) fleets.request(phone, mode, intervalMin, near);
+        if (fleets == null) return;
+        String no = fleets.requestWhy(phone, mode, intervalMin);
+        if (no != null) refused(near, phone, mode, FleetController.refusalTitle(mode, no), no); // F-199: ALREADY ...
+    }
+
+    /**
+     * 2026-11-26 (F-218): a drone known to have no phone app - the lab's fleet-only drones (Names.Entry.fleetOnly): the
+     * map's CONNECT greyed for it.
+     */
+    boolean fleetOnly(String phone) {
+        Names.Entry e = names.get(phone);
+        return e != null && e.fleetOnly();
     }
 
     /** FLEET's PILOT UAV: as the map's right-click "fly" (a sleeping drone wakes at its next check). */
@@ -5431,10 +6625,501 @@ public class MainWindow extends JFrame {
     /** Once a second: every phone's card for the map window (only while it is open). */
     private void refreshFleet() {
         if (fleets != null) fleets.refresh();
+        MapWindow mw = mapWindowIfOpen(); // fleet G4: the follower group on the map
+        java.util.function.Supplier<de.droiddrone.pc.air.GroupLink.Picture> tg = tourGroup;
+        // GU-8: a spectator draws the pilot PC's group (its own while not mirroring)
+        if (mw != null) mw.setGroup(mirror.groupShown(tg != null ? tg.get() : fleetOps.picture()));
+        fleetOps.tickReserves(); // fleet area F: calls waiting for a column, orders sent again until answered
+        for (String called : launchWake.called()) { // G3: a reserve woken for its call reports now - awake
+            if (!fleetOps.reportingNow(called)) continue;
+            // a report since its check-in's "wake" (the lab, 2026-11-25: one from before its sleep, then one from just
+            // after it - it keeps reporting a few seconds - counted, and it slept through its first check-in)
+            if (!launchWake.reportHeard(called, fleetOps.heardAgoMs(called), System.currentTimeMillis())) continue;
+            String ip = names.ipOf(called);
+            if (ip != null && power.isAsleep(ip)) power.clear(ip);
+        }
+        recordClosestApproach();
+    }
+
+    /** Other drones the network says are armed, from the last network refresh: where each is (AC-14). */
+    private volatile List<de.droiddrone.pc.flights.ClosestApproach.Other> networkAirborne = List.of();
+
+    /**
+     * Fleet AC-14: once a second while this PC flies a real drone and it is armed, the nearest other DRAUPNE drone in
+     * the air goes into the flight's record - for PREVIOUS FLIGHTS. Those the fleet tracks count with their height, the
+     * others the network says are armed by their place only.
+     */
+    private void recordClosestApproach() {
+        de.droiddrone.pc.flights.FlightRecord record = flightRecord;
+        de.droiddrone.pc.ControlLink l = flownLink();
+        if (record == null || l == null || liveVirtual) return;
+        FcTelemetry t = l.getTelemetry();
+        if (!t.isArmedNow(MonoClock.ms(), 2000)) return;
+        FcTelemetry.Gps gps = t.getGps();
+        if (gps == null || !gps.positionOk()) {
+            record.closestWatched();
+            return;
+        }
+        // 2026-11-26 Q-99 demo: a DEMO drone (saved now) has no fcPhone - its own name, so it is never its own nearest
+        String flown = fcPhone != null ? fcPhone : flownName;
+        Map<String, de.droiddrone.pc.flights.ClosestApproach.Other> others = new java.util.LinkedHashMap<>();
+        for (de.droiddrone.pc.flights.ClosestApproach.Other o : networkAirborne) others.put(o.name().toLowerCase(Locale.ROOT), o);
+        for (de.droiddrone.pc.flights.ClosestApproach.Other o : fleetOps.airborne()) others.put(o.name().toLowerCase(Locale.ROOT), o);
+        record.closest(de.droiddrone.pc.flights.ClosestApproach.nearest(flown, gps.latDeg(), gps.lonDeg(), fleetOps.altAmslOf(flown),
+                others.values()), System.currentTimeMillis());
+    }
+
+    /** Fleet TO-2: the tour's or DEMO's virtual group on the map in place of this PC's own (null: its own). */
+    private volatile java.util.function.Supplier<de.droiddrone.pc.air.GroupLink.Picture> tourGroup;
+
+    void setTourGroup(java.util.function.Supplier<de.droiddrone.pc.air.GroupLink.Picture> g) {
+        tourGroup = g;
+    }
+
+    /** Fleet AP-11: Mission Planner / QGroundControl over the link, while on (off by itself when its link ends). */
+    private final MpBridgeSwitch mpBridge = new MpBridgeSwitch(new MpBridgeSwitch.Host() {
+        public de.droiddrone.pc.ControlLink flownLink() {
+            return MainWindow.this.flownLink();
+        }
+
+        public void message(String text) {
+            Dialogs.message(MainWindow.this, text);
+        }
+
+        public void log(String line) {
+            logLine(line);
+        }
+    });
+
+    // ------------------------------------------------------------------ the map's hover views (2026-11-24)
+
+    /** The one unpinned hover view, and the pinned ones (kept until their X). */
+    private DroneViewWindow hoverView;
+    private final List<DroneViewWindow> pinnedViews = new ArrayList<>();
+    private javax.swing.Timer hoverClose;
+    static final int HOVER_LEAVE_MS = 800;
+
+    /**
+     * The map's mouse rests on a drone's sign (name and the place on the screen), or left it (null): its small picture
+     * beside the sign; unpinned, it closes once the mouse is off both the sign and the view (HOVER_LEAVE_MS).
+     */
+    /** The drones' camera pictures from their check-ins (the bench reads them). */
+    de.droiddrone.pc.SnapshotStore snapshots() {
+        return snapshots;
+    }
+
+    /** The map's hover view now, or null (the bench reads it). */
+    /** The pilot video's frames shown a second now (the bench reads it); -1: no video. */
+    int shownFpsForBench() {
+        VideoPipeline v = video;
+        VideoPipeline.Stats s = v == null ? null : v.stats();
+        return s == null ? -1 : s.shownFps();
+    }
+
+    DroneViewWindow hoverView() {
+        return hoverView;
+    }
+
+    void hoverDrone(MapView.Hover hover) {
+        hoverDrone(hover, this);
+    }
+
+    /**
+     * As above, the view owned by the window the mouse is in (2026-11-25, the test night's lab run, F-102: owned by this
+     * window, a hover in the popped-out map window brought this window up over the map - the hover closed at once, the
+     * mouse being off the map then, and the map was hidden). 2026-11-26 (Q-90): the view up and to the right of the
+     * drone's sign, clear of its tag and of where the right-click menu opens (DroneViewWindow.hoverBounds).
+     */
+    void hoverDrone(MapView.Hover hover, java.awt.Window in) {
+        pinnedViews.removeIf(v -> !v.isDisplayable());
+        if (hoverView != null && hoverView.pinned()) { // pinned while hovered: it stays, as the others
+            pinnedViews.add(hoverView);
+            hoverView = null;
+        }
+        if (hover == null) {
+            closeHoverSoon();
+            return;
+        }
+        String phone = hover.name();
+        if (hoverClose != null) hoverClose.stop();
+        for (DroneViewWindow v : pinnedViews) if (v.phone().equalsIgnoreCase(phone)) return; // pinned already
+        if (hoverView != null && hoverView.isDisplayable() && hoverView.phone().equalsIgnoreCase(phone)) return;
+        if (hoverView != null) hoverView.closeAnimated();
+        // 2026-11-25: with its camera picture from its check-ins, shown while no live picture comes. G9 (review
+        // 2026-11-25): not while by its own word it is somewhere else now (asleep or awake). Q-1 (the pilot's answer,
+        // the test night): a resting drone (STANDBY, DEEP SLEEP, OVERWATCH) is not woken by a hover - its picture
+        // only, VIEW on the hover for live video
+        boolean resting = DroneViewWindow.restingMode(saidModeOf(names.ipOf(phone)));
+        hoverView = DroneViewWindow.openHover(in == null ? this : in, phone, fleetHostAddress(phone), config.getKey(),
+                hover, () -> hoverPicture(snapshots, phone, nameService.dronePositions()), resting);
+        // 2026-11-25 (test day, AG-POWER): VIEW on a drone in deep sleep or overwatch - woken at its check-in while the
+        // view is open (an observer alone wakes only standby)
+        if (hoverView != null) hoverView.onLiveWanted(on -> power.wantLive(phone, on));
+    }
+
+    /**
+     * 2026-11-26 (Q-90): a map's right-click menu opens at menu (on the screen) - the hover view moves off it, or goes at
+     * once where it has no room clear of it. A pinned view stays where the pilot put it.
+     */
+    void hoverMenu(java.awt.Rectangle menu) {
+        DroneViewWindow v = hoverView;
+        if (v == null || menu == null || v.pinned() || !v.isDisplayable() || v.keepClearOf(menu)) return;
+        v.closeNow();
+        hoverView = null;
+    }
+
+    /**
+     * The hover's camera picture of a drone: its newest, unless it is reported elsewhere now (G9) - by its name reply or
+     * check-in, never this PC's own older record. 2026-11-25 (test day, AG-POWER): with the GPS that place came from
+     * (SnapshotStore.latest(name, Position)): the lab's STANDBY reply with the phone's own place hid its drone's picture.
+     */
+    static de.droiddrone.pc.SnapshotStore.Snapshot hoverPicture(de.droiddrone.pc.SnapshotStore store, String phone,
+                                                                 java.util.Collection<NameService.DronePosition> positions) {
+        for (NameService.DronePosition d : positions)
+            if (d.name().equalsIgnoreCase(phone) && d.position() != null) return store.latest(phone, d.position());
+        return store.latest(phone);
+    }
+
+    /** Where a drone says it is: its name reply or its check-in (never this PC's own older record); null: not known. */
+    private double[] reportedPlace(String phone) {
+        for (NameService.DronePosition d : nameService.dronePositions())
+            if (d.name().equalsIgnoreCase(phone) && d.position() != null) return new double[]{d.position().lat(), d.position().lon()};
+        return null;
+    }
+
+    private void closeHoverSoon() {
+        if (hoverClose != null) hoverClose.stop();
+        hoverClose = new javax.swing.Timer(HOVER_LEAVE_MS, e -> {
+            DroneViewWindow v = hoverView;
+            if (v == null || v.pinned()) return;
+            java.awt.PointerInfo pi = java.awt.MouseInfo.getPointerInfo();
+            if (pi != null && v.covers(pi.getLocation())) { // on the view itself: asked again later
+                closeHoverSoon();
+                return;
+            }
+            v.closeAnimated(); // fades out (2026-11-25)
+            hoverView = null;
+        });
+        hoverClose.setRepeats(false);
+        hoverClose.start();
+    }
+
+    /** A drone's phone as the fleet reaches it (its observation stream comes from there). */
+    private java.net.InetSocketAddress fleetHostAddress(String phone) {
+        String ip = names.ipOf(phone);
+        return ip == null ? null : new java.net.InetSocketAddress(ip, de.droiddrone.pc.fleet.VirtualFleet.portOf(ip, config.getPort()));
+    }
+
+    /** The ArduPilot drone this PC flies now - VIRTUAL ones of the SITL lab too - or null (FLY HERE, the fleet). */
+    // ------------------------------------------------------------------ GUIDED POINT from the map (2026-11-24)
+
+    /** The guided point sent and accepted, and the link it went on (G4: forgotten when another place goes to it). */
+    private final GuidedPoint.Kept guidedKept = new GuidedPoint.Kept();
+    /** The height the pilot gave the first time in this run (m over home); NaN: not asked yet - asked once per run. */
+    private volatile double guidedHeightM = Double.NaN;
+
+    /** Both maps' GUIDED POINT host. */
+    final MapView.GuidedHost guidedHost = new MapView.GuidedHost() {
+        @Override
+        public String drone() {
+            return guidedDrone();
+        }
+
+        @Override
+        public String whyNot() {
+            return guidedWhyNot();
+        }
+
+        @Override
+        public double[] point() {
+            GuidedPoint.Point p = guidedNow();
+            return p == null ? null : new double[]{p.lat(), p.lon(), p.heightM()};
+        }
+
+        @Override
+        public double heightM() {
+            return guidedHeightM;
+        }
+
+        @Override
+        public void here(String drone, double lat, double lon) {
+            guidedHere(drone, lat, lon);
+        }
+
+        @Override
+        public void changeHeight() {
+            guidedChangeHeight();
+        }
+    };
+
+    /** The ArduPilot drone flown here that may get a guided point: not while watching, nor in a DISCARD hand-over. */
+    String guidedDrone() {
+        if (fleetWatchOnly() || fleetOps.newLeadLeaving()) return null;
+        String flown = flownArduName();
+        if (flown != null) return flown;
+        // 2026-11-24, the pilot ("selected or flying"): the drone picked on the map / in FLEET, flying on its own
+        String picked = pickedPhone;
+        return picked != null && fleetOps.guidable(picked) ? picked : null;
+    }
+
+    /** Why GUIDED POINT can't go now (the right-click shows it greyed with this), null when it can. */
+    String guidedWhyNot() {
+        if (guidedDrone() != null) return null;
+        if (fleetWatchOnly()) return "watching only";
+        if (fleetOps.newLeadLeaving()) return "the new lead is still leaving the group";
+        de.droiddrone.pc.ControlLink l = flownLink();
+        if (l == null) return "fly a drone, or pick one flying on its own";
+        if (l.getFcInfo() == null) return "its flight controller not read yet";
+        if (l.getFcInfo().getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT) return "ArduPilot drones only";
+        return "not known which drone this is - reconnect";
+    }
+
+    /** The drone last picked on the map or in FLEET (GUIDED POINT for a drone nobody pilots). */
+    private volatile String pickedPhone;
+
+    /** The guided point standing now: same link, in GUIDED (or just sent), nothing else sent there since; else forgotten. */
+    GuidedPoint.Point guidedNow() {
+        de.droiddrone.pc.ControlLink l = flownLink();
+        return guidedKept.now(l, l == null ? -1 : l.getTelemetry().getArduMode(), MonoClock.ms());
+    }
+
+    /**
+     * G4 (review 2026-11-25): GO LOOK, DISCARD LEAD's hold or a route's GO went to the drone on this link: its guided
+     * point is no longer where it goes - forgotten, its marker and GUIDED HEIGHT with it. Any thread.
+     */
+    void guidedSuperseded(de.droiddrone.pc.ControlLink l) {
+        guidedKept.otherSent(l);
+        SwingUtilities.invokeLater(() -> {
+            miniMap.repaint();
+            MapWindow mw = mapWindowIfOpen();
+            if (mw != null) mw.map().repaint();
+        });
+    }
+
+    /**
+     * GUIDED POINT HERE for the drone the menu named (G7, review 2026-11-25: it picked again at the click - the point
+     * could go to another drone, or nowhere without a word).
+     */
+    private void guidedHere(String labelled, double lat, double lon) {
+        String d = guidedMay(labelled);
+        if (d == null) return;
+        double h = guidedHeightM;
+        if (Double.isNaN(h)) { // the first time in this run: asked, then kept
+            de.droiddrone.pc.ControlLink l = d.equals(flownArduName()) ? flownLink() : null;
+            de.droiddrone.pc.FcTelemetry.Altitude a = l == null ? null : l.getTelemetry().getAltitude();
+            Double asked = askGuidedHeight(GuidedPoint.suggested(a == null ? Double.NaN : a.meters()));
+            if (asked == null) return;
+            h = guidedHeightM = asked;
+            // G6 / G7: the question is modal - another drone flown, or this one piloted, meanwhile: asked again
+            d = guidedMay(labelled);
+            if (d == null) return;
+        }
+        // Q-6: the map's ground at the point looked up off Swing's thread - asked about here when low - then sent
+        guidedGroundChecked(d, lat, lon, h, checked -> guidedSend(labelled, lat, lon, checked));
+    }
+
+    /** GUIDED POINT HERE, its height checked against the ground (Q-6): to the drone the menu named, if it still may. */
+    private void guidedSend(String labelled, double lat, double lon, double h) {
+        String d = guidedMay(labelled); // G6 / G7: the ground's question may have been open a while
+        if (d == null) return;
+        if (!d.equals(flownArduName())) { // a drone nobody pilots: its phone takes the point (FleetOps)
+            String why = fleetOps.guidedFor(d, lat, lon, h);
+            if (why != null) fleetOps.problem("GUIDED POINT: " + why + ".");
+            // G6 (review 2026-11-25): sent, not taken yet - FleetOps says "goes there" once its report says GUIDED
+            else logLine("GUIDED POINT: " + d + " to " + Math.round(h) + " m ...");
+            return;
+        }
+        de.droiddrone.pc.ControlLink l = flownLink();
+        if (l == null) {
+            logLine("GUIDED POINT not sent: " + d + "'s link is gone.");
+            return;
+        }
+        sendGuided(l, d, new GuidedPoint.Point(lat, lon, h, MonoClock.ms()));
+    }
+
+    /** G7: the drone a point can go to now, when it is the one the menu named; else null, and why in the log. */
+    private String guidedMay(String labelled) {
+        String d = guidedDrone();
+        String no = GuidedPoint.refused(labelled, d, d == null ? guidedWhyNot() : null);
+        if (no == null) return d;
+        logLine("GUIDED POINT not sent: " + no + ".");
+        return null;
+    }
+
+    private void guidedChangeHeight() {
+        GuidedPoint.Point p = guidedNow();
+        de.droiddrone.pc.ControlLink l = flownLink();
+        String d = guidedDrone();
+        if (d == null) {
+            String why = guidedWhyNot();
+            logLine("GUIDED HEIGHT not set: " + (why == null ? "no drone for a guided point now" : why) + "."); // G7: every refusal said
+            return;
+        }
+        if (p == null || l == null) { // F-155 (2026-11-25, the pilot): no point standing - the height the next one goes to
+            double suggest = guidedHeightM;
+            if (Double.isNaN(suggest)) {
+                de.droiddrone.pc.ControlLink fl = d.equals(flownArduName()) ? l : null;
+                de.droiddrone.pc.FcTelemetry.Altitude a = fl == null ? null : fl.getTelemetry().getAltitude();
+                suggest = GuidedPoint.suggested(a == null ? Double.NaN : a.meters());
+            }
+            Double h = askGuidedHeight(suggest);
+            if (h == null) return;
+            guidedHeightM = h;
+            logLine("GUIDED HEIGHT " + Math.round(h) + " m: for the next guided point.");
+            return;
+        }
+        Double h = askGuidedHeight(p.heightM());
+        if (h == null) return;
+        guidedHeightM = h;
+        guidedGroundChecked(d, p.lat(), p.lon(), h, sent -> { // Q-6
+            if (guidedNow() != p || flownLink() != l) { // G4: modal - gone meanwhile, never the old point again
+                logLine("GUIDED HEIGHT not sent: the point is gone (another place sent, or out of GUIDED).");
+                return;
+            }
+            sendGuided(l, d, p.withHeight(sent, MonoClock.ms()));
+        });
+    }
+
+    /**
+     * Q-6 (2026-11-25, the pilot): the height asked, checked against the map's ground at the point - under
+     * GuidedPoint.MIN_OVER_GROUND_M over it the pilot is asked "35 m over home is 5 m over the ground there - go higher?"
+     * (yes: that much over it). The map's ground only (it may be offline: then nothing is asked); the drone's home from
+     * its own fleet report, else the map's ground where its home is.
+     */
+    private void guidedGroundChecked(String drone, double lat, double lon, double heightM, java.util.function.DoubleConsumer then) {
+        double fleetHome = fleetOps.homeAmslOf(drone);
+        de.droiddrone.pc.ControlLink l = drone != null && drone.equals(flownArduName()) ? flownLink() : null;
+        de.droiddrone.pc.FcTelemetry.Home hm = l == null ? null : l.getTelemetry().getHome();
+        Thread t = new Thread(() -> { // the store's disk, the map's tiles: never on Swing's thread
+            double ground = mapGround(lat, lon);
+            double home = !Double.isNaN(fleetHome) ? fleetHome : hm == null ? Double.NaN : mapGround(hm.latDeg(), hm.lonDeg());
+            SwingUtilities.invokeLater(() -> {
+                double h = GuidedPoint.groundChecked(heightM, home, ground, q -> Dialogs.confirm(this, q, "GUIDED POINT",
+                        javax.swing.JOptionPane.YES_NO_OPTION) == javax.swing.JOptionPane.YES_OPTION);
+                if (h != heightM) logLine("GUIDED POINT: " + Math.round(h) + " m over home - " + Math.round(GuidedPoint.MIN_OVER_GROUND_M)
+                        + " m over the ground there.");
+                then.accept(h);
+            });
+        }, "guidedGround");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** The map's ground there (AMSL): the offline store, else the map's height tiles; NaN: not known. Never on Swing's thread. */
+    private double mapGround(double lat, double lon) {
+        try {
+            double g = de.droiddrone.pc.route.TerrainStore.onDisk().heightM(lat, lon);
+            if (!Double.isNaN(g)) return g;
+            Double t = new de.droiddrone.pc.route.TerrariumLookup(tileCache).heightM(lat, lon); // the map's own tiles
+            return t == null ? Double.NaN : t;
+        } catch (RuntimeException e) {
+            return Double.NaN;
+        }
+    }
+
+    /**
+     * The height, m over home; null: cancelled. G5 (review 2026-11-25): a height not taken is asked again with the
+     * limits shown - it was held to them, or "1,000" read as 1: never a height the pilot didn't type.
+     */
+    private Double askGuidedHeight(double now) {
+        String notTaken = null, typed = Long.toString(Math.round(now));
+        while (true) {
+            typed = Dialogs.input(this, GuidedPoint.question(notTaken), typed);
+            if (typed == null) return null;
+            Double h = GuidedPoint.parseHeight(typed);
+            if (h != null) return h;
+            logLine("GUIDED POINT: \"" + typed.trim() + "\" not taken (" + Math.round(GuidedPoint.MIN_HEIGHT_M) + "-"
+                    + Math.round(GuidedPoint.MAX_HEIGHT_M) + " m).");
+            notTaken = typed;
+        }
+    }
+
+    /** DO_REPOSITION through the tunnel, off Swing's thread; accepted: the point stands (and shows on the maps). */
+    private void sendGuided(de.droiddrone.pc.ControlLink l, String drone, GuidedPoint.Point p) {
+        logLine("GUIDED POINT: " + drone + " to " + Math.round(p.heightM()) + " m ...");
+        Thread t = new Thread(() -> {
+            String why = GuidedPoint.send(new de.droiddrone.pc.setup.ardu.TunnelWire(l), p.lat(), p.lon(), p.heightM());
+            SwingUtilities.invokeLater(() -> {
+                if (why != null) {
+                    fleetOps.problem("GUIDED POINT: " + drone + " - " + why); // the log and the OSD
+                    return;
+                }
+                guidedKept.sent(p, l);
+                logLine("GUIDED POINT: " + drone + " goes there at " + Math.round(p.heightM()) + " m (GUIDED).");
+                miniMap.repaint();
+                MapWindow mw = mapWindowIfOpen();
+                if (mw != null) mw.map().repaint();
+            });
+        }, "guidedPoint");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    String flownArduName() {
+        de.droiddrone.pc.ControlLink l = flownLink();
+        return l == null || l.getFcInfo() == null || l.getFcInfo().getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT ? null : flownName;
+    }
+
+    /** Fleet: the name of the phone this PC flies (a real one), or null. */
+    String flownPhoneName() {
+        return fcPhone;
+    }
+
+    /** Fleet AP-12: GO LOOK - the ArduPilot drone this PC flies goes to the alert's ground point and looks at it. */
+    void goLook(String alertedBy, double[] at) {
+        if (at == null) { // 2026-11-25 (test day, AG-POWER): the press did nothing, and nothing said why
+            logLine("GO LOOK: " + alertedBy + "'s heading isn't known - no direction to go.");
+            return;
+        }
+        de.droiddrone.pc.ControlLink l = flownLink();
+        boolean sent = l != null && l.getTelemetry().isArmedNow(MonoClock.ms(), 3000)
+                && l.sendFcCommand(de.droiddrone.common.FcCommand.goLook(at[0], at[1]));
+        if (sent) {
+            guidedSuperseded(l); // G4: a DO_REPOSITION in GUIDED - its guided point is not where it goes now
+            logLine("GO LOOK: to " + alertedBy + "'s alert, the camera on it.");
+        } else {
+            logLine("GO LOOK: needs an ArduPilot drone this PC flies, in the air.");
+        }
+    }
+
+    /** Fleet: this PC's own pilot link now (not a spectator's or a watcher's), or null. */
+    de.droiddrone.pc.ControlLink flownLink() {
+        Connection c = connection;
+        if (c == null) return null;
+        de.droiddrone.pc.ControlLink l = c.getLink();
+        return l.isSpectator() || l.isWatchOnly() ? null : l;
     }
 
     /** The fleet's way back into the window. */
     private final class FleetHost implements FleetController.Host {
+        @Override
+        public String fleetState(String phone) {
+            return fleetOps.stateOf(phone); // fleet FD-2 / FL-10
+        }
+
+        @Override
+        public boolean safeToLaunch(String phone) {
+            return fleetOps.isMarked(phone); // AL-1: the launch badge on its FLEET row, as on the map
+        }
+
+        @Override
+        public boolean isFollower(String phone) { // FLEET's row: the follower sign (2026-11-24, the pilot's SIGNAL icons)
+            return fleetOps.isFollower(phone);
+        }
+
+        @Override
+        public boolean takingOff(String phone) { // FLEET's row: the TAKEOFF sign from the call on (2026-11-24)
+            return fleetOps.takingOff(phone);
+        }
+
+        @Override
+        public double heightOf(String phone) { // FLEET's row (2026-11-24): the drone flown here by its own link, others by their reports
+            Connection c = connection;
+            if (c != null && phone.equalsIgnoreCase(flownName) && c.getLink().getTelemetry().getAltitude() != null)
+                return c.getLink().getTelemetry().getAltitude().meters();
+            return fleetOps.heightOf(phone);
+        }
+
         @Override
         public Connection connection() {
             return connection;
@@ -5586,11 +7271,77 @@ public class MainWindow extends JFrame {
         public boolean invertPitch() {
             return "true".equalsIgnoreCase(config.getString(OSD_INVERT_PITCH_KEY));
         }
+
+        @Override
+        public de.droiddrone.pc.air.GroupLink.Picture fleetGroup() {
+            java.util.function.Supplier<de.droiddrone.pc.air.GroupLink.Picture> tg = tourGroup;
+            return tg != null ? tg.get() : fleetOps.picture();
+        }
+
+        @Override
+        public OsdFleet fleetOsd() {
+            return flownLink() == null ? null : fleetOps.osd();
+        }
+    }
+
+    /**
+     * GU-8: this PC only watches - a spectator (of a pilot PC, or of a drone another PC flies) or an observation PC. It
+     * shows the fleet's map and OSD elements and gets none of its controls.
+     */
+    boolean fleetWatchOnly() {
+        Connection c = connection;
+        if (c != null && (c.getLink().isSpectator() || c.getLink().isWatchOnly())) return true;
+        return observation != null || (mirror != null && mirror.isMirroring());
     }
 
     /** Right-click on a drone on the map: fly it (as pilot), or watch it through the PC that flies it. */
+    /** A hand-over's connect() runs (FL-6): its link is ControlLink.handOver's, the old video's end not waited for. */
+    private boolean handingOver;
+    /** F-134: the old session's GPS RESCUE switch (null: not known) and whether the new lead flies, for the new session. */
+    private Boolean handOverRescue;
+    private boolean handOverFlying;
+
+    /**
+     * Fleet FL-6 / FL-5: the group's new lead, flown now. DISCARD LEAD is the pilot's own switch (E4): no question -
+     * the link to the old lead ends and the new lead's opens on the same port, its sticks as soon as its phone's session
+     * is up. Its report (flying: fresh, armed, in the air) stands for its FC's own word until that comes.
+     */
+    private void handOverTo(String phone, boolean flying) {
+        if (connectedTo(phone)) return;
+        Connection was = connection;
+        if (was == null || observation != null || was.getLink().isWatchOnly()) {
+            connectFromMap(phone, false);
+            return;
+        }
+        logLine("NEW LEAD " + phone + ": sticks to it.");
+        RcSession old = session;
+        handOverRescue = old == null ? null : old.rescueSwitch(); // F-134
+        handOverFlying = flying;
+        handingOver = true;
+        try {
+            disconnect();
+            roleCombo.setSelectedItem(ROLE_PILOT);
+            save(Map.of(Names.PHONE_NAME_KEY, phone));
+            updatePhoneList();
+            connect();
+        } finally {
+            handingOver = false;
+        }
+        if (session != null && flying) session.handedOver();
+    }
+
     private void connectFromMap(String phone, boolean watch) {
-        toPilotWindow();
+        connectFromMap(phone, watch, true);
+    }
+
+    /**
+     * 2026-11-27 Q-99 demo (the DEMO bench scene): as above; front false: the windows stay as they are. DEMO's wedge
+     * connected to its lead by itself - at Demo mode and at RESTART, nothing pressed in the map window - and this window
+     * jumped over the map window, where the keys fly (W did nothing, S saved a STILL here). 2026-11-27 Q-99 demo, shared
+     * world: it connects to nothing now (the pilot's PILOT UAV does) - kept for a caller that must leave the windows be.
+     */
+    private void connectFromMap(String phone, boolean watch, boolean front) {
+        if (front) toPilotWindow();
         if (observation != null && watch) {
             Dialogs.message(this, "Observing: STOP OBSERVING first.", "Observing", JOptionPane.INFORMATION_MESSAGE);
             return;
@@ -5737,7 +7488,7 @@ public class MainWindow extends JFrame {
             power.phoneOverwatching = power.wanted == ControlLink.POWER_OVERWATCH;
             power.sleepStartAt = pp.receivedAt() + pp.sleepInS() * 1000L;
             power.awaitedIp = config.getString(IP_KEY);
-            link.setDormant(true);
+            link.setDormant(true, power.phoneOverwatching); // F-200: OVERWATCH said when it overwatches
             logLine(power.phoneOverwatching ? "Phone overwatches: motion shows in the map window. "
                     + PowerController.listensText(power.sentIntervalMin) + "; PILOT UAV brings it back."
                     : "Phone in deep sleep. " + PowerController.listensText(power.sentIntervalMin) + "; PILOT UAV brings it back.");
@@ -5855,19 +7606,34 @@ public class MainWindow extends JFrame {
     /**
      * DISCONNECT (1.0.50, the pilot - there is no STANDBY button): a pilot's phone, disarmed, is told STANDBY on the way
      * out (three times, unnumbered - the link closes right after), so it sits with its camera off until the next CONNECT
-     * wakes it (about 2 s); its map sign is the moon meanwhile. Armed, watching, asleep or an app older than pc.21: an
-     * ordinary disconnect.
+     * wakes it (about 2 s); its map sign is the moon meanwhile. Armed, watching, asleep, a sleep mode asked (F-200) or an
+     * app older than pc.21: an ordinary disconnect.
      */
     private void disconnectToStandby() {
         Connection c = connection;
+        FcTelemetry.PhonePower pp = c == null ? null : c.getLink().getTelemetry().getPhonePower();
         if (c != null && !c.getLink().isSpectator() && !power.phoneAsleep && !fcArmedNow() && c.getLink().getState() == ControlLink.State.READY
-                && c.getLink().getTelemetry().getPhonePcBuild() >= 21) {
+                && c.getLink().getTelemetry().getPhonePcBuild() >= 21
+                && !sleepAsked(power.wanted, modeAsked, pp == null ? -1 : pp.mode())) {
             for (int i = 0; i < 3; i++) c.getLink().sendPowerMode(ControlLink.POWER_STANDBY, power.checkIntervalMin);
             String ip = config.getString(IP_KEY);
             if (!ip.isEmpty()) standbyPhones.put(ip, config.getString(Names.PHONE_NAME_KEY));
             logLine("Phone in standby: PILOT UAV wakes it in ~2 s.");
         }
         disconnect();
+    }
+
+    /**
+     * F-200 (2026-11-26, the pilot's SITL session: DISCONNECT 2 s after OVERWATCH was asked sent the phone STANDBY - "Phone
+     * in standby" - over the overwatch it was taking): a sleep mode is asked of the phone - wanted, asked and not
+     * answered yet, or the phone says it is going there. No STANDBY on the way out then.
+     */
+    static boolean sleepAsked(int wanted, int asked, int reported) {
+        return isSleep(wanted) || isSleep(asked) || isSleep(reported);
+    }
+
+    private static boolean isSleep(int mode) {
+        return mode == ControlLink.POWER_DEEP_SLEEP || mode == ControlLink.POWER_OVERWATCH;
     }
 
     /**
@@ -5958,10 +7724,17 @@ public class MainWindow extends JFrame {
             fcValue.setText("-");
             showConnectedName(null);
             refreshPhoneApp(null);
+            arduModes.update(null, -1, null, MonoClock.ms());
+            mpBridge.follow(null); // fleet AP-11: no link, no bridge
             return;
         }
         ControlLink link = connection.getLink();
         ControlLink.State state = link.getState();
+        mpBridge.follow(flownLink()); // fleet AP-11: the bridge goes with the link it was started on
+        // fleet AP-6: the mode buttons of this PC's own ArduPilot drone (not a spectator's or a watcher's)
+        FcTelemetry modeT = link.getTelemetry();
+        arduModes.update(modeT.getStatus(), modeT.getArduMode(), modeT.getLastCommandAck(), MonoClock.ms(),
+                !link.isSpectator() && !link.isWatchOnly()); // GU-8: never on a spectator's or a watcher's video
         String stateText = connection.describe(state);
         if (state != lastState || !Objects.equals(stateText, lastStateText)) {
             // 1.0.64: not "Waiting for the phone... (DRAUPNE Flight open? ...)" while a sleeper is waited for, nor
@@ -6047,6 +7820,10 @@ public class MainWindow extends JFrame {
         showConnectedName(link.isSpectator() ? "WATCHING " + connectedName : connectedName);
         FcInfo fc = link.getFcInfo();
         fcValue.setText(fc == null ? "-" : fc.getFcName() + " " + fc.getFcVersionStr());
+        // fleet PRD AP-1 / GU-1: FLEET shows each drone's FC type (ARDU / BTFL) from its last connection
+        if (fc != null && fcPhone != null && !link.isSpectator()) {
+            lastKnown.fc(fcPhone, de.droiddrone.pc.LastKnown.fcWord(fc.getFcVariant()), System.currentTimeMillis());
+        }
         refreshPhoneApp(state == ControlLink.State.READY ? link.getTelemetry() : null);
     }
 
@@ -6620,6 +8397,9 @@ public class MainWindow extends JFrame {
             if (fleets != null) fleets.manager().cancel(n);
             PossiblyFlying.pc().markDown(n);
             names.remove(n);
+            // 2026-11-27 Q-99 demo (the DEMO bench scene): its place too - the map drew the name service's last place of
+            // every ended DEMO drone on, as "?" or LINK LOST WHILE ARMED
+            nameService.forgetPosition(n);
         }
 
         @Override
@@ -6920,12 +8700,21 @@ public class MainWindow extends JFrame {
         label.setForeground(color);
     }
 
+    /** 2026-11-27 B13a (Q-99 demo): the LOG's last lines as shown (Swing thread), for DEMO CONTROLS. */
+    private final java.util.ArrayDeque<String> recentLog = new java.util.ArrayDeque<>();
+    static final int RECENT_LOG_LINES = 300;
+
     void logLine(String text) {
         if (!SwingUtilities.isEventDispatchThread()) { // called from link, motor and settings threads too
             SwingUtilities.invokeLater(() -> logLine(text));
             return;
         }
-        log.append(LocalTime.now().format(TIME) + "  " + text + "\n");
+        String line = LocalTime.now().format(TIME) + "  " + text;
+        log.append(line + "\n");
+        if (recentLog != null) { // 2026-11-27 B13a (Q-99 demo): DEMO CONTROLS' log box for a wedge drone (null: still being built)
+            recentLog.addLast(line);
+            while (recentLog.size() > RECENT_LOG_LINES) recentLog.removeFirst();
+        }
         AppLog.line(text);
         LinkLog l = linkLog;
         if (l != null) {

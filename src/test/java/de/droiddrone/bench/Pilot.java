@@ -104,6 +104,15 @@ public final class Pilot {
      * answered here: after a pilot's STANDBY in a scenario that is a fault, and the wait for PILOT UAV fails on it.
      */
     public void standby() {
+        standby(false);
+    }
+
+    /**
+     * {@link #standby()}; downSeen: the bench saw the drone land and disarm (ArduPilot's own word). 2026-11-26
+     * (lab-0415b, lab-dispatch-cancel-ok): the window may not have its disarm yet - its last word from the drone ARMED -
+     * and then asks first, rightly; a pilot who watched it land and stop answers Standby mode. Said in the film.
+     */
+    public void standby(boolean downSeen) {
         ui.waitForControl("STANDBY MODE", 5_000); // the card's words follow LINK READY at its next round (STOP before)
         ui.click("STANDBY MODE");
         long end = System.currentTimeMillis() + 2000;
@@ -111,6 +120,10 @@ public final class Pilot {
         if (ui.has("Keep flying") && ui.sees("Not known yet if the drone is armed")) {
             rig.film.remark("STANDBY MODE asked first (\"Not known yet if the drone is armed\", the link's first seconds): answered Standby mode.");
             ui.click("Standby mode"); // the question's button: its window is in front, so found before the LINK card's STANDBY MODE
+        } else if (ui.has("Keep flying") && downSeen) {
+            rig.film.remark("STANDBY MODE asked first (the window's last word from the drone: armed), the drone seen landed and"
+                    + " disarmed: answered Standby mode, as its pilot would.");
+            ui.click("Standby mode");
         }
         ui.waitForControl("PILOT UAV", 20_000);
     }

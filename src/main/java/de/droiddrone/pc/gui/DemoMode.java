@@ -32,6 +32,16 @@ import java.util.List;
  * one asleep - with their camera views, flights and units on the map; once the overwatch has settled, START SCENARIO
  * sets off what comes (the pilot: not named - a surprise for the viewers); the alert, CONNECT and the flight as any.
  * A crash leaves everything as it is. SCENARIO AGAIN: the four anew, the rest stays.</li>
+ * <li>The wedge (2026-11-26, Q-99 flyable demo; the pilot: "The demo must make it possible to fly with all the drones",
+ * "Movement detection also needs to be possible to demonstrate, and all the other features"): up to ten virtual
+ * ArduPilot drones in the same fleet ({@link WedgeDemo}), flown with this window's own CONNECT, radio and fleet logic.
+ * 2026-11-27 Q-99 demo, shared world (the pilot: "make all the drones be in a shared world so they all can call
+ * reserves", "Remove the already spawned wedge ... let other drones be called to demonstrate the wedge", "keep all
+ * drones around the airport"): all on the ground in a row by the launch point the six and the scenario stand round, on
+ * one ground with them (every DEMO drone says its height above the sea on WedgeDrones.GROUND), each marked SAFE TO
+ * AUTOLAUNCH. The pilot flies one and builds the wedge round it with CALL RESERVE. They take the drone names left once
+ * DEMO's own drones have theirs - the six, the virtual pilot PC's, the scenario's four (Fleet.expectOwn). Its card on
+ * the map: RESTART, END.</li>
  * <li>SETUP > End demo ({@link #close}): every demo drone, flight, unit, mark and setting it left goes, as the tour's
  * clean-up does ({@link TourHost#cleanUp}).</li>
  * </ul>
@@ -71,16 +81,29 @@ final class DemoMode implements AutoCloseable {
         scenarioButton.setFocusable(false);
         scenarioButton.addActionListener(e -> pressed());
         strip.add(scenarioButton, BorderLayout.CENTER);
+        // 2026-11-26 Q-99 demo: the presenter controls - the wedge's ArduPilot drones in them too (Q-99 flyable demo)
+        strip.add(DemoControls.button(() -> fleet, WedgeDemo.controls(() -> wedge)), BorderLayout.EAST);
         refreshStrip();
     }
 
     /** Everything up (Swing thread); false (said why) when it can't. */
     boolean start() {
         if (!VirtualFleet.announcedNow().isEmpty()) {
+            // the SITL lab runs (its drones in the one announcement file): its BTR scenario instead of the tour's (2026-11-25)
+            if (de.droiddrone.pc.fleet.LabBtrLink.labAlive(System.currentTimeMillis())) {
+                LabBtrScenario.open(main);
+                return false;
+            }
             Dialogs.message(main, "Close the virtual fleet first.", "Demo", javax.swing.JOptionPane.INFORMATION_MESSAGE);
             return false;
         }
         fleet = new Fleet(main.config(), VirtualFleet.file(), line -> SwingUtilities.invokeLater(() -> main.logLine(PREFIX + line)));
+        // 2026-11-27 Q-99 demo, shared world: one ground for every DEMO drone, the wedge's - its six, the scenario's four
+        // and the virtual pilot PC's drone say their heights above the sea on it, as the ArduPilot drones beside them
+        fleet.setGroundAmsl(de.droiddrone.pc.fleet.WedgeDrones.GROUND);
+        // 2026-11-27 Q-99 demo, shared world (the pilot's window, 08:12:18: the wedge took the names before the virtual
+        // pilot PC's drone, which came up nameless): DEMO's own drones first - the wedge takes the names left
+        fleet.expectOwn(this::ownDrones);
         fleet.startHeartbeat();
         if (!parts.startShowcase()) {
             String why = parts.refused();
@@ -97,8 +120,35 @@ final class DemoMode implements AutoCloseable {
         startedAt = System.currentTimeMillis();
         sixPlaced = false;
         tick.start();
-        main.logLine("DEMO: six drones with scenes and a virtual pilot PC are up. FLEET in the map window: the scenario.");
+        // 2026-11-26 (Q-99 flyable demo): the wedge's drones in the same fleet; DEMO goes on without them. 2026-11-27 Q-99
+        // demo, shared world: on the ground by the launch point, with the six and the scenario (WedgeDemo.Host.place)
+        WedgeDemo w = new WedgeDemo(main.wedgeHost(() -> fleet));
+        wedge = w.start() ? w : null;
+        main.logLine("DEMO: six drones with scenes and a virtual pilot PC are up. FLEET in the map window: the scenario."
+                // 2026-11-27 Q-99 demo, shared world: the real count (as many as names were free), on the ground now
+                + (wedge != null && wedge.running() ? " The wedge: " + wedge.drones().names().size() + " ArduPilot drones on the ground." : ""));
         return true;
+    }
+
+    /**
+     * 2026-11-27 Q-99 demo, shared world: how many drones of its own DEMO's fleet will have - its six, the virtual pilot
+     * PC's drone (unless that part failed), the scenario's four. The wedge's names are claimed past theirs.
+     */
+    private int ownDrones() {
+        return parts.showcaseNames().size() + (otherPilot.failed() ? 0 : 1) + TourScenario.PLACES.size();
+    }
+
+    /** 2026-11-26 (Q-99 flyable demo): the wedge's part, or null (not up); the radio's thread reads it (its keys). */
+    private volatile WedgeDemo wedge;
+
+    /** The wedge's drones are up (the window's fleet logic takes their level ground meanwhile). */
+    boolean wedgeUp() {
+        WedgeDemo w = wedge;
+        return w != null && w.running();
+    }
+
+    WedgeDemo wedge() {
+        return wedge;
     }
 
     /** FLEET MANAGEMENT's strip. */
@@ -225,6 +275,9 @@ final class DemoMode implements AutoCloseable {
     public void close() {
         tick.stop();
         card.hideCard();
+        WedgeDemo w = wedge; // Q-99: its group, link, marks and drones first - its names and settings go with the rest below
+        wedge = null;
+        if (w != null) w.close();
         otherPilot.close();
         parts.close(); // the six, the four, their traces and settings (TourHost.cleanUp), flights and units
         if (observeSetBefore != null) main.tourRestoreObserveSet(observeSetBefore);

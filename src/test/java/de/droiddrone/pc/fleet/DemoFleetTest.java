@@ -98,6 +98,32 @@ class DemoFleetTest {
         assertEquals(1, fleet.drones().size(), "the pilot PC's drone alone");
     }
 
+    /**
+     * 2026-11-27 B11 (Q-99 demo; the DEMO bench scene, demo-2357: "window frozen 725 ms" at Demo mode, in
+     * ShowScene.island on the Swing thread): the six come up at once and their scenes are made on a thread of their own -
+     * not the caller's, which is the Swing thread at Demo mode - each one's camera given its own scene soon after, laid
+     * out where the drone stood.
+     */
+    @Test
+    void theSixScenesAreMadeOffTheCallersThread() throws Exception {
+        PcConfig config = PcConfig.defaults();
+        fleet = new Fleet(config, null, log::add);
+        long t0 = System.nanoTime();
+        TourShowcase six = TourShowcase.startIn(fleet);
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        // six scenes take most of a second to make: back from the start, the last ones can't be there yet
+        long withScene = six.drones().stream().filter(d -> d.scene.world() != null).count();
+        assertEquals(6, six.drones().size(), "all six up");
+        assertTrue(withScene < 6, "the start didn't make the six scenes itself (" + withScene + " there at once, " + ms + " ms)");
+        waitFor(() -> six.drones().stream().allMatch(d -> d.scene.world() instanceof ShowScene), 20_000, "each one's scene");
+        for (int i = 0; i < 6; i++) {
+            VirtualDrone d = six.drones().get(i);
+            ShowScene s = (ShowScene) d.scene.world();
+            assertEquals(TourShowcase.SCENES[i], s.kind(), d.name() + "'s own scene, in order");
+        }
+        System.out.println("TourShowcase.startIn: " + ms + " ms on the caller's thread, " + withScene + " scenes there at once");
+    }
+
     @Test
     void theSixTakeVariedModesAndNoneOverwatches() throws Exception {
         PcConfig config = PcConfig.defaults();

@@ -44,7 +44,7 @@ class TourPlacesTest {
         for (int i = 0; i < 4; i++) {
             VirtualDrone d = scenario.drones().get(i);
             String grid = FleetLayout.PLACES.get(i).at();
-            double[] want = Coordinates.parse(grid);
+            double[] want = FleetLayout.moved(grid); // drawn round DRAWN_AT, now round LAUNCH
             byte[] q = Names.query(config.getKey());
             Names.Reply reply = null;
             long end = System.currentTimeMillis() + 3000;
@@ -69,7 +69,7 @@ class TourPlacesTest {
                     + " (" + Math.round(metres(said, want)) + " m off)");
             String look = FleetLayout.PLACES.get(i).lookAt();
             if (look != null) { // its camera (the map's cone) looks at the pilot's point
-                double want2 = FleetLayout.bearing(want, Coordinates.parse(look));
+                double want2 = FleetLayout.bearing(want, FleetLayout.moved(look));
                 double diff = Math.abs(((scenario.pose(d)[2] - want2) % 360 + 540) % 360 - 180);
                 assertTrue(diff < 2, d.name() + " looks " + Math.round(scenario.pose(d)[2]) + " deg, its point is at " + Math.round(want2));
             }
@@ -122,7 +122,7 @@ class TourPlacesTest {
             assertTrue(names.get(d.name()).isVirtual(), d.name() + " filed as virtual (never saved)");
             de.droiddrone.pc.NameService.DronePosition p = at.get(d.name());
             assertNotNull(p, d.name() + " on the map");
-            double[] want = Coordinates.parse(FleetLayout.PLACES.get(i).at());
+            double[] want = FleetLayout.moved(FleetLayout.PLACES.get(i).at());
             assertTrue(metres(new double[]{p.position().lat(), p.position().lon()}, want) < 5, d.name() + " drawn on its grid");
         }
         // a check-in with another key lists nothing

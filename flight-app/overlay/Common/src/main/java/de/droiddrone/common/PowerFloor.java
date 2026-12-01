@@ -46,19 +46,46 @@ public final class PowerFloor {
      * @return the reason to leave for deep sleep now, or REASON_NONE
      */
     public int check(int batteryPercent, boolean charging, int thermalStatus, int batteryDeciC) {
-        boolean low = batteryPercent != UNKNOWN && batteryPercent >= 0 && batteryPercent < BATTERY_MIN && !charging;
-        boolean heat = thermalStatus != UNKNOWN ? thermalStatus >= THERMAL_SEVERE
-                : batteryDeciC != UNKNOWN && batteryDeciC >= HOT_DECI_C;
-        batteryLow = low ? batteryLow + 1 : 0;
-        hot = heat ? hot + 1 : 0;
+        batteryLow = low(batteryPercent, charging) ? batteryLow + 1 : 0;
+        hot = hot(thermalStatus, batteryDeciC) ? hot + 1 : 0;
         if (hot >= READINGS) return REASON_HEAT; // heat first: it harms the phone, a low battery only ends the watch
         if (batteryLow >= READINGS) return REASON_BATTERY;
         return REASON_NONE;
     }
 
+    /**
+     * One reading on its own, for deep sleep's camera picture (G8, review 2026-11-25): it looked only at why overwatch
+     * last dropped to deep sleep - a phone put straight into DEEP SLEEP at 5 % or hot opened its camera all the same,
+     * and one dropped once took no picture again until the app restarted. Read at each check; a picture left out costs
+     * nothing, so one reading is enough.
+     * @return REASON_HEAT, REASON_BATTERY or REASON_NONE (a picture may be taken)
+     */
+    public static int oneReading(int batteryPercent, boolean charging, int thermalStatus, int batteryDeciC) {
+        if (hot(thermalStatus, batteryDeciC)) return REASON_HEAT;
+        if (low(batteryPercent, charging)) return REASON_BATTERY;
+        return REASON_NONE;
+    }
+
+    private static boolean low(int batteryPercent, boolean charging) {
+        return batteryPercent != UNKNOWN && batteryPercent >= 0 && batteryPercent < BATTERY_MIN && !charging;
+    }
+
+    private static boolean hot(int thermalStatus, int batteryDeciC) {
+        return thermalStatus != UNKNOWN ? thermalStatus >= THERMAL_SEVERE : batteryDeciC != UNKNOWN && batteryDeciC >= HOT_DECI_C;
+    }
+
     public void reset() {
         batteryLow = 0;
         hot = 0;
+    }
+
+    /**
+     * Whether a power mode asked for by this source ({@code from}, as the phone's PowerMode names it) is a new choice of
+     * the pilot's PC: the floor's last reason no longer stands. 2026-11-25 (test day, AG-PHONE): only "PC" (the link)
+     * counted - FLEET's "PC fleet" did not, and a deep sleep the pilot chose later was told as dropped at the floor.
+     */
+    public static boolean newChoice(String from) {
+        return from != null && from.startsWith("PC");
     }
 
     public static String describe(int reason) {

@@ -18,8 +18,8 @@ import java.awt.Window;
  * drone here may be flying, and nothing is fetched so the sticks and the picture have the network. The scenario
  * loses a drone in the air for good, presses LOST DRONE and keeps trying when it asks (Q-002: the drone was armed as
  * the link went), ends its link as a pilot would, and checks that the PC says so (the LINK card's
- * "Downloads wait: ...", IT'S DOWN - RESUME), that the map fetches nothing meanwhile, and that it fetches again the
- * moment the pilot says the drone is down.
+ * "Downloads slowed: ...", IT'S DOWN - RESUME), that the map still fetches, slowly (since 2026-11-24: slowed, not
+ * stopped), and that it has its tiles the moment the pilot says the drone is down.
  */
 @Tag("ui")
 class LostArmedScenario {
@@ -66,8 +66,9 @@ class LostArmedScenario {
             Ui.pause(2500);
             ui.shot("the link ended; the drone was lost armed");
             rig.check(ui.has("IT'S DOWN - RESUME"), "the LINK card offers IT'S DOWN - RESUME");
-            rig.check(ui.sees("Downloads wait"), "and says why downloads wait: "
-                    + ui.texts().stream().filter(t -> t.contains("Downloads wait")).findFirst().orElse("-"));
+            // 2026-11-24 (the pilot: better to slow than stop): downloads are slowed (NetBudget, 32 KB/s), not stopped
+            rig.check(ui.sees("Downloads slowed"), "and says why downloads are slowed: "
+                    + ui.texts().stream().filter(t -> t.contains("Downloads")).findFirst().orElse("-"));
 
             MapToolsScenario.openTools(ui, "TOOLS");
             Component map = MapToolsScenario.map(ui);
@@ -76,9 +77,10 @@ class LostArmedScenario {
             Ui.pause(7000);
             boolean missing = Ui.edt(() -> BenchAccess.mapTilesMissing(map));
             long askedAfter = rig.web.requestsTo("kartverket") + rig.web.requestsTo("opentopomap");
-            ui.shot("the map at a new place while the PC holds back");
-            rig.check(missing, "the map at a new place stays empty while a drone lost armed may be flying");
-            rig.check(askedAfter == asked, "and no tile is asked of the internet meanwhile: " + (askedAfter - asked) + " requests");
+            ui.shot("the map at a new place while the PC slows its downloads");
+            // slowed, not stopped (2026-11-24): tiles still come, within the background's budget (32 KB/s, bursts of 96 KB)
+            rig.film.remark("While slowed: " + (askedAfter - asked) + " tile requests in 7 s; tiles missing: " + missing);
+            rig.check(askedAfter > asked, "tiles still come while a drone lost armed may be flying (slowed, not stopped)");
 
             ui.front(rig.main());
             ui.click("IT'S DOWN - RESUME");

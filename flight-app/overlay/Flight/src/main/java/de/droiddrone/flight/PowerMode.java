@@ -190,6 +190,7 @@ final class PowerMode {
 
     private void shutdown() {
         cancelAlarm(service);
+        SnapshotTaker.abort("the service stops");
         releaseWindowLock();
         mode = NORMAL;
         asleep = false;
@@ -402,6 +403,8 @@ final class PowerMode {
         lastHelloAt = SystemClock.elapsedRealtime();
         final int helloMin = checkIntervalMin;
         sends.offer(() -> service.powerHello(helloMin)); // F-056: never on this thread
+        // 2026-11-25: the camera picture when one is due - under a wake lock of its own (this hello's lasts 2.5 s)
+        snapshotAtCheck();
     }
 
     /** Whether a record of the burst after a mode change is due now (the stats sender asks every 0.1 s). */
@@ -440,7 +443,8 @@ final class PowerMode {
 
     private void apply(int wanted, int intervalMin, String from) {
         if (intervalMin > 0) checkIntervalMin = Math.min(255, intervalMin);
-        if (from.equals("PC")) floorReason = 0; // the PC chose again
+        // the PC chose again (2026-11-25 AG-PHONE: FLEET's "PC fleet" too - it kept an old floor's reason in the check-ins)
+        if (de.droiddrone.common.PowerFloor.newChoice(from)) floorReason = 0;
         // pc.31: refused unless the FC is known to be disarmed (FcArmedState: unknown counts as armed)
         if (wanted != NORMAL && service.isFcArmed()) {
             if (mode == NORMAL) {
@@ -583,6 +587,7 @@ final class PowerMode {
         sleepAt = 0;
         if (wasStandby) service.powerStandby(false);
         if (wasOverwatch) Overwatch.end("woken: " + from); // its clip so far kept for the PC, the camera closed
+        if (wasDeep) SnapshotTaker.abort("woken: " + from); // 2026-11-25: a deep sleep's picture under way - the camera closes
         if (wasDeep) {
             cancelAlarm(service);
             if (asleep) service.powerListen(); // the socket open again
@@ -616,6 +621,9 @@ final class PowerMode {
             log("Sleep notice: none left the phone - the PC was not told");
         }
         FcArmedState.closedDisarmed(); // pc.50: read disarmed just now; its port closes next
+        // 2026-11-25: the camera picture of an earlier sleep may show another place - this sleep takes its own (overwatch
+        // from its camera's first pictures, deep sleep at its first check)
+        SnapshotTaker.sleepBegins();
         sleepAt = 0;
         asleep = true;
         if (always()) {
@@ -690,6 +698,67 @@ final class PowerMode {
         lastHelloAt = 0;
         burstDone = false;
         helloPending = worker.scheduleAtFixedRate(guarded("the window's hello", this::windowHello), HELLO_FIRST_MS, HELLO_GAP_MS, TimeUnit.MILLISECONDS);
+        snapshotAtCheck();
+    }
+
+    /** 2026-11-25: a PC's "sleep on" came while deep sleep's camera picture was being taken: the window closes after it. */
+    private boolean closeAfterSnapshot;
+
+    /**
+     * 2026-11-25 (the pilot: a camera picture with each check-in, taken every 30 min): deep sleep's picture, when one is
+     * due (SnapshotTaker: the first check of a sleep, then every 30 min) - the camera opened beside the window's hellos,
+     * not before them (the check-in keeps its time), and closed after one picture. The hello after it says the new one;
+     * a "sleep on" meanwhile waits for it. Overwatch takes its pictures from its own camera: nothing here.
+     */
+    private void snapshotAtCheck() {
+        if (mode != DEEP_SLEEP || !checking) return;
+        closeAfterSnapshot = false;
+        SnapshotTaker.capture(service, taken -> worker.execute(guarded("the snapshot's end", () -> snapshotEnded(taken))));
+    }
+
+    private void snapshotEnded(boolean taken) {
+        boolean close = closeAfterSnapshot;
+        closeAfterSnapshot = false;
+        if (mode != DEEP_SLEEP || !checking) return; // the window closed meanwhile: the next check-in says it
+        if (taken) {
+            // its hello now: a PC that wants it asks (and holds its "sleep on" for the pieces), any other answers it
+            if (alarmHellos()) acquireWindowLock(service, HELLO_LOCK_MS);
+            lastHelloAt = SystemClock.elapsedRealtime();
+            final int helloMin = checkIntervalMin;
+            sends.offer(() -> service.powerHello(helloMin)); // F-056: never on this thread
+        } else if (close && !always()) {
+            event("Sleep check: PC says sleep on");
+            closeWindow();
+        }
+    }
+
+    /** When the last hello asked for by {@link #helloSoon} went (worker thread). */
+    private long soonHelloAt;
+    /** How soon after a camera picture's pieces left the hello follows that lets the PC say "sleep on". */
+    static final long HELLO_SOON_MS = 300;
+
+    /**
+     * 2026-11-25: a PC was sent the camera picture it asked for (Udp's sender thread) - and holds back its "sleep on"
+     * until it has it. A hello shortly after, so the timed window doesn't wait for its next one (3 s off) to close.
+     */
+    static void helloSoon() {
+        PowerMode p = current;
+        if (p == null) return;
+        try {
+            p.worker.schedule(guarded("the hello after a picture", p::soonHello), HELLO_SOON_MS, TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // the service stopped
+        }
+    }
+
+    private void soonHello() {
+        if (!sleeping() || !checking || always()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - soonHelloAt < 1000) return; // one for several PCs' asks
+        soonHelloAt = now;
+        lastHelloAt = now;
+        final int helloMin = checkIntervalMin;
+        sends.offer(() -> service.powerHello(helloMin)); // F-056: never on this thread
     }
 
     /** The window's hello task, every HELLO_GAP_MS (worker thread). */
@@ -724,6 +793,10 @@ final class PowerMode {
             if (!p.sleeping() || !p.checking) return;
             if (wake) p.wake("PC called");
             else if (!p.always()) { // always listening (pc.39): the window stays open whatever the PC says
+                if (SnapshotTaker.capturing()) { // 2026-11-25: the camera's picture first - its hello follows
+                    p.closeAfterSnapshot = true;
+                    return;
+                }
                 p.event("Sleep check: PC says sleep on");
                 p.closeWindow();
             }

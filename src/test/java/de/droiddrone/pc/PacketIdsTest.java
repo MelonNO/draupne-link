@@ -45,6 +45,13 @@ class PacketIdsTest {
         c.put("OverwatchProtocol.PREVIEW", OverwatchProtocol.PREVIEW);
         c.put("OverwatchProtocol.CLIP", OverwatchProtocol.CLIP);
         c.put("OverwatchProtocol.STATUS", OverwatchProtocol.STATUS);
+        c.put("FcCommand.PACKET", de.droiddrone.common.FcCommand.PACKET);
+        c.put("MavTunnel.PACKET", de.droiddrone.common.MavTunnel.PACKET);
+        c.put("MissionBlock.PACKET", de.droiddrone.common.MissionBlock.PACKET);
+        c.put("FleetCmd.PACKET", de.droiddrone.common.FleetCmd.PACKET);
+        c.put("FleetCmd.TRAFFIC", de.droiddrone.common.FleetCmd.TRAFFIC);
+        c.put("FleetStatus.PACKET", de.droiddrone.common.FleetStatus.PACKET);
+        c.put("FleetCmd.LAUNCH_STATUS", de.droiddrone.common.FleetCmd.LAUNCH_STATUS); // 2026-11-25 AG-PHONE: its own datagram, phone to PC
         return c;
     }
 

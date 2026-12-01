@@ -49,14 +49,22 @@ public final class Elevation {
         this(userAgent, network, de.droiddrone.pc.PossiblyFlying::now);
     }
 
-    /** @param held true while nothing may be looked up (this PC's PossiblyFlying flag) */
+    /** @param held true while lookups are slowed (this PC's PossiblyFlying flag) */
     Elevation(String userAgent, boolean network, java.util.function.BooleanSupplier held) {
         this.userAgent = userAgent;
         this.network = network;
         this.held = held;
+        this.budget = network ? de.droiddrone.pc.NetBudget.pc() : new de.droiddrone.pc.NetBudget();
     }
 
     private final java.util.function.BooleanSupplier held;
+    /**
+     * While a drone here may fly, each lookup takes its turn in the PC's background budget (2026-11-24, the pilot: slow
+     * it down rather than stop; until then none was made): one at a time, about a kilobyte each.
+     */
+    de.droiddrone.pc.NetBudget budget;
+    static final int LOOKUP_GUESS_BYTES = 2 * 1024;
+    long slowedTurnMs = 10_000; // tests make it short
 
     /** Places about 10 m apart count as the same. */
     static long key(double lat, double lon) {
@@ -85,6 +93,25 @@ public final class Elevation {
             }
             if (wanted == key) result.accept(z);
         });
+    }
+
+    /**
+     * Fleet PRD RT-2: the height under a place now, on the caller's thread (a route's terrain fill - never the Swing
+     * thread): the kept answer, else asked of the service (slowly while a drone here may fly). Null when unknown.
+     */
+    public Double heightNow(double lat, double lon) {
+        long key = key(lat, lon);
+        synchronized (this) {
+            Double z = known.get(key);
+            if (z != null) return z;
+        }
+        Double z = fetch(lat, lon);
+        if (z != null) {
+            synchronized (this) {
+                known.put(key, z);
+            }
+        }
+        return z;
     }
 
     /**
@@ -180,19 +207,26 @@ public final class Elevation {
 
     /** Kartverket over Norway; the world service elsewhere, and also when Kartverket has nothing for a border place. */
     private Double fetch(double lat, double lon) {
-        if (!network || held.getAsBoolean()) return null; // 1.0.49: no lookups while a drone here may fly (unknown, asked again later)
+        if (!network) return null;
         Double z = TileSource.inNorway(lat, lon) ? fetch(kartverketUrl(lat, lon)) : null;
         return z != null ? z : fetch(worldUrl(lat, lon));
     }
 
+    /** One lookup; while a drone here may fly, slowly (its turn in the budget; none in time: not known, asked again later). */
     private Double fetch(String url) {
+        de.droiddrone.pc.NetBudget.Permit permit = budget.take(held, LOOKUP_GUESS_BYTES, held.getAsBoolean() ? slowedTurnMs : 0);
+        if (permit == null) return null;
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(de.droiddrone.pc.Outside.url(url))).timeout(Duration.ofSeconds(8))
                     .header("User-Agent", userAgent).header("Accept", "application/json").GET().build();
             HttpResponse<String> response = de.droiddrone.pc.Net.send(http, request, HttpResponse.BodyHandlers.ofString(), 14_000); // all of it: a stalled answer held this thread for good
-            return response.statusCode() == 200 ? parse(response.body()) : null;
+            String body = response.body();
+            permit.used(body == null ? 0 : body.length());
+            return response.statusCode() == 200 ? parse(body) : null;
         } catch (Exception e) {
             return null;
+        } finally {
+            permit.close();
         }
     }
 }

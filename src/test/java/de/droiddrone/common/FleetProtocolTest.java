@@ -31,6 +31,29 @@ class FleetProtocolTest {
         assertNull(FleetProtocol.parseRequest(normal, normal.length, KEY), "mode 0 isn't a fleet mode (WAKE connects)");
     }
 
+    /**
+     * 2026-11-25 (test day, AG-POWER): OVERWATCH from FLEET carried no detection areas - the phone keeps them in memory
+     * only, from its last link with a PC: a phone app started anew, or one this PC never flew, watched the motion the
+     * pilot had boxed out (a flag, a road) and called all night. Now mode 3 carries the drone's areas after pcPort, as
+     * the link's OVERWATCH does; an older phone stops reading at pcPort, an older PC's request has none (null: kept).
+     */
+    @Test
+    void overwatchFromTheFleetCarriesTheDronesDetectionAreas() {
+        DetectionAreas areas = DetectionAreas.parse("0.1,0.1,0.3,0.2,off;0.5,0.6,0.2,0.2,high");
+        byte[] p = FleetProtocol.request(KEY, new FleetProtocol.Request(7, 3, 5, 2, 0, 99, 9000, areas));
+        FleetProtocol.Request r = FleetProtocol.parseRequest(p, p.length, KEY);
+        assertNotNull(r);
+        assertEquals(areas, r.areas, "the drone's areas");
+        assertEquals(9000, r.pcPort, "what an older phone reads stays where it was");
+        byte[] none = FleetProtocol.request(KEY, new FleetProtocol.Request(8, 3, 5, 2, 0, 99, 9000, DetectionAreas.NONE));
+        assertEquals(DetectionAreas.NONE, FleetProtocol.parseRequest(none, none.length, KEY).areas, "none set on the PC: none on the phone");
+        byte[] older = FleetProtocol.request(KEY, new FleetProtocol.Request(9, 3, 5, 2, 0, 99, 9000));
+        assertNull(FleetProtocol.parseRequest(older, older.length, KEY).areas, "an older PC's: none said - the phone keeps its own");
+        byte[] deep = FleetProtocol.request(KEY, new FleetProtocol.Request(10, 2, 5, 0, 0, 0, 9000, areas));
+        assertEquals(FleetProtocol.request(KEY, new FleetProtocol.Request(10, 2, 5, 0, 0, 0, 9000)).length, deep.length, "deep sleep carries none");
+        assertNull(FleetProtocol.parseRequest(deep, deep.length, KEY).areas);
+    }
+
     @Test
     void theStatusKeepsWhatIsKnownAndSaysWhatIsNot() {
         FleetProtocol.Status s = new FleetProtocol.Status(88, true, 3, 1, 14, 312, 2, 5, 77);
@@ -85,6 +108,62 @@ class FleetProtocolTest {
         out.writeByte(3); // overwatch
         if (withStatus) new FleetProtocol.Status(51, false, 2, 0, 5, 280, 3, 2, 99).writeTo(out);
         return bytes.toByteArray();
+    }
+
+    /**
+     * 2026-11-24 ("the arrow points the wrong direction unless piloted"): a newer phone adds its FC's heading and mode
+     * after the status; the PC reads them into the position; an older reply (none) leaves them unknown.
+     */
+    @Test
+    void theNameReplyCarriesTheDronesHeadingAndMode() throws Exception {
+        byte[] plain = reply(true, true);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        bytes.write(plain);
+        new FleetProtocol.Flight(212.5, 6).writeTo(new DataOutputStream(bytes));
+        byte[] d = bytes.toByteArray();
+        Names.Reply r = Names.parseReply(d, d.length, KEY);
+        assertEquals(212.5, r.position().headingDeg(), 0.05, "its FC's heading");
+        assertEquals(6, r.position().arduMode(), "RTL");
+        assertEquals(51, r.status().batteryPercent, "the status as before");
+        r = Names.parseReply(plain, plain.length, KEY);
+        assertTrue(Double.isNaN(r.position().headingDeg()), "an older phone: no heading");
+        assertEquals(-1, r.position().arduMode());
+    }
+
+    /**
+     * Q-2 (2026-11-25, the pilot): a drone its pilot left on purpose in the air says so in its name reply's flight block
+     * (UNATTENDED; SENT_HOME once its phone sent it home) - the PCs' map says UNATTENDED. An older phone's block has no
+     * flags byte: not unattended.
+     */
+    @Test
+    void theNameReplySaysADroneLeftOnPurposeIsUnattended() throws Exception {
+        byte[] plain = reply(true, true);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        bytes.write(plain);
+        new FleetProtocol.Flight(212.5, 5, FleetProtocol.Flight.UNATTENDED).writeTo(new DataOutputStream(bytes));
+        byte[] d = bytes.toByteArray();
+        Names.Reply r = Names.parseReply(d, d.length, KEY);
+        assertTrue(r.position().unattended());
+        assertFalse(r.position().sentHome());
+        assertEquals(5, r.position().arduMode(), "the mode as before");
+
+        bytes.reset();
+        bytes.write(plain);
+        new FleetProtocol.Flight(212.5, 6, FleetProtocol.Flight.UNATTENDED | FleetProtocol.Flight.SENT_HOME).writeTo(new DataOutputStream(bytes));
+        d = bytes.toByteArray();
+        r = Names.parseReply(d, d.length, KEY);
+        assertTrue(r.position().sentHome());
+
+        bytes.reset();
+        bytes.write(plain);
+        DataOutputStream out = new DataOutputStream(bytes); // an older phone: the block without its flags
+        out.writeByte(FleetProtocol.FLIGHT_BLOCK);
+        out.writeShort(2125);
+        out.writeByte(5);
+        d = bytes.toByteArray();
+        r = Names.parseReply(d, d.length, KEY);
+        assertEquals(212.5, r.position().headingDeg(), 0.05);
+        assertFalse(r.position().unattended());
     }
 
     @Test

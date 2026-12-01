@@ -424,6 +424,107 @@ class PowerControllerTest {
         assertTrue(host.logs.isEmpty(), "the window says it");
     }
 
+    /**
+     * 2026-11-25 (test day, AG-POWER), Q-1: VIEW on a resting drone's hover asks for its live video. A phone in deep
+     * sleep or overwatch refuses an observer and only standby wakes for one (ObserveGate.wakes): VIEW sent OBSERVE once
+     * a second, said WAKING for ever, and an always-listening phone stayed up for each. Now its check-in is answered
+     * "wake" while the view wants it, as OBSERVATION's; the view closed, it sleeps on.
+     */
+    @Test
+    void viewOnTheHoverWakesASleeperAtItsCheckInWhileItsViewIsOpen() {
+        assertNull(power.checkIn("100.64.0.5", hello(80, 5, 0, 0)), "asleep, nothing asked");
+        power.wantLive("MobileAlpha", true);
+        wall += 5 * MIN;
+        assertEquals(Boolean.TRUE, power.checkIn("100.64.0.5", hello(80, 5, OverwatchProtocol.HELLO_OVERWATCH, 0)), "its next check-in: wake");
+        assertEquals(List.of("MobileAlpha@100.64.0.5"), host.woken, "woken for the view, as for OBSERVATION");
+        assertEquals(Boolean.TRUE, power.checkIn("100.64.0.5", hello(80, 5, OverwatchProtocol.HELLO_OVERWATCH, 0)), "that answer lost: the next hello again");
+        power.wantLive("mobilealpha", false); // the view closed
+        wall += 5 * MIN;
+        assertNotEquals(Boolean.TRUE, power.checkIn("100.64.0.5", hello(80, 5, 0, 0)), "no view: it sleeps on");
+        // VIEW again: woken, heard awake - then put to sleep again with its view still open: it sleeps
+        power.wantLive("MobileAlpha", true);
+        wall += 5 * MIN;
+        assertEquals(Boolean.TRUE, power.checkIn("100.64.0.5", hello(80, 5, 0, 0)));
+        wall += 3000;
+        power.nameReply("100.64.0.5", "MobileAlpha", 0, null);
+        wall += MIN;
+        assertNotEquals(Boolean.TRUE, power.checkIn("100.64.0.5", hello(80, 5, 0, 0)), "woken once for its VIEW: a later sleep stays");
+    }
+
+    /**
+     * G3 (review 2026-11-25): a reserve called while asleep was woken at one check-in only - the call and the sleep
+     * record went with the first "wake". That answer lost, the next hello was filed as a new sleep and got no answer
+     * (pc.51 on) or "sleep on": the reserve slept through its call. Now each hello is answered "wake" until it is heard
+     * awake, or the call is {@link LaunchWake#WAKE_MS} old. The window's host as MainWindow has it.
+     */
+    @Test
+    void aCalledReserveIsWokenAtEachHelloUntilHeardAwake() {
+        LaunchWake calls = new LaunchWake();
+        List<String> said = new ArrayList<>();
+        PowerController p = new PowerController(new PowerController.Host() {
+            public String nameAt(String ip) {
+                return host.nameAt(ip);
+            }
+
+            public boolean observed(String name) {
+                return false;
+            }
+
+            public void observedCheckIn(String ip, String name) {
+            }
+
+            public boolean wakeFor(String name) {
+                return calls.wanted(name, wall);
+            }
+
+            public void wokenFor(String ip, String name) {
+                if (calls.answered(name)) said.add(name);
+            }
+
+            public void heardAwake(String name) {
+                calls.heardAwake(name);
+            }
+
+            public void logLater(String line) {
+            }
+
+            public void saveAsleep(String saved) {
+            }
+        }, () -> wall);
+        p.setBuildOf(name -> PowerController.HELLO_TO_ALL_PC_BUILD); // pc.51 on: its hellos go to every PC
+        String ip = "100.64.0.5";
+        p.checkIn(ip, de.droiddrone.pc.SleepNoticeTest.notice(81, 2, 5, 0,
+                new de.droiddrone.common.FleetProtocol.Notice(Double.NaN, 0, -1, -1, 303))); // another PC's sleep
+        assertTrue(calls.call("MobileAlpha", wall), "a new call");
+        assertFalse(calls.call("mobilealpha", wall), "called again: the same");
+        wall += 5 * MIN;
+        assertEquals(Boolean.TRUE, p.checkIn(ip, hello(80, 5, 0, 0)), "its check-in: wake");
+        wall += 1500; // that answer was lost: the window's next hello
+        assertEquals(Boolean.TRUE, p.checkIn(ip, hello(80, 5, 0, 0)), "woken again");
+        wall += 1500;
+        assertEquals(Boolean.TRUE, p.checkIn(ip, hello(80, 5, 0, 0)));
+        assertEquals(List.of("MobileAlpha"), said, "said once");
+        assertNotNull(p.asleep(ip), "asleep until heard awake");
+        // awake: its own answer to the name scan says so - the call is done, a later sleep is its own
+        wall += 3000;
+        p.nameReply(ip, "MobileAlpha", 0, status(0, 5, 0));
+        assertNull(p.asleep(ip));
+        assertFalse(calls.wanted("MobileAlpha", wall));
+        p.remember(new PowerController.Asleep("MobileAlpha", ip, wall, 5));
+        wall += 5 * MIN;
+        assertNotEquals(Boolean.TRUE, p.checkIn(ip, hello(80, 5, 0, 0)), "asleep again: not woken");
+        // a report in its fleet's link says it awake too
+        assertTrue(calls.call("MobileAlpha", wall));
+        calls.heardAwake("MOBILEALPHA");
+        assertFalse(calls.wanted("MobileAlpha", wall));
+        // a call never answered runs out
+        calls.call("MobileAlpha", wall);
+        assertTrue(calls.wanted("MobileAlpha", wall + LaunchWake.WAKE_MS - 1));
+        assertFalse(calls.wanted("MobileAlpha", wall + LaunchWake.WAKE_MS));
+        assertFalse(calls.call(null, wall));
+        assertFalse(calls.wanted(null, wall));
+    }
+
     @Test
     void clearingForgetsItsCheckInsToo() {
         power.checkIn("100.64.0.5", hello(80, 5, 0, 0));

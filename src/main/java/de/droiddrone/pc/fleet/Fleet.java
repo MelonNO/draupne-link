@@ -108,12 +108,75 @@ public final class Fleet implements AutoCloseable {
     public String freeName() {
         for (int i = Names.LETTERS.length - 1; i >= 0; i--) {
             String n = Names.Kind.PHONE.name(i);
-            if (namesTaken.contains(n.toLowerCase(Locale.ROOT))) continue;
+            if (namesTaken.contains(n.toLowerCase(Locale.ROOT)) || claimed.contains(n.toLowerCase(Locale.ROOT))) continue;
             boolean used = false;
             for (VirtualDrone d : drones) if (d.name().equalsIgnoreCase(n)) used = true;
             if (!used) return n;
         }
         return "";
+    }
+
+    /** 2026-11-26 (Q-99 flyable demo): names DEMO's wedge drones hold (lower case) - no drone of this fleet takes them. */
+    private final Set<String> claimed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Q-99: a free name ({@link #freeName}'s rule) held for a drone that is not this fleet's own (DEMO's wedge drones,
+     * announced with it); null: none left.
+     */
+    public synchronized String claimName() {
+        // 2026-11-27 Q-99 demo, shared world (the pilot's window, 08:12:18: a quick End demo and Demo mode, the wedge took
+        // its ten names before the virtual pilot PC's drone took one - "Demo: Virtual drone 7: up", "PCEcho: flying "):
+        // the first free names, in freeName's order, are left for this fleet's own drones still to come (expectOwn) - they
+        // take those, whenever they come up; a claim takes the next. The order is fixed, not a race: DEMO's own first
+        List<String> free = new ArrayList<>();
+        for (int i = Names.LETTERS.length - 1; i >= 0; i--) {
+            String n = Names.Kind.PHONE.name(i);
+            if (isFree(n)) free.add(n);
+        }
+        int keep = Math.max(0, expectedOwn.getAsInt() - drones.size()); // add() is under this lock too: no drone half up
+        if (free.size() <= keep) return null;
+        String n = free.get(keep);
+        claimed.add(n.toLowerCase(Locale.ROOT));
+        return n;
+    }
+
+    /** Free: not in DRAUPNE Link's name map, not claimed, no drone of this fleet's has it. */
+    private boolean isFree(String n) {
+        return !namesTaken.contains(n.toLowerCase(Locale.ROOT)) && !claimed.contains(n.toLowerCase(Locale.ROOT)) && !usedHere(n);
+    }
+
+    /** A drone of this fleet's has this name. */
+    private boolean usedHere(String n) {
+        for (VirtualDrone d : drones) if (d.name().equalsIgnoreCase(n)) return true;
+        return false;
+    }
+
+    /**
+     * 2026-11-27 Q-99 demo, shared world: how many drones of its own this fleet will have (DEMO: its six, the virtual pilot
+     * PC's drone, the scenario's four) - {@link #claimName} leaves a name free for each one not up yet (the pilot PC's
+     * drone comes up on a thread of its own, the scenario's four at SET UP SCENARIO, and again at SCENARIO AGAIN). Asked
+     * at each claim. Default none: every free name may be claimed (as before).
+     */
+    private volatile java.util.function.IntSupplier expectedOwn = () -> 0;
+
+    public void expectOwn(java.util.function.IntSupplier drones) {
+        expectedOwn = drones == null ? () -> 0 : drones;
+    }
+
+    /**
+     * 2026-11-27 Q-99 demo, shared world: the ground every drone added from now on stands on (m above sea level; 0 as
+     * before). DEMO sets the wedge's (WedgeDrones.GROUND): its six, the scenario's four and the virtual pilot PC's drone
+     * then say their heights above the sea on the ground the ArduPilot drones beside them stand on.
+     */
+    private volatile double groundAmsl;
+
+    public void setGroundAmsl(double metres) {
+        groundAmsl = metres;
+    }
+
+    /** Q-99: a claimed name free again. */
+    public void releaseName(String name) {
+        if (name != null) claimed.remove(name.toLowerCase(Locale.ROOT));
     }
 
     /** Whether DRAUPNE Link's name map has this name already (one of the pilot's phones, or a drone seen before). */
@@ -131,8 +194,13 @@ public final class Fleet implements AutoCloseable {
         int slot = 0;
         while (slotTaken(slot)) slot++;
         InetAddress address = InetAddress.getByName("127.0.0." + (VirtualFleet.FIRST_HOST + slot));
+        // 2026-11-27 Q-99 demo, shared world (08:12:18): a name picked by freeName on another thread may have been claimed
+        // (or taken by another drone of this fleet) since - picked again here, under the fleet's lock: never two drones
+        // with one name. A name the caller chose that is still free stays its own
+        if (!name.isEmpty() && (claimed.contains(name.toLowerCase(Locale.ROOT)) || usedHere(name))) name = freeName();
         FlightModel.Setup s = copy(setup);
         VirtualDrone d = new VirtualDrone(slot, name, key, address, lat, lon, headingDeg, s, this::log);
+        d.setGroundAmsl(groundAmsl); // 2026-11-27 Q-99 demo, shared world: DEMO's one ground (0 elsewhere)
         d.start(0);
         varyBatteries(d, variety);
         drones.add(d);
@@ -219,6 +287,11 @@ public final class Fleet implements AutoCloseable {
     public void withdrawExtra(VirtualFleet.Drone node) {
         extraNodes.remove(node);
         announce();
+    }
+
+    /** The other nodes announced now (2026-11-26, Q-99 flyable demo: DEMO's wedge drones, the virtual pilot PC). */
+    public List<VirtualFleet.Drone> extras() {
+        return List.copyOf(extraNodes);
     }
 
     /** The file written now: every drone's address and port, and the heartbeat. */

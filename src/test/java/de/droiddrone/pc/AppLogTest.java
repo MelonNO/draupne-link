@@ -33,6 +33,17 @@ class AppLogTest {
         assertTrue(text.contains("at de.droiddrone.pc.AppLogTest"), "with the stack trace: " + text);
     }
 
+    /** F-196 (2026-11-26): a busy log is flushed every FLUSH_MS, an alert, a crash or a freeze at once. */
+    @Test
+    void aBusyLogIsFlushedOftenAndAnAlertAtOnce() {
+        assertFalse(AppLog.flushNow("2026-11-26 04:48:52.135  Phone awake.", 120), "a plain line inside the stretch waits");
+        assertTrue(AppLog.flushNow("2026-11-26 04:48:52.135  Phone awake.", AppLog.FLUSH_MS), "but not past FLUSH_MS");
+        assertTrue(AppLog.flushNow("2026-11-26 03:36:06.958  ! LINK LOST MobileAlpha", 0), "an alert at once");
+        assertTrue(AppLog.flushNow("2026-11-26 03:36:06.958  UNCAUGHT in thread x: boom", 0), "a crash at once");
+        assertTrue(AppLog.flushNow("2026-11-26 03:36:06.958  WINDOW NOT RESPONDING for 5000 ms - all threads:", 0), "a freeze at once");
+        assertTrue(AppLog.FLUSH_MS <= 500, "at least twice a second");
+    }
+
     /** F-025: a line repeated without end is written twenty times in five seconds, the rest counted. */
     @Test
     void aLineRepeatedWithoutEndIsCountedNotWritten() {

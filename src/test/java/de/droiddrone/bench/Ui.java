@@ -61,7 +61,7 @@ public final class Ui {
     }
 
     /** How far off the screen quiet windows are parked. */
-    static final int PARK = -30000;
+    public static final int PARK = -30000;
     private static final long SETTLE_MS = 60;
 
     private final Film film;
@@ -662,6 +662,10 @@ public final class Ui {
             SwingUtilities.convertPointToScreen(p, c);
             return p;
         });
+        edt(() -> {
+            census.dragged(c); // P1 (2026-11-25): a drag is counted too ("drag" in its window)
+            return null;
+        });
         int steps = Math.max(4, (int) (Math.hypot(x2 - x1, y2 - y1) / 12));
         String note = null;
         if (mode == Mode.DESKTOP && robot != null && screenShows(c, from)) {
@@ -724,6 +728,24 @@ public final class Ui {
         checkMode();
         Point local = edt(() -> spot(c, null));
         if (local == null) return;
+        if (mode == Mode.DESKTOP && robot != null) {
+            Point screen = edt(() -> {
+                Point p = new Point(local);
+                SwingUtilities.convertPointToScreen(p, c);
+                return p;
+            });
+            robot.mouseMove(screen.x, screen.y);
+        } else {
+            Window w = edt(() -> SwingUtilities.getWindowAncestor(c));
+            post(w, MouseEvent.MOUSE_MOVED, edt(() -> SwingUtilities.convertPoint(c, local, w)), 0, 0, MouseEvent.NOBUTTON, false);
+        }
+        settle();
+    }
+
+    /** The mouse rested at a point of a component (the real mouse on the desktop; else a move through the event queue). */
+    public void hoverAt(Component c, int x, int y) {
+        checkMode();
+        Point local = new Point(x, y);
         if (mode == Mode.DESKTOP && robot != null) {
             Point screen = edt(() -> {
                 Point p = new Point(local);
@@ -806,6 +828,8 @@ public final class Ui {
         checkMode();
         settle();
         edt(() -> {
+            // P1 (2026-11-25): a key is counted too ("key", "F2" in the window that has it)
+            census.key(keyTarget(), keyName(keyCode, modifiers));
             // Esc with a menu open closes the menu: Swing's menus take that key through a helper of their own that a
             // key put into the queue does not reach, so the bench does what the helper does
             if (keyCode == KeyEvent.VK_ESCAPE && modifiers == 0 && javax.swing.MenuSelectionManager.defaultManager().getSelectedPath().length > 0) {
@@ -833,6 +857,81 @@ public final class Ui {
 
     public void key(int keyCode) {
         key(keyCode, 0);
+    }
+
+    /**
+     * 2026-11-26 Q-99 demo: a key held down this long, then let go - as a pilot holds W to fly DEMO's wedge forward with
+     * no radio (key() presses and lets go at once). Into the window given: its focus owner (as a pilot's key goes), else
+     * its root pane; the key's press repeated while held as Windows' auto-repeat does it (the first repeat after
+     * REPEAT_DELAY_MS, then every REPEAT_MS): a tap shorter than the delay is one press. A picture halfway.
+     */
+    public void hold(Window in, int keyCode, long ms) {
+        checkMode();
+        settle();
+        Component target = edt(() -> {
+            Component f = in.getFocusOwner();
+            return f != null ? f : most(in);
+        });
+        edt(() -> {
+            census.key(target, keyName(keyCode, 0));
+            return null;
+        });
+        long start = System.currentTimeMillis(), end = start + ms, next = start;
+        boolean shotTaken = ms < 1000;
+        while (System.currentTimeMillis() < end) {
+            if (System.currentTimeMillis() >= next) {
+                edt(() -> {
+                    send(new KeyEvent(target, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), 0, keyCode, KeyEvent.CHAR_UNDEFINED));
+                    return null;
+                });
+                next = next == start ? start + REPEAT_DELAY_MS : next + REPEAT_MS;
+            }
+            if (!shotTaken && System.currentTimeMillis() > end - ms / 2) {
+                shotTaken = true;
+                if (autoShot) shot("key " + KeyEvent.getKeyText(keyCode) + " held (" + ms / 1000.0 + " s), halfway", null);
+            }
+            pause(10);
+        }
+        edt(() -> {
+            send(new KeyEvent(target, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), 0, keyCode, KeyEvent.CHAR_UNDEFINED));
+            return null;
+        });
+        settle();
+    }
+
+    /** 2026-11-26 Q-99 demo: Windows' default keyboard repeat (Control Panel's delay 1 of 0-3, rate 31): 500 ms, then ~30 a second. */
+    public static final long REPEAT_DELAY_MS = 500, REPEAT_MS = 33;
+
+    /** 2026-11-26 Q-99 demo: the component a key typed into this window now goes to (its focus owner, or its most recent). */
+    public Component keyTargetIn(Window in) {
+        return edt(() -> {
+            Component f = in.getFocusOwner();
+            return f != null ? f : most(in);
+        });
+    }
+
+    /**
+     * P1: a key's name for the census, the same on every PC (KeyEvent.getKeyText speaks the PC's language): "F2",
+     * "SPACE", "CTRL+S" - KeyEvent's own constant without its VK_.
+     */
+    static String keyName(int keyCode, int modifiers) {
+        String name = "#" + keyCode;
+        for (java.lang.reflect.Field f : KeyEvent.class.getFields()) {
+            try {
+                if (f.getName().startsWith("VK_") && f.getType() == int.class && f.getInt(null) == keyCode) {
+                    name = f.getName().substring(3);
+                    break;
+                }
+            } catch (IllegalAccessException ignored) {
+                // public static: never
+            }
+        }
+        StringBuilder s = new StringBuilder();
+        if ((modifiers & InputEvent.CTRL_DOWN_MASK) != 0) s.append("CTRL+");
+        if ((modifiers & InputEvent.ALT_DOWN_MASK) != 0) s.append("ALT+");
+        if ((modifiers & InputEvent.SHIFT_DOWN_MASK) != 0) s.append("SHIFT+");
+        if ((modifiers & InputEvent.META_DOWN_MASK) != 0) s.append("META+");
+        return s.append(name).toString();
     }
 
     /** Text typed into the control that has the focus (press it first). */

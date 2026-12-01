@@ -34,6 +34,23 @@ class NameCheckInTest {
         return names;
     }
 
+    /**
+     * 2026-11-27 Q-99 demo (the DEMO bench scene): a drone forgotten (a demo's or the tour's, ended) has no place left for
+     * the map to draw; the others keep theirs, and a new word from it files it anew.
+     */
+    @Test
+    void aForgottenDronesPlaceIsGone() throws Exception {
+        Names names = filed();
+        NameService svc = service(names);
+        svc.heardAsleep(AT, new FleetProtocol.Where("MobileAlpha", 2, 59.95, 10.72, 0), 2);
+        svc.heardAsleep(ELSEWHERE, new FleetProtocol.Where("MobileBravo", 2, 60.1, 10.9, 0), 2);
+        assertEquals(2, svc.dronePositions().size());
+        svc.forgetPosition("mobilealpha"); // any case, as the name map's
+        assertEquals(List.of("MobileBravo"), svc.dronePositions().stream().map(NameService.DronePosition::name).toList(), "only the other's place left");
+        svc.heardAsleep(AT, new FleetProtocol.Where("MobileAlpha", 2, 59.96, 10.73, 0), 2);
+        assertTrue(svc.dronePositions().stream().anyMatch(d -> d.name().equals("MobileAlpha")), "heard again: drawn again");
+    }
+
     @Test
     void aCheckInFromAnotherAddressLeavesTheNameWhereItIs() throws Exception {
         Names names = filed();

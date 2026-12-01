@@ -146,6 +146,38 @@ For the test week: the bench ([TESTING.md](TESTING.md), "Real hardware") against
 - **The phone app on Android 8, 11, 13, 14 and 15** in the emulator (`.\bench.ps1 emulator -Avd ...`), and the phone rig taught each image's quirks. On the real phone the film says the kind of screen lock.
 - **Two probes for a real board** (battery in, props off): `gradlew mspRateProbe` times the board's answers while the PC sends what the phone sends (F-081); `gradlew escProbe` has new options for F-080's tries (`-Porder`, `-PfirstWaitMs`, `-Ptries`, `-PpauseMs`, `-Ppasses`, `-Pesc=spinonly`, `-Pesc=recover`). Drone setup's own ESC read is unchanged.
 
+## Fleet (unreleased, on the `fleet` branch; on top of beta's 1.0.72, joined with 1.0.73 + phone pc.64 on 2026-11-30)
+
+ArduPilot and fleet management, stage 1 of [the fleet PRD](fleet/PRD.md), with the phone app **DRAUPNE Flight
+2.3.0-pc.65-fleet** (sideloaded only). Tested in the PC's tests, on loopback UDP with virtual phones and a kinematic model
+of the drones standing in for ArduPilot; **not flown, not tried on a real flight controller, not in ArduPilot SITL**.
+Where it stands, phase by phase: [fleet/README.md](fleet/README.md).
+
+- **ArduPilot base (phase 1):** the phone tells MAVLink from MSP by the FC's own heartbeat (AUTO); every MAVLink
+  record read on the PC; ArduPilot's modes on the OSD and in recordings; PreArm texts in RC CHECK; LOI / RTL / LND / GO
+  on the video; the phone's own link-loss rule (LOITER after 1 s, Smart RTL / RTL after 20 s, hold without GNSS) with
+  ArduPilot's GCS failsafe as the backstop; SETUP > ArduPilot drone setup over USB (backup, plan, CONFIRM, read-back,
+  calibrations, motor test, arm check); the MAVLink tunnel through the phone (parameters, missions, targets; never
+  sticks or arming); FLEET shows ARDU / BTFL.
+- **Terrain routes (phase 2):** MAP TOOLS > ROUTE, the offline terrain store, the planner (never under the set height,
+  climb limits, smoothing), the profile, the whole route uploaded on the phone over USB and read back, GO.
+- **Dispatch (phase 3):** each marked drone a slot, a layer and a route of its own, staggered launches, YOUR TURN at
+  the slot, TAKE CONTROL.
+- **Follow the leader (phase 4):** FOLLOW GROUP from the right-click menus; the hollow cube, battery order, transit
+  areas, keep-out zone, exit plans, link and GNSS loss on the phones and the PC; DISCARD LEAD on the radio; the group
+  on the map; single followers give way (Orca). **Open:** 85 of 90 random runs of overlapping failures keep
+  separation, five don't yet - no group flight before they do.
+- **Safe autolaunch (phase 5):** SAFE TO AUTOLAUNCH, CALL RESERVE on the radio, the reserve's own checks and climb
+  watchdog on its phone, joining the group at the top.
+- **Fleet link:** FleetCmd (0x34) / FleetStatus (0x38) between the PC and drones it doesn't pilot; who may command a
+  drone (its pilot's PC, or its commander; another only on the ground).
+- **Joined with 1.0.73 (2026-11-30):** the phone app is **2.3.0-pc.65-fleet** (versionCode 2030065): pc.64 and the
+  fleet work. Mode buttons, the MAVLink tunnel and missions go to phone app pc.65 or newer only
+  (`ControlLink.FC_COMMAND_MIN_PC_BUILD`; was pc.58: the released pc.58 to pc.64 have no FcCommand). Every COPY goes
+  through `ClipboardCopy` (tried again when busy, F-114) and through it the clipboard door `Outside.copy` (the
+  sealed bench's record, Q-73). The PC's Tailscale-only listening keeps loopback for the made-up drones, DEMO and the
+  SITL lab (127.x).
+
 ## 1.0.72 (2026-11-23, PC only)
 
 Phone app stays 2.3.0-pc.55. Released from `main` with this fix alone; the work waiting on `beta` goes on there.

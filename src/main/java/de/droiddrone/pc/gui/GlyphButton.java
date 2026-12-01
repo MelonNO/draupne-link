@@ -37,14 +37,21 @@ final class GlyphButton extends JButton {
         repaint();
     }
 
+    /** F-177 (2026-11-26): greyed (BEEPER on an ArduPilot drone) - drawn dim, no hand cursor. */
+    @Override
+    public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        setCursor(java.awt.Cursor.getPredefinedCursor(enabled ? java.awt.Cursor.HAND_CURSOR : java.awt.Cursor.DEFAULT_CURSOR));
+    }
+
     @Override
     protected void paintComponent(Graphics graphics) {
         Graphics2D g = Theme.smooth((Graphics2D) graphics.create());
         try {
             boolean lit = isSelected(); // a switch that is on (AREAS while drawing, MARK while armed)
-            boolean hot = getModel().isRollover() || getModel().isPressed() || lit;
+            boolean hot = isEnabled() && (getModel().isRollover() || getModel().isPressed() || lit);
             Color line = hot ? Theme.ACCENT : Theme.LINE;
-            Color ink = hot ? Theme.ACCENT : Theme.TEXT;
+            Color ink = hot ? Theme.ACCENT : isEnabled() ? Theme.TEXT : Theme.LINE;
             int w = getWidth(), h = getHeight();
             g.setColor(getModel().isPressed() || lit ? Theme.alpha(Theme.ACCENT, 60) : Theme.PANEL_2);
             g.fillRoundRect(0, 0, w - 1, h - 1, 6, 6);

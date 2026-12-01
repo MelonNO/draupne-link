@@ -34,11 +34,38 @@ class ArmWhyTest {
         assertNotNull(w.check(true, null, true, false, List.of("RPMFILTER"), 8000 + ArmWhy.AFTER_MS));
     }
 
+    /** F-097 (the test night's lab): a held ARM was said as "the sticks are off - ARM SWITCH ON ..." with the sticks live. */
+    @Test
+    void aHeldArmIsSaidAsHeldNotAsSticksOff() {
+        assertEquals("ARM is on, not armed: held - ARM SWITCH ON: TURN IT OFF FIRST.",
+                ArmWhy.text(RcSession.ARM_HELD_SWITCH, true, List.of(), "ArduPilot"));
+        assertEquals("ARM is on, not armed: held - " + RcSession.ARM_HELD + ".", ArmWhy.text(RcSession.ARM_HELD, true, List.of(), "ArduPilot"));
+        assertEquals("ARM is on, not armed: held - " + RcSession.ARM_HELD_PREARM + ".", ArmWhy.text(RcSession.ARM_HELD_PREARM, true, List.of(), "ArduPilot"));
+    }
+
+    /** F-097: ArduPilot arms from its switch a few seconds after it - "gives no reason" came at 1.5 s, 4 s before it armed. */
+    @Test
+    void arduPilotWithNoReasonIsGivenTimeFirst() {
+        ArmWhy w = new ArmWhy();
+        assertNull(w.check(true, null, true, false, List.of(), "ArduPilot", 0));
+        assertNull(w.check(true, null, true, false, List.of(), "ArduPilot", ArmWhy.AFTER_MS + 500), "not yet at 2 s");
+        String said = w.check(true, null, true, false, List.of(), "ArduPilot", ArmWhy.ARDU_NO_REASON_MS);
+        assertNotNull(said);
+        assertTrue(said.contains("ArduPilot gives no reason"), said);
+        // a reason ArduPilot gives is said as soon as before
+        ArmWhy w2 = new ArmWhy();
+        assertNull(w2.check(true, null, true, false, List.of("GPS: WAITING FOR HOME"), "ArduPilot", 0));
+        assertNotNull(w2.check(true, null, true, false, List.of("GPS: WAITING FOR HOME"), "ArduPilot", ArmWhy.AFTER_MS));
+    }
+
     @Test
     void everyKindOfReasonHasItsWords() {
         assertEquals("ARM is on, not armed: the sticks are off - THROTTLE DOWN.", ArmWhy.text("THROTTLE DOWN", true, List.of()));
         assertEquals("ARM is on, not armed: the sticks are off - NO RADIO.", ArmWhy.text("NO RADIO", false, null));
         assertEquals("ARM is on, not armed: no word from the flight controller.", ArmWhy.text(null, false, List.of("ANGLE")));
+        // an ArduPilot drone's (2026-11-24: it said "Betaflight says PREARM PREARM")
+        assertEquals("ARM is on, not armed: ArduPilot says GPS: WAITING FOR HOME.", ArmWhy.text(null, true, List.of("GPS: WAITING FOR HOME"), "ArduPilot"));
+        assertTrue(ArmWhy.text(null, true, List.of(), "ArduPilot").contains("ArduPilot gives no reason"));
         assertTrue(ArmWhy.text(null, true, List.of("ARMSWITCH")).endsWith("ARM off and on again."));
         String none = ArmWhy.text(null, true, List.of());
         assertTrue(none.contains("gives no reason"), none);

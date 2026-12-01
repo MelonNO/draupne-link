@@ -21,7 +21,7 @@ package de.droiddrone.common;
  * The first byte of the DRAUPNE packets on the link's port that have no class of their own in Common: one table both
  * apps and the virtual fleet read, so no code is copied by hand. The layouts are written where each packet is sent
  * (ControlLink, Spectate, Names on the PC). The others live with their protocol: UdpCommon (upstream DroidDrone),
- * {@link Observe} 0x50-0x52 (0x53-0x56 are this table's now, 0x57 unused), {@link FleetProtocol#MODE} 0x58,
+ * {@link Observe} 0x50-0x52 (0x53-0x57 are this table's now), {@link FleetProtocol#MODE} 0x58,
  * {@link PcAudio#PACKET} 0x79, {@link OverwatchProtocol} 0x7A, 0x7B, 0x7D-0x7F. PacketIdsTest checks no two share a code.
  */
 public final class PacketIds {
@@ -76,6 +76,10 @@ public final class PacketIds {
      */
     public static final byte BEEP = 0x56;
     public static final byte DETECTION_SET = 0x7C;
+
+    // a sleeping phone's camera picture for the PCs' map (2026-11-25, SleepSnapshot): PC -> phone asks for it by its
+    // id, phone -> PC sends it in pieces
+    public static final byte SNAPSHOT_GET = 0x57, SNAPSHOT_PIECE = 0x59;
 
     private PacketIds() {
     }

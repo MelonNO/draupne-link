@@ -28,6 +28,34 @@ class PossiblyFlyingTest {
         assertNull(flag.until(), "IT'S DOWN - RESUME: no hold, no end to say");
     }
 
+    /**
+     * 2026-11-25 (test day, AG-LINK): the PC app killed in flight and started again - its flight's record says when the
+     * drone was last seen armed (FlightRecordTest has the record's side). Within the window it may still fly: held as
+     * after a link loss, until a link to it hears DISARMED or IT'S DOWN - RESUME; armed longer ago, or nameless: nothing.
+     */
+    @Test
+    void aDroneLastSeenArmedByAFlightTheAppNeverClosedHoldsTheFlag() {
+        long wall = 1_800_000_000_000L;
+        assertTrue(flag.recovered("MobileAlpha", wall - 120_000, wall));
+        assertTrue(flag.holds());
+        assertTrue(flag.reason().startsWith("MobileAlpha was lost armed 2 min ago"), flag.reason());
+        assertTrue(flag.resumable(), "IT'S DOWN - RESUME offered");
+
+        // a link to it again: its fresh DISARMED ends it
+        flag.attach(link, "mobilealpha", () -> word[0]);
+        word[0] = new PossiblyFlying.Word(false, now[0]);
+        assertFalse(flag.holds(), "heard DISARMED: down");
+        flag.detach(link);
+
+        assertFalse(flag.recovered("MobileBravo", wall - PossiblyFlying.LOST_DRONE_WINDOW_MS - 1000, wall), "armed longer ago than the window");
+        assertFalse(flag.recovered("", wall - 1000, wall), "no name: no link could ever end it");
+        assertFalse(flag.recovered("MobileBravo", 0, wall), "never armed");
+        assertFalse(flag.holds());
+        assertTrue(flag.recovered("MobileCharlie", wall - 1000, wall));
+        assertEquals(java.util.List.of("MobileCharlie"), flag.resume());
+        assertFalse(flag.holds());
+    }
+
     @Test
     void armedNowHoldsDisarmedDoesNot() {
         assertFalse(flag.holds(), "no link");

@@ -117,6 +117,23 @@ class FleetModeEndToEndTest {
         assertEquals(w.token(), drone.fleetStatus().token);
     }
 
+    /**
+     * 2026-11-25 (test day, AG-POWER): OVERWATCH from FLEET to a drone this PC never flew - the drone's detection areas,
+     * set on this PC, go with it (they went only over a pilot's link), and the phone watches with them.
+     */
+    @Test
+    void overwatchFromTheFleetBringsTheDronesDetectionAreas() throws Exception {
+        PcConfig config = PcConfig.defaults();
+        FleetManager fleet = start(config);
+        de.droiddrone.common.DetectionAreas areas = de.droiddrone.common.DetectionAreas.parse("0.0,0.0,0.4,0.3,off");
+        fleet.setAreas(phone -> "MobileZulu".equals(phone) ? areas : null);
+        assertTrue(drone.detectionAreas().isEmpty(), "never flown from here: none on the phone");
+        fleet.queue("MobileZulu", ControlLink.POWER_OVERWATCH, 5, 2, 0, 0x5eed0003, System.currentTimeMillis());
+        send(fleet.onReply(ask(config), System.currentTimeMillis()));
+        waitFor(() -> drone.mode() == VirtualDrone.OVERWATCH, 4000, "overwatch taken");
+        assertEquals(areas, drone.detectionAreas(), "it watches with the drone's areas");
+    }
+
     @Test
     void aPhoneWithAPilotRefusesIt() throws Exception {
         PcConfig config = PcConfig.defaults();

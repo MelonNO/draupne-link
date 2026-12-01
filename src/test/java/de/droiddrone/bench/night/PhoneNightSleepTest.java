@@ -163,9 +163,14 @@ class PhoneNightSleepTest {
         for (boolean ow : List.of(false, true)) {
             assertTrue(window.contains("\"" + PhoneNightSleep.asked(ow) + ": "), PhoneNightSleep.asked(ow));
         }
+        // F-176 (2026-11-26, the fleet work): a refused power press goes through MainWindow.refused - the pressed control
+        // shakes and NotPossible.say puts the words beside it, in a LockedNotice as before (its title read by the scenario)
         for (String r : PhoneNightSleep.PC_REFUSALS) {
-            assertTrue(window.contains("new LockedNotice(pressed, videoView, \"" + r + "\""), r + ": one of the PC's notices beside OVERWATCH");
+            assertTrue(window.contains("refused(pressed, ControlLink.POWER_OVERWATCH, \"" + r + "\""), r + ": one of the PC's notices beside OVERWATCH");
         }
+        assertTrue(window.contains("return NotPossible.say(pressed, "), "a refusal is said by NotPossible");
+        String notPossible = Files.readString(root().resolve("src/main/java/de/droiddrone/pc/gui/NotPossible.java"), StandardCharsets.UTF_8);
+        assertTrue(notPossible.contains("new LockedNotice(c, avoid, title, text)"), "NotPossible's words are a LockedNotice with the refusal's title");
         Field title = Class.forName("de.droiddrone.pc.gui.LockedNotice", false, getClass().getClassLoader()).getDeclaredField("title");
         assertEquals(String.class, title.getType(), "the scenario reads a notice's title by this field");
     }

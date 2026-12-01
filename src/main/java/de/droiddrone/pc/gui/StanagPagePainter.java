@@ -54,6 +54,13 @@ final class StanagPagePainter {
                 if (total <= w - 90 * u || scale <= 0.6f) break;
                 scale -= 0.02f;
             }
+            // narrower letters (Barlow Semi Condensed, 2026-11-24) left it short of the width: the words grow to it
+            float words = wm.stringWidth(LOGO_FIRST + LOGO_SECOND), room = w - 90 * u - mark - gap;
+            if (words < room) {
+                word = Theme.headingFont(104 * u * scale * Math.min(1.25f, room / words));
+                wm = g.getFontMetrics(word);
+                total = mark + gap + wm.stringWidth(LOGO_FIRST + LOGO_SECOND);
+            }
             float x = (w - total) / 2f, top = 228 * u - mark / 2f; // its middle where it was: the mode's name keeps its room
             Logo.paint(g, x, top, mark, 1f);
             g.setFont(word);

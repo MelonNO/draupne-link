@@ -528,7 +528,7 @@ public class VideoPipeline implements ControlLink.VideoListener, AutoCloseable {
             if (awaiting && now - awaitingSince > CONFIG_ASK_MS) configRequester.run(); // the link limits how often
             if (awaiting && now - awaitingSince > CONFIG_WAIT_MS) { // no config came: under the old one, not frozen
                 startsAhead = 0;
-                recording.sameConfig();
+                recording.noConfig(); // 2026-11-25 (AG-REC): a file of its own - not the same config's (F-107)
                 awaiting = false;
                 heldReleased = true;
                 earlyFrames.forEach(queue::offer);
@@ -1052,7 +1052,7 @@ public class VideoPipeline implements ControlLink.VideoListener, AutoCloseable {
                 b == null ? -1 : b.mahDrawn(), gps == null ? -1 : gps.sats(), gps == null ? -1 : gps.fix(),
                 gps == null ? Double.NaN : gps.latDeg(), gps == null ? Double.NaN : gps.lonDeg(), gps == null ? Double.NaN : gps.speedKmh(),
                 gps == null ? -1 : gps.distanceHomeM(), alt == null ? Double.NaN : alt.meters(), alt == null ? Double.NaN : alt.varioMetersPerSecond(),
-                s == null ? "" : FcTelemetry.flightMode(s.activeModes()), s != null && s.armed(),
+                s == null ? "" : FcTelemetry.flightMode(s), s != null && s.armed(),
                 att == null ? Double.NaN : att.rollDeg(), att == null ? Double.NaN : att.pitchDeg(), heading(t));
     }
 

@@ -21,6 +21,9 @@ import java.util.function.BiPredicate;
  * off again at the end, and its flights and units on the maps. Swing thread only.
  */
 final class TourHost {
+    /** 2026-11-27 Q-99 demo: the clean-up's second looks at a file that wouldn't go (ms after each other). */
+    static final long[] AGAIN_MS = {3000, 7000, 20_000};
+
     /** What the tour's clean-up needs from the window. */
     interface Host {
         /** The phone this PC's link is to, or null with no link. */
@@ -115,6 +118,14 @@ final class TourHost {
      * cards, the settings that name them, and the files of the tour's flight and events. The pilot's own is untouched.
      */
     void cleanUp() {
+        cleanUp("Tour: ");
+    }
+
+    /**
+     * As {@link #cleanUp()}, its lines said with this start: 2026-11-27 B13d (Q-99 demo) - DEMO's own ("Demo: "), not the
+     * tour's.
+     */
+    void cleanUp(String said) {
         TourTraces t = traces;
         if (t == null) return;
         String linked = host.linkedPhone();
@@ -138,11 +149,30 @@ final class TourHost {
         for (String k : config.keys()) now.put(k, config.getString(k));
         Map<String, String> restore = t.settingsToRestore(now);
         if (!restore.isEmpty()) host.save(restore);
-        int deleted = TourTraces.delete(files, (f, e) -> host.logLine("Tour: couldn't delete " + MainWindow.shortPath(f) + ": " + e.getMessage()));
+        // 2026-11-27 Q-99 demo (the DEMO bench scene, demo-2323): a file that won't go yet - an overwatch clip the hub is
+        // still closing (forgetDrone above asked it to) - is looked for again a few times off this thread, and only what
+        // is still there then is said. Before: said at once with Windows' long words in the LOG, and the clip and its
+        // .properties stayed in the pilot's Documents
+        List<Path> notYet = new java.util.ArrayList<>();
+        int deleted = TourTraces.delete(files, (f, e) -> notYet.add(f));
+        if (!notYet.isEmpty()) {
+            Path v = videos, c = clips;
+            Thread again = new Thread(() -> {
+                try {
+                    List<Path> left = t.deleteAgain(v, c, AGAIN_MS);
+                    if (!left.isEmpty()) javax.swing.SwingUtilities.invokeLater(() -> host.logLine(said + left.size()
+                            + " file(s) still open, not deleted: " + MainWindow.shortPath(left.get(0)) + (left.size() > 1 ? " ..." : "")));
+                } catch (InterruptedException ignored) {
+                    // the app is closing
+                }
+            }, "tourCleanUpAgain");
+            again.setDaemon(true);
+            again.start();
+        }
         try {
             t.restoreLastPosition();
         } catch (IOException e) {
-            host.logLine("Tour: last-position.txt not put back: " + e.getMessage());
+            host.logLine(said + "last-position.txt not put back: " + e.getMessage());
         }
         traces = null;
         flights(List.of());
@@ -151,7 +181,7 @@ final class TourHost {
         if (live != null && live.file() != null && noted.contains(live.file())) host.forgetLiveTrack();
         host.pushKept();
         host.updatePhoneList();
-        host.logLine("Tour: its drones and flights removed" + (deleted > 0 ? " (" + deleted + " file" + (deleted == 1 ? "" : "s") + ")" : "") + ".");
+        host.logLine(said + "its drones and flights removed" + (deleted > 0 ? " (" + deleted + " file" + (deleted == 1 ? "" : "s") + ")" : "") + ".");
     }
 
     /** A connection to this drone began: the tour's flight's files are noted (its link log now, its track at the end). */

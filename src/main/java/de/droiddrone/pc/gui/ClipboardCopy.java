@@ -1,5 +1,7 @@
 package de.droiddrone.pc.gui;
 
+import de.droiddrone.pc.Outside;
+
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.Popup;
@@ -8,9 +10,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import java.awt.Component;
 import java.awt.Point;
-import java.awt.Toolkit;
 import java.awt.datatransfer.Clipboard;
-import java.awt.datatransfer.StringSelection;
 import java.util.function.Consumer;
 
 /**
@@ -19,7 +19,9 @@ import java.util.function.Consumer;
  * {@code setContents} throws IllegalStateException ("cannot open system clipboard"). Each COPY let that out on the
  * Swing thread: nothing copied, nothing said - the lost drone's position among them. Now a busy clipboard is tried
  * again, {@link #TRIES} times {@link #PAUSE_MS} apart (half a second, on a Swing timer: the window goes on), and if it
- * stays busy the place that was pressed says so for a moment: {@link #BUSY}.
+ * stays busy the place that was pressed says so for a moment: {@link #BUSY}. Each try goes through the app's clipboard
+ * door, {@link Outside#copy(Clipboard, String)} (Q-73, the pilot: "the door"): the clipboard in the app, the test
+ * bench's record in a sealed run (a stand-in's copy is never busy, so it is taken at the first try).
  */
 final class ClipboardCopy {
     /** What a COPY says when the clipboard stayed busy. */
@@ -38,7 +40,7 @@ final class ClipboardCopy {
      * {@code where} is null or not on the screen - then {@code busy} is the caller's way to say it.
      */
     static void copy(String text, Component where, Point at, Runnable copied, Runnable busy) {
-        copy(Toolkit.getDefaultToolkit().getSystemClipboard(), text, TRIES, PAUSE_MS, ok -> {
+        copy(null, text, TRIES, PAUSE_MS, ok -> {
             if (ok) {
                 if (copied != null) copied.run();
                 return;
@@ -55,11 +57,10 @@ final class ClipboardCopy {
 
     /**
      * The tries: the first now, the next ones on a Swing timer, {@code pauseMs} apart; {@code done} gets whether the text
-     * went on the clipboard (on the Swing thread when called there).
+     * went on the clipboard (on the Swing thread when called there). {@code clipboard} null: the PC's, through the door.
      */
     static void copy(Clipboard clipboard, String text, int tries, int pauseMs, Consumer<Boolean> done) {
-        StringSelection selection = new StringSelection(text);
-        if (put(clipboard, selection)) {
+        if (put(clipboard, text)) {
             done.accept(true);
             return;
         }
@@ -71,7 +72,7 @@ final class ClipboardCopy {
         Timer retry = new Timer(pauseMs, null);
         retry.addActionListener(e -> {
             left[0]--;
-            boolean ok = put(clipboard, selection);
+            boolean ok = put(clipboard, text);
             if (ok || left[0] <= 0) {
                 retry.stop();
                 done.accept(ok);
@@ -80,10 +81,10 @@ final class ClipboardCopy {
         retry.start();
     }
 
-    /** One try; false when another program holds the clipboard. */
-    static boolean put(Clipboard clipboard, StringSelection selection) {
+    /** One try, through the door (Q-73); false when another program holds the clipboard. */
+    static boolean put(Clipboard clipboard, String text) {
         try {
-            clipboard.setContents(selection, null);
+            Outside.copy(clipboard, text);
             return true;
         } catch (IllegalStateException busy) {
             return false;

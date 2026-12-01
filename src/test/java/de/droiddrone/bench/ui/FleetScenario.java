@@ -21,16 +21,26 @@ import java.util.List;
  */
 @Tag("ui")
 class FleetScenario {
-    // the panel's helpers are FleetRows' (shared with the real phone's FLEET scenario)
-    private static void openFleet(Ui ui) {
-        FleetRows.open(ui);
+    // the panel's helpers are FleetRows' (shared with the real phone's FLEET scenario); the lab's scenes call these
+    static void openFleet(Ui ui) {
+        if (ui.has("POP OUT MAP")) ui.click("POP OUT MAP");
+        ui.until("the map window", 10_000, () -> ui.window("DRAUPNE Link map") != null);
+        // 2026-11-26 (lab-0735, lab-fleet-menus: "Can't click "FLEET": the window "DRAUPNE Link dev" is in front of it"):
+        // another window of the app over the map window's FLEET or its rows (the main window, after PILOT UAV or a
+        // dialog of its own answered) - the map window brought to the front first, as a pilot clicks it before its tab.
+        // Before, rows under another window were taken for folded ones, and FLEET pressed on them would fold them
+        Window map = ui.window("DRAUPNE Link map");
+        for (Component c : ui.all("FLEET")) if (Ui.edt(() -> javax.swing.SwingUtilities.getWindowAncestor(c)) == map) LabGroupKit.frontOf(ui, c, null);
+        List<Component> shown = rows(ui);
+        if (!shown.isEmpty()) LabGroupKit.frontOf(ui, shown.get(0), new java.awt.Point(100, 15));
+        FleetRows.open(ui); // the rows open: FLEET pressed while they are folded away
     }
 
-    private static List<Component> rows(Ui ui) {
+    static List<Component> rows(Ui ui) {
         return FleetRows.rows(ui);
     }
 
-    private static String menuRow(Ui ui, String start) {
+    static String menuRow(Ui ui, String start) {
         return FleetRows.menuRow(ui, start);
     }
 

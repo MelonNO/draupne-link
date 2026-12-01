@@ -33,7 +33,7 @@ class ReleaseHasNoBenchCodeTest {
      * remote update taken from the bench's own server too): none of it may be written anywhere under flight-app/overlay.
      */
     private static final List<String> RIG_ONLY = List.of(MARKER, "bench-overlay", "bench.gradle", "BenchControlReceiver",
-            "debug.draupne.fc", "android:testOnly", "assembleBench", "flight-bench",
+            "debug.draupne.fc", "debug.draupne.cam", "android:testOnly", "assembleBench", "flight-bench",
             "DRAUPNE-UPDATE-TEST", "UpdateTestSource", "update_test_network", "flight-update-test");
     private static final String STUB = "Flight/src/release/java/de/droiddrone/flight/BenchFc.java";
 
@@ -156,6 +156,37 @@ class ReleaseHasNoBenchCodeTest {
         assertTrue(updateTest.contains("BUILT_IN = true") && updateTest.contains("\"ranchu\"") && updateTest.contains("log(UpdateTestSource.MARKER"),
                 "the update test's: the emulator alone, said with its marker");
         assertFalse(updateTest.contains("BenchFc") || updateTest.contains(MARKER), "nothing of the rig's in the update test's builds (their scan refuses it)");
+    }
+
+    @Test
+    void theBenchCamOfTheReleasedAppSaysNotBuiltInAndDoesNothing() throws Exception {
+        // the SITL lab's camera (fleet): the same rule as BenchFc's - one stub, in the release sources, a constant false
+        Path overlay = root().resolve("flight-app/overlay");
+        String camStub = "Flight/src/release/java/de/droiddrone/flight/BenchCam.java";
+        List<String> stubs = new ArrayList<>();
+        try (Stream<Path> files = Files.walk(overlay)) {
+            for (Path f : files.filter(p -> p.getFileName().toString().equals("BenchCam.java")).sorted().toList()) stubs.add(slashes(overlay.relativize(f)));
+        }
+        assertEquals(List.of(camStub), stubs, "BenchCam under flight-app/overlay");
+        StringBuilder code = new StringBuilder();
+        for (String line : Files.readAllLines(overlay.resolve(camStub), StandardCharsets.ISO_8859_1)) {
+            String l = line.strip();
+            if (!l.startsWith("/*") && !l.startsWith("*") && !l.startsWith("//")) code.append(l).append('\n');
+        }
+        String stub = code.toString();
+        assertTrue(Pattern.compile("static\\s+final\\s+boolean\\s+BUILT_IN\\s*=\\s*false\\s*;").matcher(stub).find(), "BUILT_IN = false in " + camStub);
+        for (String doing : List.of("java.net", "Socket", "new ", "Thread", "SystemProperties", "getprop", "import ")) {
+            assertFalse(stub.contains(doing), camStub + " does nothing, but has: " + doing);
+        }
+        // the one place that asks it, behind the constant
+        String manager = text(overlay.resolve("Flight/src/main/java/de/droiddrone/flight/CameraManager.java"));
+        assertTrue(manager.contains("if (BenchCam.BUILT_IN && BenchCam.wanted())"), "CameraManager asks BenchCam.BUILT_IN first");
+        try (Stream<Path> files = Files.walk(overlay.resolve("Flight/src/main/java"))) {
+            for (Path f : files.filter(p -> p.toString().endsWith(".java")).toList()) {
+                if (f.getFileName().toString().equals("CameraManager.java")) continue;
+                assertFalse(text(f).contains("BenchCam."), f.getFileName() + ": only CameraManager asks BenchCam");
+            }
+        }
     }
 
     @Test

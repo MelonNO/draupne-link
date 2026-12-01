@@ -117,7 +117,9 @@ class WizardDialog extends JDialog {
 
         <T> void background(Supplier<T> work, Consumer<T> done) {
             WizardDialog w = wizard;
-            if (w != null) w.jobStarted();
+            // 2026-12-01 (F-245): only a job started as the guide opens is waited for, and only its end counts - the
+            // shown page's own refresh, started right after, ended the wait one check early
+            boolean counted = w != null && w.jobStarted();
             WORKERS.submit(() -> {
                 T result;
                 String failure = null;
@@ -138,7 +140,7 @@ class WizardDialog extends JDialog {
                     } finally {
                         // F-073: after the result is in - counted before it, the last check's page still counted as
                         // shown ("STEP 1 OF 9", then "STEP 2 OF 8")
-                        if (w != null) w.jobDone();
+                        if (counted) w.jobDone();
                     }
                 });
             });
@@ -180,6 +182,13 @@ class WizardDialog extends JDialog {
     private boolean countShown;
     private boolean preparing;
     private int jobsPending;
+    /** 2026-12-01 (F-245): the pilot pressed NEXT or BACK - the page shown is theirs, never changed under them. */
+    private boolean pilotMoved;
+    /**
+     * 2026-12-01 (F-245): the pages the pilot has looked at since: steps in the count, done or not - one found done
+     * after it was shown counted as nothing, and it and the next page were both "STEP 1 OF 1".
+     */
+    private final boolean[] seen;
     private final Timer countTimer = new Timer(1000, e -> showCount());
 
     WizardDialog(Window owner, String heading, List<Page> pages, Runnable onFinish) {
@@ -187,6 +196,7 @@ class WizardDialog extends JDialog {
         this.pages = pages;
         this.onFinish = onFinish;
         carded = new boolean[pages.size()];
+        seen = new boolean[pages.size()];
         setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE); // the title bar's X: closeAs, so the log says why
 
         JPanel root = new JPanel(new BorderLayout(0, 18));
@@ -218,8 +228,12 @@ class WizardDialog extends JDialog {
 
         JButton closeButton = Theme.secondaryButton("Close");
         closeButton.addActionListener(e -> closeAs("CLOSE"));
-        backButton.addActionListener(e -> go(-1));
+        backButton.addActionListener(e -> {
+            pilotMoves();
+            go(-1);
+        });
         nextButton.addActionListener(e -> {
+            pilotMoves();
             if (isLastPage()) {
                 finish();
             } else {
@@ -319,12 +333,21 @@ class WizardDialog extends JDialog {
         else System.out.println(line);
     }
 
-    private void jobStarted() {
+    /** @return whether the guide waits for this job (one of the checks started as it opens) */
+    private boolean jobStarted() {
         if (preparing) jobsPending++;
+        return preparing;
     }
 
     private void jobDone() {
         if (jobsPending > 0 && --jobsPending == 0) {
+            // 2026-12-01 (F-245): the first page was chosen before the checks answered - on a set-up PC PC setup showed
+            // TAILSCALE ON THIS PC, done, as "STEP 1 OF 1". Every check in: a page found done gives way to the first
+            // step not done (or the last page, THE PC IS READY), unless the pilot has moved on already or closed it
+            if (!pilotMoved && index >= 0 && isDisplayable() && !pages.get(index).isApplicable()) {
+                int first = nextApplicable(-1);
+                if (first >= 0) showPage(first);
+            }
             if (!countShown) showCount();
             else if (index >= 0) showStep(pages.get(index)); // the last check came after the second: now its OF
         }
@@ -349,9 +372,18 @@ class WizardDialog extends JDialog {
         return stepCounter.getText();
     }
 
+    /** The shown page's title (for the tests; 2026-12-01, F-245: which page the guide opens on). */
+    String titleText() {
+        return title.getText();
+    }
+
     private void showStep(Page page) {
-        int shownTotal = (int) pages.stream().filter(Page::isApplicable).count();
-        int shownIndex = (int) pages.subList(0, index).stream().filter(Page::isApplicable).count();
+        int shownTotal = 0, shownIndex = 0;
+        for (int i = 0; i < pages.size(); i++) {
+            if (!pages.get(i).isApplicable() && !seen[i]) continue; // 2026-12-01 (F-245): a page seen is a step
+            shownTotal++;
+            if (i < index) shownIndex++;
+        }
         progress.setProgress(shownIndex, shownTotal);
         stepCounter.setText(counterText(shownIndex, shownTotal, jobsPending == 0, page.section));
     }
@@ -392,11 +424,22 @@ class WizardDialog extends JDialog {
         return -1;
     }
 
+    /** 2026-12-01 (F-245): NEXT or BACK - the page shown is the pilot's from now on, and the one left was seen. */
+    private void pilotMoves() {
+        pilotMoved = true;
+        if (index >= 0) seen[index] = true;
+    }
+
     private void go(int direction) {
         int target = direction > 0 ? nextApplicable(index) : previousApplicable(index);
-        if (target < 0) return;
+        if (target >= 0) showPage(target);
+    }
+
+    /** This page shown (2026-12-01, F-245: go's body, also for the step the guide opens on once its checks are in). */
+    private void showPage(int target) {
         if (index >= 0) pages.get(index).onHide();
         index = target;
+        if (pilotMoved) seen[index] = true;
         Page page = pages.get(index);
         if (countShown) showStep(page);
         else stepCounter.setText(page.section.isEmpty() ? " " : page.section);

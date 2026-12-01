@@ -200,12 +200,12 @@ final class TourFinale implements AutoCloseable {
     /** The middle of the tour's area {lat, lon}: the drones, the units and the launch point. */
     double[] centre() {
         double[] lo = {90, 180}, hi = {-90, -180};
-        List<String> all = new ArrayList<>();
-        all.add(TourScenario.LAUNCH);
-        for (de.droiddrone.pc.fleet.FleetLayout.Place p : TourScenario.PLACES) all.add(p.at());
-        for (TourScenario.Unit u : TourScenario.UNITS) all.add(u.at());
-        for (String g : all) {
-            double[] p = de.droiddrone.pc.map.Coordinates.parse(g);
+        // where they are now: the layout and units drawn round FleetLayout.DRAWN_AT, moved to the launch point
+        List<double[]> all = new ArrayList<>();
+        all.add(TourScenario.launch());
+        for (de.droiddrone.pc.fleet.FleetLayout.Place p : TourScenario.PLACES) all.add(de.droiddrone.pc.fleet.FleetLayout.moved(p.at()));
+        for (TourScenario.Unit u : TourScenario.UNITS) all.add(de.droiddrone.pc.fleet.FleetLayout.moved(u.at()));
+        for (double[] p : all) {
             for (int k = 0; k < 2; k++) {
                 lo[k] = Math.min(lo[k], p[k]);
                 hi[k] = Math.max(hi[k], p[k]);
@@ -282,7 +282,9 @@ final class TourFinale implements AutoCloseable {
         TourScenario s = scenario;
         scenario = null;
         if (s != null) s.close();
-        main.tourHost().cleanUp(); // every trace of the tour's drones and flights (1.0.52, the pilot)
+        // every trace of the tour's drones and flights (1.0.52, the pilot); 2026-11-27 B13d (Q-99 demo): said as "Demo: "
+        // in DEMO - the LOG said "Tour: its drones and flights removed" at End demo
+        main.tourHost().cleanUp(prefix);
         names.clear();
         main.tourHost().flights(List.of());
         main.tourUnits(List.of());

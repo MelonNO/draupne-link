@@ -59,6 +59,14 @@ public final class LiveHeading {
         Boolean compass = t.fcCompass();
         if (p != null && p.fcCompass()) compass = true;
         if (Double.isNaN(fcYaw) && p != null) fcYaw = p.fcHeadingDeg;
+        // an ArduPilot drone: its yaw is its EKF's heading (compass and GPS fused by ArduPilot itself) - always taken
+        // (2026-11-24, the pilot: "compass is always at north", the map's arrow didn't turn). BestHeading's rule - the
+        // FC's compass dropped for the link once it disagrees with the way travelled - is for Betaflight's compass
+        // beside the motors' currents; a multirotor flying sideways or backwards in LOITER tripped it, and the heading
+        // then stood still while hovering.
+        if (t.fromArduPilot() && !Double.isNaN(fcYaw)) {
+            return new Now(((fcYaw % 360) + 360) % 360, BestHeading.FC_COMPASS, false, false);
+        }
 
         boolean fix = false;
         double speed = Double.NaN, course = Double.NaN;

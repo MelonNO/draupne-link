@@ -14,8 +14,24 @@ public final class FleetLayout {
     private FleetLayout() {
     }
 
-    /** Where all of them took off (the pilot's). */
-    public static final String LAUNCH = "32V PN 49401 50639";
+    /**
+     * Where the pilot drew the layout (1.0.52): {@link #PLACES}, their look points and the tour's units are written as
+     * grids round this launch point, and kept as their offsets from it ({@link #moved}).
+     */
+    public static final String DRAWN_AT = "32V PN 49401 50639";
+
+    /**
+     * Where all of them took off now (2026-11-24, the pilot: the virtual drones and the scenarios - convoy, mortar ... -
+     * round the airport at 32V PN 27617 85810, Rena): the whole drawn layout moved here, each part kept at its offset.
+     */
+    public static final String LAUNCH = "32V PN 27617 85810";
+
+    /** A grid of the drawn layout (a place, a look point, a unit) where it is now: its offset from DRAWN_AT, from LAUNCH. */
+    public static double[] moved(String grid) {
+        double[] drawn = Coordinates.parse(DRAWN_AT), p = Coordinates.parse(grid), launch = launch();
+        double n = (p[0] - drawn[0]) * 111_320.0, e = (p[1] - drawn[1]) * 111_320.0 * Math.cos(Math.toRadians(drawn[0]));
+        return new double[]{launch[0] + n / 111_320.0, launch[1] + e / (111_320.0 * Math.cos(Math.toRadians(launch[0])))};
+    }
 
     /** One drone's place: where it sits, where its camera looks (null: away from the launch point), its tour mode. */
     public record Place(String at, String lookAt, int mode) {}
@@ -40,7 +56,7 @@ public final class FleetLayout {
      * its launch point, kept. Past the layout: on a ring round the launch point, looking away from it.
      */
     public static double[] place(int i, double lat, double lon) {
-        double[] launch = launch();
+        double[] launch = Coordinates.parse(DRAWN_AT); // the offsets as the pilot drew them
         double cos = Math.cos(Math.toRadians(lat));
         double n, e, heading;
         if (i < PLACES.size()) {

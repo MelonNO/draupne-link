@@ -164,7 +164,7 @@ class ControlLinkTest {
         assertNotNull(cfg);
         assertEquals(ControlLink.ANNOUNCED_RC_RATE, cfg.rcRefreshRate, "keeps the Flight app's frame-drop window at 1 ms");
         assertEquals(1280, cfg.cameraWidth);
-        assertEquals(FcCommon.FC_PROTOCOL_MSP, cfg.fcProtocol);
+        assertEquals(FcCommon.FC_PROTOCOL_AUTO, cfg.fcProtocol, "fleet AP-1: the phone tells MSP from MAVLink by the FC");
         assertEquals(0, cfg.trailingBytes, "Config packet must be fully consumed by the Flight parser layout");
 
         waitFor(() -> link.getFcInfo() != null, 3000, "FC info");
@@ -310,7 +310,8 @@ class ControlLinkTest {
                 FcTelemetry.PhoneState s = link.getTelemetry().getPhoneState();
                 return s != null && s.rcWriteAgeMs() == 4 && link.getPing() >= 0;
             }, 3000, "the phone's state after the sticks, and a ping");
-            log.sample(link, true, true, 0, sticks, "direct", null, 7);
+            // F-215 (2026-11-26): and the frame as it went out - its mode channel held ("ignore")
+            log.sample(link, true, true, 0, sticks, "direct", null, 7, new short[]{1500, 1500, 1500, 1000, (short) 0xFFFF});
             log.event("Joystick lost, test");
         }
         try (var files = java.nio.file.Files.list(dir)) {
@@ -336,10 +337,14 @@ class ControlLinkTest {
         assertEquals(Integer.toString(Integer.parseInt(row[2]) / 2 + 3), row[columns.indexOf("pc_to_fc_ms")], "half the ping + the phone's in-to-out");
         assertEquals("7", row[columns.indexOf("glfw_poll_max_ms")]);
         assertEquals("event", columns.get(columns.size() - 1), "the event stays the last column");
-        // 1.0.70: the picture delay's four columns right before it, blank without a figure (no video here)
-        assertEquals(List.of("capture_to_send_ms", "video_net_ms", "g2g_ms", "g2g_max_ms"), columns.subList(columns.size() - 5, columns.size() - 1));
-        for (int i = 2; i <= 5; i++) assertEquals("", row[row.length - i], columns.get(columns.size() - i));
-        assertEquals("sticks_dropped_late", columns.get(columns.size() - 6), "the columns of before stand where they stood");
+        // F-215 (2026-11-26): the frame as it went out right before it, unsigned ("ignore" as 65535, not -1)
+        assertEquals("sent", columns.get(columns.size() - 2));
+        assertEquals("1500 1500 1500 1000 65535", row[columns.indexOf("sent")], "the frame as it went out");
+        assertEquals("1500 1500 1500 1000 1000", row[16], "the radio's frame as before");
+        // 1.0.70: the picture delay's four columns before those, blank without a figure (no video here)
+        assertEquals(List.of("capture_to_send_ms", "video_net_ms", "g2g_ms", "g2g_max_ms"), columns.subList(columns.size() - 6, columns.size() - 2));
+        for (int i = 3; i <= 6; i++) assertEquals("", row[row.length - i], columns.get(columns.size() - i));
+        assertEquals("sticks_dropped_late", columns.get(columns.size() - 7), "the columns of before stand where they stood");
         assertEquals(LinkLog.HEADER.split(",").length, row.length, "every column in every row");
         assertEquals(LinkLog.HEADER.split(",").length, lines.get(2).replace("\"Joystick lost, test\"", "e").split(",", -1).length,
                 "event rows too (the event's own comma is inside quotes)");
@@ -547,6 +552,13 @@ class ControlLinkTest {
         assertTrue(link.sticksWanted(), "and the sticks still go out");
         link.setDormant(true);
         assertFalse(link.sticksUnheard(), "asleep on purpose: no sticks, nothing to watch");
+    }
+
+    /** F-200 (2026-11-26, the pilot's SITL session): an overwatching phone was logged "Phone in DEEP SLEEP". */
+    @Test
+    void aDormantPhoneIsLoggedInTheModeItIsIn() {
+        assertEquals("Phone in OVERWATCH: quiet until it is woken.", ControlLink.dormantLine(true));
+        assertEquals("Phone in DEEP SLEEP: quiet until it is woken.", ControlLink.dormantLine(false));
     }
 
     /**
@@ -792,6 +804,40 @@ class ControlLinkTest {
             int after = phone.configs.size();
             waitFor(() -> phone.configs.size() >= after + 2, (int) ControlLink.VERIFY_AFTER_MS + 3000, "sent again");
             assertEquals(240, phone.configs.get(phone.configs.size() - 1).cameraWidth, "the small size again");
+        }
+    }
+
+    /**
+     * 2026-11-25 (test day, AG-REC): the whole round of "Video size not applied yet: resending (1..3)" - a phone that never
+     * makes the size (the lab's virtual drone kept 480 wide under SHARP): the size goes out again VERIFY_TRIES times,
+     * VERIFY_AFTER_MS apart, then the pilot is told once and nothing more is sent.
+     */
+    @Test
+    void aSizeThePhoneNeverMakesIsSentThreeTimesThenThePilotIsTold() throws Exception {
+        phone = new FakeFlightPhone(phonePort, "DD", SettingsCommon.versionCompatibleCode);
+        phone.videoStream = TestStreams.h264(320, 240, 900, 10); // 30 s of a stream that stays 320 wide
+        ControlLinkTest.CapturingSink sink = new ControlLinkTest.CapturingSink();
+        List<String> events = new CopyOnWriteArrayList<>();
+        try (VideoPipeline video = new VideoPipeline(sink, () -> 30)) {
+            PcConfig config = PcConfig.defaults();
+            config.set(ControlLink.VIDEO_MODE_KEY, "sharp");
+            link = new ControlLink(config, InetAddress.getLoopbackAddress(), phonePort, pcPort);
+            link.setEvents(events::add);
+            link.setVideoListener(video, false);
+            video.attach(link);
+            link.start();
+            waitFor(() -> link.getState() == ControlLink.State.READY, 5000, "link READY");
+            int atReady = phone.configs.size();
+            assertEquals(1920, phone.configs.get(atReady - 1).cameraWidth, "the sharp size from the first config");
+            String kept = "Video: phone kept the picture size (320 wide).";
+            waitFor(() -> events.contains(kept), (int) (ControlLink.VERIFY_AFTER_MS * (ControlLink.VERIFY_TRIES + 1)) + 4000,
+                    "the pilot told: " + events);
+            int resent = phone.configs.size() - atReady;
+            assertEquals(ControlLink.VERIFY_TRIES, resent, "sent again " + ControlLink.VERIFY_TRIES + " times");
+            assertTrue(phone.configs.subList(atReady, phone.configs.size()).stream().allMatch(c -> c.cameraWidth == 1920), "the sharp size each time");
+            Thread.sleep(ControlLink.VERIFY_AFTER_MS + 1000);
+            assertEquals(atReady + resent, phone.configs.size(), "nothing more once told");
+            assertEquals(1, events.stream().filter(kept::equals).count(), "told once");
         }
     }
 

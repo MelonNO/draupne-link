@@ -117,6 +117,8 @@ import de.droiddrone.common.SettingsCommon;
 import de.droiddrone.common.SleepWake;
 import de.droiddrone.common.TailscaleOnly;
 import de.droiddrone.common.Takeover;
+import de.droiddrone.common.FcCommand;
+import de.droiddrone.common.MavTunnel;
 import de.droiddrone.common.TelemetryData;
 import de.droiddrone.common.TelemetryRecords;
 import de.droiddrone.common.UdpCommon;
@@ -233,14 +235,21 @@ public class Udp {
     static final long IDLE_EVERY_MS = 50;
     /** A status read this long after the last stick frame: one that frame's arm switch could have changed is past. */
     static final long IDLE_STATUS_AFTER_MS = 100;
-    /** pc.31: an FC-port config change waiting for the FC to be disarmed (applyDeferredFcConfig). */
-    private volatile boolean fcConfigDeferred;
+    /**
+     * pc.31: an FC-port config change waiting for the FC to be disarmed (applyDeferredFcConfig); F-195 (2026-11-26): and
+     * for the telemetry that says DISARMED to have gone to the PC first (FcConfigAfterDisarm).
+     */
+    private final de.droiddrone.common.FcConfigAfterDisarm fcConfigGate = new de.droiddrone.common.FcConfigAfterDisarm();
     /** pc.31: a StartVideo queued for the video starter thread, not begun yet. */
     private final java.util.concurrent.atomic.AtomicBoolean videoStartQueued = new java.util.concurrent.atomic.AtomicBoolean();
-    /** pc.31: when the last video start finished its own part (the camera's open and first frame come after). */
-    private volatile long videoStartedAtMs;
+    /**
+     * pc.31: when the last video start finished its own part (the camera's open and first frame come after); F-204
+     * (2026-11-26): and what the next start does with the camera - a session that never started is closed and opened
+     * again (VideoStartGate).
+     */
+    private final de.droiddrone.common.VideoStartGate videoGate = new de.droiddrone.common.VideoStartGate();
     /** An opened camera gets this long for its session's first frame before a StartVideo may start it again. */
-    private static final long VIDEO_FIRST_FRAME_MS = 4000;
+    private static final long VIDEO_FIRST_FRAME_MS = de.droiddrone.common.VideoStartGate.FIRST_FRAME_MS;
     /** A PC that tried to connect with another key (shown on the screen): its address and when. */
     static volatile String wrongKeyFrom;
     static volatile long wrongKeyAt;
@@ -313,6 +322,7 @@ public class Udp {
                     out.writeUTF(MainActivity.versionName == null ? "" : MainActivity.versionName);
                     writePosition(out);
                     fleetStatus().writeTo(out); // pc.40: how this phone is doing, for the PCs' fleet cards
+                    flightNow().writeTo(out); // 2026-11-24: which way it points and its FC's mode, for the PCs' map
                     byte[] r = bytes.toByteArray();
                     s.send(new DatagramPacket(r, r.length, to, toPort));
                 } catch (Exception e) {
@@ -323,6 +333,22 @@ public class Udp {
             log("answerName error: " + e);
         }
     }
+    /**
+     * 2026-11-24: the drone's heading and mode for the PCs' map (NAME_REPLY's flight block): an ArduPilot FC's yaw (or its
+     * course while it moves) and its mode, fresh; a Betaflight FC's attitude yaw within 2 s, no mode; else none.
+     */
+    private de.droiddrone.common.FleetProtocol.Flight flightNow() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (mavlink != null && mavlink.isArduPilot()) {
+            // Q-2 (2026-11-25): and UNATTENDED while its pilot left it on purpose, for the PCs' map
+            return new de.droiddrone.common.FleetProtocol.Flight(mavlink.headingForMap(now), mavlink.modeForMap(now), unattendedFlags());
+        }
+        if (msp != null && msp.attitudeAt != 0 && now - msp.attitudeAt < 2000) {
+            return new de.droiddrone.common.FleetProtocol.Flight(((msp.attitudeYawDeg % 360) + 360) % 360, -1);
+        }
+        return de.droiddrone.common.FleetProtocol.Flight.NONE;
+    }
+
     /** A refused NAME_ASSIGN was said (the receive thread's; at most every 10 s). */
     private long nameRefusedSaidAt = -10_000;
 
@@ -330,14 +356,26 @@ public class Udp {
     private static final long FC_FIX_MS = 10_000, PHONE_FIX_MS = 120_000;
 
     /**
+     * The FC's last GPS fix - Betaflight's (MSP) or ArduPilot's (MAVLink, 2026-11-24) - as {latE7, lonE7, at}
+     * (elapsedRealtime), or null: none yet.
+     */
+    private long[] fcFix() {
+        if (msp != null && msp.gpsFixAt != 0) return new long[]{msp.gpsLatE7, msp.gpsLonE7, msp.gpsFixAt};
+        if (mavlink != null && mavlink.positionFixAtMs() != 0)
+            return new long[]{mavlink.fixLatE7(), mavlink.fixLonE7(), mavlink.positionFixAtMs()};
+        return null;
+    }
+
+    /**
      * pc.40: the check-in's name and position. Asleep the drone stands still, so the last fix counts whatever its age:
      * the FC's GPS, else the phone's own.
      */
     private de.droiddrone.common.FleetProtocol.Where sleepWhere() {
         long now = android.os.SystemClock.elapsedRealtime();
-        if (msp != null && msp.gpsFixAt != 0) {
-            return new de.droiddrone.common.FleetProtocol.Where(MainActivity.phoneName(), 1, msp.gpsLatE7 / 1e7, msp.gpsLonE7 / 1e7,
-                    (int) Math.min(65_535, (now - msp.gpsFixAt) / 1000));
+        long[] fix = fcFix();
+        if (fix != null) {
+            return new de.droiddrone.common.FleetProtocol.Where(MainActivity.phoneName(), 1, fix[0] / 1e7, fix[1] / 1e7,
+                    (int) Math.min(65_535, (now - fix[2]) / 1000));
         }
         android.location.Location l = PhoneLocation.last();
         if (l != null) {
@@ -353,11 +391,12 @@ public class Udp {
         long now = android.os.SystemClock.elapsedRealtime();
         int source = 0, lat = 0, lon = 0;
         long ageMs = 0;
-        if (msp != null && msp.gpsFixAt != 0 && now - msp.gpsFixAt < FC_FIX_MS) {
+        long[] fix = fcFix();
+        if (fix != null && now - fix[2] < FC_FIX_MS) {
             source = 1;
-            lat = msp.gpsLatE7;
-            lon = msp.gpsLonE7;
-            ageMs = now - msp.gpsFixAt;
+            lat = (int) fix[0];
+            lon = (int) fix[1];
+            ageMs = now - fix[2];
         } else {
             android.location.Location l = PhoneLocation.last();
             if (l != null && PhoneLocation.ageMs(l) < PHONE_FIX_MS) {
@@ -372,6 +411,7 @@ public class Udp {
         out.writeInt(lon);
         out.writeShort((int) Math.min(65_535, Math.max(0, ageMs / 1000)));
         int armed = FcArmedState.of(msp, mavlink);
+        if (armed == FcArmedState.DISARMED) pilotFrame.disarmedSeen(); // F-202: a ground session's frame is no hold in flight
         out.writeByte(armed == FcArmedState.ARMED ? 1 : armed == FcArmedState.DISARMED ? 0 : 2);
         ReceiverBuffer buffer = receiverBuffer;
         boolean flown = buffer != null && buffer.isConnected();
@@ -549,6 +589,14 @@ public class Udp {
         this.cameraManager = cameraManager;
         this.msp = msp;
         this.mavlink = mavlink;
+        // fleet AP-5: the FC hears a ground station while the PC is heard, or while this phone's own link-loss plan
+        // runs - ArduPilot's GCS failsafe is the backstop for this app itself having stopped
+        mavlink.setGcsAlive(() -> {
+            long heard = pcHeardAtMs;
+            long t = android.os.SystemClock.elapsedRealtime();
+            return heard != 0 && t - heard <= GCS_FRESH_MS || arduLinkLossRunning() || fleet.keepsGcsAlive(t);
+        });
+        startArduLinkLoss(this);
         this.fcDisarmed = () -> FcArmedState.of(msp, mavlink) == FcArmedState.DISARMED;
         this.phoneTelemetry = phoneTelemetry;
         this.config = config;
@@ -729,6 +777,16 @@ public class Udp {
                         onFleetMode(receiverPacket, d, len);
                         continue;
                     }
+                    // 2026-11-25: a PC asks for the camera picture this phone's check-in said it has - in any state
+                    if (d[0] == de.droiddrone.common.SleepSnapshot.GET) {
+                        onSnapshotGet(receiverPacket, d, len);
+                        continue;
+                    }
+                    // fleet FD-1: the commander's fleet command, in any state - never a session, never sticks
+                    if (d[0] == de.droiddrone.common.FleetCmd.PACKET) {
+                        onFleetCmd(receiverPacket, d, len);
+                        continue;
+                    }
                     // pc.37: an observer's OBSERVE / OBSERVE_STOP, in any state - never a session, never sticks
                     if (d[0] == Observe.OBSERVE || d[0] == Observe.STOP) {
                         onObserve(receiverPacket, d, len);
@@ -778,6 +836,11 @@ public class Udp {
                         boolean samePc = sameAddress && receiverPacket.getPort() == lastPcPort;
                         SessionGate.Verdict v = gate.noSession(d, len, pilotKnown, samePc, sameAddress,
                                 () -> FcArmedState.of(msp, mavlink) == FcArmedState.DISARMED, now, SessionGate.sessionId(d, len));
+                        // fleet FL-6: the group's own PC takes this follower as its new lead (FleetCommandGate.leadConnect)
+                        if (v == SessionGate.Verdict.SPECTATOR && fleet.mayLead(from, now)) {
+                            v = gate.leadSession(now, SessionGate.sessionId(d, len));
+                            log("New lead: the group's PC " + from.getHostAddress() + " takes the sticks");
+                        }
                         if (v == SessionGate.Verdict.DROP) continue;
                         if (v == SessionGate.Verdict.WRONG_KEY) {
                             noteWrongKey(receiverPacket);
@@ -793,6 +856,10 @@ public class Udp {
                         rcPath.restart(now, samePc);
                         idleSticks = null; // pc.38: a new session's PC sends its own within a second; none kept from before
                         beeperRule.sessionTaken(); // pc.54: a pilot is here again - the drone is fed idle sticks, silent
+                        // S12 (review 2026-11-25): attended again here too, as newSession does. UnattendedHold ends by
+                        // itself only if its 10 Hz tick saw the session down - a Connect taken within the same 100 ms
+                        // left it on: centred sticks over the pilot's, and LOITER forced
+                        pilotBack();
                         sessionAsksAnew();
                     }
                     pcHeardAtMs = now; // pc.50: a packet of the session - the video's dead-man counts from it (pcSilentTick)
@@ -810,6 +877,17 @@ public class Udp {
                             int seconds = d[1] & 0xff;
                             beeperRule.beep(android.os.SystemClock.elapsedRealtime(), seconds * 1000L);
                             log(seconds > 0 ? "BEEPER from the PC: " + seconds + " s" : "BEEPER let go");
+                        }
+                        continue;
+                    }
+                    // fleet AP-6: the pilot's command to an ArduPilot FC (LOITER, RTL, LAND, START / PAUSE) - this session's only
+                    if (d[0] == FcCommand.PACKET) {
+                        if (buffer.isConnected()) {
+                            FcCommand c = FcCommand.read(d, len);
+                            if (c != null && !mavlink.command(c)) {
+                                mavlink.telemetryOutputBuffer.offer(new de.droiddrone.common.TelemetryData(FcCommand.ACK_RECORD,
+                                        FcCommand.ack(0, FcCommand.NO_FC)));
+                            }
                         }
                         continue;
                     }
@@ -872,7 +950,25 @@ public class Udp {
             log(held ? "Stick frames with ARM on held back: this app fed idle sticks (ARM off) before any stick frame came"
                     + " - not to the FC before the pilot's own ARM off" : "Stick frames to the FC again");
         }
-        if (mavlink.isInitialized()) mavlink.setRcChannelsOverride(java.util.Arrays.copyOf(rcFrame, count));
+        if (mavlink.isInitialized()) {
+            short[] f = java.util.Arrays.copyOf(rcFrame, count);
+            mavlink.setRcChannelsOverride(f);
+            // fleet AP-5: the holds keep this frame's switches - F-202: only a frame of this flight (the FC ARMED)
+            pilotFrame.taken(f, FcArmedState.of(msp, mavlink) == FcArmedState.ARMED);
+        }
+    }
+
+    /** Fleet AP-5 / F-202: the pilot's last frame as given to an ArduPilot FC, of this flight only. */
+    private final de.droiddrone.common.PilotFrame pilotFrame = new de.droiddrone.common.PilotFrame();
+
+    /** The pilot's last frame of this flight (taken while ARMED, none since the FC was seen DISARMED); null if none. */
+    short[] lastPilotFrame() {
+        return pilotFrame.last();
+    }
+
+    /** Fleet AP-5: when a packet of the pilot's session last came (elapsedRealtime), 0: none yet. */
+    long pcHeardAt() {
+        return pcHeardAtMs;
     }
 
     /** F-066: the last stick frame was held back (RcPath.IdleGuard.holds); the receive thread's own. */
@@ -1087,6 +1183,7 @@ public class Udp {
         // PILOT UAV within the 4 s the old session still counted as up left "ended on purpose" standing for the new
         // session - and when that link was then really lost, the drone did not beep
         beeperRule.sessionTaken();
+        pilotBack(); // 2026-11-24: an ArduPilot drone left on purpose is attended again
         sessionAsksAnew();
     }
 
@@ -1159,7 +1256,8 @@ public class Udp {
                         keepPilotTick(); // who flies it, for an app started anew (KeptPilot)
                         // pc.50: not while overwatch watches - it ticks the detection itself, and in a check window (or
                         // listening all along) two threads set the same switches by turns
-                        if (!Overwatch.isWatching()) MotionWatch.tick(FcArmedState.of(msp, mavlink) == FcArmedState.DISARMED, cameraManager.getCamera());
+                        // (2026-11-25: nor while deep sleep's picture has the camera - SnapshotTaker ticks it then)
+                        if (!Overwatch.isWatching() && !SnapshotTaker.capturing()) MotionWatch.tick(FcArmedState.of(msp, mavlink) == FcArmedState.DISARMED, cameraManager.getCamera());
                         boolean pilot = isConnected();
                         if ((pilot || observing) && MotionWatch.reportDue()) {
                             // its own packet: a PC that doesn't know the record stops reading there and loses nothing
@@ -1293,15 +1391,33 @@ public class Udp {
 
     /** pc.31: what a video start is still waiting for, or null when a StartVideo may start the stream (again). */
     private String videoStartBusy() {
-        if (videoStartQueued.get() || isVideoStarting) return "a video start is under way";
-        if (videoRestarting) return "the watchdog restarts the video";
-        if (isCameraRestarting) return "a config change restarts the camera";
         Camera camera = cameraManager.getCamera();
-        if (camera == null) return null;
-        if (camera.isOpening()) return "the camera opens";
-        if (camera.isOpened(config.getCameraId()) && !camera.isStarted()
-                && android.os.SystemClock.elapsedRealtime() - videoStartedAtMs < VIDEO_FIRST_FRAME_MS) return "the camera starts its session";
-        return null;
+        boolean opening = camera != null && camera.isOpening();
+        boolean opened = camera != null && camera.isOpened(config.getCameraId());
+        boolean started = camera != null && camera.isStarted();
+        return videoGate.busy(videoStartQueued.get() || isVideoStarting, videoRestarting, isCameraRestarting, opening, opened, started,
+                android.os.SystemClock.elapsedRealtime());
+    }
+
+    /**
+     * F-204 (2026-11-26), on the video starter thread before a start asked for again (the PC's StartVideo, an observer):
+     * a camera open whose last start's session never gave a picture (VideoStartGate.FIRST_FRAME_MS) is closed here, so
+     * the start opens it anew - a new session on the same open camera gave nothing, every 5 s for two minutes
+     * (MobileMike woken from OVERWATCH, the SITL lab). A session stopped on purpose (a size or codec change) is started
+     * on the open camera as before: those call startVideoStream themselves.
+     */
+    private void reopenIfStuck() {
+        Camera camera = cameraManager.getCamera();
+        if (camera == null) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (videoGate.how(camera.isOpened(config.getCameraId()), camera.isStarted(), now) != de.droiddrone.common.VideoStartGate.REOPEN) return;
+        log("Video: the camera's session never started (" + videoGate.sinceStartMs(now) / 1000 + " s) - the camera closed and opened again");
+        streamEncoder.close();
+        camera.close();
+        try {
+            Thread.sleep(100); // as the watchdog's restart (stopAudioVideo, then the start)
+        } catch (InterruptedException ignored) {
+        }
     }
 
     /** The codec to encode with: what the PC's StartVideo asked for, unless its profile asks for H.264 (pc.26). */
@@ -1357,7 +1473,7 @@ public class Udp {
         videoSenderThread.setDaemon(false);
         videoSenderThread.setName("videoSenderThread");
         videoSenderThread.start();
-        videoStartedAtMs = android.os.SystemClock.elapsedRealtime();
+        videoGate.started(android.os.SystemClock.elapsedRealtime());
         isVideoStarting = false;
     }
 
@@ -1397,6 +1513,117 @@ public class Udp {
         // 1080p / 20 Mbit/s recorder encoder (upstream's on-phone recording, made at every start) lived on into
         // overwatch and sleep - 12 min in the pilot's log, its codec thread waking 70 times a second
         mp4Recorder.close();
+    }
+
+    // ---- fleet: ArduPilot
+
+    /** The PC heard this recently: the phone heartbeats the FC as its ground station (fleet AP-5). */
+    static final long GCS_FRESH_MS = 3000;
+
+    /** Fleet AP-5: the phone's own link-loss plan for an ArduPilot drone runs now (ArduLinkLoss). */
+    static boolean arduLinkLossRunning() {
+        ArduLinkLoss r = arduLinkLoss;
+        return r != null && r.running();
+    }
+
+    /**
+     * Fleet AP-5: the phone's own link-loss rule for an ArduPilot drone - one for the app, started with the first Udp,
+     * reading whichever Udp the service has now ({@link #current}: a replaced one's silence must never act).
+     */
+    private static volatile ArduLinkLoss arduLinkLoss;
+    private static volatile Udp current;
+
+    private static synchronized void startArduLinkLoss(Udp udp) {
+        current = udp;
+        if (arduLinkLoss != null) return;
+        arduLinkLoss = new ArduLinkLoss(() -> current);
+        arduLinkLoss.start();
+    }
+
+    /** The PC's clean Disconnect: an armed ArduPilot drone is left to what it does (UnattendedHold), not brought home. */
+    static void pilotLeftOnPurpose() {
+        ArduLinkLoss r = arduLinkLoss;
+        if (r != null) r.pilotLeft();
+    }
+
+    /** Q-2: FleetProtocol.Flight's flags of the drone left on purpose (UNATTENDED, SENT_HOME); 0 when attended. */
+    static int unattendedFlags() {
+        ArduLinkLoss r = arduLinkLoss;
+        return r == null ? 0 : r.unattendedFlags();
+    }
+
+    /** A pilot's new session: the drone left on purpose is attended again (its hold ends). */
+    static void pilotBack() {
+        ArduLinkLoss r = arduLinkLoss;
+        if (r != null) r.pilotBack();
+    }
+
+    /** This drone leads a follower group: its link-loss return is RTL, not Smart RTL (AC-41). */
+    static void setLead(boolean lead) {
+        ArduLinkLoss r = arduLinkLoss;
+        if (r != null) r.setLead(lead);
+    }
+
+    Mavlink mavlinkOfRule() {
+        return mavlink;
+    }
+
+    /** Fleet FD-1: this phone's part in a fleet - one for the app, as the ArduPilot rule (the Udp is replaced, not it). */
+    static final FleetRole fleet = new FleetRole();
+
+    /** A FleetCmd on the receive thread: the key, then the commander's rule (FleetRole / FleetCommandGate). */
+    private void onFleetCmd(DatagramPacket packet, byte[] d, int len) {
+        de.droiddrone.common.FleetCmd c = de.droiddrone.common.FleetCmd.read(d, len);
+        if (c == null) return;
+        if (!c.key.equals(key)) {
+            noteWrongKey(packet);
+            return;
+        }
+        ReceiverBuffer buffer = receiverBuffer;
+        boolean inSession = buffer != null && buffer.isConnected();
+        InetAddress pilot = udpSender == null ? null : udpSender.getIp();
+        boolean fromPilot = inSession && pilot != null && pilot.equals(packet.getAddress());
+        fleet.onCommand(this, new java.net.InetSocketAddress(packet.getAddress(), packet.getPort()), c, inSession, fromPilot,
+                fcDisarmed.getAsBoolean(), android.os.SystemClock.elapsedRealtime());
+    }
+
+    /** Fleet FD-1: a report to the commander (unnumbered, from the link's socket). */
+    void sendTo(byte[] data, java.net.InetSocketAddress to) {
+        DatagramSocket s = socket;
+        if (s == null || s.isClosed() || to == null) return;
+        try {
+            s.send(new DatagramPacket(data, data.length, to.getAddress(), to.getPort()));
+        } catch (Exception e) {
+            // the next report goes in half a second
+        }
+    }
+
+    /** Fleet: a datagram to the fleet commander (the launch's status), if one is known. */
+    void sendToCommander(byte[] data) {
+        sendTo(data, fleet.commander());
+    }
+
+    android.content.Context context() {
+        DDService service = DDService.instance();
+        return service == null ? null : service.getApplicationContext();
+    }
+
+    /** The pilot session's PC, or null. */
+    java.net.InetSocketAddress pilotAddress() {
+        UdpSender s = udpSender;
+        return s == null || s.getIp() == null ? null : new java.net.InetSocketAddress(s.getIp(), s.getPort());
+    }
+
+    /** Fleet AL-20 / C3: the one asking commands this drone now: its camera may be streamed (launch view, VIEW). */
+    private boolean launchViewFor(java.net.InetAddress from) {
+        java.net.InetSocketAddress c = fleet.commander();
+        return c != null && fleet.commandedBy(from, android.os.SystemClock.elapsedRealtime());
+    }
+
+    /** A pilot session is up now. */
+    boolean inSession() {
+        ReceiverBuffer b = receiverBuffer;
+        return b != null && b.isConnected();
     }
 
     // ---- pc.50: the video's dead-man
@@ -1708,8 +1935,9 @@ public class Udp {
         byte[] head = {PowerMode.SLEEP_HELLO, (byte) Math.min(255, Math.max(0, batteryPercent)), (byte) (charging ? 1 : 0),
                 (byte) Math.min(255, nextCheckMin), (byte) (milliVolts >> 8), (byte) milliVolts, (byte) owFlags, (byte) floorReason};
         // pc.40: then the fleet status block (an older PC reads eight), then who and where it is, so a PC whose name
-        // scan never reached it (asleep since) lists it and draws it
-        byte[] d = de.droiddrone.common.FleetProtocol.hello(head, fleetStatus(), sleepWhere(), key);
+        // scan never reached it (asleep since) lists it and draws it. 2026-11-25: then which camera picture it has
+        // (SleepSnapshot; none yet: no block) - a PC without that one asks for it (onSnapshotGet)
+        byte[] d = de.droiddrone.common.FleetProtocol.hello(head, fleetStatus(), sleepWhere(), null, SnapshotTaker.block(), key);
         boolean sent = false;
         for (java.net.InetSocketAddress pc : pcs) {
             boolean own = ip != null && pc.getAddress().equals(ip);
@@ -1803,11 +2031,60 @@ public class Udp {
         fleetToken = r.token;
         lastPcIp = packet.getAddress();
         lastPcPort = r.pcPort;
-        if (r.mode == PowerMode.OVERWATCH) Overwatch.configure(r.sensitivity, r.flags, r.owToken);
+        if (r.mode == PowerMode.OVERWATCH) {
+            // 2026-11-25 (test day, AG-POWER): the drone's detection areas with it (none from an older PC: kept), as
+            // the link's OVERWATCH brings them - they are kept in memory only, and a FLEET overwatch had none
+            MotionWatch.areas(r.areas);
+            Overwatch.configure(r.sensitivity, r.flags, r.owToken);
+        }
         // pc.54: a deep sleep for a drone the pilot marked OUT OF ACTION - its beeper stays on through it
         boolean out = r.mode == PowerMode.DEEP_SLEEP && (r.flags & FleetProtocol.FLAG_OUT_OF_ACTION) != 0;
         if (out) log("Fleet: out of action - deep sleep with the drone's beeper left on");
         PowerMode.request(r.mode, r.intervalMin, "PC fleet", out);
+    }
+
+    /**
+     * 2026-11-25: the pieces of the camera picture leave on a thread of their own - a send standing in a full socket
+     * never holds the receive thread (F-056's lesson). At most a few asks wait; more drop the oldest.
+     */
+    private final ExecutorService snapshotSends = DropOldest.executor("snapshotSend", 4, Logcat::log);
+    /** Who was last sent which picture, when (elapsedRealtime): {id, at}. The same ask again within a second is the same. */
+    private final java.util.Map<InetAddress, long[]> snapshotSent = new java.util.concurrent.ConcurrentHashMap<>();
+    static final long SNAPSHOT_RESEND_MS = 1000;
+
+    /**
+     * 2026-11-25 (SleepSnapshot): a PC with this phone's key asks for the camera picture its check-in said - sent to the
+     * asker in pieces, from the link's socket (open: the check-in's window). Another id (a picture since replaced) is
+     * not answered: the next check-in says the new one. In a timed window a hello follows shortly, so the PC that has
+     * it now says "sleep on" at once (it held that answer back for the pieces).
+     */
+    private void onSnapshotGet(DatagramPacket packet, byte[] d, int len) {
+        long id = de.droiddrone.common.SleepSnapshot.readGet(d, len, key);
+        SnapshotTaker.Shot shot = SnapshotTaker.current();
+        if (id == 0 || shot == null || shot.id != id) return;
+        final InetAddress to = packet.getAddress();
+        final int toPort = packet.getPort();
+        long now = android.os.SystemClock.elapsedRealtime();
+        long[] last = snapshotSent.get(to);
+        if (last != null && last[0] == id && now - last[1] < SNAPSHOT_RESEND_MS) return;
+        if (snapshotSent.size() >= KnownPcs.BOOK_MAX) snapshotSent.clear(); // a book with a cap, as the others
+        snapshotSent.put(to, new long[]{id, now});
+        final DatagramSocket s = socket;
+        if (s == null || s.isClosed()) return;
+        final java.util.List<byte[]> pieces = de.droiddrone.common.SleepSnapshot.pieces(shot.id, shot.jpeg);
+        snapshotSends.execute(() -> {
+            for (byte[] p : pieces) {
+                if (s.isClosed()) return;
+                try {
+                    s.send(new DatagramPacket(p, p.length, to, toPort));
+                } catch (Exception e) {
+                    log("Snapshot to " + to.getHostAddress() + ": " + e);
+                    return;
+                }
+            }
+            log("Snapshot: " + shot.jpeg.length + " bytes to " + to.getHostAddress());
+            PowerMode.helloSoon();
+        });
     }
 
     /** pc.40: how this phone is doing (FleetProtocol.Status), for the name reply and the sleep hello. */
@@ -2019,6 +2296,7 @@ public class Udp {
                 videoStartQueued.set(true);
                 videoStarter.execute(() -> {
                     videoStartQueued.set(false);
+                    reopenIfStuck(); // F-204 (2026-11-26): a session that never started is not started again on the open camera
                     startVideoStream(wantedHevc());
                     if (config.isSendAudioStream()) startAudioStream();
                 });
@@ -2246,6 +2524,7 @@ public class Udp {
             case UdpCommon.Disconnect:
             {
                 beeperRule.disconnectSaid(); // pc.54: ended on purpose - the drone stays silent (not a lost link)
+                pilotLeftOnPurpose(); // 2026-11-24: an ArduPilot drone in the air keeps on - no link-loss return
                 forgetPilot("the PC disconnected");
                 // stop stream when controller disconnected - on the videoStarter thread (the camera and muxer take
                 // their time to close, and this thread delivers the PC's packets)
@@ -2260,6 +2539,22 @@ public class Udp {
                 final Camera oldCamera = cameraManager.getCamera();
                 config.changeCamera();
                 videoStarter.execute(() -> checkConfigUpdate(oldCamera));
+                break;
+            }
+            case de.droiddrone.common.MissionBlock.PACKET:
+            {
+                // fleet RT-8: a whole route, uploaded to the FC over USB here (the pilot's session only)
+                int dataSize = buffer.getRemaining();
+                byte[] buf = new byte[dataSize];
+                if (buffer.read(buf, 0, dataSize) == dataSize) mavlink.missionPart(buf, 0, dataSize); // one part of a block
+                break;
+            }
+            case MavTunnel.PACKET:
+            {
+                // fleet: the PC's routes, parameters and targets for an ArduPilot FC - listed frames only (MavTunnel)
+                int dataSize = buffer.getRemaining();
+                byte[] buf = new byte[dataSize];
+                if (buffer.read(buf, 0, dataSize) == dataSize) mavlink.tunnelFromPc(buf);
                 break;
             }
             case UdpCommon.MavlinkRawPacket:
@@ -2284,6 +2579,18 @@ public class Udp {
 
     /** A raw MAVLink packet was dropped (MavlinkRaw): said once (the buffer thread's own). */
     private boolean mavlinkRawRefusedSaid;
+
+    /** Fleet: an FC frame for the PC's tunnel (unnumbered: 0x32 is not a numbered packet; the PC's protocols ask again). */
+    void sendTunnel(byte[] frame) {
+        if (socket == null || socket.isClosed() || frame == null || udpSender == null) return;
+        try {
+            UdpPacketData packetData = new UdpPacketData(MavTunnel.PACKET);
+            packetData.daos.write(frame, 0, frame.length);
+            udpSender.sendPacket(packetData.getData());
+        } catch (Exception e) {
+            log("sendTunnel error: " + e);
+        }
+    }
 
     public void sendMavlinkPacket(byte[] buf) {
         if (socket == null || socket.isClosed() || buf == null) return;
@@ -2343,11 +2650,10 @@ public class Udp {
             // disarmed FC; otherwise it waits (applyDeferredFcConfig, on the service's timer)
             int armed = FcArmedState.of(msp, mavlink);
             if (armed == FcArmedState.DISARMED) {
-                fcConfigDeferred = false;
+                fcConfigGate.done();
                 serial.restart();
                 config.fcConfigUpdated();
-            } else if (!fcConfigDeferred) {
-                fcConfigDeferred = true;
+            } else if (fcConfigGate.defer()) {
                 log("Flight controller port settings changed while the FC is " + FcArmedState.name(armed) + ": applied once it is disarmed");
             }
         }
@@ -2374,10 +2680,15 @@ public class Udp {
         }
     }
 
-    /** pc.31: the service's timer, with the FC disarmed: a port settings change held back in flight is made now. */
-    void applyDeferredFcConfig() {
-        if (!fcConfigDeferred) return;
-        fcConfigDeferred = false;
+    /**
+     * pc.31: the service's timer, every tick: a port settings change held back in flight is made once the FC is disarmed.
+     * F-195 (2026-11-26): and once the telemetry that says DISARMED has gone to the PC (sendTelemetryData tells
+     * fcConfigGate), or 3 s after the disarm with none - before, the port restarted the instant the timer saw the disarm,
+     * its record was lost with the port's queue, and the PC showed ARMED about 6 s longer.
+     * @param disarmed the FC is known DISARMED now
+     */
+    void applyDeferredFcConfig(boolean disarmed) {
+        if (!fcConfigGate.applyNow(disarmed, android.os.SystemClock.elapsedRealtime())) return;
         if (!config.isFcConfigChanged()) return;
         log("Flight controller disarmed: its port settings change applied");
         serial.restart();
@@ -2576,11 +2887,14 @@ public class Udp {
             // so one MSP record left per 30 ms tick against ~40 a second coming: the OSD fell up to a second behind
             // and the queue, full, dropped the newest
             boolean more = true;
+            int status = 0; // F-195: the FC's status in these records - 0 none, 1 ARMED, 2 DISARMED (the last one)
             while (more) {
                 more = false;
                 TelemetryData buf;
                 if (msp.isInitialized() && (buf = msp.telemetryOutputBuffer.poll()) != null) {
                     more = true;
+                    // F-195: Betaflight's / INAV's status reply (its ARM flag read from it before it was queued)
+                    if (buf.code == FcCommon.MSP_STATUS || buf.code == FcCommon.MSP2_INAV_STATUS) status = msp.isArmed ? 1 : 2;
                     appendTelemetry(buf);
                 }
                 if (mavlink.isInitialized() && (buf = mavlink.telemetryOutputBuffer.poll()) != null) {
@@ -2588,6 +2902,7 @@ public class Udp {
                     // pc.31: the heartbeat's armed flag ([custom mode i32][armed u8]) for the armed guards
                     if (buf.code == FcCommon.DD_MAVLINK_MODE && buf.data != null && buf.data.length >= 5) {
                         FcArmedState.mavlinkHeartbeat(buf.data[4] != 0);
+                        status = buf.data[4] != 0 ? 1 : 2;
                     }
                     appendTelemetry(buf);
                 }
@@ -2598,6 +2913,8 @@ public class Udp {
             }
             // pc.43: observed with no pilot, the FC's records go to the observers too - each tile's OSD (1.0.55)
             if (telemetryOut.daos.size() > 1) streamOut(telemetryOut.getData());
+            // F-195 (2026-11-26): sent - a port settings change waiting for the disarm may go now (applyDeferredFcConfig)
+            if (status != 0) fcConfigGate.statusSent(status == 2);
         } catch (Exception e) {
             log("sendTelemetryData error: " + e);
         }
@@ -3085,7 +3402,8 @@ public class Udp {
         long now = android.os.SystemClock.elapsedRealtime(); // pc.50: the observers' table on the monotonic clock (observeTick's)
         // pc.38: the pilot's silence on the monotonic clock; never an observer source while overwatching (ObserveGate)
         int state = ObserveGate.request(isConnected(), gate.silentMs(now), packet.getAddress().equals(lastPcIp), fcDisarmed,
-                PowerMode.mode() == PowerMode.NORMAL, Overwatch.isWatching());
+                PowerMode.mode() == PowerMode.NORMAL, Overwatch.isWatching(),
+                launchViewFor(packet.getAddress())); // fleet AL-20: a launch's view for its commander
         // pc.52: refused in standby, and woken for its next request
         if (ObserveGate.wakes(state, PowerMode.mode() == PowerMode.STANDBY, Overwatch.isWatching())) {
             log("Observer " + packet.getAddress().getHostAddress() + " asks in standby: waking");
@@ -3189,7 +3507,7 @@ public class Udp {
             if (!observers.isEmpty()) {
                 // a pilot connected, the FC not known disarmed, or out of normal power mode (pc.38: overwatch too)
                 endState = ObserveGate.ended(isConnected(), FcArmedState.of(msp, mavlink) == FcArmedState.DISARMED,
-                        PowerMode.mode() == PowerMode.NORMAL, Overwatch.isWatching());
+                        PowerMode.mode() == PowerMode.NORMAL, Overwatch.isWatching(), fleet.commanded(android.os.SystemClock.elapsedRealtime()));
                 if (endState != Observe.STREAMING) {
                     ended = observerAddresses.values().toArray(new java.net.InetSocketAddress[0]);
                     observers.clear();
@@ -3248,7 +3566,9 @@ public class Udp {
             videoStartQueued.set(true);
             videoStarter.execute(() -> {
                 videoStartQueued.set(false);
-                if (observing && !isConnected()) startVideoStream(wantedHevc());
+                if (!observing || isConnected()) return;
+                reopenIfStuck(); // F-204 (2026-11-26)
+                startVideoStream(wantedHevc());
             });
         }
         int step = Observe.stepFor(want.maxKbps);
@@ -3319,11 +3639,12 @@ public class Udp {
             long now = android.os.SystemClock.elapsedRealtime();
             int flags = 0, alt = 0, age = 0;
             double lat = 0, lon = 0;
-            if (msp != null && msp.gpsFixAt != 0 && now - msp.gpsFixAt < FC_FIX_MS) {
+            long[] fix = fcFix();
+            if (fix != null && now - fix[2] < FC_FIX_MS) {
                 flags |= Observe.POS_VALID | Observe.POS_FROM_FC;
-                lat = msp.gpsLatE7 / 1e7;
-                lon = msp.gpsLonE7 / 1e7;
-                age = (int) ((now - msp.gpsFixAt) / 1000);
+                lat = fix[0] / 1e7;
+                lon = fix[1] / 1e7;
+                age = (int) ((now - fix[2]) / 1000);
                 android.location.Location l = PhoneLocation.last();
                 if (l != null && l.hasAltitude()) alt = (int) Math.round(l.getAltitude());
             } else {

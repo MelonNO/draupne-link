@@ -100,6 +100,14 @@ public final class FlightTrack {
         onFile = listener;
     }
 
+    /** 2026-11-26 Q-99 demo: false for a demo drone's track - last-position.txt stays the pilot's real drone's. */
+    private volatile boolean writesLastPosition = true;
+
+    /** 2026-11-26 Q-99 demo: this track never writes last-position.txt (a DEMO flight's: END DEMO deletes the track). */
+    public void leaveLastPosition() {
+        writesLastPosition = false;
+    }
+
     private volatile java.util.function.Consumer<String> onProblem;
     // ---- touched on the writer thread only
     private int notWritten;
@@ -176,7 +184,7 @@ public final class FlightTrack {
             }
             Point h = home, pt = p;
             Path f = file;
-            boolean flew = armedSeen;
+            boolean flew = armedSeen && writesLastPosition; // 2026-11-26 Q-99 demo: a demo flight's leaves it alone
             writer.execute(() -> {
                 try {
                     write(f, pt);
@@ -308,7 +316,7 @@ public final class FlightTrack {
         Point last = points.isEmpty() ? null : points.get(points.size() - 1);
         Point h = home;
         Path f = file;
-        boolean flewAtClose = armedSeen;
+        boolean flewAtClose = armedSeen && writesLastPosition; // 2026-11-26 Q-99 demo: a demo flight's leaves it alone
         writer.execute(() -> {
             if (out == null && begun && f != null) {
                 try {

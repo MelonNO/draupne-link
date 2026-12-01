@@ -20,7 +20,11 @@ class OsdLayoutTest {
             OsdElement.BATTERY, OsdElement.EFFICIENCY, OsdElement.PING, OsdElement.NETWORK, OsdElement.VIDEO, OsdElement.PHONE_BATTERY,
             OsdElement.PICTURE_AGE, OsdElement.STICKS_AGE, OsdElement.BANNER,
             OsdElement.ARMED, OsdElement.FLIGHT_MODE, OsdElement.FLY_TIME, OsdElement.CORE_TEMP, OsdElement.GPS_SATS,
-            OsdElement.SPEED, OsdElement.ALTITUDE, OsdElement.HOME, OsdElement.WARNINGS, OsdElement.DEBUG);
+            OsdElement.SPEED, OsdElement.ALTITUDE, OsdElement.HOME, OsdElement.WARNINGS, OsdElement.DEBUG,
+            // fleet GU-5 / GU-6: the critical ones and the launch views - drawn only while there is something to say
+            OsdElement.TRAFFIC, OsdElement.HOME_NOW, OsdElement.LEAD_DOWN, OsdElement.MINI_VIEWS,
+            // 2026-11-24: the formation over the compass, the group's landings, the arrow to the formation - the same
+            OsdElement.FORMATION, OsdElement.LANDING, OsdElement.GROUP_ARROW);
 
     @Test
     void defaultsAreTheStandardOsdWithTheExtrasOff() {

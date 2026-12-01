@@ -65,7 +65,7 @@ class ObserverLinkTest {
                 assertEquals("secret", r.key);
                 assertEquals(Observe.GRID_WIDTH, r.width, "the grid's small picture first");
                 assertEquals(Observe.GRID_FPS, r.fps);
-                assertTrue(r.audio());
+                assertFalse(r.audio(), "no sound mix here: no sound asked (2026-11-25, AG-POWER)");
                 assertTrue(r.videoConfig(), "no config yet: asked for");
                 link.setQuality(new ObserverLink.Quality(1280, 720, 30, 4000));
                 r = receiveRequest(phone, buf, from);
@@ -118,6 +118,51 @@ class ObserverLinkTest {
             assertTrue(stopped, "told the phone it left");
             assertFalse(types.contains(UdpCommon.RcFrame));
             assertFalse(types.contains(UdpCommon.Connect));
+        }
+    }
+
+    /**
+     * 2026-11-25 (test day, AG-POWER): a new picture or sound is asked for at once, as setQuality says - it went with
+     * the next once-a-second ask, up to 2 s on. The map's hover view asks the grid's picture first and its own 480x270
+     * right after it: the phone started its encoder at the grid's size and restarted it a second later. And a view
+     * with no sound mix (the hover, a launch's view) asks the phone for no sound: it dropped every frame of it.
+     */
+    @Test
+    void aChangeIsAskedAtOnceAndAViewWithoutSoundAsksNone() throws Exception {
+        InetAddress local = InetAddress.getLoopbackAddress();
+        try (DatagramSocket phone = new DatagramSocket(0, local)) {
+            phone.setSoTimeout(3000);
+            ObserverLink link = new ObserverLink("MobileAlpha", local, phone.getLocalPort(), "secret", new Video(), null, -1, s -> {});
+            link.start();
+            byte[] buf = new byte[2048];
+            DatagramPacket[] from = new DatagramPacket[1];
+            try {
+                Observe.Request r = receiveRequest(phone, buf, from);
+                assertFalse(r.audio(), "no sound mix here: no sound asked of the phone");
+                Thread.sleep(300);
+                long asked = System.nanoTime();
+                link.setQuality(new ObserverLink.Quality(480, 270, 15, 1000));
+                r = receiveRequest(phone, buf, from);
+                long ms = (System.nanoTime() - asked) / 1_000_000;
+                assertEquals(480, r.width);
+                assertTrue(ms < 400, "asked at once, not with the next round: " + ms + " ms");
+            } finally {
+                link.close();
+            }
+            // a grid's tile, with the sound mix: its sound asked for, as ever
+            de.droiddrone.pc.audio.ObservationAudio mix = new de.droiddrone.pc.audio.ObservationAudio(() -> false, s -> { });
+            ObserverLink tile = new ObserverLink("MobileAlpha", local, phone.getLocalPort(), "secret", new Video(), mix, mix.addSource(), s -> {});
+            tile.start();
+            try {
+                Observe.Request r;
+                do {
+                    r = receiveRequest(phone, buf, from);
+                } while (r == null || r.width != Observe.GRID_WIDTH);
+                assertTrue(r.audio(), "a grid tile asks for its sound");
+            } finally {
+                tile.close();
+                mix.close();
+            }
         }
     }
 

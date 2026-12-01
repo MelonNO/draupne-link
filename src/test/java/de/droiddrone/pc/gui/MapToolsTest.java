@@ -506,6 +506,175 @@ class MapToolsTest {
         assertTrue(MapWindow.searchAreaTooBig(de.droiddrone.pc.map.RadioHorizon.searchRadiusM(60.8, 61.5, 10.0, 11.3)), "70 km across: no mast sees all of it");
     }
 
+    /**
+     * 2026-11-25, the pilot: "add a button to toggle flight tracks should be found under draw". FLIGHT TRACKS is in
+     * DRAW, lit while the map shows the flight lines; a press turns them off (the window told, to keep it), another on.
+     */
+    @Test
+    void flightTracksIsInDrawAndTurnsTheMapsLinesOffAndOn(@TempDir Path dir) {
+        Theme.install();
+        MapView map = map(dir, new MapGraphics(null));
+        MapToolsPanel tools = new MapToolsPanel(map);
+        tools.showGroup(MapToolsPanel.Group.TOOLS, false);
+        assertFalse(inView(tools.flightTracks, tools), "not in TOOLS");
+        tools.showGroup(MapToolsPanel.Group.DRAW, false);
+        assertTrue(inView(tools.flightTracks, tools), "in DRAW");
+        assertEquals("FLIGHT TRACKS", tools.flightTracks.getText());
+        assertNotNull(tools.flightTracks.getToolTipText());
+        java.awt.Insets in = tools.flightTracks.getInsets();
+        int words = tools.flightTracks.getFontMetrics(tools.flightTracks.getFont()).stringWidth(tools.flightTracks.getText());
+        assertTrue(words + in.left + in.right <= MapToolsPanel.BODY_WIDTH - 20, "fits its row: " + (words + in.left + in.right));
+        assertTrue(map.tracksShown(), "on at first, as before");
+        assertEquals(Theme.ACCENT, tools.flightTracks.getBackground(), "lit: shown");
+
+        List<Boolean> told = new java.util.ArrayList<>();
+        tools.onTracksShown(told::add);
+        tools.flightTracks.doClick();
+        assertFalse(map.tracksShown(), "pressed: the map's flight lines off");
+        assertEquals(Theme.BG, tools.flightTracks.getBackground(), "not lit");
+        assertEquals(List.of(false), told, "the window is told, to keep it");
+        tools.flightTracks.doClick();
+        assertTrue(map.tracksShown(), "pressed again: on");
+        assertEquals(Theme.ACCENT, tools.flightTracks.getBackground());
+        assertEquals(List.of(false, true), told);
+
+        tools.setTracksShown(false, false); // as the settings file has it, when the window opens
+        assertFalse(map.tracksShown());
+        assertEquals(Theme.BG, tools.flightTracks.getBackground());
+        assertEquals(2, told.size(), "read, not changed: nothing to keep");
+        assertTrue(MapWindow.tracksShown(null), "never set: on");
+        assertTrue(MapWindow.tracksShown("true"));
+        assertFalse(MapWindow.tracksShown("false"));
+        assertFalse(MapWindow.tracksShown(" FALSE "));
+    }
+
+    /**
+     * FLIGHT TRACKS in the map window: a press is kept in the settings file and the main window's map follows;
+     * PREVIOUS FLIGHTS' ON MAP, asked for while it is off, turns it on again (the flight it fits to is drawn).
+     */
+    /** Q-42 (2026-11-25, the suggestion): EXPORT follows FLIGHT TRACKS - off, no track in the PNG and KML. */
+    @Test
+    void theExportHasTheTrackOnlyWhileFlightTracksShow() {
+        de.droiddrone.pc.map.FlightTrack t = new de.droiddrone.pc.map.FlightTrack(null);
+        long now = System.currentTimeMillis();
+        t.sample(new de.droiddrone.pc.FcTelemetry.Gps(2, 14, 40.0, 80, -1, 0, 59.9139, 10.7522, -1, 45, 0.8, now - 1000), true);
+        t.sample(new de.droiddrone.pc.FcTelemetry.Gps(2, 14, 40.0, 80, -1, 0, 59.9149, 10.7542, -1, 45, 0.8, now), true);
+        assertEquals(t.points().size(), MapWindow.exportedTrack(t, true).size());
+        assertTrue(MapWindow.exportedTrack(t, false).isEmpty());
+        assertTrue(MapWindow.exportedTrack(null, true).isEmpty());
+    }
+
+    @Test
+    void flightTracksIsKeptAndOnMapTurnsItOnAgain(@TempDir Path dir) throws Exception {
+        javax.swing.SwingUtilities.invokeAndWait(Theme::install);
+        List<java.util.Map<String, String>> saved = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<Boolean> mini = new java.util.concurrent.CopyOnWriteArrayList<>();
+        MapWindow[] w = new MapWindow[1];
+        javax.swing.JFrame owner = new javax.swing.JFrame(); // never shown
+        try {
+            javax.swing.SwingUtilities.invokeAndWait(() -> {
+                w[0] = new MapWindow(owner, new TileCache(dir.resolve("tiles"), "test", false), new de.droiddrone.pc.map.Elevation("test", false),
+                        new de.droiddrone.pc.map.Pins(dir.resolve("pins.txt")), new MapGraphics(dir.resolve("graphics.kml")),
+                        de.droiddrone.pc.map.TileSource.KARTVERKET_TOPO, de.droiddrone.pc.map.Coordinates.Format.MGRS, null,
+                        saved::add, s -> { }, f -> { }, () -> { });
+                w[0].setOnTracksShown(mini::add);
+            });
+            java.lang.reflect.Field f = MapWindow.class.getDeclaredField("tools");
+            f.setAccessible(true);
+            MapToolsPanel tools = (MapToolsPanel) f.get(w[0]);
+            assertTrue(w[0].map().tracksShown(), "no setting (no main window): on");
+            javax.swing.SwingUtilities.invokeAndWait(() -> tools.flightTracks.doClick());
+            assertFalse(w[0].map().tracksShown());
+            assertTrue(saved.contains(java.util.Map.of(MapWindow.TRACKS_KEY, "false")), "kept: " + saved);
+            assertEquals(List.of(false), mini, "the main window's map follows");
+
+            Path gpx = de.droiddrone.pc.flights.FlightFiles.gpx(dir, "2026-11-01T10:00:00", 5,
+                    i -> new de.droiddrone.pc.flights.FlightFiles.Pt(59.91 + i * 0.0005, 10.73, 100, true));
+            javax.swing.SwingUtilities.invokeAndWait(() -> w[0].showOldTrackOrClear(gpx));
+            assertTrue(w[0].map().hasOldTrack());
+            assertTrue(w[0].map().tracksShown(), "ON MAP: the flight asked for is drawn");
+            assertEquals(Theme.ACCENT, tools.flightTracks.getBackground(), "and the button lit");
+            List<String> kept = saved.stream().filter(m -> m.containsKey(MapWindow.TRACKS_KEY)).map(m -> m.get(MapWindow.TRACKS_KEY)).toList();
+            assertEquals(List.of("false", "true"), kept, "kept on again");
+            assertEquals(List.of(false, true), mini);
+        } finally {
+            javax.swing.SwingUtilities.invokeAndWait(() -> {
+                if (w[0] != null) w[0].dispose();
+                owner.dispose();
+            });
+        }
+    }
+
+    /**
+     * 2026-11-26 (the pilot: "Include a new flight trace that follows as a flight path that slowly disappears"): FLIGHT
+     * PATHS sits in DRAW right under FLIGHT TRACKS, lit while the map draws the fading lines; a press turns them off -
+     * kept in the settings file under a key of its own, the main window's map following - and FLIGHT TRACKS stays as it is.
+     */
+    @Test
+    void flightPathsSitsUnderFlightTracksAndIsKeptOnItsOwn(@TempDir Path dir) throws Exception {
+        javax.swing.SwingUtilities.invokeAndWait(Theme::install);
+        List<java.util.Map<String, String>> saved = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<Boolean> mini = new java.util.concurrent.CopyOnWriteArrayList<>(), miniTracks = new java.util.concurrent.CopyOnWriteArrayList<>();
+        MapWindow[] w = new MapWindow[1];
+        javax.swing.JFrame owner = new javax.swing.JFrame(); // never shown
+        try {
+            javax.swing.SwingUtilities.invokeAndWait(() -> {
+                w[0] = new MapWindow(owner, new TileCache(dir.resolve("tiles"), "test", false), new de.droiddrone.pc.map.Elevation("test", false),
+                        new de.droiddrone.pc.map.Pins(dir.resolve("pins.txt")), new MapGraphics(dir.resolve("graphics.kml")),
+                        de.droiddrone.pc.map.TileSource.KARTVERKET_TOPO, de.droiddrone.pc.map.Coordinates.Format.MGRS, null,
+                        saved::add, s -> { }, f -> { }, () -> { });
+                w[0].setOnPathsShown(mini::add);
+                w[0].setOnTracksShown(miniTracks::add);
+            });
+            java.lang.reflect.Field f = MapWindow.class.getDeclaredField("tools");
+            f.setAccessible(true);
+            MapToolsPanel tools = (MapToolsPanel) f.get(w[0]);
+            javax.swing.SwingUtilities.invokeAndWait(() -> tools.showGroup(MapToolsPanel.Group.DRAW, false));
+            assertTrue(inView(tools.flightPaths, tools), "in DRAW");
+            assertEquals("FLIGHT PATHS", tools.flightPaths.getText());
+            assertNotNull(tools.flightPaths.getToolTipText());
+            java.awt.Container body = tools.flightTracks.getParent();
+            assertSame(body, tools.flightPaths.getParent());
+            assertEquals(java.util.Arrays.asList(body.getComponents()).indexOf(tools.flightTracks) + 2,
+                    java.util.Arrays.asList(body.getComponents()).indexOf(tools.flightPaths), "the row under FLIGHT TRACKS (a gap between)");
+            java.awt.Insets in = tools.flightPaths.getInsets();
+            int words = tools.flightPaths.getFontMetrics(tools.flightPaths.getFont()).stringWidth(tools.flightPaths.getText());
+            assertTrue(words + in.left + in.right <= MapToolsPanel.BODY_WIDTH - 20, "fits its row: " + (words + in.left + in.right));
+            assertTrue(w[0].map().pathsShown(), "no setting: on");
+            assertEquals(Theme.ACCENT, tools.flightPaths.getBackground(), "lit: shown");
+
+            javax.swing.SwingUtilities.invokeAndWait(() -> tools.flightPaths.doClick());
+            assertFalse(w[0].map().pathsShown(), "pressed: off");
+            assertEquals(Theme.BG, tools.flightPaths.getBackground(), "not lit");
+            assertTrue(saved.contains(java.util.Map.of(MapWindow.PATHS_KEY, "false")), "kept: " + saved);
+            assertEquals(List.of(false), mini, "the main window's map follows");
+            assertTrue(w[0].map().tracksShown(), "FLIGHT TRACKS as it was");
+            assertTrue(miniTracks.isEmpty());
+            assertTrue(saved.stream().noneMatch(m -> m.containsKey(MapWindow.TRACKS_KEY)), "nothing kept for it: " + saved);
+
+            javax.swing.SwingUtilities.invokeAndWait(() -> tools.flightPaths.doClick());
+            assertTrue(w[0].map().pathsShown(), "pressed again: on");
+            assertEquals(Theme.ACCENT, tools.flightPaths.getBackground());
+            List<String> kept = saved.stream().filter(m -> m.containsKey(MapWindow.PATHS_KEY)).map(m -> m.get(MapWindow.PATHS_KEY)).toList();
+            assertEquals(List.of("false", "true"), kept);
+            assertEquals(List.of(false, true), mini);
+
+            javax.swing.SwingUtilities.invokeAndWait(() -> tools.setPathsShown(false, false)); // as the settings file has it
+            assertFalse(w[0].map().pathsShown());
+            assertEquals(Theme.BG, tools.flightPaths.getBackground());
+            assertEquals(2, mini.size(), "read, not changed: nothing to keep");
+            assertEquals("map.paths", MapWindow.PATHS_KEY);
+            assertTrue(MapWindow.pathsShown(null), "never set: on");
+            assertTrue(MapWindow.pathsShown("true"));
+            assertFalse(MapWindow.pathsShown(" FALSE "));
+        } finally {
+            javax.swing.SwingUtilities.invokeAndWait(() -> {
+                if (w[0] != null) w[0].dispose();
+                owner.dispose();
+            });
+        }
+    }
+
     private static boolean inView(java.awt.Component c, java.awt.Container root) {
         for (java.awt.Container p = c.getParent(); p != null; p = p.getParent()) if (p == root) return true;
         return false;

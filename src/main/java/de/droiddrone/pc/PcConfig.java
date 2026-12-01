@@ -335,7 +335,23 @@ public class PcConfig {
     }
 
     public String getIp() { return getString("ip"); }
-    public int getPort() { return getInt("port"); }
+    /**
+     * 2026-11-25 (test day, AG-UI): "port=abc" in the file threw from the main window's constructor - no window, the
+     * app running on without one. A port that is none is the built-in one, said once in the log (as F-025).
+     */
+    public int getPort() {
+        int port = linkInt("port");
+        if (port >= 1 && port <= 65535) return port;
+        int fallback = 6286;
+        try {
+            Properties template = builtIn;
+            if (template == null) builtIn = template = loadTemplate();
+            fallback = Integer.parseInt(template.getProperty("port", "6286").trim());
+        } catch (IOException | NumberFormatException ignored) {
+        }
+        if (badNumbers.add("port")) notes.add("Settings file: port=" + getString("port") + " is no port. Using " + fallback + ".");
+        return fallback;
+    }
     public String getKey() { return getString("key"); }
     public String getJoystickFilter() { return getString("joystick"); }
     static final int SETTINGS_VERSION = 5;

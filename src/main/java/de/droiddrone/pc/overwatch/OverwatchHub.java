@@ -202,11 +202,52 @@ public final class OverwatchHub implements AutoCloseable {
      * name whatever its case - "mobilealpha" left MobileAlpha's old token beside the new one.
      */
     public void watch(String drone, int token, CameraFootprint.Pose pose) {
+        watch(drone, token, pose, true);
+    }
+
+    /** As above; own: a token this PC issued (F-212) - false for another PC's, taken up from its alert. */
+    private void watch(String drone, int token, CameraFootprint.Pose pose, boolean own) {
         boolean again = byToken.containsKey(token);
-        byToken.values().removeIf(w -> w.drone().equalsIgnoreCase(drone) && w.token() != token);
+        long now = now();
+        for (Watched w : new ArrayList<>(byToken.values())) {
+            if (!w.drone().equalsIgnoreCase(drone) || w.token() == token) continue;
+            byToken.remove(w.token(), w);
+            owned.computeIfPresent(w.token(), (k, o) -> new Owned(o.drone(), now)); // F-212: replaced now - still ours a while
+        }
         byToken.put(token, new Watched(drone, token, pose));
         pending.remove(token);
+        if (own) owned(token, drone, now);
         if (!again) words.remove(id(drone)); // a new overwatch: the last one's word is over
+    }
+
+    /** F-212: this PC issued the token now; the ones long out of force and of the queue are forgotten. */
+    private void owned(int token, String drone, long now) {
+        owned.entrySet().removeIf(e -> now - e.getValue().at() > OWN_TOKEN_MS && !byToken.containsKey(e.getKey())
+                && !pending.containsKey(e.getKey()));
+        owned.put(token, new Owned(drone, now));
+    }
+
+    /**
+     * F-212 (2026-11-26, the pilot's SITL session: "MobileNovember: overwatch set by another PC" after two OVERWATCH
+     * requests from this PC - the LINK card's, then the BTR scenario's; a packet with the older token came after the
+     * newer one was in force, was taken for another PC's overwatch, and replaced it): every token this PC issued (watch,
+     * expect) is its own for {@link #OWN_TOKEN_MS} after it last stood - in force, expected, replaced or dropped. A packet
+     * with one is this drone's overwatch, nothing said, the token in force kept.
+     */
+    static final long OWN_TOKEN_MS = 10 * 60_000L;
+
+    private record Owned(String drone, long at) {}
+
+    private final Map<Integer, Owned> owned = new ConcurrentHashMap<>();
+
+    /** F-212: the drone's overwatch for a token this PC issued lately, or null (none, or long ago). */
+    private Watched ownedLately(int token, long now) {
+        Owned o = token == 0 ? null : owned.get(token);
+        if (o == null || now - o.at() > OWN_TOKEN_MS) return null;
+        Watched now0 = null; // the drone's overwatch as it stands here: its name and its camera's view
+        for (Watched w : byToken.values()) if (w.drone().equalsIgnoreCase(o.drone())) now0 = w;
+        if (now0 == null) for (Watched w : pending.values()) if (w.drone().equalsIgnoreCase(o.drone())) now0 = w;
+        return new Watched(now0 != null ? now0.drone() : o.drone(), token, now0 != null ? now0.pose() : null);
     }
 
     /**
@@ -217,6 +258,7 @@ public final class OverwatchHub implements AutoCloseable {
     public void expect(String drone, int token, CameraFootprint.Pose pose) {
         if (byToken.containsKey(token)) return;
         pending.put(token, new Watched(drone, token, pose));
+        owned(token, drone, now()); // F-212: this PC's own
     }
 
     /** Whether this token waits for its phone ({@link #expect}). */
@@ -227,6 +269,8 @@ public final class OverwatchHub implements AutoCloseable {
     /** The queued OVERWATCH was dropped untaken: its token is forgotten, the one in force stays. */
     public void unexpect(int token) {
         pending.remove(token);
+        long now = now();
+        owned.computeIfPresent(token, (k, o) -> new Owned(o.drone(), now)); // F-212: dropped now - its phone may have it
     }
 
     /**
@@ -292,6 +336,7 @@ public final class OverwatchHub implements AutoCloseable {
         for (Watched w : new ArrayList<>(pending.values())) {
             if (w.drone().equalsIgnoreCase(from)) pending.replace(w.token(), w, new Watched(to, w.token(), w.pose()));
         }
+        owned.replaceAll((k, o) -> o.drone().equalsIgnoreCase(from) ? new Owned(to, o.at()) : o); // F-212
         Word word = words.remove(id(from));
         if (word != null) words.put(id(to), word);
         task(() -> {
@@ -376,6 +421,7 @@ public final class OverwatchHub implements AutoCloseable {
      */
     public void drop(String drone) {
         forget(drone);
+        owned.values().removeIf(o -> o.drone().equalsIgnoreCase(drone)); // F-212: gone altogether - no token of it ours
         task(() -> {
             Session s = sessions.remove(drone);
             if (s != null) {
@@ -496,6 +542,7 @@ public final class OverwatchHub implements AutoCloseable {
             // 1.0.64: the phone took the queued OVERWATCH - its packets say so before FLEET hears it
             known0 = byToken.get(token);
         }
+        if (known0 == null) known0 = ownedLately(token, now()); // F-212: an earlier token of this PC's - ours, nothing said
         if (known0 == null) {
             // 1.0.64 (the pilot: alerts go to "every pc"; phone app pc.50 sends them to each PC that knows it): an
             // alert of an overwatch another PC set, from a phone of ours at its own address - taken up here too
@@ -504,7 +551,7 @@ public final class OverwatchHub implements AutoCloseable {
             OverwatchProtocol.Alert a = OverwatchProtocol.readAlert(d, d.length);
             java.util.function.BiPredicate<String, InetAddress> known = ourPhone;
             if (a == null || a.name == null || a.name.isEmpty() || known == null || !known.test(a.name, from)) return;
-            watch(a.name, token, null);
+            watch(a.name, token, null, false); // another PC's token: never one of this PC's own (F-212)
             known0 = byToken.get(token);
             log(a.name + ": overwatch set by another PC - its alerts come here too.");
         }

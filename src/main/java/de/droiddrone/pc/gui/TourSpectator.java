@@ -27,6 +27,11 @@ final class TourSpectator implements AutoCloseable {
     private Fleet ownFleet;
     private Fleet fleet;
     private VirtualPilotPc pilot;
+    /** 2026-11-27 Q-99 demo, shared world: it didn't start (no free PC name, the pilot's own fleet open, its drone not up). */
+    boolean failed() {
+        return failed;
+    }
+
     /** The virtual pilot PC's name: a free PC name, chosen at the start (a made-up one was never filed). */
     private volatile String pilotName;
     /** Every name this part brought, once up (the pilot PC's own drone is gone again when it observes). */

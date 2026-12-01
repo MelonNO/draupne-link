@@ -63,7 +63,7 @@ final class CopyableText extends JTextField {
     private void copyToClipboard() {
         String text = copyText();
         if (text.isEmpty() || text.equals("-")) return;
-        ClipboardCopy.copy(text, this, null); // F-114: a busy clipboard is said
+        ClipboardCopy.copy(text, this, null); // F-114: a busy clipboard is said; Q-73: through the door
     }
 
     /** Text and colour, only when they change (like MainWindow.setLabel); the tooltip shows the whole line. */

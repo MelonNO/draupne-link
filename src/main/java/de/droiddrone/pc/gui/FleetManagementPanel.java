@@ -46,6 +46,19 @@ final class FleetManagementPanel extends JPanel {
     interface Actions {
         void mode(String phone, int mode, int intervalMin);
 
+        /**
+         * F-176 (2026-11-26): the same, with the control pressed (a mode's button, or EVERY) - a refusal is said there:
+         * it shakes, the words under it, in this window (FLEET's DEEP SLEEP and OVERWATCH on the drone flown here shook
+         * the LINK card's button, in the main window; a refusal's words went under the whole panel).
+         */
+        default void mode(String phone, int mode, int intervalMin, JComponent pressed) {
+            mode(phone, mode, intervalMin);
+        }
+
+        /** F-176: a press refused here (the mode it is in, the card's "not now"): its line for the log. */
+        default void refused(String phone, String word, String text) {
+        }
+
         void clips(String phone);
 
         void cancel(String phone);
@@ -65,6 +78,11 @@ final class FleetManagementPanel extends JPanel {
         /** Right-click on an OUT OF ACTION drone: the mark off again. */
         default void clearOutOfAction(String phone) {
         }
+
+        /** Fleet G1: the right-click's FOLLOW GROUP items for this drone (none by default). */
+        default java.util.List<javax.swing.JMenuItem> fleetItems(String phone) {
+            return java.util.List.of();
+        }
     }
 
     /**
@@ -75,18 +93,59 @@ final class FleetManagementPanel extends JPanel {
         return kind == MapView.Kind.OUT_OF_ACTION ? "Clear OUT OF ACTION" : "Mark OUT OF ACTION";
     }
 
-    static final int BODY_WIDTH = 340;
+    /** 2026-11-24 (the pilot: "put the height and status as a new column"): 40 px wider for HEIGHT and STATE. */
+    static final int BODY_WIDTH = 390;
     /** A row's height when there is room, and the least it shrinks to before the list scrolls. */
-    static final int ROW = 30, MIN_ROW = 21;
+    // 2026-11-24 (the pilot: "Increase the size of the state icons in the fleet management as the add-on icons are too
+    // small to see"): taller rows for a ~23 px sign and ~12 px badges; ten still fit without scrolling (rows shrink to 21
+    // on a small screen, as before: 1093 x 584 leaves 223 px for ten and the list's margins)
+    static final int ROW = 36, MIN_ROW = 21;
     private static final int TAB_WIDTH = 26;
     private static final int MS = 220;
     /** CHECK EVERY's choices, as the LINK card has them: 0 (always listening), 1, 2, 5 min. */
     private static final int[] INTERVALS = {SleepCheck.ALWAYS, 1, 2, 5};
     // a row's columns (x from its left edge); the header names them at the same places
-    private static final int NAME_X = 28, QUEUED_X = 124, DRONE_X = 166, PHONE_X = 216, HEARD_X = 254, NEXT_CX = 302;
+    // 2026-11-24 (the pilot: "resize the size for each now that the list don't need to list phone on each"): names are
+    // short now ("Alpha"), so the NAME column shrank and HEIGHT (right-aligned at HEIGHT_RIGHT) and STATE came in
+    private static final int SIGN_CX = 19, NAME_X = 40, QUEUED_X = 86, HEIGHT_RIGHT = 140, STATE_X = 146, DRONE_X = 228,
+            PHONE_X = 274, HEARD_X = 309, NEXT_CX = 357;
 
     private final Actions actions;
-    private final JButton tab = new Tab();
+    private final JButton tab = new Tab("FLEET", () -> this.open);
+    /**
+     * GROUP FLIGHT (2026-11-24, the pilot): its tab at the top of the list's left edge - there only while FLEET is out -
+     * and its panel left of it when pressed. None without a fleet ({@link #setGroupPanel}).
+     */
+    private final JButton groupTab = new Tab("GROUP FLIGHT", () -> this.groupOpen);
+    private final JPanel groupSide = new JPanel(new BorderLayout());
+    private GroupFlightPanel group;
+    private boolean groupOpen;
+    /**
+     * GROUP FLIGHT slides out as FLEET does (2026-11-24, the pilot: "an animation of the side window opening"): how far
+     * it is out (0 - 1), its slide's start and ends. The panel is laid at its full width, its right edge at the tab, and
+     * shown as far as it is out.
+     */
+    private float groupShown, groupFrom, groupTo;
+    private long groupSlideStart;
+    private final Timer groupSlide = new Timer(15, e -> groupTick());
+    private final JPanel groupHolder = new JPanel(null) {
+        @Override
+        public Dimension getPreferredSize() {
+            return new Dimension(Math.round(GroupFlightPanel.WIDTH * eased(groupShown)), 10);
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public void doLayout() {
+            GroupFlightPanel g = group;
+            if (g != null) g.setBounds(getWidth() - GroupFlightPanel.WIDTH, 0, GroupFlightPanel.WIDTH, getHeight());
+        }
+    };
+    private List<FleetCards.Card> lastCards = List.of();
     private final Rows list = new Rows();
     private final JScrollPane scroll;
     private final JComponent empty;
@@ -144,10 +203,13 @@ final class FleetManagementPanel extends JPanel {
                     g.setFont(Theme.headingFont(11f));
                     g.setColor(Theme.MUTED);
                     g.drawString(n, getWidth() - 2 - g.getFontMetrics().stringWidth(n), fm.getAscent());
-                    // the columns' names, over the rows
-                    g.setFont(Theme.headingFont(8f));
+                    // the columns' names, over the rows (9 pt: 8 was hard to read, 2026-11-24)
+                    g.setFont(Theme.headingFont(9f));
                     int y = getHeight() - 3;
-                    g.drawString("PHONE", NAME_X, y);
+                    g.drawString("NAME", NAME_X, y);
+                    String height = "HEIGHT";
+                    g.drawString(height, HEIGHT_RIGHT - g.getFontMetrics().stringWidth(height), y);
+                    g.drawString("STATE", STATE_X, y);
                     g.drawString("DRONE", DRONE_X, y);
                     g.drawString("BATT", PHONE_X, y);
                     g.drawString("HEARD", HEARD_X, y);
@@ -204,7 +266,7 @@ final class FleetManagementPanel extends JPanel {
         JPanel body = new JPanel(new BorderLayout()) {
             @Override
             public Dimension getPreferredSize() {
-                return new Dimension(Math.round(BODY_WIDTH * eased(shown)), 10);
+                return new Dimension(Math.round(fullWidth() * eased(shown)), 10);
             }
 
             @Override
@@ -219,7 +281,24 @@ final class FleetManagementPanel extends JPanel {
         inner.add(scroll, BorderLayout.CENTER);
         inner.add(strip, BorderLayout.SOUTH);
         inner.setPreferredSize(new Dimension(BODY_WIDTH, 10));
-        body.add(inner, BorderLayout.WEST);
+        // GROUP FLIGHT left of the list: its tab at the top of the edge, its panel (when open) left of the tab
+        JPanel row = new JPanel(new BorderLayout());
+        row.setOpaque(false);
+        groupSide.setOpaque(false);
+        groupSide.setVisible(false);
+        groupHolder.setOpaque(false);
+        groupSide.add(groupHolder, BorderLayout.CENTER);
+        groupSlide.setRepeats(true);
+        JPanel tabColumn = new JPanel(new BorderLayout());
+        tabColumn.setOpaque(false);
+        groupTab.setPreferredSize(new Dimension(TAB_WIDTH, GROUP_TAB_HEIGHT));
+        groupTab.setToolTipText("Group flight: who is in the group, heights, floor, design, reserves");
+        groupTab.addActionListener(e -> setGroupOpen(!groupOpen));
+        tabColumn.add(groupTab, BorderLayout.NORTH);
+        groupSide.add(tabColumn, BorderLayout.EAST);
+        row.add(groupSide, BorderLayout.WEST);
+        row.add(inner, BorderLayout.CENTER);
+        body.add(row, BorderLayout.WEST);
         add(body, BorderLayout.CENTER);
         slide.setRepeats(true);
         list.add(empty);
@@ -228,6 +307,101 @@ final class FleetManagementPanel extends JPanel {
 
     boolean isOpen() {
         return open;
+    }
+
+    static final int GROUP_TAB_HEIGHT = 124;
+
+    /** The body's width fully out: the list, and GROUP FLIGHT's tab and panel when there is a fleet. */
+    private int fullWidth() {
+        if (group == null) return BODY_WIDTH;
+        return BODY_WIDTH + TAB_WIDTH + Math.round(GroupFlightPanel.WIDTH * eased(groupShown));
+    }
+
+    /** GROUP FLIGHT's panel (the window's fleet); its tab shows from now on, at the list's left edge. */
+    void setGroupPanel(GroupFlightPanel p) {
+        if (group != null) groupHolder.remove(group);
+        group = p;
+        if (p != null) {
+            // a drone's name clicked in GROUP FLIGHT: as its row's click here - selected, its strip, on the map (the pilot)
+            p.setOnPick(phone -> {
+                String row = rowName(phone);
+                if (row != null) select(row);
+                actions.picked(row != null ? row : phone);
+            });
+            p.setVisible(groupOpen || groupShown > 0);
+            groupHolder.add(p);
+            p.refresh(lastCards);
+        }
+        groupSide.setVisible(p != null);
+        revalidate();
+        repaint();
+    }
+
+    GroupFlightPanel groupPanel() {
+        return group;
+    }
+
+    boolean isGroupOpen() {
+        return groupOpen;
+    }
+
+    /** GROUP FLIGHT's panel out (left of the list) or in, sliding; FLEET itself stays as it is. */
+    void setGroupOpen(boolean on) {
+        setGroupOpen(on, true);
+    }
+
+    void setGroupOpen(boolean on, boolean animate) {
+        if (group == null) on = false;
+        groupOpen = on;
+        if (group != null) {
+            if (on) {
+                group.setVisible(true); // shown from the first step of its slide
+                group.refresh(lastCards);
+            }
+        }
+        groupTab.repaint();
+        groupFrom = groupShown;
+        groupTo = on ? 1 : 0;
+        if (!animate || group == null) {
+            groupShown = groupTo;
+            groupSlide.stop();
+            groupSlid();
+            return;
+        }
+        groupSlideStart = System.currentTimeMillis();
+        groupSlide.start();
+    }
+
+    private void groupTick() {
+        float t = Math.min(1, (System.currentTimeMillis() - groupSlideStart) / (float) MS);
+        groupShown = groupFrom + (groupTo - groupFrom) * t;
+        if (t >= 1) groupSlide.stop();
+        groupSlid();
+    }
+
+    /** After a step: the panel hidden once fully in, the widths laid out again. */
+    private void groupSlid() {
+        if (group != null && groupShown <= 0 && !groupOpen) group.setVisible(false);
+        groupHolder.revalidate();
+        revalidate();
+        repaint();
+    }
+
+    /** GROUP FLIGHT's slide to its end at once (tests). */
+    void finishGroupSlide() {
+        if (!groupSlide.isRunning()) return;
+        groupSlide.stop();
+        groupShown = groupTo;
+        groupSlid();
+    }
+
+    /** How far GROUP FLIGHT is out, 0 - 1 (tests). */
+    float groupShown() {
+        return groupShown;
+    }
+
+    JComponent groupTab() {
+        return groupTab;
     }
 
     private JPanel head;
@@ -292,6 +466,8 @@ final class FleetManagementPanel extends JPanel {
 
     /** The cards now (Swing thread): rows kept by name, new ones added, gone ones taken out. */
     void setCards(List<FleetCards.Card> cards) {
+        lastCards = cards;
+        if (group != null && groupOpen && open) group.refresh(cards); // GROUP FLIGHT: refreshed with the cards, while shown
         count = cards.size();
         boolean changed = cards.size() != views.size();
         List<String> names = new ArrayList<>();
@@ -381,13 +557,20 @@ final class FleetManagementPanel extends JPanel {
         if (selected == null) return;
         FleetCards.Card c = selectedCard();
         if (c == null) return;
+        String word = mode < 0 ? "PILOTED" : PowerController.modeWord(mode);
         if (c.note() != null) {
-            NotPossible.say(b, "NOT NOW", c.note());
+            // 2026-11-26 (F-218): a drone with no phone app is never "not now": it can't
+            NotPossible.say(b, FleetCards.FLEET_ONLY.equals(c.note()) ? "NO PHONE APP" : "NOT NOW", c.note());
+            actions.refused(selected, word, c.note()); // F-176: and in the log
             return;
         }
         if (isCurrent(c, mode)) {
-            String word = mode < 0 ? "PILOTED" : PowerController.modeWord(mode);
-            NotPossible.say(b, "ALREADY " + word, selected + " is " + (mode < 0 ? "flown from this PC" : "in " + word) + " already.");
+            String text = selected + " is " + (mode < 0 ? "flown from this PC" : "in " + word) + " already.";
+            NotPossible.say(b, "ALREADY " + word, text);
+            actions.refused(selected, word, text);
+            // F-199 (2026-11-26): the same mode queued again meanwhile (pressed before its card showed it) goes too -
+            // it was left queued, and taken again a minute later
+            if (mode >= 0 && isQueued(c, mode)) actions.cancel(selected);
             return;
         }
         if (mode >= 0 && isQueued(c, mode)) {
@@ -395,7 +578,7 @@ final class FleetManagementPanel extends JPanel {
             return;
         }
         if (mode < 0) actions.connect(selected);
-        else actions.mode(selected, mode, interval(mode));
+        else actions.mode(selected, mode, interval(mode), b); // F-176: a refusal is said at b
     }
 
     /** The mode it is in, as confirmed: PILOTED (-1) while this PC flies it, else its badge's. */
@@ -425,7 +608,8 @@ final class FleetManagementPanel extends JPanel {
         FleetCards.Card c = selectedCard();
         // a sleeping phone gets the new interval at its next check-in; an awake one keeps it for the next press
         if (c != null && c.note() == null && ("ASLEEP".equals(c.badge()) || "OVERWATCH".equals(c.badge()))) {
-            actions.mode(selected, "OVERWATCH".equals(c.badge()) ? ControlLink.POWER_OVERWATCH : ControlLink.POWER_DEEP_SLEEP, next);
+            // F-176: a refusal is said at EVERY, the control changed
+            actions.mode(selected, "OVERWATCH".equals(c.badge()) ? ControlLink.POWER_OVERWATCH : ControlLink.POWER_DEEP_SLEEP, next, every);
         }
     }
 
@@ -466,6 +650,15 @@ final class FleetManagementPanel extends JPanel {
     private static void mark(JButton b, FleetCards.Card c, int mode) {
         b.setEnabled(c != null);
         b.setBackground(Theme.BG);
+        // 2026-11-26 (F-218): a drone with no phone app (the lab's fleet-only drones) - PILOTED and every mode grey, the
+        // reason on them; still pressable, as every button here (2026-11-10): a press shakes and says it
+        if (c != null && FleetCards.FLEET_ONLY.equals(c.note())) {
+            b.setForeground(Theme.MUTED);
+            b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.LINE, 1),
+                    BorderFactory.createEmptyBorder(2, 1, 2, 1)));
+            b.setToolTipText(FleetCards.FLEET_ONLY);
+            return;
+        }
         boolean current = isCurrent(c, mode), queued = mode >= 0 && isQueued(c, mode);
         b.setForeground(current ? Theme.MUTED : queued ? Theme.WARN : Theme.ACCENT);
         b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(current ? Theme.LINE : queued ? Theme.WARN : Theme.ACCENT, 1),
@@ -574,6 +767,7 @@ final class FleetManagementPanel extends JPanel {
         RowView(String phone) {
             this.phone = phone;
             setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+            setToolTipText(""); // asked for at each hover: getToolTipText
             addMouseListener(new java.awt.event.MouseAdapter() {
                 @Override
                 public void mousePressed(java.awt.event.MouseEvent e) {
@@ -589,19 +783,31 @@ final class FleetManagementPanel extends JPanel {
             });
         }
 
+        /** Over HEIGHT and STATE: the whole state word (cut on the row when long). */
+        @Override
+        public String getToolTipText(java.awt.event.MouseEvent e) {
+            if (e == null || e.getX() < HEIGHT_RIGHT - 34 || e.getX() >= DRONE_X) return null;
+            return flightTip(card);
+        }
+
         /** Right-click: Mark OUT OF ACTION on any drone, Clear OUT OF ACTION on a marked one. */
         private void outOfActionMenu(java.awt.event.MouseEvent e) {
             FleetCards.Card c = card;
             String choice = c == null ? null : outOfActionChoice(c.kind());
-            if (choice == null) return;
+            java.util.List<javax.swing.JMenuItem> fleet = actions.fleetItems(phone); // fleet G1: FOLLOW GROUP
+            if (choice == null && fleet.isEmpty()) return;
             javax.swing.JPopupMenu menu = TacticalCombo.menu();
             menu.setBackground(Theme.PANEL_2);
-            javax.swing.JMenuItem item = new javax.swing.JMenuItem(choice + ": " + phone);
-            item.addActionListener(a -> {
-                if (c.kind() == MapView.Kind.OUT_OF_ACTION) actions.clearOutOfAction(phone);
-                else actions.markOutOfAction(phone);
-            });
-            menu.add(item);
+            for (javax.swing.JMenuItem f : fleet) menu.add(f);
+            if (!fleet.isEmpty() && choice != null) menu.addSeparator();
+            if (choice != null) {
+                javax.swing.JMenuItem item = new javax.swing.JMenuItem(choice + ": " + phone);
+                item.addActionListener(a -> {
+                    if (c.kind() == MapView.Kind.OUT_OF_ACTION) actions.clearOutOfAction(phone);
+                    else actions.markOutOfAction(phone);
+                });
+                menu.add(item);
+            }
             menu.show(this, e.getX(), e.getY());
         }
 
@@ -630,53 +836,65 @@ final class FleetManagementPanel extends JPanel {
         g.setColor(selected ? Theme.ACCENT : kc);
         g.fillRect(0, 1, 3, h - 2);
         int cy = h / 2;
-        // the sign, a little smaller than on the map
-        AffineTransform saved = g.getTransform();
-        double s = Math.min(0.8, (h - 6) / 18.0);
-        g.translate(15, cy);
-        g.scale(s, s);
-        MapView.paintNetSign(g, c.kind(), c.blind() ? Theme.WARN : kc, 0, 0);
-        if (c.blind()) MapView.paintBlind(g, 0, 0); // 1.0.64: overwatching, seeing nothing - the eye crossed out
-        g.setTransform(saved);
-        // the name; VIRTUAL as a small yellow V
-        // 1.0.71 (the test bench's F-014: "MobileYankee" stood there as "MobileYank."): the name has the queued sign's
-        // room while nothing is queued, and is set a little smaller before it is cut
+        // the sign, a little smaller than on the map: the pilot's SIGNAL icons (2026-11-24) with their corner badges -
+        // SAFE TO AUTOLAUNCH, LOW BATTERY, CHECK-IN OVERDUE or LISTENING, VIRTUAL
+        double s = signScale(h);
+        DroneIcons.paintSign(g, FleetCards.sign(c), SIGN_CX, cy, s, Double.NaN, FleetCards.signColor(c));
+        if (c.blind()) { // 1.0.64: overwatching, seeing nothing - the eye crossed out
+            AffineTransform saved = g.getTransform();
+            g.translate(SIGN_CX, cy);
+            g.scale(s, s);
+            MapView.paintBlind(g, 0, 0);
+            g.setTransform(saved);
+        }
+        // the badges big enough to tell at a glance (~12 px), their corners a little in so they stay on the row
+        DroneIcons.paintBadges(g, FleetCards.badges(c), SIGN_CX, cy, badgeScale(h), s * 0.8);
+        // the name - "Alpha", not "MobileAlpha" (2026-11-24, the pilot) - with the queued sign's room while nothing is
+        // queued, set a little smaller before it is cut (1.0.71, the test bench's F-014)
         MapView.Kind q = c.queuedKind();
+        String shown = DroneNames.list(c.name());
         float size = h < 26 ? 11f : 12f;
         g.setFont(Theme.headingFont(size));
         FontMetrics fm = g.getFontMetrics();
         int base = cy + fm.getAscent() / 2 - 2;
         int room = nameRoom(q != null, c.virtual());
-        while (size > 9.5f && fm.stringWidth(c.name()) > room) {
+        while (size > 9.5f && fm.stringWidth(shown) > room) {
             size -= 0.5f;
             g.setFont(Theme.headingFont(size));
             fm = g.getFontMetrics();
         }
-        String name = fit(c.name(), fm, room);
         g.setColor(Theme.TEXT);
-        g.drawString(name, NAME_X, base);
-        if (c.virtual()) {
-            g.setFont(Theme.headingFont(8f));
-            g.setColor(Theme.WARN);
-            g.drawString("V", NAME_X + fm.stringWidth(name) + 3, base);
+        g.drawString(fit(shown, fm, room), NAME_X, base);
+        // HEIGHT and STATE, columns of their own (2026-11-24, the pilot); a long state word cut with "." - the row's
+        // tooltip has it whole
+        g.setFont(Theme.headingFont(10f));
+        FontMetrics hm = g.getFontMetrics();
+        String height = heightText(c.heightM());
+        g.setColor(Double.isNaN(c.heightM()) ? Theme.MUTED : Theme.TEXT);
+        g.drawString(height, HEIGHT_RIGHT - hm.stringWidth(height), cy + hm.getAscent() / 2 - 1);
+        if (c.state() != null) {
+            g.setFont(Theme.headingFont(9.5f));
+            FontMetrics sm = g.getFontMetrics();
+            if (sm.stringWidth(c.state()) > STATE_ROOM) { // a little smaller before it is cut - never under 9 pt
+                g.setFont(Theme.headingFont(9f));
+                sm = g.getFontMetrics();
+            }
+            g.setColor(Theme.TEXT);
+            g.drawString(fit(c.state(), sm, STATE_ROOM), STATE_X, cy + sm.getAscent() / 2 - 1);
         }
         // the queued mode: a yellow arrow to its sign, and how long ago it was queued (2026-11-10, the pilot)
         if (q != null) {
             g.setColor(Theme.WARN);
             java.awt.geom.Path2D arrow = new java.awt.geom.Path2D.Double();
-            arrow.moveTo(QUEUED_X, cy - 4);
-            arrow.lineTo(QUEUED_X + 6, cy);
-            arrow.lineTo(QUEUED_X, cy + 4);
+            arrow.moveTo(QUEUED_X, cy - 5);
+            arrow.lineTo(QUEUED_X + 7, cy);
+            arrow.lineTo(QUEUED_X, cy + 5);
             arrow.closePath();
             g.fill(arrow);
-            AffineTransform before = g.getTransform();
-            g.translate(QUEUED_X + 13, cy);
-            g.scale(s * 0.75, s * 0.75);
-            MapView.paintNetSign(g, q, kindColor(q), 0, 0);
-            g.setTransform(before);
-            g.setFont(Theme.headingFont(8f));
+            DroneIcons.paintSign(g, DroneIcons.of(q, false, false, false), QUEUED_X + 17, cy, s * 0.72, Double.NaN);
+            g.setFont(Theme.headingFont(9f));
             g.setColor(Theme.WARN);
-            g.drawString(FleetCards.queuedAgo(c.queuedAgoMs()), QUEUED_X + 20, cy + g.getFontMetrics().getAscent() / 2 - 1);
+            g.drawString(FleetCards.queuedAgo(c.queuedAgoMs()), QUEUED_X + 26, cy + g.getFontMetrics().getAscent() / 2 - 1);
         }
         // the drone's volts per cell and the phone's battery: a number over a thin gauge
         g.setFont(Theme.headingFont(10f));
@@ -693,9 +911,34 @@ final class FleetManagementPanel extends JPanel {
         ring(g, NEXT_CX, cy, Math.max(8, Math.min(11, h / 2 - 2)), c);
     }
 
-    /** The width a row's name may take: up to the queued mode's sign, or - nothing queued - up to the DRONE figure. */
+    /** The sign's scale on a row this high: about 23 px across on a full row, smaller as rows shrink. */
+    static double signScale(int h) {
+        return Math.max(0.75, Math.min(1.25, (h - 8) / 22.0));
+    }
+
+    /** The badges' scale on a row this high: about 12 px across on a full row (9.6 units at 1.25). */
+    static double badgeScale(int h) {
+        return Math.max(0.85, Math.min(1.25, (h - 6) / 24.0));
+    }
+
+    /** The STATE column's width: up to the DRONE figure. */
+    static final int STATE_ROOM = DRONE_X - 6 - STATE_X;
+
+    /** The width a row's name may take: up to the queued mode's sign, or - nothing queued - up to the HEIGHT column. */
     static int nameRoom(boolean queued, boolean virtual) {
-        return (queued ? QUEUED_X : DRONE_X - 6) - NAME_X - (virtual ? 12 : 2);
+        return (queued ? QUEUED_X : HEIGHT_RIGHT - 34) - NAME_X - 2; // VIRTUAL is a badge on the sign now, not a "V" here
+    }
+
+    /** "62 M", "-" when not known. */
+    static String heightText(double m) {
+        return Double.isNaN(m) ? "-" : Math.round(m) + " M";
+    }
+
+    /** A row's tooltip: its name, height and whole state word - null when there is neither height nor state. */
+    static String flightTip(FleetCards.Card c) {
+        if (c == null || Double.isNaN(c.heightM()) && c.state() == null) return null;
+        String h = Double.isNaN(c.heightM()) ? null : heightText(c.heightM());
+        return DroneNames.list(c.name()) + (h == null ? "" : "  " + h) + (c.state() == null ? "" : "  " + c.state());
     }
 
     /** A text cut to its room, with "." when cut. */
@@ -839,10 +1082,17 @@ final class FleetManagementPanel extends JPanel {
         g.setFont(Theme.headingFont(12f));
         FontMetrics fm = g.getFontMetrics();
         g.setColor(Theme.TEXT);
-        g.drawString(c.name(), 0, fm.getAscent());
-        int x = fm.stringWidth(c.name()) + 8;
+        String shown = DroneNames.list(c.name()); // "Alpha" (2026-11-24, the pilot)
+        g.drawString(shown, 0, fm.getAscent());
+        int x = fm.stringWidth(shown) + 8;
         g.setFont(Theme.headingFont(10f));
         FontMetrics bf = g.getFontMetrics();
+        // fleet PRD AP-1 / GU-1: the drone's flight controller type, as last connected (ARDU / BTFL)
+        if (c.fc() != null) {
+            g.setColor(Theme.MUTED);
+            g.drawString(c.fc(), x, fm.getAscent());
+            x += bf.stringWidth(c.fc()) + 8;
+        }
         // 1.0.64: "OVERWATCH - BLIND" in the warning colour while its camera gives the motion detection no pictures
         String badge = c.badgeText();
         g.setColor(c.blind() ? Theme.WARN : kindColor(c.kind()));
@@ -910,8 +1160,12 @@ final class FleetManagementPanel extends JPanel {
 
     /** The FLEET tab: its title written upwards, a chevron pointing the way it goes; lit while out. */
     private final class Tab extends JButton {
-        Tab() {
-            super("FLEET");
+        private final java.util.function.BooleanSupplier on;
+
+        /** on: its panel is out (the arrow points back, the tab lit). */
+        Tab(String text, java.util.function.BooleanSupplier on) {
+            super(text);
+            this.on = on;
             setPreferredSize(new Dimension(TAB_WIDTH, 10));
             setFocusable(false);
             setContentAreaFilled(false);
@@ -925,7 +1179,8 @@ final class FleetManagementPanel extends JPanel {
             Graphics2D g = Theme.smooth((Graphics2D) graphics.create());
             try {
                 int w = getWidth(), h = getHeight();
-                boolean hot = getModel().isRollover() || open;
+                boolean out = on.getAsBoolean();
+                boolean hot = getModel().isRollover() || out;
                 g.setColor(hot ? Theme.PANEL_2 : Theme.PANEL);
                 g.fillRect(0, 0, w, h);
                 g.setColor(hot ? Theme.ACCENT : Theme.LINE);
@@ -942,7 +1197,7 @@ final class FleetManagementPanel extends JPanel {
                 g.setColor(Theme.ACCENT);
                 g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
                 int cx = w / 2, cy = 14;
-                if (open) { // > : it folds back to the right
+                if (out) { // > : it folds back to the right
                     g.drawLine(cx - 3, cy - 4, cx + 2, cy);
                     g.drawLine(cx + 2, cy, cx - 3, cy + 4);
                 } else { // < : it slides out to the left

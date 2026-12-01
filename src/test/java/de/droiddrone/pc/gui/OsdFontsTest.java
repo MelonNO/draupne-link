@@ -18,7 +18,8 @@ class OsdFontsTest {
         assertSame(Theme.monoFont(Font.BOLD, 18f), Theme.monoFont(Font.BOLD, 18f));
         assertNotSame(Theme.monoFont(Font.BOLD, 18f), Theme.monoFont(Font.PLAIN, 18f));
         assertNotSame(Theme.font(Font.PLAIN, 18f), Theme.monoFont(Font.PLAIN, 18f));
-        assertEquals(18f, Theme.monoFont(Font.PLAIN, 18f).getSize2D());
+        // JetBrains Mono is set to Consolas' capital height (Theme.MONO_SCALE): 18 asked looks as 18 did
+        assertEquals(18f * Theme.MONO_SCALE, Theme.monoFont(Font.PLAIN, 18f).getSize2D(), 1e-4f);
         for (int i = 0; i < Theme.FONT_CACHE * 3; i++) Theme.headingFont(10f + i / 100f); // a window resized step by step
         assertSame(Theme.headingFont(14.5f), Theme.headingFont(14.5f), "still right after many sizes (the oldest went)");
     }

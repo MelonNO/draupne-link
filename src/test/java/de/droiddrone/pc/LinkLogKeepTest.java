@@ -214,4 +214,19 @@ class LinkLogKeepTest {
         assertFalse(kept.test(alone));
         assertFalse(kept.test(dir("logs").resolve("link-20010109-000000.csv")), "a log that isn't there");
     }
+
+    /**
+     * 2026-11-26 (the pilot's session): two connections in the same second - DISCARD LEAD's hand-overs 0.6 s apart - got
+     * one file name, and the second log overwrote the first. Each its own file now.
+     */
+    @Test
+    void twoLogsOpenedInTheSameSecondKeepTwoFiles(@TempDir Path dir) throws IOException {
+        Path first = LinkLog.freshFile(dir);
+        Files.writeString(first, "first");
+        Path second = LinkLog.freshFile(dir);
+        assertNotEquals(first, second, "a taken name is not reused");
+        assertTrue(second.getFileName().toString().matches("link-\\d{8}-\\d{6}(-2)?\\.csv"), second.toString());
+        Files.writeString(second, "second");
+        assertEquals("first", Files.readString(first), "the first log is kept");
+    }
 }

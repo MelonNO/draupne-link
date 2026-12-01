@@ -26,6 +26,10 @@ import java.util.List;
  * under the button only where it stays clear of the area it must avoid (and inside the window), and is not shown, or
  * closes, when there is no such room - also when the layout changes while it is up.
  * Drawn in the window's popup layer; its timer runs only while it is up.
+ * <p>
+ * F-176 (2026-11-26, the SITL lab: the LINK card's OVERWATCH refused in the air with no word on screen - from its left
+ * edge the notice ran over the video beside the card): under the button from its left edge, else from its right edge;
+ * no room under it (a FLEET button low in the map window), over it the same two ways, the tip pointing down.
  */
 final class LockedNotice extends JComponent {
     private static final long IN_MS = 160;
@@ -44,6 +48,8 @@ final class LockedNotice extends JComponent {
     private long shownAt;
     private boolean closing;
     private long closingAt;
+    /** F-176: over the button (no room under it), the tip pointing down at it. */
+    private boolean over;
     /** While up: a press anywhere but on the notice or its button folds it away. */
     private final java.awt.event.AWTEventListener clickElsewhere = event -> {
         if (event.getID() != MouseEvent.MOUSE_PRESSED || !(event.getSource() instanceof java.awt.Component c)) return;
@@ -138,21 +144,38 @@ final class LockedNotice extends JComponent {
         return root == null || !anchor.isShowing() ? null : root.getLayeredPane();
     }
 
-    /** Puts the notice under the anchor; false when it would cover the avoided area or leave the window. */
+    /**
+     * Puts the notice by the anchor: under it from its left edge, else from its right edge, else over it the same two
+     * ways (F-176); false when each would cover the avoided area or leave the window.
+     */
     private boolean place() {
         Component layer = getParent();
         if (layer == null) return false;
         Rectangle a = SwingUtilities.convertRectangle(anchor.getParent(), anchor.getBounds(), layer);
         int height = POINTER + 2 * PAD + titleHeight() + 6 + lines.size() * lineHeight() + 4;
-        int x = Math.max(0, Math.min(a.x, layer.getWidth() - WIDTH));
-        Rectangle r = new Rectangle(x, a.y + a.height + GAP, WIDTH, height);
-        if (r.x + r.width > layer.getWidth() || r.y + r.height > layer.getHeight()) return false;
-        if (avoid != null && avoid.isShowing()) {
-            Rectangle v = SwingUtilities.convertRectangle(avoid.getParent(), avoid.getBounds(), layer);
-            if (r.intersects(v)) return false;
+        int left = Math.max(0, Math.min(a.x, layer.getWidth() - WIDTH));
+        int right = Math.max(0, Math.min(a.x + a.width - WIDTH, layer.getWidth() - WIDTH));
+        int under = a.y + a.height + GAP, above = a.y - GAP - height;
+        Rectangle v = avoid != null && avoid.isShowing() ? SwingUtilities.convertRectangle(avoid.getParent(), avoid.getBounds(), layer) : null;
+        for (int[] at : new int[][]{{left, under}, {right, under}, {left, above}, {right, above}}) {
+            Rectangle r = new Rectangle(at[0], at[1], WIDTH, height);
+            if (r.y < 0 || r.x + r.width > layer.getWidth() || r.y + r.height > layer.getHeight()) continue;
+            if (v != null && r.intersects(v)) continue;
+            over = at[1] == above;
+            if (!r.equals(getBounds())) setBounds(r);
+            return true;
         }
-        if (!r.equals(getBounds())) setBounds(r);
-        return true;
+        return false;
+    }
+
+    /** The button it points at (tests). */
+    JComponent anchor() {
+        return anchor;
+    }
+
+    /** F-176: over the button, not under it (tests). */
+    boolean over() {
+        return over;
     }
 
     @Override
@@ -165,19 +188,29 @@ final class LockedNotice extends JComponent {
         Graphics2D g = Theme.smooth((Graphics2D) graphics.create());
         try {
             g.setComposite(AlphaComposite.SrcOver.derive(Math.max(0, easeIn * (1 - out))));
-            // slides down out of the button; on the way out it folds up into it
+            // slides down out of the button; on the way out it folds up into it (F-176: over it - up out of it, down into it)
             int w = getWidth(), h = getHeight();
-            g.translate(0, Math.round(-6 * (1 - easeIn)));
-            if (out > 0) g.clipRect(0, 0, w, Math.round(h * (1 - out * out)));
-            int top = POINTER, boxH = h - POINTER - 1;
+            g.translate(0, Math.round((over ? 6 : -6) * (1 - easeIn)));
+            if (out > 0) {
+                int left = Math.round(h * (1 - out * out));
+                g.clipRect(0, over ? h - left : 0, w, left);
+            }
+            int top = over ? 0 : POINTER, boxH = h - POINTER - 1;
             int tipX = Math.min(Math.max(anchorCentre() - getX(), PAD + POINTER), w - PAD - POINTER);
             Path2D box = new Path2D.Float();
             box.moveTo(0, top);
-            box.lineTo(tipX - POINTER, top);
-            box.lineTo(tipX, 0);
-            box.lineTo(tipX + POINTER, top);
+            if (!over) {
+                box.lineTo(tipX - POINTER, top);
+                box.lineTo(tipX, 0);
+                box.lineTo(tipX + POINTER, top);
+            }
             box.lineTo(w - 1, top);
             box.lineTo(w - 1, top + boxH);
+            if (over) { // the tip under the box, down at the button
+                box.lineTo(tipX + POINTER, top + boxH);
+                box.lineTo(tipX, top + boxH + POINTER);
+                box.lineTo(tipX - POINTER, top + boxH);
+            }
             box.lineTo(0, top + boxH);
             box.closePath();
             g.setColor(Theme.PANEL_2);

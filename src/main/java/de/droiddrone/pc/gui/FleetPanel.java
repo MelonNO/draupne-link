@@ -423,18 +423,19 @@ public final class FleetPanel {
         }
     }
 
-    private static JLabel section(String text) {
+    // 2026-11-26 Q-99 demo: these four are DemoControls' too (DEMO's presenter controls look as this panel's cards do)
+    static JLabel section(String text) {
         return Theme.label(text, Theme.headingFont(12f), Theme.ACCENT);
     }
 
-    private static JPanel row(JComponent... parts) {
+    static JPanel row(JComponent... parts) {
         JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         Theme.transparent(p);
         for (JComponent c : parts) p.add(c);
         return p;
     }
 
-    private static JButton button(String text, String tip, Runnable action) {
+    static JButton button(String text, String tip, Runnable action) {
         JButton b = Theme.secondaryButton(text);
         b.setFont(Theme.headingFont(11.5f));
         b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.ACCENT, 1),
@@ -444,7 +445,7 @@ public final class FleetPanel {
         return b;
     }
 
-    private static JSpinner spinner(int value, int min, int max, int step) {
+    static JSpinner spinner(int value, int min, int max, int step) {
         JSpinner s = new JSpinner(new SpinnerNumberModel(value, min, max, step));
         s.setPreferredSize(new Dimension(64, 24));
         return s;

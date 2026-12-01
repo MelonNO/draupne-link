@@ -30,8 +30,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * the pilot asks for ({@link #download}, like Mission Planner's prefetch) is fetched whole, for every picture.
  * Thread-safe; the fetches call back when a tile is in. The tiles asked for wait in a bounded queue, the newest
  * first, and one no map shows any more is dropped (1.0.49). While a drone on this PC may be flying
- * ({@link de.droiddrone.pc.PossiblyFlying}) nothing is fetched - map, prefetch, area downloads, the terrain - and the
- * disk alone serves: the 4G uplink and downlink are the sticks' and the picture's.
+ * ({@link de.droiddrone.pc.PossiblyFlying}) the map's tiles and the terrain come slowly, one at a time under the PC's
+ * background budget ({@link de.droiddrone.pc.NetBudget}, 2026-11-24; until then nothing was fetched), the disk first;
+ * prefetch and area downloads wait for the landing: the 4G uplink and downlink are the sticks' and the picture's.
  */
 public final class TileCache {
     private static final int MEMORY_TILES = 600;
@@ -44,7 +45,7 @@ public final class TileCache {
      * again: it is off the screen (panned or zoomed away) - on weak 4G the shown tiles waited behind minutes of those.
      */
     static final long STALE_MS = 1500;
-    /** While a drone may fly, a tile not on disk is looked at again this often (it is fetched once the flag drops). */
+    /** While a drone may fly, a tile that got no turn in the slowed budget is looked at again this often. */
     static final long HELD_RETRY_MS = 5000;
     private static final int LOADERS = 2;
     /** The asker of a get without a callback: never stale. */
@@ -64,8 +65,19 @@ public final class TileCache {
     private final Path dir;
     private volatile HttpClient http;
     private final String userAgent;
-    /** True while a drone on this PC may fly (PossiblyFlying, 1.0.49): nothing is fetched, the disk still serves. */
+    /**
+     * True while a drone on this PC may fly (PossiblyFlying, 1.0.49). Then the map's tiles and the height tiles come
+     * slowly, one at a time under the PC's background budget (NetBudget, 2026-11-24 - before, nothing was fetched);
+     * prefetch and area downloads still wait.
+     */
     private final java.util.function.BooleanSupplier held;
+    /** The background budget while held: the PC's; a disk-only cache (tests) has its own. */
+    de.droiddrone.pc.NetBudget budget;
+    /** A map tile's size, guessed before it comes; a loader waits this long for its turn while held, then tries later. */
+    static final int TILE_GUESS_BYTES = 24 * 1024;
+    long slowedTurnMs = 4000; // tests make it short
+    /** fetchNow (terrain for routes, the radio horizon - their own threads) waits this long for its turn while held. */
+    long fetchNowTurnMs = 30_000;
     java.util.function.LongSupplier clock = System::currentTimeMillis; // tests set their own
     /**
      * How long a server may take to begin its answer; how long an answer once begun may stand still; and the longest
@@ -119,6 +131,7 @@ public final class TileCache {
         this.userAgent = userAgent;
         this.network = network;
         this.held = held;
+        this.budget = network ? de.droiddrone.pc.NetBudget.pc() : new de.droiddrone.pc.NetBudget();
         http = newClient();
         prefetcher = Executors.newSingleThreadExecutor(r -> thread(r, "mapPrefetch"));
         if (loaders) for (int i = 0; i < LOADERS; i++) thread(this::loaderRun, "mapTiles").start();
@@ -155,7 +168,7 @@ public final class TileCache {
         return new TileCache(dir, "test", false, false, () -> false);
     }
 
-    /** Whether fetching waits now: a drone on this PC may be flying (the map says so). */
+    /** Whether fetching is slowed now: a drone on this PC may be flying (the map says so). */
     public boolean isHeld() {
         return held.getAsBoolean();
     }
@@ -203,10 +216,9 @@ public final class TileCache {
 
     /**
      * Tiles are on their way to a map now (1.0.56, the pilot: "an indication that the map is loading"): one loading,
-     * or one waiting that a map still shows. Not while fetching is held (a drone may fly): nothing would come.
+     * or one waiting that a map still shows. Also while slowed (a drone may fly): they come, one at a time.
      */
     public synchronized boolean loading() {
-        if (isHeld()) return false;
         if (!active.isEmpty()) return true;
         for (Request r : queued.values()) if (!stale(r)) return true;
         return false;
@@ -330,12 +342,19 @@ public final class TileCache {
         Path file = dir.resolve(id).resolve(Integer.toString(z)).resolve(Integer.toString(x)).resolve(y + ".png");
         try {
             if (Files.isRegularFile(file)) img = read(file);
-            if (img == null && held.getAsBoolean()) return null; // a drone here may fly: the disk only
             if (img == null) {
-                byte[] data = fetch(url);
-                if (data != null) {
-                    img = decode(data);
-                    if (img != null) keep(file, data);
+                // a drone here may fly: slowly, its turn in the PC's background budget (none in time: not now)
+                de.droiddrone.pc.NetBudget.Permit permit = budget.take(held, TILE_GUESS_BYTES, fetchNowTurnMs);
+                if (permit == null) return null;
+                try {
+                    byte[] data = fetch(url);
+                    if (data != null) {
+                        permit.used(data.length);
+                        img = decode(data);
+                        if (img != null) keep(file, data);
+                    }
+                } finally {
+                    permit.close();
                 }
             }
         } catch (IOException | RuntimeException e) {
@@ -372,18 +391,25 @@ public final class TileCache {
         try {
             Path file = file(r.source, r.z, r.x, r.y);
             if (Files.isRegularFile(file)) img = read(file);
-            if (img == null && held.getAsBoolean()) {
-                wasHeld = true; // a drone here may fly: not fetched now
+            de.droiddrone.pc.NetBudget.Permit permit = img != null ? null
+                    : budget.take(held, TILE_GUESS_BYTES, held.getAsBoolean() ? slowedTurnMs : 0);
+            if (img == null && permit == null) {
+                wasHeld = true; // a drone here may fly and the slowed budget had no turn in time: asked again later
             } else if (img == null) {
-                Answer a = answer(r.source.url(r.z, r.x, r.y));
-                if (a.body() != null) {
-                    img = decode(a.body());
-                    if (img != null) {
-                        keep(file, a.body());
-                        r.fetched = true;
+                try {
+                    Answer a = answer(r.source.url(r.z, r.x, r.y));
+                    if (a.body() != null) {
+                        permit.used(a.body().length);
+                        img = decode(a.body());
+                        if (img != null) {
+                            keep(file, a.body());
+                            r.fetched = true;
+                        }
+                    } else if (a.status() != 0 && !busy(a.status())) {
+                        passes = false; // the server said no (404 outside its map, 403): as before, a minute, and not by itself
                     }
-                } else if (a.status() != 0 && !busy(a.status())) {
-                    passes = false; // the server said no (404 outside its map, 403): as before, a minute, and not by itself
+                } finally {
+                    permit.close();
                 }
             }
         } catch (IOException | RuntimeException e) {

@@ -67,8 +67,17 @@ public final class FleetProtocol {
     /** A FLEET_MODE request as it goes. */
     public static final class Request {
         public final int token, mode, intervalMin, sensitivity, flags, owToken, pcPort;
+        /**
+         * 2026-11-25 (test day, AG-POWER): mode 3's detection areas, after pcPort as the link's OVERWATCH has them
+         * (DetectionAreas.encode); null: none said (an older PC, another mode) - the phone keeps the ones it has.
+         */
+        public final DetectionAreas areas;
 
         public Request(int token, int mode, int intervalMin, int sensitivity, int flags, int owToken, int pcPort) {
+            this(token, mode, intervalMin, sensitivity, flags, owToken, pcPort, null);
+        }
+
+        public Request(int token, int mode, int intervalMin, int sensitivity, int flags, int owToken, int pcPort, DetectionAreas areas) {
             this.token = token;
             this.mode = mode;
             this.intervalMin = intervalMin;
@@ -76,6 +85,7 @@ public final class FleetProtocol {
             this.flags = flags;
             this.owToken = owToken;
             this.pcPort = pcPort;
+            this.areas = areas;
         }
     }
 
@@ -92,6 +102,8 @@ public final class FleetProtocol {
             out.writeByte(r.flags);
             out.writeInt(r.owToken);
             out.writeShort(r.pcPort);
+            // 2026-11-25 (test day, AG-POWER): overwatch's areas after it - an older phone stops reading before them
+            if (r.mode == OverwatchProtocol.MODE && r.areas != null) out.write(r.areas.encode());
             return bytes.toByteArray();
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -108,7 +120,14 @@ public final class FleetProtocol {
             int owToken = in.readInt();
             int pcPort = in.readUnsignedShort();
             if (token == 0 || mode < 1 || mode > 3 || pcPort == 0) return null;
-            return new Request(token, mode, interval, sensitivity, flags, owToken, pcPort);
+            // 2026-11-25 (test day, AG-POWER): overwatch's areas, when the PC sent them (none from an older PC)
+            DetectionAreas areas = null;
+            if (mode == OverwatchProtocol.MODE && in.available() > 0) {
+                byte[] rest = new byte[in.available()]; // not readAllBytes: Android has it from API 33 only
+                in.readFully(rest);
+                areas = DetectionAreas.read(new DataReader(rest, true));
+            }
+            return new Request(token, mode, interval, sensitivity, flags, owToken, pcPort, areas);
         } catch (IOException e) {
             return null;
         }
@@ -184,12 +203,22 @@ public final class FleetProtocol {
 
     /** pc.50: and the sleep notice's block after the Where block (needs one). */
     public static byte[] hello(byte[] head, Status status, Where where, Notice notice, String key) {
+        return hello(head, status, where, notice, null, key);
+    }
+
+    /**
+     * 2026-11-25: and a block more at the end (SleepSnapshot's, the camera picture the phone has; needs the Where
+     * block, as the notice does - the PC finds it after that one). Null: none.
+     */
+    public static byte[] hello(byte[] head, Status status, Where where, Notice notice, byte[] tail, String key) {
         byte[] s = status.bytes(), w = where == null ? new byte[0] : where.bytes(key);
         byte[] n = notice == null || where == null ? new byte[0] : notice.bytes();
-        byte[] d = java.util.Arrays.copyOf(head, head.length + s.length + w.length + n.length);
+        byte[] t = tail == null || where == null ? new byte[0] : tail;
+        byte[] d = java.util.Arrays.copyOf(head, head.length + s.length + w.length + n.length + t.length);
         System.arraycopy(s, 0, d, head.length, s.length);
         System.arraycopy(w, 0, d, head.length + s.length, w.length);
         System.arraycopy(n, 0, d, head.length + s.length + w.length, n.length);
+        System.arraycopy(t, 0, d, head.length + s.length + w.length + n.length, t.length);
         return d;
     }
 
@@ -340,6 +369,73 @@ public final class FleetProtocol {
 
         private static int s8(int v) {
             return v == 255 ? UNKNOWN : v;
+        }
+    }
+
+    /**
+     * 2026-11-24: the drone's heading and flight mode after a NAME_REPLY's status block - [0x46 'F'][heading in tenths of
+     * a degree, i16, -1 none][the FC's mode u8, 255 none]. Before, the PCs' map had no heading for a drone it didn't fly
+     * (only the camera's as it went to sleep), so a follower's or an RTL drone's arrow pointed up whatever it did.
+     * Older PCs stop reading after the status block; an older phone sends none (heading NaN, mode -1).
+     */
+    public static final int FLIGHT_BLOCK = 0x46;
+
+    /**
+     * A plain class, not a record: the phone app is Java 11. Q-2 (2026-11-25): a flags byte after the mode - left on
+     * purpose by its pilot ({@link #UNATTENDED}, the phone's UnattendedHold), and sent home by it ({@link #SENT_HOME}).
+     * An older PC stops reading before it; from an older phone none comes (0).
+     */
+    public static final class Flight {
+        public static final Flight NONE = new Flight(Double.NaN, -1);
+        public static final int UNATTENDED = 1, SENT_HOME = 2;
+        private final double headingDeg;
+        private final int mode;
+        private final int flags;
+
+        public Flight(double headingDeg, int mode) {
+            this(headingDeg, mode, 0);
+        }
+
+        public Flight(double headingDeg, int mode, int flags) {
+            this.headingDeg = headingDeg;
+            this.mode = mode;
+            this.flags = flags & 0xff;
+        }
+
+        public int flags() {
+            return flags;
+        }
+
+        public double headingDeg() {
+            return headingDeg;
+        }
+
+        public int mode() {
+            return mode;
+        }
+
+        public void writeTo(DataOutputStream out) throws IOException {
+            out.writeByte(FLIGHT_BLOCK);
+            out.writeShort(Double.isNaN(headingDeg) ? -1 : (int) Math.round(((headingDeg % 360) + 360) % 360 * 10) % 3600);
+            out.writeByte(mode < 0 || mode > 254 ? 255 : mode);
+            out.writeByte(flags);
+        }
+
+        /** The block where it starts, or NONE: none there (an older phone), or cut short. */
+        public static Flight readFrom(DataInputStream in) {
+            try {
+                if (in.available() < 4) return NONE;
+                in.mark(4);
+                if (in.readUnsignedByte() != FLIGHT_BLOCK) {
+                    in.reset();
+                    return NONE;
+                }
+                int deci = in.readShort(), mode = in.readUnsignedByte();
+                int flags = in.available() > 0 ? in.readUnsignedByte() : 0; // Q-2: newer phones
+                return new Flight(deci < 0 || deci >= 3600 ? Double.NaN : deci / 10.0, mode == 255 ? -1 : mode, flags);
+            } catch (IOException e) {
+                return NONE;
+            }
         }
     }
 

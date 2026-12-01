@@ -25,6 +25,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * system clipboard" on the Swing thread: nothing copied, nothing said (the bench's random presser, 2026-11-28).
  */
 class ClipboardCopyTest {
+    /** A call of the app's clipboard door (Outside.copy), code not comment: only ClipboardCopy makes one. */
+    private static final java.util.regex.Pattern THROUGH_THE_DOOR = java.util.regex.Pattern.compile("(?m)^(?!\\s*(?://|\\*|/\\*)).*\\bOutside\\.copy\\s*\\(");
+
     /** A clipboard another program holds for its first opens, as Windows' is while held: setContents throws. */
     private static final class Held extends Clipboard {
         private int busyFor;
@@ -91,7 +94,11 @@ class ClipboardCopyTest {
         assertTrue((ClipboardCopy.TRIES - 1) * ClipboardCopy.PAUSE_MS <= 500, "a busy clipboard is not waited for longer than half a second");
     }
 
-    /** The app's sources are read: no COPY of its own puts text on the clipboard but through ClipboardCopy. */
+    /**
+     * The app's sources are read: no COPY of its own puts text on the clipboard but through ClipboardCopy. The one write
+     * itself is in the app's clipboard door, Outside.copy (Q-73; ClipboardDoorTest keeps every other write out), and
+     * only ClipboardCopy goes through that door - so every COPY is tried again and said when the clipboard is busy.
+     */
     @Test
     void everyCopyOfTheAppGoesThroughIt() throws Exception {
         Path root = Path.of("").toAbsolutePath();
@@ -100,14 +107,43 @@ class ClipboardCopyTest {
         List<String> own = new ArrayList<>();
         try (Stream<Path> files = Files.walk(main)) {
             for (Path f : files.filter(p -> p.toString().endsWith(".java")).toList()) {
-                if (f.getFileName().toString().equals("ClipboardCopy.java")) continue;
+                String name = f.getFileName().toString();
+                if (name.equals("ClipboardCopy.java")) continue;
                 String text = new String(Files.readAllBytes(f), StandardCharsets.UTF_8);
-                if (text.contains("getSystemClipboard().setContents") || text.contains(".setContents(new StringSelection")
-                        || text.contains(".setContents(new java.awt.datatransfer.StringSelection")) {
+                boolean door = f.equals(main.resolve("de/droiddrone/pc/Outside.java"));
+                if (!door && (text.contains("getSystemClipboard().setContents") || text.contains(".setContents(new StringSelection")
+                        || text.contains(".setContents(new java.awt.datatransfer.StringSelection"))) {
                     own.add(main.relativize(f).toString());
+                }
+                if (!door && THROUGH_THE_DOOR.matcher(text).find()) {
+                    own.add(main.relativize(f) + " (through the door, past ClipboardCopy)");
                 }
             }
         }
         assertEquals(List.of(), own, "a COPY that puts text on the clipboard itself");
+    }
+
+    /**
+     * Q-73 with F-114: in the sealed bench the door's stand-in takes the copy at the first try - the clipboard given is
+     * never opened, and the answer is "copied" at once (LOST DRONE's line, FIND DRONE's COPIED).
+     */
+    @Test
+    void theBenchsDoorTakesTheCopyAtOnce() throws Exception {
+        List<String> benchCopied = new ArrayList<>();
+        de.droiddrone.pc.Outside.use(new de.droiddrone.pc.Outside.Doors() {
+            @Override
+            public boolean copy(String text) {
+                benchCopied.add(text);
+                return true;
+            }
+        });
+        try {
+            Held held = new Held(1000);
+            assertTrue(copied(held, "32V NM 97254 42617", ClipboardCopy.TRIES), "copied: the bench's record");
+            assertEquals(List.of("32V NM 97254 42617"), benchCopied);
+            assertEquals(0, held.opens, "the clipboard not opened");
+        } finally {
+            de.droiddrone.pc.Outside.use(null);
+        }
     }
 }

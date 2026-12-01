@@ -13,6 +13,28 @@ class FleetLayoutTest {
         return Math.hypot(dn, de);
     }
 
+    /** 2026-11-24, the pilot: the virtual drones and the scenarios round the airport at 32V PN 27617 85810 (Rena). */
+    @Test
+    void theLayoutStandsRoundTheAirportAsDrawn() {
+        double[] launch = FleetLayout.launch();
+        assertEquals(61.1859, launch[0], 1e-3);
+        assertEquals(11.3738, launch[1], 1e-3);
+        double[] drawn = Coordinates.parse(FleetLayout.DRAWN_AT);
+        java.util.List<String> grids = new java.util.ArrayList<>();
+        for (FleetLayout.Place p : FleetLayout.PLACES) {
+            grids.add(p.at());
+            if (p.lookAt() != null) grids.add(p.lookAt());
+        }
+        for (TourScenario.Unit u : TourScenario.UNITS) grids.add(u.at());
+        for (String g : grids) { // each at its drawn distance and direction from the launch point
+            double[] was = Coordinates.parse(g), now = FleetLayout.moved(g);
+            assertEquals(metres(was, drawn), metres(now, launch), 1.0, g + ": its distance from the launch point kept");
+            assertEquals(FleetLayout.bearing(drawn, was), FleetLayout.bearing(launch, now), 0.2, g + ": its direction kept");
+        }
+        de.droiddrone.pc.map.MapGraphics.LatLon ll = TourScenario.units().get(1).points().get(0);
+        assertTrue(metres(new double[]{ll.lat(), ll.lon()}, launch) < 2500, "the hostile company on the map within 2.5 km of the airport");
+    }
+
     @Test
     void theFleetStartsWhereThePilotPutTheTourDronesLookingTheirWays() throws Exception {
         assertEquals(FleetLayout.LAUNCH, Fleet.DEFAULT_PLACE);
@@ -22,9 +44,9 @@ class FleetLayoutTest {
                 double[] at = fleet.nextPlace(Fleet.DEFAULT_LAT, Fleet.DEFAULT_LON);
                 VirtualDrone d = fleet.add(fleet.freeName(), at[0], at[1], at[2]);
                 FleetLayout.Place p = FleetLayout.PLACES.get(i);
-                double[] want = Coordinates.parse(p.at());
+                double[] want = FleetLayout.moved(p.at());
                 assertTrue(metres(d.position(), want) < 2, d.name() + " stands at " + p.at() + ": " + metres(d.position(), want) + " m off");
-                double look = p.lookAt() != null ? FleetLayout.bearing(want, Coordinates.parse(p.lookAt()))
+                double look = p.lookAt() != null ? FleetLayout.bearing(want, FleetLayout.moved(p.lookAt()))
                         : FleetLayout.bearing(FleetLayout.launch(), want);
                 assertEquals(look, d.headingDeg(), 0.5, d.name() + " looks its way");
             }

@@ -203,6 +203,36 @@ class OverwatchCardTest {
         assertTrue(column.getHeight() <= sp.getViewport().getHeight(), "minimized, it all fits: " + column.getHeight());
     }
 
+    private static JButton button(Container c, String text) {
+        for (Component k : c.getComponents()) {
+            if (k instanceof JButton b && b.getText().equalsIgnoreCase(text)) return b;
+            if (k instanceof Container cc) {
+                JButton b = button(cc, text);
+                if (b != null) return b;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 2026-11-25 (test day, AG-POWER): GO LOOK on an alert whose drone's heading isn't known here (another PC set its
+     * overwatch; its sleep notice had no usable heading) did nothing at all - not even the window's line. Now the
+     * window hears of it with no place (and says why); with a heading, the place 100 m along the alert's bearing.
+     */
+    @Test
+    void goLookWithoutTheWatchersHeadingIsSaidNotSilent(@TempDir Path dir) throws Exception {
+        MapView map = new MapView(new TileCache(dir, "test", false));
+        OverwatchPanel p = new OverwatchPanel(map, new ClipIndex(dir), null, () -> de.droiddrone.pc.map.Coordinates.Format.MGRS,
+                d -> { }, d -> { }, d -> { }, () -> { });
+        List<String> asked = new ArrayList<>();
+        p.setGoLook((drone, at) -> asked.add(drone + " " + (at == null ? "no place" : "place")));
+        SwingUtilities.invokeAndWait(() -> p.setViews(List.of(view(preRoll(), null)))); // its pose not known
+        JButton look = button(p, "Go look");
+        assertNotNull(look);
+        SwingUtilities.invokeAndWait(look::doClick);
+        assertEquals(List.of("MobileX-ray no place"), asked, "told, so the window can say why");
+    }
+
     /** 1.0.52: the box follows the thing - the phone's boxes now; the alert's box only on the pictures from the alert. */
     @Test
     void theCardsBoxIsThePhonesBoxNowNotTheAlertsOverTheLivePicture() {

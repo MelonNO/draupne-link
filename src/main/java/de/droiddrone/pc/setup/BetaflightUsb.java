@@ -113,6 +113,11 @@ public final class BetaflightUsb implements AutoCloseable {
         usb = standIn;
     }
 
+    /** The test bench's USB stands in now (then no real USB device may be touched: fleet H1's DFU too). */
+    public static boolean standingIn() {
+        return usb != null;
+    }
+
     /** Serial ports that look like a flight controller's USB, by vendor or by name. */
     public static List<Port> findFlightControllers() {
         Usb standIn = usb;
@@ -345,6 +350,30 @@ public final class BetaflightUsb implements AutoCloseable {
         close();
     }
 
+    /** The drone says armed (MSP_STATUS), asked before the CLI is opened. */
+    public boolean armedNow() throws IOException {
+        if (inCli) throw new IOException("The CLI is open");
+        return MotorTest.armed(msp(de.droiddrone.common.FcCommon.MSP_STATUS, null));
+    }
+
+    /**
+     * Fleet H1 / H4: the CLI's "bl" - Betaflight restarts into the STM32's own bootloader (USB DFU); nothing is saved
+     * and this port goes away. Refused while armed ({@link #ARMED}): enterCli reads the board's status first - armed,
+     * nothing is sent - and blocks arming before the '#' (F-078). Opens the CLI itself.
+     */
+    public void rebootToBootloader() throws IOException {
+        if (!inCli) enterCli(); // F-078: armed, it throws ARMED and nothing is sent
+        write("bl\n");
+        inCli = false; // the board restarts: no "exit" to send
+        restarting = cliAnswered; // and the restart takes the arming block off (F-078)
+        try {
+            Thread.sleep(300);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        close();
+    }
+
     /**
      * "save": stores the settings; the FC reboots and this port goes away. (Betaflight 4.4.1 stays in its CLI only
      * after a failed "batch", which the app never starts - and arming stays blocked there until a restart.)
@@ -485,19 +514,29 @@ public final class BetaflightUsb implements AutoCloseable {
     /**
      * Feeds Betaflight these sticks (MSP_SET_RAW_RC's payload, {@link RestingSticks#payload}) every
      * {@link RestingSticks#EVERY_MS} until the CLI opens, the ESCs take the port or this closes. Only written: the
-     * answers are skipped by the next request's read ({@link #answer}).
+     * answers are skipped by the next request's read ({@link #answer}). The first frame goes now, on the caller's
+     * thread: once the holder says it feeds the board ({@link RestingSticks#holding}), the board has had sticks - the
+     * feeder thread's first frame could come after Betaflight's lost-receiver time on a busy PC (the whole suite with
+     * the fleet's tests, 2026-11-30: RestingSticksTest saw the receiver lost at once).
      */
     void feedRestingSticks(byte[] payload) {
         if (inCli || escs != null || closed || feeder != null) return;
         byte[] frame = mspFrame(de.droiddrone.common.FcCommon.MSP_SET_RAW_RC, payload);
+        try {
+            synchronized (writeLock) {
+                wire.write(frame);
+            }
+        } catch (IOException e) {
+            return; // the port is gone: the holder's status check finds it and tries again
+        }
         Thread t = new Thread(() -> {
             try {
                 while (feeder == Thread.currentThread() && !inCli && escs == null && !closed) {
+                    Thread.sleep(RestingSticks.EVERY_MS);
                     synchronized (writeLock) {
-                        if (feeder != Thread.currentThread()) break;
+                        if (feeder != Thread.currentThread() || inCli || escs != null || closed) break;
                         wire.write(frame);
                     }
-                    Thread.sleep(RestingSticks.EVERY_MS);
                 }
             } catch (IOException | InterruptedException e) {
                 // the port is gone, or this closes

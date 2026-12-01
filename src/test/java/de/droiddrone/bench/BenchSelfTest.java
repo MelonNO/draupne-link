@@ -142,7 +142,8 @@ class BenchSelfTest {
         assertTrue(Joystick.init());
         assertEquals(List.of(radio.info()), Joystick.list());
         Joystick.State rest = Joystick.readSame(radio.info());
-        assertEquals(8, rest.axes().length);
+        assertEquals(FakeRadio.AXES, rest.axes().length, "the sticks and a TX16S's eight switches (F-101)");
+        assertEquals(-1f, rest.axes()[FakeRadio.AUX6], 0f, "the eighth switch's neighbours too: down at rest");
         assertEquals(-1f, rest.axes()[FakeRadio.THROTTLE], 0.01f, "throttle down");
         assertEquals(-1f, rest.axes()[FakeRadio.AUX1], 0f, "the switches carry no noise");
         radio.sticks(0.5, -0.25, 0, 0.2).aux(1, 1);

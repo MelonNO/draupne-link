@@ -314,7 +314,7 @@ public final class TourScenario implements AutoCloseable {
     public static List<MapGraphics.Item> units() {
         List<MapGraphics.Item> out = new ArrayList<>();
         for (Unit u : UNITS) {
-            double[] p = Coordinates.parse(u.at());
+            double[] p = FleetLayout.moved(u.at()); // drawn round FleetLayout.DRAWN_AT, now round LAUNCH
             out.add(MapGraphics.Item.symbol(u.name(), new MapGraphics.LatLon(p[0], p[1]), u.type(), u.side(), u.size()));
         }
         return out;

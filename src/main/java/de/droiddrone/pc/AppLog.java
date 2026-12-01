@@ -131,6 +131,18 @@ public final class AppLog {
         return s.toString().stripTrailing();
     }
 
+    /**
+     * F-196 (2026-11-26, the SITL lab): a busy log reaches its file at least this often. Before, the file was written only
+     * once 200 ms passed with no new line - never during a busy stretch (a connection logging every few ms), so a frozen
+     * app killed then lost exactly the lines before the problem.
+     */
+    static final long FLUSH_MS = 500;
+
+    /** F-196: flush now - an alert ("! "), a crash or a freeze at once, any line once FLUSH_MS passed since the last. */
+    static boolean flushNow(String line, long sinceFlushMs) {
+        return sinceFlushMs >= FLUSH_MS || line.contains("  ! ") || line.contains("UNCAUGHT") || line.contains("WINDOW NOT RESPONDING");
+    }
+
     private static void writeLoop() {
         while (true) {
             try {
@@ -139,10 +151,16 @@ public final class AppLog {
                         StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
                     w.write(first);
                     w.write(System.lineSeparator());
+                    long flushedAt = System.nanoTime();
+                    if (flushNow(first, 0)) w.flush();
                     String next;
                     while ((next = queue.poll(200, TimeUnit.MILLISECONDS)) != null) {
                         w.write(next);
                         w.write(System.lineSeparator());
+                        if (flushNow(next, (System.nanoTime() - flushedAt) / 1_000_000)) {
+                            w.flush();
+                            flushedAt = System.nanoTime();
+                        }
                     }
                 } catch (IOException ignored) {
                     // a full or locked disk: lose these lines, keep going

@@ -262,6 +262,35 @@ class FleetBooksTest {
     }
 
     /**
+     * F-199 (2026-11-26, the pilot's SITL session): DEEP SLEEP pressed 3 s after MobileOscar took it - its card not
+     * updated yet - was queued again and taken again a minute later; a third press said ALREADY and left that one
+     * queued. The mode it just took (or is in by the sleep book) is not queued again; the same one queued is dropped.
+     */
+    @Test
+    void aModeThePhoneJustTookIsNotQueuedAgain() throws Exception {
+        assertNull(fleets.requestWhy("MobileAlpha", ControlLink.POWER_DEEP_SLEEP, 5));
+        FleetManager.Wanted w = fleet.wanted("MobileAlpha");
+        assertNotNull(w);
+        assertNull(fleet.onReply(reply("MobileAlpha", 2, w.token()), System.currentTimeMillis())); // it took it
+        assertNull(fleet.wanted("MobileAlpha"));
+        // pressed again at once, the books not following yet (that is on Swing's thread)
+        assertEquals("MobileAlpha is in DEEP SLEEP already.", fleets.requestWhy("MobileAlpha", ControlLink.POWER_DEEP_SLEEP, 5));
+        assertNull(fleet.wanted("MobileAlpha"), "not queued again");
+        assertEquals("ALREADY DEEP SLEEP", FleetController.refusalTitle(ControlLink.POWER_DEEP_SLEEP, "MobileAlpha is in DEEP SLEEP already."));
+        swing();
+        assertNotNull(power.asleep(IP), "the sleep book has it now");
+        // the same mode queued all the same (an older press): ALREADY drops it
+        fleet.queue("MobileAlpha", ControlLink.POWER_DEEP_SLEEP, 5, 0, 0, 0, System.currentTimeMillis());
+        assertNotNull(fleets.requestWhy("MobileAlpha", ControlLink.POWER_DEEP_SLEEP, 5));
+        assertNull(fleet.wanted("MobileAlpha"), "the one queued again dropped");
+        // another check-in interval, or another mode: queued as ever
+        assertNull(fleets.requestWhy("MobileAlpha", ControlLink.POWER_DEEP_SLEEP, 15));
+        assertEquals(15, fleet.wanted("MobileAlpha").intervalMin());
+        assertNull(fleets.requestWhy("MobileAlpha", ControlLink.POWER_STANDBY, 0));
+        assertEquals(ControlLink.POWER_STANDBY, fleet.wanted("MobileAlpha").mode());
+    }
+
+    /**
      * Item 4e: FLEET's OVERWATCH for a drone that overwatches already. The token in force stays (with its view) until the
      * phone takes the new one; cancelled, the new one is forgotten.
      */

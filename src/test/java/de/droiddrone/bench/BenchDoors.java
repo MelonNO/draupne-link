@@ -12,11 +12,12 @@ import java.util.function.Function;
 
 /**
  * The bench's stand-ins for the app's doors to the outside ({@link Outside}): web addresses go to the made-up web
- * server, no other program is started, no browser and no Explorer window opens - and each thing the app wanted is
- * written down, so a test can say "REPORT opened its folder" or "UPDATE started the installer".
+ * server, no other program is started, no browser and no Explorer window opens, the PC's clipboard is left as it is -
+ * and each thing the app wanted is written down, so a test can say "REPORT opened its folder", "UPDATE started the
+ * installer" or "LOST DRONE copied this grid" ({@link #copied}).
  */
 public final class BenchDoors implements Outside.Doors {
-    /** One thing the app asked of the outside. kind: url, run, start, browse, open. */
+    /** One thing the app asked of the outside. kind: url, run, start, browse, open, copy. */
     public record Asked(long atMs, String kind, String what) {
         @Override
         public String toString() {
@@ -45,6 +46,20 @@ public final class BenchDoors implements Outside.Doors {
 
     public List<String> asked(String kind) {
         return asked.stream().filter(a -> a.kind().equals(kind)).map(Asked::what).toList();
+    }
+
+    /**
+     * Q-73 (2026-11-26): what the app put on the clipboard (Outside.copy), oldest first, each text whole - LOST DRONE's
+     * last position, FIND DRONE's COPY POSITION and COPY MGRS, LAST KNOWN's COPY, the log's COPY.
+     */
+    public List<String> copied() {
+        return asked("copy");
+    }
+
+    /** Q-73: the last text the app copied; null when it has copied nothing (since {@link #forget}). */
+    public String lastCopied() {
+        List<String> c = copied();
+        return c.isEmpty() ? null : c.get(c.size() - 1);
     }
 
     public void forget() {
@@ -107,6 +122,13 @@ public final class BenchDoors implements Outside.Doors {
     @Override
     public boolean open(File folderOrFile) {
         note("open", folderOrFile.getAbsolutePath());
+        return true;
+    }
+
+    /** Q-73 (2026-11-26): written down, the PC's clipboard left as it is. */
+    @Override
+    public boolean copy(String text) {
+        note("copy", text);
         return true;
     }
 

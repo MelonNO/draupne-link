@@ -16,7 +16,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * S-LINK-2, read in the Windows app's sources: every socket it opens for phones and other PCs is bound by the rule
  * ({@link LinkPlace#open}) - never on every address. The only others are the virtual fleet's made-up drones and pilot
  * PC (each on a loopback address of its own), the video encoders' (loopback) and ApkShare's web page (TCP, the public
- * APK only). A new socket anywhere else fails this test until it is looked at.
+ * APK only). A new socket anywhere else fails this test until it is looked at. Joined with the fleet (2026-11-30): its
+ * made-up ArduPilot phones (air/virt) are the virtual fleet too, each on a loopback address of its own; the Mission
+ * Planner bridge (setup/ardu/MavBridge) is on loopback; the follower group's link (air/GroupLink) goes by the rule
+ * through SideSockets, as overwatch's answers do.
  */
 class PcSocketsSourcesTest {
     private static final Pattern OPENS = Pattern.compile("new\\s+(DatagramSocket|ServerSocket|MulticastSocket|Socket)\\s*\\(|DatagramChannel\\.open"
@@ -51,8 +54,8 @@ class PcSocketsSourcesTest {
         List<String> rule = new ArrayList<>(), fleet = new ArrayList<>(), loopback = new ArrayList<>(), other = new ArrayList<>();
         for (String f : found) {
             if (f.startsWith("LinkPlace.java: ")) rule.add(f);
-            else if (f.startsWith("fleet/")) fleet.add(f);
-            else if (f.startsWith("video/Encoder")) loopback.add(f);
+            else if (f.startsWith("fleet/") || f.startsWith("air/virt/")) fleet.add(f);
+            else if (f.startsWith("video/Encoder") || f.startsWith("setup/ardu/MavBridge.java: ")) loopback.add(f);
             else other.add(f);
         }
         assertEquals(2, rule.size(), "the rule's two binds: " + rule);

@@ -40,7 +40,7 @@ public final class FlightLibrary {
     static final long JOIN_MS = 20_000;
     /** 1.0.71: after the stamp the drone's name ({@link FlightRecord#fileLabel}) and / or a counter, each after a dash. */
     private static final Pattern VIDEO = Pattern.compile("flight-(\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2})(-[A-Za-z0-9._]+)*\\.mkv");
-    private static final Pattern LINK = Pattern.compile("link-(\\d{8}-\\d{6})\\.csv");
+    private static final Pattern LINK = Pattern.compile("link-(\\d{8}-\\d{6})(-\\d+)?\\.csv"); // 2026-11-26: "-2" when the second was taken
     private static final Pattern TRACK = Pattern.compile("track-(\\d{8}-\\d{6})(-[A-Za-z0-9._]+)*\\.gpx");
     private static final Pattern CONNECTING = Pattern.compile("(?:Connecting to|Watching|The pilot now flies) (\\S+)");
     private static final DateTimeFormatter VIDEO_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss");
@@ -178,7 +178,11 @@ public final class FlightLibrary {
         Set<Path> mine = new HashSet<>();
         if (r.track() != null) mine.add(normal(r.track()));
         if (r.linkLog() != null) mine.add(normal(r.linkLog()));
-        for (Path v : r.videos()) mine.add(normal(v));
+        java.util.Map<Path, Integer> made = new java.util.HashMap<>();
+        for (Path v : r.videos()) {
+            mine.add(normal(v));
+            made.putIfAbsent(normal(v), made.size());
+        }
         for (Item i : items) {
             if (!mine.contains(normal(i.file()))) continue;
             claimed.add(normal(i.file()));
@@ -190,7 +194,9 @@ public final class FlightLibrary {
         }
         if (!r.wasArmed()) return null;
         if (track == null && videos.isEmpty() && link == null) return null;
-        videos.sort(Comparator.comparingLong(Item::startMs));
+        // 2026-11-25 (test day, AG-REC): two begun in the same second have one stamp, and the folder lists the "-2" first:
+        // ties go in the order the record made them (PREVIOUS FLIGHTS played the later first and never reached the other)
+        videos.sort(Comparator.comparingLong(Item::startMs).thenComparingInt(i -> made.getOrDefault(normal(i.file()), Integer.MAX_VALUE)));
         List<Part> parts = new ArrayList<>();
         long start = Long.MAX_VALUE, end = Long.MIN_VALUE;
         for (Item v : videos) {
@@ -419,7 +425,9 @@ public final class FlightLibrary {
             LocalDateTime start = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(startMs), ZoneId.systemDefault());
             LocalTime t = LocalTime.parse(hms, LOG_TIME);
             LocalDate day = start.toLocalDate();
-            if (t.isBefore(start.toLocalTime().minusMinutes(1))) day = day.plusDays(1);
+            // 2026-11-25 (test day, AG-UI): compared as date and time - "a minute before the start" as a time of day
+            // wrapped round to 23:59 for a log begun just after midnight, and put all its rows on the next day
+            if (LocalDateTime.of(day, t).isBefore(start.minusMinutes(1))) day = day.plusDays(1);
             return LocalDateTime.of(day, t).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
         } catch (RuntimeException e) {
             return 0;

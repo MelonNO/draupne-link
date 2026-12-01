@@ -1,0 +1,223 @@
+# P1 (2026-11-25, SITL flights pressing the buttons): the flight controls of DRAUPNE Link, from the plan's inventory
+# (sitl-button-plan, "Inventory"). One row per control. gradlew benchCensus holds every run's census against it
+# (bench/CensusReport); a scene's PRESSES name its ids (Census.missing). Columns, tab-separated:
+#   id        what scenes and the report call it
+#   window    the census's window (MainWindow, MapWindow, RouteWindow, JDialog "title", Radio ...); * or empty: any;
+#             | between alternatives (the map's controls are in the main window's map too)
+#   words     the control's words as the census has them, without regard to case; * any text, | alternatives;
+#             "kind words" too ("switch ARM up", "menu row CALL RESERVE", "key F2", "drag *"). Drone names, counts,
+#             heights and timers are made canonical on both sides (bench/CensusCanon): write them as the app says them.
+#   safety    S: safety-critical; -: not
+#   expected  the scene that presses it (Lnn / Ann / Bnn: the plan's new scenes), or why none does
+# Two controls the census can't tell apart share one row (CONFIRM: Betaflight's and ArduPilot's; CLIPS: FLEET's row,
+# the alert card's, MAP TOOLS'). Five rows not in the plan's list were found as drift in the runs of 2026-11-25.
+id	window	words	safety	expected scene
+# ---- main window: the LINK card
+link.phone	MainWindow	(The phone to fly*	-	LabFleetScenario, LabMoreScenario, LabLinkScenario (every lab scene)
+link.pilot-uav	MainWindow	PILOT UAV	S	LabFleetScenario, LabMoreScenario, LabLinkScenario (every lab scene)
+link.standby	MainWindow	STANDBY MODE	S	LabLinkScenario.standbyInTheAirHoldsItUnattendedAndThePilotTakesItBack
+link.standby.confirm	JDialog "Standby mode*armed?"	Standby mode	S	LabLinkScenario.standbyInTheAirHoldsItUnattendedAndThePilotTakesItBack
+link.standby.keep	JDialog "Standby mode*armed?"	Keep flying	S	L7 LabPowerScenario.sleepButtonsInTheAir
+link.overwatch	MainWindow	OVERWATCH|OVERWATCH...	S	L7 LabPowerScenario.sleepButtonsInTheAir (the LINK card says OVERWATCH; OVERWATCH... only while one is pending)
+link.deep-sleep	MainWindow	DEEP SLEEP|DEEP SLEEP...	S	L7 LabPowerScenario.sleepButtonsInTheAir, L8 LabPowerScenario.sleepOnGroundAndWoken
+link.every	MainWindow	(How often a sleeping phone listens*	-	L8 LabPowerScenario.sleepOnGroundAndWoken
+link.lost	MainWindow	LOST DRONE	S	L9 LabLostScenario.keepTryingEndLinkFindDrone
+link.lost.keep-trying	JDialog "Lost drone while armed?"	Keep trying	-	L9 LabLostScenario.keepTryingEndLinkFindDrone
+link.lost.end	JDialog "Lost drone while armed?"	End link - lost	S	L9 LabLostScenario.keepTryingEndLinkFindDrone (its copy through Outside.copy, Q-73)
+link.its-down	MainWindow	IT'S DOWN - RESUME	S	L6 LabGuidedScenario.goLookFromAnAlert (BTR)
+link.its-down.confirm	JDialog "It's down - resume"	It's down - resume	S	L6 LabGuidedScenario.goLookFromAnAlert (BTR)
+link.connect	MainWindow	CONNECT	-	none yet: the OBSERVATION tile's CONNECT (a sleeper is woken by PILOT UAV, L8)
+link.choose-drones	MainWindow	CHOOSE DRONES	-	none planned: observation is no flight
+link.observe	MainWindow	OBSERVE	-	none planned: observation is no flight
+link.stop-observing	MainWindow	STOP OBSERVING	-	none planned: observation is no flight
+link.update-phone-app	MainWindow	UPDATE *	-	none planned: the lab's phone app is the bench build
+link.close.confirm	JDialog "Close DRAUPNE Link while armed?"	Close DRAUPNE Link	S	LabLinkScenario.closedWhileFlyingTheDroneIsHeldAndAfterTheRestartThePilotTakesItBack (and every rig's end with a drone armed)
+link.close.keep	JDialog "Close DRAUPNE Link while armed?"	Keep flying	S	L7 LabPowerScenario.sleepButtonsInTheAir
+# ---- main window: the ArduPilot mode bar
+modebar.loiter	MainWindow	LOI	S	L2 LabRouteScenario.modeBarLoiterLandRouteEndExport
+modebar.rtl	MainWindow	RTL	S	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
+modebar.land	MainWindow	LND	S	L2 LabRouteScenario.modeBarLoiterLandRouteEndExport
+modebar.go	MainWindow	GO	S	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome (start, pause, continue), L3 goNeverStartsAnotherDronesRoute
+# ---- main window: the video strip, the hover view
+video.still	MainWindow	Still	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+video.mark	MainWindow	Mark	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+video.pop-out	MainWindow	Pop out video	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+video.full-screen	MainWindow	Full screen	-	not pressed: it takes the PC's real screen, which quiet mode can't park
+video.mute	MainWindow	Mute	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+video.beeper	MainWindow	Beeper	-	not pressed: greyed on an ArduPilot drone (F-177), L14 LabVideoScenario.videoOsdRecordRcCheck checks that
+video.detection-areas	MainWindow	Detection areas	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+view.view	DroneViewWindow	VIEW	-	LabFleetScenario.aSleepingDronesPictureOnTheHoverAndLiveOnceAwake
+view.pin	DroneViewWindow	PIN	-	L13 LabFleetMenuScenario.rowMenusInTheAir
+# ---- the overwatch alert card
+alert.go-look	MainWindow|MapWindow	GO LOOK	S	L6 LabGuidedScenario.goLookFromAnAlert
+alert.connect	MapWindow	CONNECT	-	L6 LabGuidedScenario.goLookFromAnAlert
+alert.dismiss	MainWindow|MapWindow	DISMISS	-	L6 LabGuidedScenario.goLookFromAnAlert
+alert.play	MainWindow|MapWindow	PLAY	-	L6 LabGuidedScenario.goLookFromAnAlert
+alert.folder	MainWindow|MapWindow	FOLDER	-	L6 LabGuidedScenario.goLookFromAnAlert
+alert.remove	MainWindow|MapWindow	REMOVE	-	L6 LabGuidedScenario.goLookFromAnAlert
+# ---- TOOLS
+tools.video	MainWindow	VIDEO *	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+tools.record-video	MainWindow	RECORD VIDEO*	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+tools.osd	MainWindow	OSD The HUD*	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+tools.osd-key	*	key F2	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+tools.osd-layout	MainWindow	OSD LAYOUT*	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+tools.camera-upside-down	MainWindow	CAMERA UPSIDE DOWN*	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+tools.warning-sounds	MainWindow	WARNING SOUNDS*	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+tools.latency-test	MainWindow	LATENCY TEST*	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+tools.camera-view-on-map	MainWindow	CAMERA VIEW ON THE MAP*	-	L15 LabStanagScenario.streamMatchesArduPilot
+tools.motion-detection	MainWindow	MOTION DETECTION*	-	L14 LabVideoScenario.videoOsdRecordRcCheck
+tools.overwatch-ring	MainWindow	OVERWATCH RING*	-	none yet (L6 presses GO LOOK only)
+tools.stanag-streams	MainWindow	STANAG 4609 STREAMS*	-	L15 LabStanagScenario.streamMatchesArduPilot
+tools.stanag-settings	MainWindow	STANAG 4609 SETTINGS*	-	L15 LabStanagScenario.streamMatchesArduPilot
+tools.rc-check	MainWindow	RC CHECK*	-	L14 LabVideoScenario.videoOsdRecordRcCheck (its words for an ArduPilot drone: F-177), B1
+tools.position-from	MainWindow	POSITION FROM*	-	none planned
+tools.hardware-decoding	MainWindow	HARDWARE VIDEO DECODING*	-	not in this lab (no GPU decoding on the bench)
+tools.allow-spectators	MainWindow	ALLOW SPECTATORS*	-	not in this lab (a spectator PC over a SITL flight doesn't fit)
+# ---- SETUP, CALIBRATE
+setup.first-time	MainWindow	FIRST-TIME SETUP*	-	none planned (made-up drones: GuidesScenario)
+setup.tour	MainWindow	TOUR*	-	L17 LabTourScenario.tourInTheAirCommandsNothing
+setup.demo	MainWindow	DEMO MODE*	-	none planned: made-up drones only
+setup.fleet-demo	MainWindow	FLEET DEMO*	-	none planned: made-up drones only
+setup.new-drone	MainWindow	SET UP A NEW DRONE*	-	none planned
+setup.ardupilot	MainWindow	ARDUPILOT DRONE SETUP*	S	A1 ArduSetupSitlScenario.confirmReadBackRestore
+setup.ardupilot-logs	MainWindow	ARDUPILOT FLIGHT LOGS*	-	none planned
+setup.pc	MainWindow	PC SETUP*	-	none planned: this PC's own setup
+setup.mission-planner	MainWindow	MISSION PLANNER BRIDGE*	-	not in this lab (Mission Planner)
+setup.reset	MainWindow	RESET SETUP*	-	none planned
+calibrate.open	MainWindow	CALIBRATE	-	none planned (radio calibration via RC_CHANNELS doesn't fit)
+calibrate.next	CalibrationDialog	NEXT	S	none planned (radio calibration via RC_CHANNELS doesn't fit)
+calibrate.skip	CalibrationDialog	SKIP	S	none planned (radio calibration via RC_CHANNELS doesn't fit)
+calibrate.finish	CalibrationDialog	FINISH	S	none planned (radio calibration via RC_CHANNELS doesn't fit)
+calibrate.back	CalibrationDialog	BACK	-	none planned
+calibrate.cancel	CalibrationDialog	CANCEL	-	none planned
+calibrate.axis	CalibrationDialog	tick box *	-	none planned
+# ---- the map: FLEET and its rows
+fleet.open	MainWindow|MapWindow	FLEET	-	LabFleetScenario, LabMoreScenario, LabLinkScenario
+fleet.row.standby	MapWindow	STANDBY	S	L4 LabDispatchScenario.calledOffThenTwoOneTakenOver (one holding), L7 (in the air)
+fleet.row.deep-sleep	MapWindow	DEEP SLEEP	S	L7 LabPowerScenario.sleepButtonsInTheAir (in the air), L8 (ground)
+fleet.row.every	MapWindow	(How often it checks in*	S	L8 LabPowerScenario.sleepOnGroundAndWoken
+fleet.row.overwatch	MapWindow	OVERWATCH	S	L7 LabPowerScenario.sleepButtonsInTheAir
+fleet.row.piloted	MapWindow	PILOTED	S	none yet
+fleet.row.clips	MapWindow	CLIPS	-	none yet (FLEET's row, the alert card's and MAP TOOLS' CLIPS: one row)
+# ---- the map: right-click on a drone
+fleet.mark	MainWindow|MapWindow	SAFE TO AUTOLAUNCH, ADD TO RESERVE	S	LabFleetScenario.markAutolaunchTakeOverModesRescueGuidedAndHome, LabMoreScenario
+fleet.mark.greyed	MainWindow|MapWindow	SAFE TO AUTOLAUNCH, ADD TO RESERVE (*	S	L5 LabGuidedScenario.guidedHeightModeSwitchLow (no GPS fix: greyed, only seen)
+fleet.autolaunch	MainWindow|MapWindow	AUTOLAUNCH (40 M)	S	LabFleetScenario.markAutolaunchTakeOverModesRescueGuidedAndHome, L10
+fleet.autolaunch.greyed	MainWindow|MapWindow	AUTOLAUNCH (40 M) (*	S	only seen so far (no GPS fix)
+fleet.unmark	MainWindow|MapWindow	REMOVE FROM RESERVE	S	L11 LabGroupScenario.reserveCalledCancelledRemoved
+fleet.take-control	MainWindow|MapWindow	TAKE CONTROL: *	S	LabFleetScenario.markAutolaunchTakeOverModesRescueGuidedAndHome, L4
+fleet.out-of-action	MainWindow|MapWindow	Mark OUT OF ACTION: *	S	LabLinkScenario.outOfActionFromFleetInTheAirSendsItHomeFirstThenMarksIt (only the drone flown)
+fleet.out-of-action.confirm	JDialog "Mark * OUT OF ACTION while armed?"	Mark * OUT OF ACTION	S	LabLinkScenario.outOfActionFromFleetInTheAirSendsItHomeFirstThenMarksIt
+fleet.out-of-action.keep	JDialog "Mark * OUT OF ACTION while armed?"	Keep flying	S	L13 LabFleetMenuScenario.rowMenusInTheAir
+fleet.clear-out-of-action	MainWindow|MapWindow	Clear OUT OF ACTION: *	-	L13 LabFleetMenuScenario.rowMenusInTheAir
+fleet.lead.call-reserve	MainWindow|MapWindow	menu row CALL RESERVE	S	L11 LabGroupScenario.reserveCalledCancelledRemoved
+fleet.lead.call-reserve.greyed	MainWindow|MapWindow	menu row CALL RESERVE (*	S	never shown: with no group the lead's menu has no CALL RESERVE at all
+fleet.lead.cancel-last	MainWindow|MapWindow	CALL RESERVE: cancel the last	S	L11 LabGroupScenario.reserveCalledCancelledRemoved
+fleet.small-camera-view	MainWindow|MapWindow	SMALL CAMERA VIEW: *	-	L13 LabFleetMenuScenario.rowMenusInTheAir
+fleet.connect-and-fly	MainWindow|MapWindow	Connect to * and fly|Connect to * (another PC flies*	S	L13 LabFleetMenuScenario.rowMenusInTheAir
+fleet.watch	MainWindow|MapWindow	Watch *	-	not in this lab: needs a second PC flying the drone
+# ---- the map: GROUP FLIGHT
+group.open	MainWindow|MapWindow	GROUP FLIGHT	-	LabMoreScenario, LabLinkScenario, LabWedgeScenario
+group.call-reserve	MainWindow|MapWindow	button CALL RESERVE	S	LabMoreScenario.callReserveWithNoneThenASleeperWokenAndUpToTheGroup, L11
+group.end	MainWindow|MapWindow	END - ALL HOLD	S	LabWedgeScenario, L10 LabGroupScenario.buttonsStartFloorEnd
+group.cancel-last	MainWindow|MapWindow	CANCEL LAST	S	L11 LabGroupScenario.reserveCalledCancelledRemoved
+group.add	MainWindow|MapWindow	ADD	-	L10 LabGroupScenario.buttonsStartFloorEnd
+group.leave-out	MainWindow|MapWindow	LEAVE OUT	-	L10 LabGroupScenario.buttonsStartFloorEnd
+group.start	MainWindow|MapWindow	START: 0 FOLLOW *|START	S	L10 LabGroupScenario.buttonsStartFloorEnd
+group.floor-down	MainWindow|MapWindow	-5	S	L10 LabGroupScenario.buttonsStartFloorEnd
+group.floor-up	MainWindow|MapWindow	+5	S	L10 LabGroupScenario.buttonsStartFloorEnd
+group.design	MainWindow|MapWindow	GROUP DESIGN*	-	L10 LabGroupScenario.buttonsStartFloorEnd
+# ---- the map: right-click on a place
+place.guided-point	MainWindow|MapWindow	GUIDED POINT HERE: *	S	LabFleetScenario.markAutolaunchTakeOverModesRescueGuidedAndHome, L5
+place.guided-point.greyed	MainWindow|MapWindow	GUIDED POINT HERE (*	S	L5 LabGuidedScenario.guidedHeightModeSwitchLow (disarmed: greyed, only seen)
+place.guided-height	MainWindow|MapWindow	GUIDED HEIGHT*	S	L5 LabGuidedScenario.guidedHeightModeSwitchLow
+place.height-asked	JDialog "Input"	OK|field *	S	LabFleetScenario, L5 ("5000" refused) (GUIDED's height and the floor typed, FL-14, ask in the same "Input": one row; found as drift)
+place.fly-here	MainWindow|MapWindow	FLY HERE (AUTO): *	S	LabMoreScenario.flyHereThenItsPointMovedInFlight
+place.dispatch	MainWindow|MapWindow	DISPATCH * here*	S	LabMoreScenario.dispatchOverRisingGroundHeldThenTakenHome, L4
+place.dispatch.ok	JDialog "DISPATCH"	OK	S	LabMoreScenario.dispatchOverRisingGroundHeldThenTakenHome, L4
+place.dispatch.cancel	JDialog "DISPATCH"	Cancel	S	L4 LabDispatchScenario.calledOffThenTwoOneTakenOver
+place.fly-to-here	MainWindow|MapWindow	Fly to here	S	L2 LabRouteScenario.modeBarLoiterLandRouteEndExport
+route.add-point	MainWindow|MapWindow	Route: add a point here|Route: a point here	-	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
+route.point-height	MainWindow|MapWindow	Route point *: its own height*	-	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
+route.delete-point	MainWindow|MapWindow	Route point *: delete	-	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
+# ---- the map: its buttons
+map.follow	MainWindow|MapWindow	FOLLOW: *	-	LabFleetScenario
+map.find-drone	MainWindow|MapWindow	FIND DRONE	-	L9 LabLostScenario.keepTryingEndLinkFindDrone
+find.copy	FindDroneDialog	COPY POSITION|COPY MGRS	-	L9 LabLostScenario.keepTryingEndLinkFindDrone (through Outside.copy, Q-73)
+find.web-maps	FindDroneDialog	GOOGLE MAPS|OPENSTREETMAP	-	L9 LabLostScenario.keepTryingEndLinkFindDrone
+find.tracks-folder	FindDroneDialog	TRACKS FOLDER	-	L9 LabLostScenario.keepTryingEndLinkFindDrone
+find.close	FindDroneDialog	CLOSE	-	L9 LabLostScenario.keepTryingEndLinkFindDrone
+map.go-to	MainWindow|MapWindow	GO TO	-	LabFleetScenario
+map.go-to.go	JDialog "Go to position"	Go|Go and pin|field *	-	LabWedgeScenario (found as drift in night-lab-11, not in the plan's list)
+map.pop-out	MainWindow	POP OUT MAP	-	every lab scene (found as drift, not in the plan's list)
+map.map-tools	MainWindow|MapWindow	MAP TOOLS	-	LabWedgeScenario, L1 (found as drift, not in the plan's list)
+map.map-tools.tools	MapWindow	TOOLS	-	LabWedgeScenario (MAP TOOLS' own TOOLS; found as drift, not in the plan's list)
+map.draw	MainWindow|MapWindow	DRAW	-	none needed for routes: ROUTE is under MAP TOOLS > TOOLS (L1)
+map.draw-route	MainWindow|MapWindow	ROUTE	-	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
+map.flight-tracks	MainWindow|MapWindow	FLIGHT TRACKS	-	L16 LabFlightsScenario.previousFlightsOfSitl
+map.flight-paths	MainWindow|MapWindow	FLIGHT PATHS	-	none planned: lines in memory only, MapViewTest and MapToolsTest press it
+map.radio-horizon	MainWindow|MapWindow	RADIO HORIZON	-	none planned
+map.coverage	MainWindow|MapWindow	COVERAGE	-	none planned: made-up drones only
+map.r-areas	MainWindow|MapWindow	R-AREAS	-	none planned: made-up drones only
+map.gcs-search	MainWindow|MapWindow	GCS SEARCH	-	none planned: made-up drones only
+map.last-known	MainWindow|MapWindow	LAST KNOWN	-	L9 LabLostScenario.keepTryingEndLinkFindDrone
+map.clear-all	MainWindow|MapWindow	CLEAR ALL	-	L2 LabRouteScenario.modeBarLoiterLandRouteEndExport
+map.export	MainWindow|MapWindow	EXPORT...	-	L2 LabRouteScenario.modeBarLoiterLandRouteEndExport
+map.import	MainWindow|MapWindow	IMPORT...	-	L2 LabRouteScenario.modeBarLoiterLandRouteEndExport
+map.previous-flights	MainWindow|MapWindow	PREVIOUS FLIGHTS	-	L16 LabFlightsScenario.previousFlightsOfSitl
+flights.play	PreviousFlightsDialog	PLAY	-	L16 LabFlightsScenario.previousFlightsOfSitl
+flights.report	PreviousFlightsDialog	REPORT	-	L16 LabFlightsScenario.previousFlightsOfSitl
+flights.on-map	PreviousFlightsDialog	ON MAP	-	L16 LabFlightsScenario.previousFlightsOfSitl
+flights.export	PreviousFlightsDialog	EXPORT	-	L16 LabFlightsScenario.previousFlightsOfSitl
+flights.fc-log	PreviousFlightsDialog	FC LOG	-	greyed in the lab (a log comes over USB only): L16 checks the greying and its tip
+flights.bookmark	PreviousFlightsDialog	BOOKMARK	-	L16 LabFlightsScenario.previousFlightsOfSitl
+flights.delete	PreviousFlightsDialog	DELETE	-	L16 LabFlightsScenario.previousFlightsOfSitl
+flights.folder	PreviousFlightsDialog	FOLDER	-	L16 LabFlightsScenario.previousFlightsOfSitl
+# ---- the Route window
+route.go	RouteWindow	GO	S	LabFleetScenario (once), L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
+route.upload	RouteWindow	UPLOAD	S	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
+route.clear	RouteWindow	CLEAR	-	L2 LabRouteScenario.modeBarLoiterLandRouteEndExport
+route.height	RouteWindow	(Height above bare ground*	-	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
+route.smoothing	RouteWindow	(How far above the height*	-	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
+route.own-height	RouteWindow	(This point's own height*	-	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
+route.same	RouteWindow	SAME	-	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
+route.drag-point	MainWindow|MapWindow	drag *	-	LabFleetScenario (any drag on the map counts: a route point's and a pan alike)
+# ---- Drone setup: Betaflight (B: the Betaflight SITL lane, after WSL)
+bf.confirm	WizardDialog	CONFIRM	S	B3 (Betaflight's CONFIRM and ArduPilot's three: one row), A1 ArduSetupSitlScenario.confirmReadBackRestore
+bf.arm	WizardDialog	(ARM switch*	S	B2
+bf.prearm	WizardDialog	(Must be up before ARM*	S	B2
+bf.modes	WizardDialog	(3-position flight mode switch*|(Mode in this position)	S	B2
+bf.gps-rescue	WizardDialog	(Manual GPS rescue switch*	S	B2
+bf.failsafe	WizardDialog	(What Betaflight does on lasting signal loss*	S	B2
+bf.find-gps	WizardDialog	FIND GPS	-	B1
+bf.read-escs	WizardDialog	READ ESCS	-	B4
+bf.compass	WizardDialog	(Compass on the GPS or board*	-	B1
+bf.flip	WizardDialog	FLIP	-	B4
+bf.check-now	WizardDialog	CHECK NOW	-	B1
+bf.fleet-switches	WizardDialog	FLEET SWITCHES*	-	B3
+# ---- Drone setup: ArduPilot (A: ArduSitl + ArduUsb + FakeUsb)
+ardu.search-again	WizardDialog	Search again	-	A1 ArduSetupSitlScenario.confirmReadBackRestore
+ardu.from-betaflight	WizardDialog	From Betaflight	-	not in this lab (DFU)
+ardu.newest-copter	WizardDialog	Newest Copter	-	not in this lab (DFU)
+ardu.dfu	WizardDialog	To ArduPilot (DFU)	-	not in this lab (DFU)
+ardu.restart-board	WizardDialog	RESTART BOARD	-	A1 ArduSetupSitlScenario.confirmReadBackRestore
+ardu.accelerometer	WizardDialog	ACCELEROMETER	-	A2 ArduSetupSitlScenario.calibrateMotorsArmTest (started, cancelled)
+ardu.level	WizardDialog	LEVEL	-	A2 ArduSetupSitlScenario.calibrateMotorsArmTest
+ardu.compass	WizardDialog	COMPASS	S	A2 ArduSetupSitlScenario.calibrateMotorsArmTest (started, cancelled)
+ardu.motors	WizardDialog	A|B|C|D	S	A2 ArduSetupSitlScenario.calibrateMotorsArmTest (servoOut: only that one, within 1.5 s)
+ardu.arm-test	WizardDialog	ARM TEST	S	A2 ArduSetupSitlScenario.calibrateMotorsArmTest
+motortest.stop-all	MotorTestDialog	STOP ALL*|key Space	S	B4
+motortest.compass-calibration	CompassCalibrationDialog	*	-	none planned (calibrations completed don't fit the lab)
+motortest.orientation-check	OrientationCheckDialog	*	-	none planned
+# ---- the radio (bench/FakeRadio: the window Radio)
+radio.arm	Radio	switch ARM up	S	LabFleetScenario, LabMoreScenario, LabLinkScenario, LabWedgeScenario (LabFlying.armByHand)
+radio.disarm	Radio	switch ARM low	S	LabMoreScenario, LabLinkScenario (LabFlying.bringHome)
+radio.prearm	Radio	switch PREARM up	S	LabFleetScenario, LabMoreScenario, LabLinkScenario, LabWedgeScenario (LabFlying.armByHand)
+radio.mode-up	Radio	switch MODE up	S	LabLinkScenario (atRest, modeSwitchBack)
+radio.mode-middle	Radio	switch MODE middle	S	LabLinkScenario.aCutLinkBrakesIntoLoiterBackTheSticksAreLiveCutPastTwentySecondsHome (modeSwitchBack)
+radio.mode-low	Radio	switch MODE low	S	L5 LabGuidedScenario.guidedHeightModeSwitchLow
+radio.gps-rescue	Radio	switch GPS RESCUE up	S	LabMoreScenario, LabLinkScenario (LabFlying.bringHome), L4
+radio.call-reserve	Radio	button CALL RESERVE|switch CALL RESERVE up	S	LabFleetScenario, LabMoreScenario, LabLinkScenario, LabWedgeScenario
+radio.discard-lead	Radio	button DISCARD LEAD|switch DISCARD LEAD up	S	LabFleetScenario, LabWedgeScenario.discardFromThePointLeavesForwardAndTheWaveFillsIt (with a group); L12 (with none)
+radio.unplugged	Radio	cable unplugged	S	none planned (radio unplugged in flight)
+radio.frozen	Radio	state frozen	S	none planned (radio frozen in flight)

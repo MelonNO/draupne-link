@@ -36,6 +36,8 @@ public final class Names {
             "Victor", "Whiskey", "X-ray", "Yankee", "Zulu"};
     /** The settings key of this PC's own name. */
     public static final String PC_NAME_KEY = "pcName";
+    /** 2026-11-26 (F-218): the device a fleet-only drone's stand-in names in its NAME_REPLY (Entry.fleetOnly). */
+    public static final String FLEET_ONLY_DEVICE = "ArduPilot SITL";
     /** The settings key of the phone the pilot chose (its name; the address is looked up in the map). */
     public static final String PHONE_NAME_KEY = "phoneName";
     private static final String PREFIX = "name.";
@@ -58,6 +60,19 @@ public final class Names {
     public record Entry(String name, Kind kind, String ip, String device, String host, String version, long lastSeen, boolean online) {
         public Entry withOnline(boolean on) {
             return new Entry(name, kind, ip, device, host, version, lastSeen, on);
+        }
+
+        /**
+         * 2026-11-26 (F-218, the pilot's SITL session, 16:32: OVERWATCH queued for MobileYankee and MobileZulu, never taken;
+         * PILOT UAV on MobileZulu waited for its phone for good): a drone with no phone app to fly - the lab's fleet-only
+         * drones, ArduPilot SITL with a PC-side stand-in for the phone's fleet role (SitlFleetPhone). It takes fleet
+         * commands, never a pilot's Connect nor a power mode. Its NAME_REPLY tells: {@link #FLEET_ONLY_DEVICE} for its
+         * device, where a phone names its own; the version can't (the stand-in's is the phone app's), nor a missing flight
+         * block (the DEMO's drones send none, and they take a pilot's session). Only on the virtual fleet's loopback
+         * addresses: a real phone is never taken for one.
+         */
+        public boolean fleetOnly() {
+            return isVirtual() && FLEET_ONLY_DEVICE.equals(device);
         }
 
         /** A drone of the virtual fleet on this PC (a loopback address), never a real one. */
@@ -112,9 +127,39 @@ public final class Names {
      * A phone's word on where its drone is (phone app pc.32 on, in its NAME_REPLY): from the FC's GPS or the phone's,
      * how old, armed (null = unknown), whether a PC flies it and which (its address, or "").
      */
-    public record Position(boolean fromFc, double lat, double lon, int ageS, Boolean armed, boolean flown, String pilotIp, int powerMode) {
+    /**
+     * @param headingDeg 2026-11-24: which way the drone points, its FC's own word (the reply's flight block); NaN: not said
+     * @param arduMode   its ArduPilot mode (heartbeat custom mode), -1: not said / not ArduPilot
+     */
+    public record Position(boolean fromFc, double lat, double lon, int ageS, Boolean armed, boolean flown, String pilotIp, int powerMode,
+                           double headingDeg, int arduMode, int flightFlags) {
+        public Position(boolean fromFc, double lat, double lon, int ageS, Boolean armed, boolean flown, String pilotIp, int powerMode,
+                        double headingDeg, int arduMode) {
+            this(fromFc, lat, lon, ageS, armed, flown, pilotIp, powerMode, headingDeg, arduMode, 0);
+        }
+
+        /** Q-2 (2026-11-25): its pilot left it on purpose in the air - its phone holds it (UnattendedHold). */
+        public boolean unattended() {
+            return (flightFlags & de.droiddrone.common.FleetProtocol.Flight.UNATTENDED) != 0;
+        }
+
+        /** Q-2: and its phone sent it home (RTL: 10 minutes over, or its battery low). */
+        public boolean sentHome() {
+            return unattended() && (flightFlags & de.droiddrone.common.FleetProtocol.Flight.SENT_HOME) != 0;
+        }
+
+        public Position(boolean fromFc, double lat, double lon, int ageS, Boolean armed, boolean flown, String pilotIp, int powerMode) {
+            this(fromFc, lat, lon, ageS, armed, flown, pilotIp, powerMode, Double.NaN, -1);
+        }
+
         public Position(boolean fromFc, double lat, double lon, int ageS, Boolean armed, boolean flown, String pilotIp) {
             this(fromFc, lat, lon, ageS, armed, flown, pilotIp, -1);
+        }
+
+        /** This place with the drone's heading and mode (the reply's flight block). */
+        public Position withFlight(de.droiddrone.common.FleetProtocol.Flight f) {
+            if (f == null) return this;
+            return new Position(fromFc, lat, lon, ageS, armed, flown, pilotIp, powerMode, f.headingDeg(), f.mode(), f.flags());
         }
     }
 
@@ -433,6 +478,8 @@ public final class Names {
             Position position = readPosition(in, power, flown);
             // pc.40: the fleet status block after the power byte (only when the position block was read whole)
             de.droiddrone.common.FleetProtocol.Status status = power[0] != POWER_UNKNOWN ? de.droiddrone.common.FleetProtocol.Status.readFrom(in) : null;
+            // 2026-11-24: its heading and mode after the status block (newer phones)
+            if (status != null && position != null) position = position.withFlight(de.droiddrone.common.FleetProtocol.Flight.readFrom(in));
             return new Reply(k, name, printable(device, MAX_TEXT), printable(version, MAX_TEXT), position, power[0], status, flown[0]);
         } catch (IOException e) {
             return null;
