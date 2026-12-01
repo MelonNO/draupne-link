@@ -349,4 +349,30 @@ class DriveInputTest {
         short[] f = hold(menu, 1500);
         assertEquals(1000, f[4], "Menu still held after the pad came back is not a press");
     }
+
+    @Test
+    void noArmWhileStopIsHeld() {
+        drive.onRoverState(state(false, false));
+        short[] f = hold(PadState.rest().press(VIEW, true).press(MENU, true), 1500);
+        assertEquals(1000, f[4]);
+        assertFalse(drive.armOn());
+        assertEquals(1, port.stops, "the STOP goes, the ARM does not");
+    }
+
+    @Test
+    void theRoversArmedWordKeepsArmOn() {
+        drive.onRoverState(state(false, false));
+        hold(PadState.rest().press(MENU, true), 1000);
+        for (int i = 0; i < 20; i++) {
+            drive.onRoverState(state(true, false));
+            hold(PadState.rest(), 200);
+        }
+        assertTrue(drive.armOn(), "armed and saying so: ARM stays on");
+        for (int i = 0; i < 20; i++) {
+            drive.onRoverState(state(false, false));
+            hold(PadState.rest(), 200);
+        }
+        assertFalse(drive.armOn(), "disarmed by the rover (its 30 s rule): ARM low, the next ARM a new one");
+        assertTrue(port.events.contains("Rover disarmed: pad ARM off."), port.events.toString());
+    }
 }

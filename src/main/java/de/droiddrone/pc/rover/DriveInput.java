@@ -130,7 +130,8 @@ public final class DriveInput {
         checkArmTaken(now);
         if (!r.menuDown() || armOn || armHoldBroken) return;
         RoverWire.State s = freshState(now);
-        String why = !r.triggersReleased() ? "release triggers"
+        String why = r.viewDown() ? "STOP held"
+                : !r.triggersReleased() ? "release triggers"
                 : !RoverRules.centred(r.steeringUs()) ? "centre steering"
                 : s == null ? "no rover state"
                 : s.has(RoverWire.FLAG_LOCKED) ? "locked" : null;

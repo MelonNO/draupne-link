@@ -43,7 +43,7 @@ public final class RoverDriving {
     private final GamepadInput pad;
     private final Supplier<Pick> pick;
     private final LongSupplier clock;
-    private Use using;
+    private volatile Use using;
     private long gapUntil;
 
     public RoverDriving(RoverLinkPort port, DriveInput drive, GamepadInput pad, Supplier<Pick> pick, LongSupplier clock) {

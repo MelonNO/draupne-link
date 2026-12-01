@@ -3,7 +3,8 @@ package de.droiddrone.pc.rover;
 /**
  * All the pad and the rover's buttons need of the rest of the app: one link, the vehicle's kind and a STOP. The window
  * makes one per connection (ControlLink for the packets, the vehicle rules for the kind and HOLD). Every call must be
- * quick and must not block: send is called on the joystick thread.
+ * quick, must not block and must be thread-safe: they come from the joystick thread (each poll: isGroundVehicle; send,
+ * stop), the window's thread (the buttons) and the link's receiver (a ROVER_STATE answer starts the next ROVER_SET).
  */
 public interface RoverLinkPort {
     /**
