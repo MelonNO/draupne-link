@@ -77,9 +77,14 @@ class RoverPiPartsTest {
         rover.servo = new int[]{1500, 1500, 1100, 1100, 1100, 1100, 0, 0}; // diffs, gear and lights at their off ends
         up(true, OutputsConfig.defaults());
         armed();
-        drive(1500, 1600, 1000, 600);
-        Waits.waitFor(() -> rover.lastOverride().chan2_raw == 1600, 8000, "throttle free, every output at an end: " + pi.throttleWhy()
-                + ", last " + java.util.Arrays.toString(FakeArduRover.fields(rover.lastOverride())));
+        // the interlock's settle time counts from the first reading (and again after any gap past staleMs): on a loaded
+        // PC, readings may come late - frames go on until it is free and its frame went out, however long that takes
+        long until = FcLink.now() + 30_000;
+        while (!(pi.throttleWhy().equals("throttle free") && rover.lastOverride() != null && rover.lastOverride().chan2_raw == 1600)
+                && FcLink.now() < until) {
+            drive(1500, 1600, 1000, 100);
+        }
+        assertEquals(1600, rover.lastOverride().chan2_raw, "throttle free, every output at an end: " + pi.throttleWhy());
         msg_rc_channels_override o = rover.lastOverride();
         int[] f = FakeArduRover.fields(o);
         // the rear diff is on RC4 = RCMAP_YAW: every output rests at 1500 (ArduRover arms only with yaw centred)

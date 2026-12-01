@@ -155,8 +155,18 @@ class RtspSourceTest {
             assertEquals(0, s.wrongCuts());
         } finally {
             if (pub != null) {
-                pub.descendants().forEach(ProcessHandle::destroyForcibly);
+                java.util.List<ProcessHandle> tree = pub.descendants().toList();
+                tree.forEach(ProcessHandle::destroyForcibly);
                 pub.destroyForcibly();
+                // gone before the method returns: Windows can't delete the temp folder while ffmpeg still holds test.ts
+                pub.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+                for (ProcessHandle h : tree) {
+                    try {
+                        h.onExit().get(3, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException ignored) {
+                        // as gone as it gets
+                    }
+                }
             }
         }
     }

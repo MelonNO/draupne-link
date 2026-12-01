@@ -95,22 +95,22 @@ class RoverPiMoreTest {
                 && "RCMAP_THROTTLE".equals(new msg_param_value(MavSession.pad(p)).getParam_Id().trim())), 3000, "the answer back through the tunnel");
         Waits.waitFor(() -> back.stream().anyMatch(p -> p.msgid == msg_heartbeat.MAVLINK_MSG_ID_HEARTBEAT), 3000, "the Pixhawk's heartbeat in the tunnel");
         // a mode through the tunnel: the mode rule as for the mode bar - STEERING refused, HOLD taken
-        assertTrue(pc.sendTunnel(command(176, 1, RoverRules.MODE_STEERING)));
+        PcHello.raw(pc, pi, MavTunnel.PACKET, command(176, 1, RoverRules.MODE_STEERING));
         Thread.sleep(400);
         assertEquals(RoverRules.MODE_MANUAL, rover.mode, "STEERING refused");
-        assertTrue(pc.sendTunnel(command(300, 0, 0)));
+        PcHello.raw(pc, pi, MavTunnel.PACKET, command(300, 0, 0)); // past the PC's own refusal of routes
         assertTrue(pc.sendTunnel(command(176, 1, RoverRules.MODE_HOLD)));
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 3000, "the tunnel's HOLD");
         assertTrue(rover.commands(300).isEmpty(), "MISSION_START never through the tunnel in this build");
         // ARM through the tunnel: never (MavTunnel's filter), unlocked or not
-        assertTrue(pc.sendTunnel(command(400, 1, 0)));
+        PcHello.raw(pc, pi, MavTunnel.PACKET, command(400, 1, 0)); // past the PC's own refusal: the Pi's filter holds
         Thread.sleep(400);
         assertTrue(rover.commands(400).isEmpty());
         assertFalse(rover.armed);
         // locked: the tunnel's mode stays in the Pi
         pi.lock().set(true);
         int refused = pi.fcLink().refusedByLock();
-        assertTrue(pc.sendTunnel(command(176, 1, RoverRules.MODE_HOLD)));
+        PcHello.raw(pc, pi, MavTunnel.PACKET, command(176, 1, RoverRules.MODE_HOLD));
         Waits.waitFor(() -> pi.fcLink().refusedByLock() > refused, 3000, "refused by the lock");
         assertEquals(RoverRules.MODE_HOLD, rover.mode);
     }

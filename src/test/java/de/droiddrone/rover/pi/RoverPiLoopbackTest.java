@@ -53,7 +53,9 @@ class RoverPiLoopbackTest {
         pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
         pc.start();
         Waits.waitFor(() -> pc.getState() == ControlLink.State.READY, 10_000, "the link READY");
-        PcHello.say(pc, pi);
+        PcHello.say(pc, pi); // today's ControlLink says it itself too
+        // the PC's rover rules need the vehicle's kind (its FC info and telemetry) before it sends a rover a mode
+        Waits.waitFor(() -> pc.isGroundVehicle() && pc.getTelemetry().getPhonePcBuild() == RoverPi.PHONE_LEVEL, 8000, "the PC knows a rover");
     }
 
     @AfterEach
