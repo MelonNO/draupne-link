@@ -56,6 +56,8 @@ class RoverStandSitlTest {
                 // the simulator's own wait (IMUs settling, its radio failsafe cleared by the Pi's frames), then locked as on
                 // the stand before the run: the tool's connect sees LOCKED, its unlock opens it
                 assertTrue(sitl.awaitPreArm(120_000), "pre-arm");
+                System.out.println("SITL: the Pi read RC1_DZ " + pi.fcLink().param("RC1_DZ") + ", RC2_DZ " + pi.fcLink().param("RC2_DZ")
+                        + ", RC2_TRIM " + pi.fcLink().param("RC2_TRIM"));
                 pi.lock().set(true);
                 StringWriter out = new StringWriter();
                 int failures;
