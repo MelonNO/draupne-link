@@ -277,6 +277,43 @@ class SwitchedOutputsTest {
         assertEquals(RoverOutputsSim.MAX, s.output[6]);
     }
 
+    /** The script's own loop period: a 200 ms press holds two of its looks 60 ms apart for loops up to 100 ms. */
+    @ParameterizedTest
+    @ValueSource(ints = { 1, 20, 50, 100 })
+    void scriptLoopRates(int scriptPeriodMs) {
+        for (int hz : new int[] { 20, 50 }) {
+            RoverOutputsSim s = new RoverOutputsSim(hz, scriptPeriodMs);
+            s.scriptPeriodMs = scriptPeriodMs;
+            s.runFor(2500);
+            for (int round = 0; round < 6; round++) {
+                assertEquals(RESULT_WORKING, s.request(GEAR, (round + 1) % 2));
+                assertEquals(RESULT_DONE, s.runUntilResult(GEAR, 4000));
+                s.runFor(300);
+            }
+            assertEquals(6, s.pressCount(GEAR), "one press each at " + hz + " Hz, script every " + scriptPeriodMs + " ms");
+            assertEquals(6, s.toggleCount(6));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 20, 50 })
+    void anExplicitIdleValueInsteadOfTheRelease(int hz) {
+        OutputsConfig c = OutputsConfig.defaults();
+        c.idleUs = 1000;
+        RoverOutputsSim s = new RoverOutputsSim(c, hz, 3);
+        s.runFor(2500);
+        assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
+        assertEquals(RESULT_DONE, s.runUntilResult(FRONT_DIFF, 3000));
+        s.runFor(200);
+        assertEquals(1, s.toggleCount(3));
+        int[] last = s.frames.get(s.frames.size() - 1);
+        assertEquals(1000, last[3]);
+        assertEquals(1000, last[4]);
+        assertEquals(1000, last[6]);
+        assertEquals(0, last[5], "lights: released until asked");
+        assertEquals(0, last[7], "not ours");
+    }
+
     @Test
     void refusals() {
         RoverOutputsSim s = booted(50);
@@ -422,6 +459,17 @@ class SwitchedOutputsTest {
         OutputsConfig f = OutputsConfig.defaults();
         f.pressUs = 1800;
         assertThrows(IllegalArgumentException.class, f::validate);
+        OutputsConfig g = OutputsConfig.defaults();
+        g.outputs[GEAR].rcChannel = 9; // a 0 there means "ignore", not "release"
+        assertThrows(IllegalArgumentException.class, g::validate);
+        OutputsConfig h = OutputsConfig.defaults();
+        h.idleUs = 1700;
+        assertThrows(IllegalArgumentException.class, h::validate);
+        // the outputs keep their own copy
+        OutputsConfig k = OutputsConfig.defaults();
+        SwitchedOutputs so = new SwitchedOutputs(k, null);
+        k.pressMs = 5;
+        assertEquals(200, so.config().pressMs);
     }
 
     @Test

@@ -61,11 +61,13 @@ class SwitchedOutputsPropertyTest {
     private static RoverOutputsSim oneRun(long seed) {
         Random r = new Random(seed);
         int hz = 20 + r.nextInt(31);
-        RoverOutputsSim s = new RoverOutputsSim(hz, seed);
+        OutputsConfig cfg = OutputsConfig.defaults();
+        if (r.nextInt(3) == 0) cfg.idleUs = 1000;
+        RoverOutputsSim s = new RoverOutputsSim(cfg, hz, seed);
         s.frameJitterMs = r.nextInt(6);
         s.servoDelayMs = 20 + r.nextInt(200);
         s.servoPeriodMs = 200 + r.nextInt(101);
-        s.scriptPeriodMs = 5 + r.nextInt(16);
+        s.scriptPeriodMs = r.nextInt(4) == 0 ? 50 + r.nextInt(51) : 5 + r.nextInt(16);
         s.linkDelayMs = 1 + r.nextInt(30);
         boolean linkTrouble = r.nextBoolean();
         int[] working = new int[AUX_COUNT];
@@ -117,7 +119,7 @@ class SwitchedOutputsPropertyTest {
             // never held up longer than one press (first high frame to the release frame)
             assertTrue(s.maxPiHighMs[ch] <= bound, "channel " + ch + " sent high " + s.maxPiHighMs[ch] + " ms > " + bound);
             if (!linkTrouble) assertTrue(s.maxHighMs[ch] <= bound, "channel " + ch + " high at the Pixhawk " + s.maxHighMs[ch] + " ms");
-            assertEquals(0, s.rcIn[ch], "released at the end");
+            assertEquals(s.idleUs, s.rcIn[ch], "released at the end");
 
             // jobs: from one first press to the next; at most two presses and at most one real flip each
             List<Long> starts = new ArrayList<>();
@@ -159,11 +161,15 @@ class SwitchedOutputsPropertyTest {
             int high = 0;
             for (int ch : RoverOutputsSim.TOGGLED_CH) if (f[ch] > 1600) high++;
             assertTrue(high <= 1, "two channels high in the frame at " + ft);
+            if (s.frameBlockedState.get(i)) assertEquals(0, high, "pressed while locked or unlinked, frame at " + ft);
             if (s.frameAllowed.get(i)) {
                 assertEquals(0, high, "throttle free in a frame with a press, at " + ft);
+                // a frame that never reaches the Pixhawk carries no throttle; the first one that does after a link
+                // gap is held (the release frame of a cut press marks a change)
+                if (!s.frameDelivered.get(i)) continue;
                 for (long[] tg : s.toggles) {
-                    // the flip comes inside its press, at most one press time after the press began (settle counts from there)
-                    assertFalse(tg[0] <= ft && ft - tg[0] < RoverRules.AUX_SETTLE_MS - PRESS_MS,
+                    // the flip comes inside its press, before the release reaches the Pixhawk (settle counts from the release)
+                    assertFalse(tg[0] <= ft && ft - tg[0] < RoverRules.AUX_SETTLE_MS - s.linkDelayMs,
                             "throttle free " + (ft - tg[0]) + " ms after a flip, at " + ft);
                 }
             }

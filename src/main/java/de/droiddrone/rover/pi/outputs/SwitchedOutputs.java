@@ -121,6 +121,8 @@ public final class SwitchedOutputs {
     /** Per toggled channel: zero frames since the last high one, and when the first of them was sent. */
     private final int[] zeroFrames = new int[AUX_COUNT];
     private final long[] firstZeroMs = new long[AUX_COUNT], lastZeroMs = new long[AUX_COUNT];
+    /** A high frame went out and no release frame has gone out with the link up since (the Pixhawk holds overrides). */
+    private final boolean[] unreleased = new boolean[AUX_COUNT];
 
     // ---- lights
     private int lightsWant = -1; // -1 = never asked: channel released
@@ -131,7 +133,7 @@ public final class SwitchedOutputs {
     private final List<Runnable> events = new ArrayList<>();
 
     public SwitchedOutputs(OutputsConfig cfg, Listener listener) {
-        this.cfg = cfg.validate();
+        this.cfg = cfg.copy().validate();
         this.listener = listener;
         for (int i = 0; i < AUX_COUNT; i++) {
             OutputsConfig.Output o = cfg.outputs[i];
@@ -143,8 +145,9 @@ public final class SwitchedOutputs {
         }
     }
 
+    /** A copy of the settings in use. */
     public OutputsConfig config() {
-        return cfg;
+        return cfg.copy();
     }
 
     // ================================================================== inputs
@@ -224,7 +227,10 @@ public final class SwitchedOutputs {
     public void cancel(int result, long nowMs) {
         List<Runnable> ev;
         synchronized (this) {
-            if (active != null) finish(active, result);
+            if (active != null) {
+                if (active.phase == Phase.PRESS) markChange(nowMs);
+                finish(active, result);
+            }
             while (!queue.isEmpty()) {
                 Job j = queue.pollFirst();
                 results[j.item] = result;
@@ -240,16 +246,25 @@ public final class SwitchedOutputs {
 
     /**
      * The value to send on {@code rcChannel} in the override frame being built now: {@link OutputsConfig#pressUs}
-     * while a press is on, the lights value once lights were asked for, else 0 (released). 0 too for channels this
-     * class does not own. Call it for every frame, for every channel except steering and throttle, and send what it
+     * while a press is on, the lights value once lights were asked for, else {@link OutputsConfig#idleUs} (0 =
+     * released) for a diff or gear channel and 0 for lights. 0 for channels this class does not own. Call it for every frame, for every channel except steering and throttle, and send what it
      * returns: the press timing counts these calls.
      */
     public int channelUs(int rcChannel, long nowMs) {
         List<Runnable> ev;
         int v;
         synchronized (this) {
-            advance(nowMs);
-            v = frameValue(rcChannel, nowMs);
+            try {
+                advance(nowMs);
+                v = frameValue(rcChannel, nowMs);
+            } catch (RuntimeException e) {
+                // a fault here must never leave a channel pressed: end the work, send the idle value
+                if (active != null) {
+                    if (active.phase == Phase.PRESS) markChange(nowMs);
+                    finish(active, RESULT_NO_FC);
+                }
+                v = rcChannel == rc[LIGHTS] ? lightsUs() : owns(rcChannel) ? cfg.idleUs : 0;
+            }
             ev = drain();
         }
         fire(ev);
@@ -440,8 +455,10 @@ public final class SwitchedOutputs {
                 return false; // the press itself starts in frameValue, once the channel's release gap is met
             }
             case PRESS: {
-                if (locked) return finish(j, RESULT_REFUSED_LOCKED);
-                if (!fcLinked) return finish(j, RESULT_NO_FC);
+                if (locked || !fcLinked) {
+                    markChange(nowMs); // cut short: the script may have flipped it all the same
+                    return finish(j, locked ? RESULT_REFUSED_LOCKED : RESULT_NO_FC);
+                }
                 if (position(j.item, nowMs) == POS_UNKNOWN) j.clean = false;
                 if (nowMs - j.pressStartMs >= cfg.pressMaxMs) endPress(j, nowMs);
                 return false;
@@ -480,6 +497,7 @@ public final class SwitchedOutputs {
     private void endPress(Job j, long nowMs) {
         j.phase = Phase.VERIFY;
         j.releaseMs = nowMs;
+        markChange(nowMs); // the flip happens inside the press: settle counts from its end too
     }
 
     private boolean finish(Job j, int result) {
@@ -496,7 +514,7 @@ public final class SwitchedOutputs {
     }
 
     private int frameValue(int rcChannel, long nowMs) {
-        if (rcChannel == rc[LIGHTS]) return lightsWant < 0 ? 0 : lightsWant == 1 ? on[LIGHTS] : off[LIGHTS];
+        if (rcChannel == rc[LIGHTS]) return lightsUs();
         int item = -1;
         for (int i : new int[] { FRONT_DIFF, REAR_DIFF, GEAR }) if (rc[i] == rcChannel) item = i;
         if (item < 0) return 0;
@@ -515,20 +533,29 @@ public final class SwitchedOutputs {
                         j.lastFrameMs = nowMs;
                     }
                     zeroFrames[item] = 0;
+                    unreleased[item] = true;
                     return cfg.pressUs;
                 }
             }
         }
         if (!fcLinked) {
             zeroFrames[item] = 0; // these never reach the Pixhawk: it may still hold an old press; count afresh
-            return 0;
+            return cfg.idleUs;
+        }
+        if (unreleased[item]) {
+            unreleased[item] = false; // the first release frame that reaches the Pixhawk: the flip is behind us
+            markChange(nowMs);
         }
         if (zeroFrames[item] == 0) firstZeroMs[item] = nowMs;
         if (nowMs != lastZeroMs[item] || zeroFrames[item] == 0) {
             zeroFrames[item]++;
             lastZeroMs[item] = nowMs;
         }
-        return 0;
+        return cfg.idleUs;
+    }
+
+    private int lightsUs() {
+        return lightsWant < 0 ? 0 : lightsWant == 1 ? on[LIGHTS] : off[LIGHTS];
     }
 
     private List<Runnable> drain() {

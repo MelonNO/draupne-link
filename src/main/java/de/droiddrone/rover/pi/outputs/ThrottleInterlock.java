@@ -14,6 +14,12 @@ import de.droiddrone.rover.RoverRules;
  * have had {@link RoverRules#AUX_SETTLE_MS} to travel since the last change. Judged from the Pixhawk's real outputs;
  * no reading, an old reading or an odd one = blocked. Lights never block.
  *
+ * <p>"The last change" is the latest of: a diff or the gear reading differently (including the first reading, and
+ * the first after the readings were old or missing: it may have moved unseen), a press starting, a press ending
+ * (released or cut short), and the first release frame sent with the Pixhawk link up after a press (the Pixhawk holds
+ * the last override while frames do not arrive, so the script can flip the output late). Any queued, running or
+ * unverified request blocks too.
+ *
  * <p>The stick sender asks before every frame and sends neutral throttle ({@link RoverRules#NEUTRAL_US}) when told
  * no ({@link #throttleUs}); the Pi's state sets RoverWire.FLAG_THROTTLE_BLOCKED from the same answer.
  */

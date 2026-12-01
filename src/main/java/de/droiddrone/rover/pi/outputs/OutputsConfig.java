@@ -39,6 +39,12 @@ public final class OutputsConfig {
 
     /** What a toggled channel is held at while pressed: well above the script's 1800. */
     public int pressUs = 1900;
+    /**
+     * What a toggled channel carries when not pressed. 0 = released to the Pixhawk's own RC input (none on the rover:
+     * the script reads that as below 1600). An explicit low value (e.g. 1000) makes the script's re-arm independent of
+     * what the Pixhawk does with a released channel; either way it is sent in every frame.
+     */
+    public int idleUs = 0;
     /** Shortest press, ms, as the Pixhawk sees it (first high frame to the release frame). The script needs 60. */
     public int pressMs = 200;
     /** ...and at least this many high frames: 4 frames at 20 Hz = 200 ms, so a lost first frame still leaves 150 ms. */
@@ -71,12 +77,37 @@ public final class OutputsConfig {
         return c;
     }
 
+    /** A deep copy: what SwitchedOutputs keeps, so later changes to the settings object do not reach it unchecked. */
+    public OutputsConfig copy() {
+        OutputsConfig c = new OutputsConfig();
+        for (int i = 0; i < outputs.length; i++) {
+            Output o = outputs[i];
+            c.outputs[i] = o == null ? null : new Output(o.rcChannel, o.servoOutput, o.offUs, o.onUs);
+        }
+        c.pressUs = pressUs;
+        c.idleUs = idleUs;
+        c.pressMs = pressMs;
+        c.pressFrames = pressFrames;
+        c.pressMaxMs = pressMaxMs;
+        c.releaseGapMs = releaseGapMs;
+        c.releaseFrames = releaseFrames;
+        c.verifyMs = verifyMs;
+        c.maxPresses = maxPresses;
+        c.staleMs = staleMs;
+        c.startTimeoutMs = startTimeoutMs;
+        c.lightsVerifyMs = lightsVerifyMs;
+        c.endBandUs = endBandUs;
+        return c;
+    }
+
     /** Throws IllegalArgumentException naming the first bad value; returns this. */
     public OutputsConfig validate() {
         for (int i = 0; i < outputs.length; i++) {
             Output o = outputs[i];
             if (o == null) throw new IllegalArgumentException("output " + i + " missing");
-            if (o.rcChannel < 1 || o.rcChannel > 18) throw new IllegalArgumentException("output " + i + ": RC channel " + o.rcChannel);
+            // 1..8 only: in RC_CHANNELS_OVERRIDE a 0 releases channels 1-8, but on 9-18 it means "ignore" (keep the last
+            // value), so a release there would leave a pressed channel high
+            if (o.rcChannel < 1 || o.rcChannel > 8) throw new IllegalArgumentException("output " + i + ": RC channel " + o.rcChannel);
             if (o.servoOutput < 1 || o.servoOutput > 16) throw new IllegalArgumentException("output " + i + ": servo output " + o.servoOutput);
             if (o.offUs < 800 || o.offUs > 2200 || o.onUs < 800 || o.onUs > 2200)
                 throw new IllegalArgumentException("output " + i + ": ends " + o.offUs + "/" + o.onUs);
@@ -88,6 +119,7 @@ public final class OutputsConfig {
             }
         }
         if (pressUs <= 1850 || pressUs > 2200) throw new IllegalArgumentException("pressUs " + pressUs);
+        if (idleUs != 0 && (idleUs < 800 || idleUs > 1500)) throw new IllegalArgumentException("idleUs " + idleUs + " (0, or below the script's 1600)");
         if (pressMs < 120) throw new IllegalArgumentException("pressMs " + pressMs + " (the script needs 60, keep a margin)");
         if (pressFrames < 2) throw new IllegalArgumentException("pressFrames " + pressFrames);
         if (pressMaxMs < pressMs) throw new IllegalArgumentException("pressMaxMs " + pressMaxMs);

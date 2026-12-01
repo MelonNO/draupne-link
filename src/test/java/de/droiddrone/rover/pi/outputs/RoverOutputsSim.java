@@ -19,6 +19,7 @@ final class RoverOutputsSim {
     static final int[] TOGGLED_CH = { 3, 4, 6 };
 
     // ---- knobs
+    final int idleUs;
     int frameIntervalMs;
     int frameJitterMs;
     int linkDelayMs = 5;
@@ -65,6 +66,10 @@ final class RoverOutputsSim {
     final List<int[]> frames = new ArrayList<>();
     final List<Long> frameTimes = new ArrayList<>();
     final List<Boolean> frameAllowed = new ArrayList<>();
+    /** Per frame: built while locked or with the Pixhawk link down. */
+    final List<Boolean> frameBlockedState = new ArrayList<>();
+    /** Per frame: it reached the Pixhawk (link up). */
+    final List<Boolean> frameDelivered = new ArrayList<>();
     long maxFrameGapMs;
     int simultaneousHigh; // frames at the Pixhawk with two toggled channels above 1600
 
@@ -82,6 +87,7 @@ final class RoverOutputsSim {
 
     RoverOutputsSim(OutputsConfig cfg, int frameHz, long seed) {
         this.frameIntervalMs = 1000 / frameHz;
+        this.idleUs = cfg.idleUs;
         this.rnd = new Random(seed);
         for (int ch : TOGGLED_CH) output[ch] = MIN;
         for (int ch = 0; ch <= MAX_CH; ch++) {
@@ -207,6 +213,8 @@ final class RoverOutputsSim {
             frames.add(f);
             frameTimes.add(t);
             frameAllowed.add(allowed);
+            frameBlockedState.add(locked || !fcLinked);
+            frameDelivered.add(fcLinked);
             if (lastFrameMs != Long.MIN_VALUE) maxFrameGapMs = Math.max(maxFrameGapMs, t - lastFrameMs);
             lastFrameMs = t;
             int jitter = frameJitterMs > 0 ? rnd.nextInt(2 * frameJitterMs + 1) - frameJitterMs : 0;
