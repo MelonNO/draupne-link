@@ -48,6 +48,11 @@ public final class RoverWire {
      * sticks (throttle 1000 = full reverse on a rover). Sent at the start of every session, repeated until answered.
      */
     public static final int SET_HELLO = 64;
+    /**
+     * Disarm now (any value). Always taken from a rover-aware session, locked or not: the way to disarm a rover that is
+     * armed while this PC's own ARM is off (after a PC restart or a take-over), where the ARM channel has no edge to give.
+     */
+    public static final int SET_DISARM = 48;
 
     public static final int RESULT_NONE = 0, RESULT_DONE = 1, RESULT_REFUSED_SPEED = 2, RESULT_REFUSED_LOCKED = 3,
             RESULT_NO_FC = 4, RESULT_DID_NOT_MOVE = 5, RESULT_REFUSED_ARMED = 6, RESULT_UNKNOWN_ITEM = 7,
