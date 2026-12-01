@@ -79,10 +79,10 @@ public final class PiVideoSender implements AutoCloseable {
     private final FecSender fec = new FecSender();
     private int frameNum;
     private boolean waitKey = true, restartNumbering = true;
-    private AnnexB.Codec codec;
+    private volatile AnnexB.Codec codec;
     private final byte[][] params = new byte[3][];
     private byte[] config;
-    private int width, height;
+    private volatile int width, height;
 
     // measured
     private volatile long keyFrameIntervalMs = -1, keyFrameIntervalFrames = -1;
@@ -452,14 +452,12 @@ public final class PiVideoSender implements AutoCloseable {
     }
 
     private void sendPicture(AnnexB.AccessUnit au) throws IOException {
-        boolean skip;
         synchronized (lock) {
             if (waitKey && au.keyFrame) waitKey = false;
-            skip = waitKey;
-        }
-        if (skip || config == null) {
-            framesDropped++;
-            return;
+            if (waitKey || config == null) {
+                framesDropped++; // counted under the lock: the reader thread counts here too
+                return;
+            }
         }
         byte[] data = au.data;
         if (au.keyFrame && !au.hasParameterSets) data = withParameterSets(data); // each key frame decodable on its own
