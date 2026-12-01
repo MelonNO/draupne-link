@@ -104,12 +104,40 @@ public final class RoverSitl implements AutoCloseable {
     }
 
     public static RoverSitl start(int n, List<String> moreDefaults, double speedup) throws IOException, InterruptedException {
+        return start(n, moreDefaults, speedup, List.of());
+    }
+
+    /**
+     * As above, with more of SITL's own options: "--serial5=sim:siyi_zt30" puts SITL's simulated Siyi ZT30 gimbal on
+     * SERIAL5 (then SERIAL5_PROTOCOL 8, MNT1_TYPE 8), as the real rover's Siyi on a serial port.
+     */
+    public static RoverSitl start(int n, List<String> moreDefaults, double speedup, List<String> sitlOptions)
+            throws IOException, InterruptedException {
+        return start(n, moreDefaults, speedup, sitlOptions, java.util.Map.of());
+    }
+
+    /**
+     * As above, with Lua scripts for ArduPilot's scripting (SCR_ENABLE 1): name -> source, put in the run folder's
+     * scripts/ (where SITL looks). That folder is emptied on every start, so no run inherits another's script.
+     */
+    public static RoverSitl start(int n, List<String> moreDefaults, double speedup, List<String> sitlOptions,
+                                  java.util.Map<String, String> luaScripts) throws IOException, InterruptedException {
         Path bin = home();
         if (bin == null) throw new IOException("ArduRover SITL not installed (" + ENV + ")");
         int port = consolePort(n);
         if (portTaken(port) || portTaken(serial1Port(n))) throw new IOException("TCP " + port + " is in use: another SITL runs as instance " + n);
         Path dir = bin.resolve("run" + n);
         Files.createDirectories(dir);
+        Path scripts = dir.resolve("scripts");
+        if (Files.isDirectory(scripts)) {
+            try (var old = Files.list(scripts)) {
+                for (Path f : old.toList()) Files.deleteIfExists(f);
+            }
+        }
+        if (!luaScripts.isEmpty()) {
+            Files.createDirectories(scripts);
+            for (var e : luaScripts.entrySet()) Files.writeString(scripts.resolve(e.getKey()), e.getValue());
+        }
         Path defaults = dir.resolve("draupne-rover.parm");
         List<String> lines = new ArrayList<>(SIM_BASE);
         lines.addAll(REAL_WIRING);
@@ -120,6 +148,7 @@ public final class RoverSitl implements AutoCloseable {
         List<String> cmd = new ArrayList<>(List.of(bin.resolve("ArduRover.elf").toString(), "--model", "rover",
                 "--home", LAT + "," + LON + "," + ALT + ",0", "-I" + n, "--speedup", String.valueOf(speedup),
                 "--defaults", defaults.toString(), "-w"));
+        cmd.addAll(sitlOptions);
         Process p = new ProcessBuilder(cmd).directory(dir.toFile()).redirectErrorStream(true)
                 .redirectOutput(dir.resolve("sitl.log").toFile()).start();
         Files.writeString(dir.resolve("pid.txt"), p.pid() + "\n");

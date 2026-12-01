@@ -80,7 +80,15 @@ class RoverSitlExperiments {
         final RoverPi pi;
 
         Run(String name, List<String> defaults) throws Exception {
-            sitl = RoverSitl.start(instance(), defaults);
+            this(name, defaults, List.of());
+        }
+
+        Run(String name, List<String> defaults, List<String> sitlOptions) throws Exception {
+            this(name, defaults, sitlOptions, Map.of());
+        }
+
+        Run(String name, List<String> defaults, List<String> sitlOptions, Map<String, String> lua) throws Exception {
+            sitl = RoverSitl.start(instance(), defaults, 1.0, sitlOptions, lua);
             fc = sitl.fc;
             w = new RoverWatch(fc, RESULTS.resolve(name + ".log"));
             w.log("started " + name + ": ArduRover SITL instance " + sitl.instance + ", pid " + sitl.pid() + ", defaults " + defaults);
@@ -289,6 +297,11 @@ class RoverSitlExperiments {
 
     /** Drives at 1650 in MANUAL, then stops what `stop` says; logs every change with its time. */
     static void piDies(String name, List<String> defaults, boolean stopOverrides, boolean stopBeats, long watchMs) throws Exception {
+        piDies(name, defaults, stopOverrides, stopBeats, watchMs, 1500);
+    }
+
+    static void piDies(String name, List<String> defaults, boolean stopOverrides, boolean stopBeats, long watchMs, int steer)
+            throws Exception {
         try (Run r = new Run(name, defaults)) {
             r.sitl.awaitReady(90_000);
             for (String p : List.of("RC_OVERRIDE_TIME", "RC_FS_TIMEOUT", "FS_TIMEOUT", "FS_GCS_TIMEOUT", "FS_ACTION", "FS_THR_ENABLE",
@@ -296,6 +309,7 @@ class RoverSitlExperiments {
                 r.param(p);
             r.armManual();
             r.pi.throttle = 1650;
+            r.pi.steer = steer;
             r.w.await(() -> r.w.speed > 2.0, 10_000);
             r.sleep(1000);
             r.w.log("driving: speed " + r.w.speed + " " + r.w.outputs(3) + " mode " + r.w.mode);
@@ -306,9 +320,13 @@ class RoverSitlExperiments {
                     + " (last override " + (System.currentTimeMillis() - r.pi.lastOverrideAt) + " ms ago)");
             long tOut = -1, tSlow = -1, tStop = -1, tHold = -1;
             long end = System.currentTimeMillis() + watchMs;
-            int lastOut = r.w.servo[1];
+            int lastOut = r.w.servo[1], lastSteer = r.w.servo[0];
             while (System.currentTimeMillis() < end) {
                 int o = r.w.servo[1];
+                if (r.w.servo[0] != lastSteer) {
+                    r.w.log("output 1 (steering) " + lastSteer + " -> " + r.w.servo[0]);
+                    lastSteer = r.w.servo[0];
+                }
                 if (o != lastOut) {
                     r.w.log("output 2 (throttle) " + lastOut + " -> " + o + ", speed " + String.format("%.2f", r.w.speed));
                     lastOut = o;
@@ -365,6 +383,27 @@ class RoverSitlExperiments {
     }
 
     @Test
+    void c9_piDiesRcFs05() throws Exception {
+        piDies("c9-pi-dies-rc-fs-timeout-0.5-steering-1700", with(PIXHAWK, "RC_FS_TIMEOUT 0.5"), true, true, 6000, 1700);
+    }
+
+    @Test
+    void c10_piDiesRcFs05Fs1() throws Exception {
+        piDies("c10-pi-dies-rc-fs-0.5-fs-timeout-1.0", with(PIXHAWK, "RC_FS_TIMEOUT 0.5", "FS_TIMEOUT 1.0"), true, true, 6000, 1700);
+    }
+
+    @Test
+    void c11_piDiesFs1() throws Exception {
+        piDies("c11-pi-dies-fs-timeout-1.0", with(PIXHAWK, "FS_TIMEOUT 1.0"), true, true, 6000);
+    }
+
+    @Test
+    void c12_piDiesRepeat() throws Exception {
+        // the Pixhawk's values again, steering held at 1700: the first measurement's repeat
+        piDies("c12-pi-dies-pixhawk-values-repeat", PIXHAWK, true, true, 6000, 1700);
+    }
+
+    @Test
     void c8_piDiesDefaults() throws Exception {
         // ArduRover's defaults for the timing parameters (RC_OVERRIDE_TIME 3, FS_GCS_ENABLE 0), the rest as the Pixhawk
         piDies("c8-pi-dies-firmware-defaults", with(PIXHAWK, "RC_OVERRIDE_TIME 3", "FS_GCS_ENABLE 0", "FS_GCS_TIMEOUT 5"), true, true, 10_000);
@@ -407,7 +446,7 @@ class RoverSitlExperiments {
             r.sitl.awaitReady(90_000);
             r.param("ARMING_RUDDER");
             r.pi.revive();
-            r.sleep(2000);
+            r.w.log("pre-arm checks pass: " + r.sitl.awaitPreArm(60_000));
             r.mode(0);
             r.sleep(3000);
             r.w.mark();
@@ -444,7 +483,7 @@ class RoverSitlExperiments {
         try (Run r = new Run("f-arm-by-command", PIXHAWK)) {
             r.sitl.awaitReady(90_000);
             r.pi.revive();
-            r.sleep(10_000); // EKF settles
+            r.w.log("pre-arm checks pass: " + r.sitl.awaitPreArm(60_000));
             for (int m : new int[]{0, 1, 3, 4, 5, 10, 11, 12, 15}) {
                 r.mode(m);
                 r.sleep(300);
@@ -550,6 +589,83 @@ class RoverSitlExperiments {
         }
     }
 
+    /**
+     * A stand-in for the real rover's Lua script (it is not this one): output 11 (Script1, 94) toggles between 1100 and
+     * 1900 on each rise of RC3 above 1800, checked every 20 ms. Does a short override pulse reach a script?
+     */
+    static final String TOGGLE_LUA = """
+            local last_high = false
+            local on = false
+            function update()
+              local pwm = rc:get_pwm(3)
+              local high = (pwm ~= nil) and (pwm > 1800)
+              if high and not last_high then
+                on = not on
+                gcs:send_text(6, string.format("lua: RC3 %d, toggled %s", pwm, on and "on" or "off"))
+              end
+              last_high = high
+              SRV_Channels:set_output_pwm(94, on and 1900 or 1100)
+              return update, 20
+            end
+            gcs:send_text(6, "lua: toggle on RC3 ready")
+            return update, 1000
+            """;
+
+    @Test
+    void g2_scriptToggleByPulse() throws Exception {
+        try (Run r = new Run("g2-script-toggle", with(PIXHAWK, "SERVO11_FUNCTION 94", "SERVO9_FUNCTION 0"), List.of(),
+                Map.of("toggle-rc3.lua", TOGGLE_LUA))) {
+            r.sitl.awaitReady(90_000);
+            int[] maxRc3 = {0};
+            r.fc.onPacket(p -> {
+                if (p.msgid == 65) maxRc3[0] = Math.max(maxRc3[0], new com.MAVLink.common.msg_rc_channels(p).chan3_raw);
+            });
+            r.pi.revive();
+            r.sleep(2000);
+            r.w.log("start: out11 " + r.w.servo[10] + " | " + r.w.rcIn(6));
+            for (int pulse : new int[]{150, 150, 60, 150}) {
+                maxRc3[0] = 0;
+                r.w.mark();
+                r.pi.extra[2] = 1900;
+                r.pi.sendOverride();
+                r.sleep(pulse);
+                r.pi.extra[2] = 1500;
+                r.pi.sendOverride();
+                r.sleep(1500);
+                r.w.log("pulse 1900 for " + pulse + " ms: highest RC3 seen in RC_CHANNELS " + maxRc3[0] + ", now " + r.w.rcIn(4)
+                        + ", out11 " + r.w.servo[10]);
+            }
+            // released with 0 instead of 1500: what the script sees
+            r.pi.extra[2] = 1900;
+            r.pi.sendOverride();
+            r.sleep(150);
+            r.pi.extra[2] = 0;
+            r.pi.sendOverride();
+            r.sleep(1500);
+            r.w.log("pulse ended with 0 (release): " + r.w.rcIn(4) + ", out11 " + r.w.servo[10] + " (RC3 stays high: no new rise next time)");
+            r.pi.extra[2] = 1500;
+            r.sleep(500);
+            // DO_SET_SERVO on the RCIN5 pass-through, then the channel moves again
+            r.pi.extra[4] = 1900;
+            r.sleep(800);
+            r.w.log("ch5 1900: out5 " + r.w.servo[4]);
+            r.w.log("DO_SET_SERVO 5 1300 -> " + r.fc.command(183, 5, 1300, 0, 0, 0, 0, 0, 2000));
+            r.sleep(800);
+            r.w.log("out5 " + r.w.servo[4]);
+            r.pi.extra[4] = 1100;
+            r.sleep(1000);
+            r.w.log("ch5 1100 after DO_SET_SERVO: out5 " + r.w.servo[4]);
+            r.pi.extra[4] = 1950;
+            r.sleep(1000);
+            r.w.log("ch5 1950: out5 " + r.w.servo[4]);
+            // the Pi dies: the script's output stays where it is
+            int before = r.w.servo[10];
+            r.pi.die();
+            r.sleep(5000);
+            r.w.log("Pi silent 5 s: out11 " + before + " -> " + r.w.servo[10] + ", out5 " + r.w.servo[4] + ", " + r.w.rcIn(6));
+        }
+    }
+
     // ------------------------------------------------------------------ h. telemetry rates
 
     @Test
@@ -614,5 +730,67 @@ class RoverSitlExperiments {
             r.w.log("DO_MOUNT_CONTROL -20/10 -> " + mc + " " + r.w.outputs(10));
             r.w.log("rates: " + r.w.rates(285, 281, 265, 280));
         }
+    }
+
+    /** The real rover's mount type (8, Siyi) with SITL's simulated Siyi ZT30 on SERIAL5. */
+    @Test
+    void i2_siyi() throws Exception {
+        try (Run r = new Run("i2-siyi", with(PIXHAWK, "MNT1_TYPE 8", "SERIAL5_PROTOCOL 8", "SERIAL5_BAUD 115"),
+                List.of("--serial5=sim:siyi_zt30"))) {
+            r.sitl.awaitReady(90_000);
+            r.pi.revive();
+            r.w.log("pre-arm checks pass with the simulated Siyi: " + r.sitl.awaitPreArm(60_000));
+            r.prearm();
+            r.w.resetCounts();
+            r.w.log("stream 285 -> " + r.fc.stream(285, 5) + ", 281 -> " + r.fc.stream(281, 5) + ", 265 -> " + r.fc.stream(265, 5));
+            java.util.concurrent.atomic.AtomicReference<String> att = new java.util.concurrent.atomic.AtomicReference<>("none");
+            r.fc.onPacket(p -> {
+                if (p.msgid == 285) {
+                    com.MAVLink.common.msg_gimbal_device_attitude_status g = new com.MAVLink.common.msg_gimbal_device_attitude_status(p);
+                    double[] e = euler(g.q);
+                    att.set(String.format("from %d/%d roll %.1f pitch %.1f yaw %.1f deg, flags %d", p.sysid, p.compid, e[0], e[1], e[2], g.flags));
+                } else if (p.msgid == 265) {
+                    com.MAVLink.common.msg_mount_orientation m = new com.MAVLink.common.msg_mount_orientation(p);
+                    att.set(att.get() + " | MOUNT_ORIENTATION pitch " + m.pitch + " yaw " + m.yaw);
+                }
+            });
+            r.sleep(2000);
+            r.w.log("attitude: " + att.get());
+            int c = r.fc.command(1000, -30, 20, Float.NaN, Float.NaN, 0, 0, 0, 2000);
+            r.sleep(3000);
+            r.w.log("DO_GIMBAL_MANAGER_PITCHYAW -30/20 deg -> " + c + "; " + att.get());
+            int c2 = r.fc.command(1000, Float.NaN, Float.NaN, 10, 20, 0, 0, 0, 2000);
+            r.sleep(2000);
+            r.w.log("DO_GIMBAL_MANAGER_PITCHYAW rates +10/+20 deg/s, 2 s -> " + c2 + "; " + att.get());
+            int c3 = r.fc.command(1000, Float.NaN, Float.NaN, 0, 0, 0, 0, 0, 2000);
+            r.sleep(1000);
+            r.w.log("rates 0/0 -> " + c3 + "; " + att.get());
+            int target = r.fc.fcSysId();
+            r.fc.send(new com.MAVLink.common.msg_gimbal_manager_set_pitchyaw(0, (float) Math.toRadians(-10), (float) Math.toRadians(-40),
+                    Float.NaN, Float.NaN, (short) target, (short) 1, (short) 0, 255, 190, true).pack());
+            r.sleep(3000);
+            r.w.log("GIMBAL_MANAGER_SET_PITCHYAW -10/-40 deg; " + att.get());
+            r.fc.send(new com.MAVLink.common.msg_gimbal_manager_set_pitchyaw(0, Float.NaN, Float.NaN,
+                    (float) Math.toRadians(-20), (float) Math.toRadians(30), (short) target, (short) 1, (short) 0, 255, 190, true).pack());
+            r.sleep(1000);
+            r.w.log("GIMBAL_MANAGER_SET_PITCHYAW rates -20/+30 deg/s, 1 s; " + att.get());
+            r.sleep(1000);
+            r.w.log("one more second (no new message); " + att.get());
+            int mc = r.fc.command(205, -20, 0, 10, 0, 0, 0, 2, 2000);
+            r.sleep(2000);
+            r.w.log("DO_MOUNT_CONTROL -20/10 -> " + mc + "; " + att.get());
+            int cam = r.fc.command(2000, 0, 0, 1, 0, 0, 0, 0, 2000); // IMAGE_START_CAPTURE, one photo
+            r.w.log("IMAGE_START_CAPTURE -> " + cam);
+            r.w.log("rates: " + r.w.rates(285, 281, 265, 280, 260, 262));
+        }
+    }
+
+    /** Roll, pitch, yaw in degrees from a quaternion w, x, y, z. */
+    static double[] euler(float[] q) {
+        double w = q[0], x = q[1], y = q[2], z = q[3];
+        double roll = Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y));
+        double pitch = Math.asin(Math.max(-1, Math.min(1, 2 * (w * y - z * x))));
+        double yaw = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
+        return new double[]{Math.toDegrees(roll), Math.toDegrees(pitch), Math.toDegrees(yaw)};
     }
 }
