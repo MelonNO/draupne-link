@@ -51,6 +51,7 @@ class RoverPiLoopbackTest {
         pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
         pc.start();
         Waits.waitFor(() -> pc.getState() == ControlLink.State.READY, 10_000, "the link READY");
+        PcHello.say(pc, pi);
     }
 
     @AfterEach

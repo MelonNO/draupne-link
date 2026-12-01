@@ -40,6 +40,20 @@ import java.util.function.Supplier;
  * <p>
  * Threads: one receive thread (names, the gate, stick frames straight to {@link Sticks}), one session thread (the
  * numbered packets in order, the handlers, pings). A handler runs on the session thread: quick, no blocking.
+ * <p>
+ * THE HELLO: any PC on the tailnet may find the rover, connect and watch - the Pi keeps no PC's address but the live
+ * session's (SessionGate's and Takeover's rules, in memory). But a session is only a WATCHER until its PC has said
+ * ROVER_SET SET_HELLO (value 1 or more): a PC without rover support would send a copter's resting sticks (throttle
+ * 1000 = full reverse). A watcher gets everything the Pi sends (telemetry, ROVER_STATE, video, names); its stick
+ * frames are dropped and counted (they are no pilot's frames: the link-loss rule runs), and its {@link #PILOT_ONLY}
+ * packets (commands, the MAVLink tunnel, camera aim, idle sticks, routes) never reach a handler. A new session -
+ * every reconnect - starts as a watcher again.
+ * <p>
+ * Take-over (the phone's rules, two additions for the hello): a watcher's session gives way at once to any PC's keyed
+ * Connect (else a released app left connecting would keep a rover-aware PC out for good); a rover-aware pilot heard
+ * within {@link Takeover#SAME_IP_SILENT_MS} is never displaced by another PC's Connect, not even one from its own
+ * address on another port (Takeover lets that in at once while disarmed) - a released app on the pilot's PC must not
+ * take the rover from it. Refused PCs are told where the pilot is (SPECTATE_PILOT_AT), as the phone tells them.
  */
 public final class PiLink implements AutoCloseable {
     /** The phone's port. */
@@ -77,8 +91,17 @@ public final class PiLink implements AutoCloseable {
         void assign(String name);
     }
 
+    /** Session packets a watcher (no hello yet) never gets past: the FC commands, the tunnel, camera aim, idle sticks, routes. */
+    static final java.util.Set<Byte> PILOT_ONLY = java.util.Set.of(de.droiddrone.common.FcCommand.PACKET, de.droiddrone.common.MavTunnel.PACKET,
+            de.droiddrone.rover.RoverWire.ROVER_AIM, PacketIds.IDLE_STICKS, de.droiddrone.common.MissionBlock.PACKET);
+
     private final String key;
     private final DatagramSocket socket;
+    /** The live (or last) session's PC has said hello: it pilots a rover. Cleared by every new session. */
+    private volatile boolean hello;
+    private final java.util.concurrent.atomic.AtomicInteger watcherFrames = new java.util.concurrent.atomic.AtomicInteger(),
+            watcherPackets = new java.util.concurrent.atomic.AtomicInteger();
+    private long spectatorAnsweredAt;
     private final boolean tailscaleOnly;
     private final UdpSender sender;
     private volatile ReceiverBuffer session;
@@ -171,6 +194,26 @@ public final class PiLink implements AutoCloseable {
         return ip == null ? null : new InetSocketAddress(ip, sender.getPort());
     }
 
+    /** The session's PC said hello (ROVER_SET SET_HELLO, value 1 or more): its sticks and commands count from now. */
+    public void hello() {
+        if (inSession()) hello = true;
+    }
+
+    /** A session is up and its PC has said hello: a rover-aware pilot. */
+    public boolean roverAware() {
+        return hello && inSession();
+    }
+
+    /** Stick frames dropped because their session had not said hello, since start. */
+    public int watcherFrames() {
+        return watcherFrames.get();
+    }
+
+    /** Pilot-only packets ({@link #PILOT_ONLY}) dropped for the same reason. */
+    public int watcherPackets() {
+        return watcherPackets.get();
+    }
+
     /** Sessions started since start. */
     public int sessions() {
         return sessions;
@@ -236,6 +279,10 @@ public final class PiLink implements AutoCloseable {
                     answerName(d, len, from, p.getPort());
                     continue;
                 }
+                if (d[0] == PacketIds.SPECTATE_PILOT_QUERY && !(from.equals(sender.getIp()) && p.getPort() == sender.getPort())) {
+                    answerSpectator(d, len, from, p.getPort(), inSession());
+                    continue;
+                }
                 pilotPacket(d, len, from, p.getPort());
             } catch (RuntimeException e) {
                 // the next one
@@ -262,18 +309,37 @@ public final class PiLink implements AutoCloseable {
                     if (v == SessionGate.Verdict.SAME_SESSION) return;
                     if (v == SessionGate.Verdict.NEW_SESSION) b = newSession(b, from, port, true, now);
                 } else {
-                    SessionGate.Verdict v = gate.fromOther(d, len, from.equals(sender.getIp()), disarmed.getAsBoolean(), now, id);
-                    if (v != SessionGate.Verdict.NEW_SESSION) return;
+                    boolean keyedConnect = d[0] == UdpCommon.Connect && gate.keyMatches(d, len, 4);
+                    if (keyedConnect && !hello) {
+                        gate.leadSession(now, id); // a watcher's session gives way to any PC
+                    } else if (keyedConnect && gate.silentMs(now) < de.droiddrone.common.Takeover.SAME_IP_SILENT_MS) {
+                        answerSpectator(d, len, from, port, true); // a rover-aware pilot heard just now: never displaced
+                        return;
+                    } else {
+                        SessionGate.Verdict v = gate.fromOther(d, len, from.equals(sender.getIp()), disarmed.getAsBoolean(), now, id);
+                        if (v != SessionGate.Verdict.NEW_SESSION) {
+                            if (v == SessionGate.Verdict.REFUSED || v == SessionGate.Verdict.SPECTATOR) answerSpectator(d, len, from, port, true);
+                            return;
+                        }
+                    }
                     b = newSession(b, from, port, false, now);
                 }
             } else {
-                boolean pilotKnown = lastPcIp != null, sameAddress = from.equals(lastPcIp), samePc = sameAddress && port == lastPcPort;
+                // the last pilot holds the Takeover rule only if it was rover-aware: a watcher's past session blocks nobody
+                boolean pilotKnown = lastPcIp != null && hello, sameAddress = from.equals(lastPcIp), samePc = sameAddress && port == lastPcPort;
                 SessionGate.Verdict v = gate.noSession(d, len, pilotKnown, samePc, sameAddress, disarmed, now, id);
-                if (v != SessionGate.Verdict.NEW_SESSION) return;
+                if (v != SessionGate.Verdict.NEW_SESSION) {
+                    if (v == SessionGate.Verdict.SPECTATOR) answerSpectator(d, len, from, port, gate.pilotAlive(disarmed.getAsBoolean(), now));
+                    return;
+                }
                 b = newSession(b, from, port, samePc, now);
             }
             if (d[0] == UdpCommon.RcFrame) {
                 if (!b.isConnected()) return;
+                if (!hello) { // a watcher's sticks: never the rover's (a copter's resting throttle is full reverse)
+                    watcherFrames.incrementAndGet();
+                    return;
+                }
                 int count = rcPath.take(d, len, now);
                 if (count < 0) return;
                 rcPath.taken(now);
@@ -289,6 +355,7 @@ public final class PiLink implements AutoCloseable {
     private ReceiverBuffer newSession(ReceiverBuffer old, InetAddress pilot, int port, boolean samePc, long now) {
         ReceiverBuffer b = new ReceiverBuffer(sender, true, key, null);
         session = b;
+        hello = false; // every session says hello anew
         if (old != b) old.close();
         sessions++;
         lastPcIp = pilot;
@@ -348,6 +415,10 @@ public final class PiLink implements AutoCloseable {
         } catch (IOException | RuntimeException ignored) {
             // the handlers still hear it
         }
+        if (!hello && PILOT_ONLY.contains(name)) {
+            watcherPackets.incrementAndGet();
+            return;
+        }
         List<Handler> hs = handlers.get(name);
         if (hs != null) for (Handler h : hs) {
             try {
@@ -369,6 +440,41 @@ public final class PiLink implements AutoCloseable {
         p.daos.writeByte(f.getApiVersionMinor());
         p.daos.writeByte(f.getPlatformType());
         return p.getData();
+    }
+
+    /**
+     * Another PC asks to connect (or who flies) while it can't: where the pilot is (SPECTATE_PILOT_AT [n][address][port
+     * u16]) so it can watch through it, or SPECTATE_NO_PILOT - as the phone's Udp.answerSpectator. Keyed, 5 a second at
+     * most.
+     */
+    private void answerSpectator(byte[] d, int len, InetAddress to, int port, boolean flying) {
+        int keyAt;
+        if (d[0] == PacketIds.SPECTATE_PILOT_QUERY) keyAt = 1;
+        else if (flying && d[0] == UdpCommon.Connect) keyAt = 4;
+        else return;
+        if (!keyAt(d, len, keyAt)) return;
+        long now = now();
+        if (now - spectatorAnsweredAt < 200) return;
+        spectatorAnsweredAt = now;
+        byte[] answer;
+        InetAddress pilotIp = sender.getIp();
+        if (flying && pilotIp != null) {
+            byte[] a = pilotIp.getAddress();
+            int pilotPort = sender.getPort();
+            answer = new byte[4 + a.length];
+            answer[0] = PacketIds.SPECTATE_PILOT_AT;
+            answer[1] = (byte) a.length;
+            System.arraycopy(a, 0, answer, 2, a.length);
+            answer[2 + a.length] = (byte) (pilotPort >> 8);
+            answer[3 + a.length] = (byte) pilotPort;
+        } else {
+            answer = new byte[]{PacketIds.SPECTATE_NO_PILOT};
+        }
+        try {
+            socket.send(new DatagramPacket(answer, answer.length, to, port));
+        } catch (IOException ignored) {
+            // it asks again
+        }
     }
 
     // ------------------------------------------------------------------ names

@@ -42,6 +42,12 @@ public final class RoverWire {
     public static final int SET_THROTTLE_LIMIT = 16; // value: percent of full throttle, 5..100
     /** value 1 = lock (nothing is sent to the Pixhawk that could move the rover), 0 = unlock. Only while disarmed. */
     public static final int SET_LOCK = 32;
+    /**
+     * "I am a PC that knows rovers", value = the highest RoverWire.VERSION the PC speaks. The Pi takes stick frames, ARM and
+     * mode changes ONLY from a session that has sent this: a PC without rover support would send a copter's resting
+     * sticks (throttle 1000 = full reverse on a rover). Sent at the start of every session, repeated until answered.
+     */
+    public static final int SET_HELLO = 64;
 
     public static final int RESULT_NONE = 0, RESULT_DONE = 1, RESULT_REFUSED_SPEED = 2, RESULT_REFUSED_LOCKED = 3,
             RESULT_NO_FC = 4, RESULT_DID_NOT_MOVE = 5, RESULT_REFUSED_ARMED = 6, RESULT_UNKNOWN_ITEM = 7,

@@ -88,6 +88,7 @@ class RoverPiMoreTest {
         pc.start();
         Waits.waitFor(() -> pc.getState() == ControlLink.State.READY && pc.getFcInfo() != null
                 && pc.getTelemetry().getPhonePcBuild() == RoverPi.PHONE_LEVEL, 10_000, "the link READY, the FC known");
+        PcHello.say(pc, pi);
         assertTrue(pc.sendTunnel(paramRead("RCMAP_THROTTLE")));
         Waits.waitFor(() -> back.stream().anyMatch(p -> p.msgid == msg_param_value.MAVLINK_MSG_ID_PARAM_VALUE
                 && "RCMAP_THROTTLE".equals(new msg_param_value(MavSession.pad(p)).getParam_Id().trim())), 3000, "the answer back through the tunnel");

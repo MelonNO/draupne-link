@@ -311,6 +311,17 @@ public final class RoverPi implements AutoCloseable {
     private void roverSet(byte[] d, int off, int len) {
         RoverWire.Set s = RoverWire.Set.decode(d, off, len);
         if (s == null) return;
+        if (s.item == RoverWire.SET_HELLO) {
+            // the session's PC knows rovers (value: its RoverWire.VERSION); 0 is no such PC
+            if (s.value >= 1) link.hello();
+            synchronized (this) {
+                lastSetSeq = s.seq;
+                lastSetResult = s.value >= 1 ? RoverWire.RESULT_DONE : RoverWire.RESULT_UNKNOWN_ITEM;
+            }
+            sendState();
+            return;
+        }
+        if (!link.roverAware()) return; // a watcher sets nothing
         synchronized (this) {
             if (s.seq == lastSetSeq && lastSetResult != RoverWire.RESULT_WORKING) {
                 sendState();
@@ -351,6 +362,7 @@ public final class RoverPi implements AutoCloseable {
 
     /** The PC's mode bar and route buttons (FcCommand), as the phone's Mavlink.command - with ArduRover's modes. */
     private void fcCommand(byte[] d, int off, int len) {
+        if (!link.roverAware()) return; // PiLink keeps them from a watcher already; never a copter's mode numbers
         FcCommand k = FcCommand.read(d, d.length);
         if (k == null) return;
         switch (k.kind) {
@@ -406,6 +418,7 @@ public final class RoverPi implements AutoCloseable {
 
     /** The PC's MAVLink frames for the Pixhawk: MavTunnel's filter, then FcLink's lock. */
     private void tunnelFromPc(byte[] d, int off, int len) {
+        if (!link.roverAware()) return;
         tunnelUsedAt = FcLink.now();
         boolean disarmed = fc.disarmedKnown();
         MavTunnel.split(d, off, len, (f, o, l) -> {
