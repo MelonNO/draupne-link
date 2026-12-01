@@ -48,7 +48,9 @@ final class RoverOutputsSim {
     private long lastArrivalMs;
 
     // ---- records
+    /** Flips that changed an output (a stuck output's flips are only counted in scriptFlips). */
     final List<long[]> toggles = new ArrayList<>(); // {time, output}
+    final int[] scriptFlips = new int[MAX_CH + 1];
     long lastToggleMs = Long.MIN_VALUE / 4;
     final List<long[]> results = new ArrayList<>(); // {time, item, want, result}
     final List<long[]> presses = new ArrayList<>(); // {time, item, pressNo}
@@ -103,8 +105,13 @@ final class RoverOutputsSim {
         nextFrameMs = rnd.nextInt(Math.max(1, frameIntervalMs));
     }
 
+    /** What request() answered at once, by RESULT_* code. */
+    final int[] answeredAtOnce = new int[16];
+
     int request(int item, int wantOn) {
-        return so.request(item, wantOn, speedMs, armed, locked, fcLinked, t);
+        int r = so.request(item, wantOn, speedMs, armed, locked, fcLinked, t);
+        answeredAtOnce[r]++;
+        return r;
     }
 
     void runFor(long ms) {
@@ -248,9 +255,12 @@ final class RoverOutputsSim {
                     if (t - scriptHighSince[ch] >= 60) {
                         scriptArmed[ch] = false;
                         scriptHighSince[ch] = -1;
-                        toggles.add(new long[] { t, ch });
-                        lastToggleMs = t;
-                        if (!stuck[ch]) output[ch] = output[ch] == MIN ? MAX : MIN;
+                        scriptFlips[ch]++;
+                        if (!stuck[ch]) {
+                            output[ch] = output[ch] == MIN ? MAX : MIN;
+                            toggles.add(new long[] { t, ch });
+                            lastToggleMs = t;
+                        }
                     }
                 } else {
                     scriptHighSince[ch] = -1;

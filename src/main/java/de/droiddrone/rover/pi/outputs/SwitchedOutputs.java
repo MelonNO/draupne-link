@@ -519,6 +519,10 @@ public final class SwitchedOutputs {
                 }
             }
         }
+        if (!fcLinked) {
+            zeroFrames[item] = 0; // these never reach the Pixhawk: it may still hold an old press; count afresh
+            return 0;
+        }
         if (zeroFrames[item] == 0) firstZeroMs[item] = nowMs;
         if (nowMs != lastZeroMs[item] || zeroFrames[item] == 0) {
             zeroFrames[item]++;
