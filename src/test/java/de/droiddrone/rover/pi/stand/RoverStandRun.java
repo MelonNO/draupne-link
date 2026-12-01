@@ -519,7 +519,7 @@ public final class RoverStandRun implements AutoCloseable {
         long t = timeUntil(() -> state != null && state.lastSetSeq != seqBefore && state.lastSetResult != RoverWire.RESULT_WORKING
                 && state.lastSetResult != RoverWire.RESULT_NONE, 7000);
         RoverWire.State n = state;
-        check(t >= 0 && n.aux[item] == want, name + " " + arg + ": result " + (n == null ? "?" : de.droiddrone.pc.rover.RoverSets.text(n.lastSetResult))
+        check(t >= 0 && n.aux[item] == want, name + " " + arg + ": result " + (n == null ? "?" : n.lastSetResult + " " + de.droiddrone.pc.rover.RoverSets.text(n.lastSetResult))
                 + " after " + t + " ms, position " + (n == null ? "?" : pos(n.aux[item])));
     }
 
@@ -592,7 +592,8 @@ public final class RoverStandRun implements AutoCloseable {
         padRest();
         relay.cut(false);
         long back = timeUntil(() -> MonoClock.ms() - stateAt < 300, 4000);
-        say("  link back after " + ms + " ms; first ROVER_STATE " + back + " ms later: " + stateLine());
+        long modeBack = timeUntil(() -> mode() >= 0, 4000); // the PC's telemetry fresh again (its session may have restarted)
+        say("  link back after " + ms + " ms; first ROVER_STATE " + back + " ms later, the mode " + modeBack + " ms later: " + stateLine());
         check(mode() == RoverRules.MODE_HOLD || mode() < 0 && !has(RoverWire.FLAG_ARMED), "the rover in HOLD after the cut");
         check(state != null && Math.abs(state.servoUs[1] - 1500) <= 15, "throttle output at rest");
     }
