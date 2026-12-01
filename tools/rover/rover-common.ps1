@@ -3,7 +3,7 @@
 
 function Get-RoverTarget([string]$Pi) {
     # user@address: a Linux login name, and a host name, an IPv4 address or an IPv6 address (bare or in [])
-    if ($Pi -notmatch '^(?<user>[a-z_][a-z0-9_-]{0,31})@(?<host>[A-Za-z0-9][A-Za-z0-9._-]*|\[?[0-9A-Fa-f:.]+(%[A-Za-z0-9]+)?\]?)$') {
+    if ($Pi -cnotmatch '^(?<user>[a-z_][a-z0-9_-]{0,31})@(?<host>[A-Za-z0-9][A-Za-z0-9._-]*|\[?[0-9A-Fa-f:.]+(%[A-Za-z0-9]+)?\]?)$') {
         throw "-Pi must be <user>@<address> (the Pi's login and its Tailscale name or address) - got '$Pi'"
     }
     $h = $Matches['host'].Trim('[', ']')

@@ -106,10 +106,18 @@ try {
     if ($sendJre) { $files += $jre }
     $mb = ($files | ForEach-Object { (Get-Item $_).Length } | Measure-Object -Sum).Sum / 1MB
     Write-RoverStep ("Copying {0} file(s), {1:N1} MB" -f $files.Count, $mb)
-    $scpArgs = $scpOpts + $files + @("$($target.Scp):draupne-rover-upload/")
+    # paths relative to build\rover with / (a "C:\..." could be read as a host "C" by an scp that is not Windows' own)
+    $relative = $files | ForEach-Object { $_.Substring($out.Length + 1).Replace('\', '/') }
+    $scpArgs = $scpOpts + $relative + @("$($target.Scp):draupne-rover-upload/")
     if ($DryRun) { Show-RoverCommand $scp $scpArgs }
-    & $scp @scpArgs
-    if ($LASTEXITCODE -ne 0) { throw "scp failed (exit $LASTEXITCODE)" }
+    Push-Location $out
+    try {
+        & $scp @scpArgs
+        $rc = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+    if ($rc -ne 0) { throw "scp failed (exit $rc)" }
 
     # ---- 4. install
     Write-RoverStep "Installing on the Pi (install.sh)"
