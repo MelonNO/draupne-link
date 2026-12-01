@@ -81,6 +81,13 @@ public final class MavSession implements AutoCloseable {
     }
 
     private volatile int customMode = -1, gpsFix = -1;
+    /** Rover work (2026-12-01): the FC's MAV_TYPE from its heartbeat, -1 before the first. */
+    private volatile int mavType = -1;
+
+    /** Rover work: the FC's MAV_TYPE from its heartbeat (10 a rover, 11 a boat, 2 a quad ...); -1 before the first. */
+    public int mavType() {
+        return mavType;
+    }
     private volatile long sensorsPresent = -1, sensorsHealth;
 
     /** ArduPilot says its pre-arm checks pass (SYS_STATUS' PREARM_CHECK bit); false before the first SYS_STATUS. */
@@ -462,6 +469,7 @@ public final class MavSession implements AutoCloseable {
             // ArduPilot routes on - its component id became the one every command and parameter went to
             if (de.droiddrone.common.MavlinkSniff.isFlightController(h.type, h.autopilot)) {
                 customMode = (int) h.custom_mode;
+                mavType = h.type; // rover work: what it is (a rover's modes and sticks are not a copter's)
                 armed = (h.base_mode & 128) != 0; // MAV_MODE_FLAG_SAFETY_ARMED
                 heartbeatAt = de.droiddrone.pc.MonoClock.ms();
                 fcCompId = p.compid;

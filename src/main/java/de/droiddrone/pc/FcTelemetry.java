@@ -640,6 +640,7 @@ public class FcTelemetry {
                 if (b.read(name, 0, name.length) != name.length) return false;
                 String v = new String(name, StandardCharsets.UTF_8);
                 phonePcBuild = pcBuild(v);
+                roverBuild = roverBuild(v);
                 phoneAppVersion = v;
             }
             case PHONE_STATE -> {
@@ -712,6 +713,34 @@ public class FcTelemetry {
      */
     public int getPhonePcBuild() {
         return phonePcBuild;
+    }
+
+    /** Rover work: the M of a rover Pi's "2.3.0-pc.N-rover.M", -1: not a rover's (a phone's), or not said yet. */
+    private volatile int roverBuild = -1;
+
+    /** Rover work: the far end is a rover's Pi (its version says "-rover.M"), and M; -1: a phone, or not known yet. */
+    public int getRoverBuild() {
+        return roverBuild;
+    }
+
+    /** Rover work: the far end says it is a rover's Pi ("2.3.0-pc.N-rover.M"). */
+    public boolean isRoverApp() {
+        return roverBuild >= 0;
+    }
+
+    /**
+     * Rover work: the M of "2.3.0-pc.N-rover.M" (the Pi program's own number), -1: no "-rover." in it, or no digits after.
+     * {@link #pcBuild} reads N of the same text: its digits end at the "-".
+     */
+    public static int roverBuild(String version) {
+        if (version == null) return -1;
+        int at = version.indexOf("-rover.");
+        if (at < 0) return -1;
+        int n = -1;
+        for (int i = at + 7; i < version.length() && Character.isDigit(version.charAt(i)) && n < 100_000_000; i++) {
+            n = (n < 0 ? 0 : n * 10) + (version.charAt(i) - '0');
+        }
+        return n;
     }
 
     public static int pcBuild(String version) {

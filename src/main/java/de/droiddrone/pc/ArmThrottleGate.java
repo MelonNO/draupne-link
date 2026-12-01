@@ -13,6 +13,11 @@ package de.droiddrone.pc;
  * 2026-12-01 F-247: ARM turned on while the flight controller's state is unknown goes out OFF - as it went out before
  * the flip, so nothing changes at the drone - until it says: ARMED lets it through, the first fresh DISARMED judges it
  * as above. Not for a drone that counts as flying without its own word (a group's new lead).
+ * <p>
+ * Rover work (2026-12-01): on a ground vehicle "throttle at the bottom" is FULL REVERSE. Its rule is the centre: ARM
+ * reaches it only when turned on with the steering and the throttle both centred (RoverRules.safeToArm; the frame's
+ * roll and throttle, {@link ArduVehicle#STEERING_INDEX}). Everything else - PREARM, on from the start, the FC's word -
+ * as for a copter.
  */
 public final class ArmThrottleGate {
     /** Above this the ARM channel counts as on (ArduPilot's switch is low below 1200 us; the middle arms too). */
@@ -89,7 +94,18 @@ public final class ArmThrottleGate {
      *               FL-6): ARM turned on now is not held for the FC's word - ARM OFF to it would disarm it in the air
      */
     public boolean apply(short[] ch, int throttleIndex, int throttleBottomMaxUs, boolean fcDisarmed, boolean fcArmed, boolean mayFly) {
+        return apply(ch, throttleIndex, throttleBottomMaxUs, fcDisarmed, fcArmed, mayFly, false);
+    }
+
+    /**
+     * As above.
+     * @param ground a ground vehicle (rover work): the sticks must be centred - steering (frame index 0) and throttle - not
+     *               the throttle at the bottom; throttleBottomMaxUs is not used then
+     */
+    public boolean apply(short[] ch, int throttleIndex, int throttleBottomMaxUs, boolean fcDisarmed, boolean fcArmed, boolean mayFly,
+                         boolean ground) {
         if (ch == null || armIndex < 4 || armIndex >= ch.length || throttleIndex < 0 || throttleIndex >= ch.length) return false;
+        this.ground = ground;
         boolean on = ch[armIndex] > ON_ABOVE_US;
         boolean noPrearm = prearmOff(ch); // notes a PREARM switch the radio has
         if (!on) seenOff = true;
@@ -101,7 +117,10 @@ public final class ArmThrottleGate {
             held = false;
             pending = false; // 2026-12-01 F-247: off - nothing to judge; ARMED - the drone has it so
         } else {
-            boolean throttleUp = ch[throttleIndex] > throttleBottomMaxUs;
+            // rover work: on a ground vehicle "up" is any stick out of the centre - low throttle is full reverse
+            boolean throttleUp = ground
+                    ? !de.droiddrone.rover.RoverRules.safeToArm(ch[ArduVehicle.STEERING_INDEX], ch[throttleIndex])
+                    : ch[throttleIndex] > throttleBottomMaxUs;
             if (!wasOn && !fcDisarmed && !mayFly) {
                 // 2026-12-01 F-247: turned on (or on at the gate's first frame) with the FC's state unknown - held OFF, as
                 // it went out before the flip, until the FC says; before, it went through and the first DISARMED let it
@@ -143,6 +162,14 @@ public final class ArmThrottleGate {
 
     public boolean held() {
         return held;
+    }
+
+    /** The last frame was judged by a ground vehicle's rule (the centre). */
+    private boolean ground;
+
+    /** Held because the sticks were not centred, on a ground vehicle (rover work). */
+    public boolean heldForSticks() {
+        return held && why == Why.THROTTLE && ground;
     }
 
     /** Held for want of PREARM (the throttle was down). */

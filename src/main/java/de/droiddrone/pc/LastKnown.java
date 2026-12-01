@@ -45,6 +45,14 @@ public final class LastKnown {
             return !Double.isNaN(lat) && !Double.isNaN(lon);
         }
 
+        /**
+         * Rover work (2026-12-01): a ground vehicle - its name is a rover's (RoverAlpha ...). The name is the kind, so the
+         * file needs no column for it and a file from before reads as it did.
+         */
+        public boolean ground() {
+            return Names.kindOf(name) == Names.Kind.ROVER;
+        }
+
         static Entry of(String name) {
             return new Entry(name, Double.NaN, Double.NaN, 0, -1, Double.NaN, 0, "", 0, "");
         }

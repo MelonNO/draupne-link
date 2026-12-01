@@ -56,8 +56,12 @@ public final class ArduModes {
         };
     }
 
-    /** The mode's name for a vehicle of this MAV_TYPE: Copter's name, else MODE n (also for a number Copter lacks). */
+    /**
+     * The mode's name for a vehicle of this MAV_TYPE: Copter's name, a rover's or a boat's own (RoverRules, rover work
+     * 2026-12-01), else MODE n (also for a number Copter lacks).
+     */
     public static String name(int customMode, int mavType) {
+        if (de.droiddrone.rover.RoverRules.isGround(mavType)) return de.droiddrone.rover.RoverRules.modeName(customMode);
         if (isCopter(mavType) && customMode >= 0 && customMode < COPTER.length && COPTER[customMode] != null) {
             return COPTER[customMode];
         }
