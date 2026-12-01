@@ -47,7 +47,8 @@ class RoverDrivingTest {
     @Test
     void choiceRules() {
         assertEquals(RoverDriving.Use.PAD, RoverDriving.decide(RoverDriving.Pick.AUTO, true, false));
-        assertEquals(RoverDriving.Use.RADIO, RoverDriving.decide(RoverDriving.Pick.AUTO, true, true), "a radio there wins");
+        assertEquals(RoverDriving.Use.PAD, RoverDriving.decide(RoverDriving.Pick.AUTO, true, true), "the pad, also with a radio there");
+        assertEquals(RoverDriving.Use.RADIO, RoverDriving.decide(RoverDriving.Pick.AUTO, false, true), "no pad: the radio");
         assertEquals(RoverDriving.Use.RADIO, RoverDriving.decide(RoverDriving.Pick.AUTO, false, false));
         assertEquals(RoverDriving.Use.PAD, RoverDriving.decide(RoverDriving.Pick.PAD, true, true), "unless the pad was picked");
         assertEquals(RoverDriving.Use.PAD, RoverDriving.decide(RoverDriving.Pick.PAD, false, true), "never the radio by itself");
@@ -78,7 +79,16 @@ class RoverDrivingTest {
     }
 
     @Test
-    void aRadioThereWinsInAuto() {
+    void thePadWinsInAutoEvenWithARadio() {
+        RoverDriving.Out o = driving.poll(RADIO_STATE, RADIO);
+        assertNotNull(o);
+        assertNotNull(o.frame());
+        assertEquals(RoverDriving.Use.PAD, driving.using());
+    }
+
+    @Test
+    void aRadioPickedAndThenThePad() {
+        pick = RoverDriving.Pick.RADIO;
         assertNull(driving.poll(RADIO_STATE, RADIO));
         assertEquals(RoverDriving.Use.RADIO, driving.using());
         pick = RoverDriving.Pick.PAD;
@@ -129,9 +139,32 @@ class RoverDrivingTest {
     }
 
     @Test
-    void aRadioPluggedInWhileThePadDrivesComesOnlyAfterAGap() {
+    void aRadioPluggedInWhileThePadDrivesChangesNothing() {
         assertNotNull(driving.poll(null, null).frame());
         now += 4;
+        assertNotNull(driving.poll(RADIO_STATE, RADIO).frame(), "the pad drives on");
+        assertEquals(RoverDriving.Use.PAD, driving.using());
+    }
+
+    @Test
+    void thePadLostWithARadioThereNeverHandsTheSticksOver() {
+        assertNotNull(driving.poll(RADIO_STATE, RADIO).frame());
+        pads.there = false;
+        now += 4;
+        assertEquals(1500, driving.poll(RADIO_STATE, RADIO).frame()[3], "centred once");
+        for (int i = 0; i < 1000; i++) {
+            now += 4;
+            RoverDriving.Out o = driving.poll(RADIO_STATE, RADIO);
+            assertNotNull(o, "AUTO keeps the pad that drove: no frames, not the radio's");
+            assertNull(o.frame());
+        }
+    }
+
+    @Test
+    void switchingThePadToTheRadioLeavesAGap() {
+        assertNotNull(driving.poll(null, null).frame());
+        now += 4;
+        pick = RoverDriving.Pick.RADIO;
         RoverDriving.Out o = driving.poll(RADIO_STATE, RADIO);
         assertNotNull(o, "the switch is the pad side's");
         assertEquals(1500, o.frame()[3], "the pad's last word: sticks centred");

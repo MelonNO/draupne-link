@@ -60,6 +60,20 @@ public final class RoverSets {
         start(item, value, now);
     }
 
+    /**
+     * Asks for item = value ahead of everything (DISARM): sent now; a request in flight goes back to wait first in line
+     * (sent again with a new number after this one - every item sets an absolute value, so twice is the same).
+     */
+    public synchronized void requestFirst(int item, int value, long now) {
+        queue.removeIf(w -> w.item == item);
+        RoverWire.Set c = current;
+        if (c != null && c.item != item) {
+            queue.addFirst(new Waiting(c.item, c.value));
+            while (queue.size() > QUEUE_MAX) queue.pollLast();
+        }
+        start(item, value, now);
+    }
+
     private void start(int item, int value, long now) {
         int seq = nextSeq & 0xFFFF;
         if (seq == 0) seq = 1;
@@ -163,6 +177,7 @@ public final class RoverSets {
             case RoverWire.LIGHTS -> "Lights";
             case RoverWire.SET_THROTTLE_LIMIT -> "Limit";
             case RoverWire.SET_LOCK -> "Lock";
+            case RoverWire.SET_DISARM -> "Disarm";
             default -> "Item " + item;
         };
     }

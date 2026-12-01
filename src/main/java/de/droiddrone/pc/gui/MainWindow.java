@@ -774,6 +774,14 @@ public class MainWindow extends JFrame {
                 + ControlLink.FC_COMMAND_MIN_PC_BUILD + " or newer).");
         return sent;
     });
+    /** A test build's mark on the window's title (-Ddraupne.mark="ROVER TEST"); the version itself is left alone. */
+    static final String TITLE_MARK_KEY = "draupne.mark";
+
+    /** " - MARK" for a mark that is set, else nothing. */
+    static String titleMark(String mark) {
+        return mark == null || mark.isBlank() ? "" : " - " + mark.strip();
+    }
+
     /** Rover: its buttons and OSD line under the video (shown for a ground vehicle only), and the pad's driving (per connection). */
     private final RoverPanel roverPanel = new RoverPanel();
     private volatile de.droiddrone.pc.rover.RoverDriving roverDriving;
@@ -855,10 +863,12 @@ public class MainWindow extends JFrame {
     }
 
     /**
-     * Rover: what the pad and the rover's buttons need of this link. STOP is the rover's HOLD as the mode buttons send a
-     * mode. Not wired yet: the rover packets (ControlLink has no sender for them) and the vehicle's kind - until both
-     * are, isGroundVehicle stays false and nothing of the pad reaches any vehicle. ROVER_STATE goes to
-     * roverDriving.drive().onRoverState once ControlLink hands it over.
+     * Rover: what the pad and the rover's buttons need of this link. STOP and GO are the rover's HOLD and MANUAL as the
+     * mode buttons send a mode; the mode is the fresh telemetry's. Not wired yet: the rover packets and the vehicle's
+     * kind - until both are, isGroundVehicle stays false and nothing of the pad reaches any vehicle. The wiring, once
+     * ControlLink has them: send - "return link.sendRover(packetId, payload);"; isGroundVehicle - "return
+     * link.isGroundVehicle();"; and in connect(), after "roverDriving = rover;" -
+     * "if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);".
      */
     private de.droiddrone.pc.rover.RoverLinkPort roverPort(ControlLink link) {
         return new de.droiddrone.pc.rover.RoverLinkPort() {
@@ -870,6 +880,18 @@ public class MainWindow extends JFrame {
             @Override
             public boolean stop() {
                 return link.sendFcCommand(de.droiddrone.common.FcCommand.mode(de.droiddrone.rover.RoverRules.MODE_HOLD));
+            }
+
+            @Override
+            public boolean go() {
+                return link.sendFcCommand(de.droiddrone.common.FcCommand.mode(de.droiddrone.rover.RoverRules.MODE_MANUAL));
+            }
+
+            @Override
+            public int mode() {
+                FcTelemetry t = link.getTelemetry();
+                FcTelemetry.Status st = t.getStatus();
+                return st != null && MonoClock.ms() - st.receivedAt() < RcSession.FC_ARMED_FRESH_MS ? t.getArduMode() : -1;
             }
 
             @Override
@@ -1371,7 +1393,7 @@ public class MainWindow extends JFrame {
     }
 
     private MainWindow(PcConfig config, Path configFile, JoystickService service) {
-        super("DRAUPNE Link " + AppInfo.version());
+        super("DRAUPNE Link " + AppInfo.version() + titleMark(System.getProperty(TITLE_MARK_KEY)));
         setIconImages(AppIcon.images());
         this.config = config;
         cameraTurn = new CameraTurn(config, this::save);
@@ -2844,6 +2866,7 @@ public class MainWindow extends JFrame {
             short[] keys = state == null && !sticksPaused() ? demoKeySticks() : null;
             if (keys != null) s.onStandIn(keys);
             else if (sticksPaused()) s.onPaused(state); else s.onInput(state);
+            if (rover != null) rover.drive().radioSticks(s.getLastChannels()); // Rover: GO on the screen wants them at rest
         });
         if (!watch && WindowsTuning.keepAwake(true)) logLine("PC and screen stay awake while connected.");
         power.wanted = ControlLink.POWER_NORMAL;

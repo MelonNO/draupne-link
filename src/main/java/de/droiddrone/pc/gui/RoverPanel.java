@@ -2,10 +2,12 @@ package de.droiddrone.pc.gui;
 
 import de.droiddrone.pc.rover.DriveInput;
 import de.droiddrone.pc.rover.RoverDriving;
+import de.droiddrone.rover.RoverRules;
 import de.droiddrone.rover.RoverWire;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -18,10 +20,12 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 
 /**
- * The rover's own controls under the video: FRONT DIFF, REAR DIFF, GEAR, LIGHTS (each shows where the rover SAYS the
+ * The rover's own controls under the video, two rows. Top: the rover's state in a few words (LOCKED / DISARMED /
+ * ARMED - HOLD ...), NO PAD, the OSD line (RoverOsd), STOP, DISARM and GO - every safety act of the pad also without
+ * it - and a short word when something was refused. Below: FRONT DIFF, REAR DIFF, GEAR, LIGHTS (each shows where the rover SAYS the
  * output is - unknown and between shown as such, never what was asked; a press asks for the other end), the throttle
  * limit, LOCKED with UNLOCK / LOCK (only while disarmed), LOOK FORWARD, and a short word when something was refused.
- * The OSD line (RoverOsd) leads the row. Shown only while a ground vehicle is connected. Window thread only.
+ * Shown only while a ground vehicle is connected. Window thread only.
  */
 final class RoverPanel extends JPanel {
     static final int BUTTON_W = 78, BUTTON_H = 34;
@@ -41,14 +45,46 @@ final class RoverPanel extends JPanel {
     private final JButton lockButton = small("UNLOCK");
     private final JButton lookButton = small("LOOK FORWARD");
     private final JLabel status = Theme.label(" ", Theme.font(Font.PLAIN, 12f), Theme.MUTED);
+    private final JLabel stateWords = Theme.label("NO STATE", Theme.headingFont(14f), Theme.MUTED);
+    private final JLabel noPad = Theme.label("NO PAD", Theme.headingFont(12f), Theme.WARN);
+    private final JButton stopButton = small("STOP");
+    private final JButton disarmButton = small("DISARM");
+    private final JButton goButton = small("GO");
     private boolean settingLimit;
 
     RoverPanel() {
-        super(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setBackground(Theme.PANEL);
         setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.LINE));
-        add(new RoverOsd(() -> shown));
-        add(Box.createHorizontalStrut(4));
+        JPanel top = row(), bottom = row();
+        add(top);
+        add(bottom);
+        top.add(stateWords);
+        top.add(noPad);
+        top.add(Box.createHorizontalStrut(4));
+        top.add(new RoverOsd(() -> shown));
+        stopButton.setToolTipText("STOP: hold where it is (pad: View)");
+        stopButton.addActionListener(e -> {
+            RoverDriving d = driving;
+            if (d != null) d.drive().stop("Screen");
+            refresh();
+        });
+        disarmButton.setToolTipText("DISARM now (pad: View held 2 s)");
+        disarmButton.addActionListener(e -> {
+            RoverDriving d = driving;
+            if (d != null) d.drive().disarm("Screen");
+            refresh();
+        });
+        goButton.setToolTipText("GO: drive (MANUAL). Armed, stopped, sticks at rest (pad: Menu held 1 s)");
+        goButton.addActionListener(e -> {
+            RoverDriving d = driving;
+            if (d != null) d.drive().go();
+            refresh();
+        });
+        top.add(stopButton);
+        top.add(disarmButton);
+        top.add(goButton);
+        top.add(status);
         for (int i = 0; i < aux.length; i++) {
             int item = i;
             aux[i] = new AuxButton(i);
@@ -57,10 +93,10 @@ final class RoverPanel extends JPanel {
                 if (d != null) d.drive().toggle(item);
                 refresh();
             });
-            add(aux[i]);
+            bottom.add(aux[i]);
         }
-        add(Box.createHorizontalStrut(6));
-        add(limitText);
+        bottom.add(Box.createHorizontalStrut(6));
+        bottom.add(limitText);
         limit.setOpaque(false);
         limit.setFocusable(false);
         limit.setPreferredSize(new Dimension(110, 24));
@@ -71,34 +107,54 @@ final class RoverPanel extends JPanel {
             RoverDriving d = driving;
             if (d != null) d.drive().setThrottleLimit(limit.getValue());
         });
-        add(limit);
-        add(Box.createHorizontalStrut(6));
+        bottom.add(limit);
+        bottom.add(Box.createHorizontalStrut(6));
         lockedSign.setOpaque(true);
         lockedSign.setBackground(Theme.ACCENT);
-        add(lockedSign);
+        bottom.add(lockedSign);
         lockButton.addActionListener(e -> {
             RoverDriving d = driving;
             RoverWire.State s = d == null ? null : d.drive().freshState();
             if (d != null) d.drive().setLock(s == null || !s.has(RoverWire.FLAG_LOCKED));
             refresh();
         });
-        add(lockButton);
+        bottom.add(lockButton);
         lookButton.setToolTipText("Camera to the nose (right-stick click)");
         lookButton.addActionListener(e -> {
             RoverDriving d = driving;
             if (d != null) d.drive().lookForward();
         });
-        add(lookButton);
-        add(status);
+        bottom.add(lookButton);
         setVisible(false);
+    }
+
+    private static JPanel row() {
+        JPanel r = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
+        r.setOpaque(false);
+        r.setAlignmentX(LEFT_ALIGNMENT);
+        return r;
+    }
+
+    /** The rover's state in a few words: LOCKED, DISARMED, ARMED - HOLD / MANUAL ... (mode -1: just ARMED). */
+    static String stateWords(RoverWire.State s, int mode) {
+        if (s == null) return "NO STATE";
+        if (s.has(RoverWire.FLAG_LOCKED)) return "LOCKED";
+        if (!s.has(RoverWire.FLAG_ARMED)) return "DISARMED";
+        return mode < 0 ? "ARMED" : "ARMED - " + RoverRules.modeName(mode);
     }
 
     private static JButton small(String text) {
         JButton b = Theme.secondaryButton(text);
         b.setFont(Theme.headingFont(11.5f));
-        b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.ACCENT, 1),
-                BorderFactory.createEmptyBorder(4, 8, 4, 8)));
         b.setFocusable(false);
+        Color on = b.getForeground();
+        java.beans.PropertyChangeListener look = e -> { // grey while off, as Theme.greyWhenOff, in this smaller size
+            b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(b.isEnabled() ? Theme.ACCENT : Theme.LINE, 1),
+                    BorderFactory.createEmptyBorder(4, 8, 4, 8)));
+            b.setForeground(b.isEnabled() ? on : Theme.MUTED);
+        };
+        b.addPropertyChangeListener("enabled", look);
+        look.propertyChange(null);
         return b;
     }
 
@@ -145,9 +201,14 @@ final class RoverPanel extends JPanel {
         lockButton.setText(locked ? "UNLOCK" : "LOCK");
         lockButton.setVisible(s != null && !armed); // only while disarmed
         lookButton.setEnabled(s != null && s.has(RoverWire.FLAG_GIMBAL) || s != null && s.has(RoverWire.FLAG_CAMERA));
+        String words = stateWords(s, armed ? in.modeNow() : -1);
+        stateWords.setText(words);
+        stateWords.setForeground(locked ? Theme.ACCENT : armed ? (words.endsWith("HOLD") ? Theme.WARN : Theme.OK) : Theme.MUTED);
+        noPad.setVisible(!d.padPresent());
+        goButton.setEnabled(in.goOffered()); // armed, stopped, the sticks in use at rest
         String text = in.refusal(now);
         if (text == null) text = in.note(now);
-        if (text == null) text = s == null ? "No rover state" : who(d);
+        if (text == null) text = who(d);
         status.setText(text);
         status.setForeground(in.refusal(now) != null ? Theme.BAD : Theme.MUTED);
     }
@@ -157,7 +218,7 @@ final class RoverPanel extends JPanel {
         RoverDriving.Use u = d.using();
         if (u == RoverDriving.Use.PAD) return d.padPresent() ? "Pad drives" : "Pad lost";
         if (u == RoverDriving.Use.RADIO) return "Radio drives";
-        return d.padPresent() ? "Pad ready" : "No pad";
+        return d.padPresent() ? "Pad ready" : " ";
     }
 
     /** The word under a button for where its output is. */
@@ -189,6 +250,30 @@ final class RoverPanel extends JPanel {
 
     boolean lockedShown() {
         return lockedSign.isVisible();
+    }
+
+    String stateText() {
+        return stateWords.getText();
+    }
+
+    boolean noPadShown() {
+        return noPad.isVisible();
+    }
+
+    boolean goEnabled() {
+        return goButton.isEnabled();
+    }
+
+    void pressStop() {
+        stopButton.doClick(0);
+    }
+
+    void pressDisarm() {
+        disarmButton.doClick(0);
+    }
+
+    void pressGo() {
+        goButton.doClick(0);
     }
 
     String statusText() {

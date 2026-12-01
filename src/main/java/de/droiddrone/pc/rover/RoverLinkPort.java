@@ -16,6 +16,12 @@ public interface RoverLinkPort {
     /** STOP: the rover's HOLD mode, sent as the mode buttons send a mode. False when not sent. */
     boolean stop();
 
+    /** GO: the rover's MANUAL mode, sent as the mode buttons send a mode. False when not sent. */
+    boolean go();
+
+    /** The vehicle's mode now: ArduRover's custom mode number from fresh telemetry, -1 when not known. Quick. */
+    int mode();
+
     /** The connected vehicle drives (rover or boat): only then do the pad and the rover's buttons do anything. */
     boolean isGroundVehicle();
 

@@ -9,8 +9,9 @@ import java.util.function.Supplier;
  * Which controller drives a rover - the pad or the radio - and the pad's part of each poll of JoystickService. One per
  * connection; nothing at all for a vehicle that flies (the radio's input goes on exactly as before).
  * <p>
- * The choice ({@link #PICK_KEY}): AUTO (the default) - a radio (a joystick GLFW does not call a gamepad) is there: the
- * radio; else the pad. PAD - the pad, never the radio (the pad gone: no sticks). RADIO - the radio as for a drone (a pad
+ * The choice ({@link #PICK_KEY}): AUTO (the default) - the pad when one is there, also with a radio plugged in (the
+ * pilot drives with the pad); else the radio. A pad that drove and is lost stays the choice (no sticks) until the next
+ * connect: never the radio by itself. PAD - the pad, never the radio (the pad gone: no sticks). RADIO - the radio as for a drone (a pad
  * selected as the radio sends nothing: its raw axes are no radio's).
  * A change of controller while sticks go out leaves {@link #SWITCH_GAP_MS} without frames first, so the RC session
  * takes the new one only by its start rule (sticks at rest), never as a quick resume.
@@ -60,7 +61,7 @@ public final class RoverDriving {
         return switch (pick == null ? Pick.AUTO : pick) {
             case PAD -> Use.PAD;
             case RADIO -> Use.RADIO;
-            case AUTO -> radioPresent || !padPresent ? Use.RADIO : Use.PAD;
+            case AUTO -> padPresent ? Use.PAD : Use.RADIO;
         };
     }
 
@@ -81,8 +82,8 @@ public final class RoverDriving {
         boolean selectedIsPad = selected != null && pad.isPad(selected);
         boolean radioPresent = radioState != null && selected != null && !selectedIsPad;
         Pick p = pick.get();
-        // AUTO keeps the pad while it is the one in use and only blips: its loss is the pad's (no frames), not the radio's turn
-        boolean padThere = pad.present() || using == Use.PAD && p == Pick.AUTO && !radioPresent;
+        // AUTO keeps the pad once it drove: its loss is the pad's (no frames), never the radio's turn
+        boolean padThere = pad.present() || using == Use.PAD && p == Pick.AUTO;
         Use want = decide(p, padThere, radioPresent);
         if (want != using) {
             if (using != null && hadInput) gapUntil = now + SWITCH_GAP_MS; // the old one may have had sticks going out

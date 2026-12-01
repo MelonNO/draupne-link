@@ -64,6 +64,17 @@ public final class DriveInput {
     private volatile String note;
     private volatile long noteAt;
     private boolean startLimitDone;
+    /** This Menu press has armed or sent GO already (one act per press). */
+    private boolean holdActed;
+    /** ARM went on by the pad: GO once when the rover says ARMED within GO_WAIT_MS and Menu is let go. */
+    private volatile boolean goAfterArm;
+    /** When GO went (clock ms), and whether its answer is in (driving, or refused). */
+    private volatile long goSentAt;
+    private volatile boolean goJudged = true;
+    /** The pad's triggers both out at its last poll. */
+    private volatile boolean triggersOut = true;
+    /** The radio's frame as the RC session last had it, while the radio drives (null: not the radio, or none). */
+    private volatile short[] radioFrame;
 
     private final Object aimLock = new Object();
     private long lastAimAt = Long.MIN_VALUE / 2;
@@ -92,10 +103,12 @@ public final class DriveInput {
         if (r == null) {
             padActive = false;
             armHoldBroken = true;
+            goAfterArm = false; // no GO by itself for a pad that is gone
             steeringUs = RoverRules.NEUTRAL_US;
             throttleUs = RoverRules.NEUTRAL_US;
             aim(0, 0, 0, false, now);
             sets.poll(now);
+            checkGo(now);
             if (!padWasPresent) return null;
             padWasPresent = false;
             port.event("Pad lost: sticks centred, then stopped.");
@@ -103,11 +116,15 @@ public final class DriveInput {
         }
         if (!padWasPresent) port.event("Pad in use.");
         padWasPresent = true;
-        padActive = true;
         steeringUs = r.steeringUs();
         throttleUs = r.throttleUs();
+        triggersOut = r.triggersReleased();
+        padActive = true;
+        radioFrame = null;
         armRule(r, now);
         stopRule(r, now);
+        autoGo(r, now);
+        checkGo(now);
         if (r.lights()) toggle(RoverWire.LIGHTS);
         if (r.frontDiff()) toggle(RoverWire.FRONT_DIFF);
         if (r.rearDiff()) toggle(RoverWire.REAR_DIFF);
@@ -123,46 +140,175 @@ public final class DriveInput {
         sets.poll(now);
         if (!padActive) aim(0, 0, 0, false, now);
         checkArmTaken(now);
+        checkGo(now);
     }
 
+    /**
+     * Menu held {@link #ARM_HOLD_MS}, everything at rest the whole time: ARM (and GO once the rover says ARMED and Menu is
+     * let go - see autoGo); with ARM on and the rover armed but stopped (after a STOP): GO. One act per press.
+     */
     private void armRule(PadReading r, long now) {
-        if (r.menuPressed()) armHoldBroken = false;
+        if (r.menuPressed()) {
+            armHoldBroken = false;
+            holdActed = false;
+        }
         checkArmTaken(now);
-        if (!r.menuDown() || armOn || armHoldBroken) return;
+        if (!r.menuDown() || armHoldBroken || holdActed) return;
         RoverWire.State s = freshState(now);
-        String why = r.viewDown() ? "STOP held"
+        boolean go = armOn && s != null && s.has(RoverWire.FLAG_ARMED);
+        if (armOn && !go) return; // ARM on, the rover not armed yet: nothing to add
+        boolean centred = !r.viewDown() && r.triggersReleased() && RoverRules.centred(r.steeringUs());
+        String why = go ? goWhy(s, centred)
+                : r.viewDown() ? "STOP held"
                 : !r.triggersReleased() ? "release triggers"
                 : !RoverRules.centred(r.steeringUs()) ? "centre steering"
                 : s == null ? "no rover state"
                 : s.has(RoverWire.FLAG_LOCKED) ? "locked" : null;
         if (why != null) {
             armHoldBroken = true; // a new press is needed: the whole second with everything at rest
-            note("ARM refused: " + why);
+            note((go ? "No GO: " : "ARM refused: ") + why);
             return;
         }
-        if (r.menuHeldMs() >= ARM_HOLD_MS) {
-            armOn = true;
-            armOnAt = now;
-            armedSeen = s.has(RoverWire.FLAG_ARMED);
-            note("ARM");
-            port.event("Pad: ARM.");
+        if (r.menuHeldMs() < ARM_HOLD_MS) return;
+        holdActed = true;
+        if (go) {
+            sendGo(now, "Pad");
+            return;
         }
+        armOn = true;
+        armOnAt = now;
+        armedSeen = s.has(RoverWire.FLAG_ARMED);
+        goAfterArm = true;
+        note("ARM");
+        port.event("Pad: ARM.");
+    }
+
+    /**
+     * The second step of the pad's ARM, once: the rover says ARMED within {@link #GO_WAIT_MS} of the ARM, Menu has been let
+     * go, the sticks are still at rest and it is stopped - GO. Anything else and it is not sent (Menu again for GO).
+     */
+    private void autoGo(PadReading r, long now) {
+        if (!goAfterArm) return;
+        if (!armOn || now - armOnAt > GO_WAIT_MS) {
+            goAfterArm = false;
+            return;
+        }
+        if (r.menuDown()) return;
+        RoverWire.State s = freshState(now);
+        if (s == null || !s.has(RoverWire.FLAG_ARMED)) return;
+        goAfterArm = false;
+        String why = goWhy(s, !r.viewDown() && r.triggersReleased() && RoverRules.centred(r.steeringUs()));
+        if (why == null) sendGo(now, "Pad");
+        else if (!why.equals(ALREADY_DRIVING)) note("No GO: " + why);
     }
 
     private void stopRule(PadReading r, long now) {
         if (r.viewPressed()) {
             disarmDone = false;
-            boolean sent = port.stop();
-            note(sent ? "STOP" : "STOP not sent");
-            port.event(sent ? "Pad: STOP (HOLD)." : "Pad: STOP not sent - no link.");
+            stop("Pad");
         }
         if (r.viewDown() && !disarmDone && r.viewHeldMs() >= DISARM_HOLD_MS) {
             disarmDone = true;
-            boolean was = armOn;
-            armOn = false;
-            note("DISARM");
-            if (was) port.event("Pad: DISARM.");
+            disarm("Pad");
         }
+    }
+
+    // ------------------------------------------------------------------ STOP, DISARM, GO (the pad's and the screen's)
+
+    /** After ARM, GO waits this long for the rover's ARMED. A GO not seen driving after GO_ANSWER_MS: "GO refused". */
+    public static final long GO_WAIT_MS = 3000, GO_ANSWER_MS = 2000;
+    static final String ALREADY_DRIVING = "already driving";
+
+    /** STOP: the rover's HOLD, at once. Ends a GO still to come. */
+    public boolean stop(String who) {
+        goAfterArm = false;
+        goJudged = true;
+        boolean sent = port.stop();
+        note(sent ? "STOP" : "STOP not sent");
+        port.event(sent ? who + ": STOP (HOLD)." : who + ": STOP not sent - no link.");
+        return sent;
+    }
+
+    /**
+     * DISARM: the ARM channel low and ROVER_SET SET_DISARM, always - also when this PC's ARM is off and the rover is
+     * armed (a take-over, a restart: the ARM channel has no edge to give then). Ahead of anything else asked.
+     */
+    public void disarm(String who) {
+        long now = clock.getAsLong();
+        armOn = false;
+        goAfterArm = false;
+        goJudged = true;
+        sets.requestFirst(RoverWire.SET_DISARM, 1, now);
+        note("DISARM");
+        port.event(who + ": DISARM.");
+    }
+
+    /** GO from the screen: the same rule as the pad's (armed, stopped, sticks at rest). @return true if sent */
+    public boolean go() {
+        long now = clock.getAsLong();
+        String why = goWhy(freshState(now), sticksCentred());
+        if (why != null) {
+            note("No GO: " + why);
+            return false;
+        }
+        return sendGo(now, "Screen");
+    }
+
+    /** GO may be sent now (the screen offers it only then). */
+    public boolean goOffered() {
+        return goWhy(freshState(), sticksCentred()) == null;
+    }
+
+    /** Why GO may not go now; null: it may. */
+    private String goWhy(RoverWire.State s, boolean centred) {
+        if (s == null) return "no rover state";
+        if (!s.has(RoverWire.FLAG_ARMED)) return "not armed";
+        if (s.has(RoverWire.FLAG_LOCKED)) return "locked";
+        int m = port.mode();
+        if (m < 0) return "mode unknown";
+        if (drivingMode(m)) return ALREADY_DRIVING;
+        if (!centred) return "centre sticks";
+        return null;
+    }
+
+    /** The modes the sticks drive in: MANUAL, SPEED (ACRO), STEERING. */
+    public static boolean drivingMode(int mode) {
+        return mode == RoverRules.MODE_MANUAL || mode == RoverRules.MODE_ACRO || mode == RoverRules.MODE_STEERING;
+    }
+
+    private boolean sendGo(long now, String who) {
+        boolean sent = port.go();
+        goSentAt = now;
+        goJudged = !sent;
+        note(sent ? "GO" : "GO not sent");
+        port.event(sent ? who + ": GO (MANUAL)." : who + ": GO not sent - no link.");
+        return sent;
+    }
+
+    /** A GO sent and the rover still not driving after GO_ANSWER_MS: refused (said once). */
+    private void checkGo(long now) {
+        if (goJudged) return;
+        if (drivingMode(port.mode())) {
+            goJudged = true;
+            return;
+        }
+        if (now - goSentAt < GO_ANSWER_MS) return;
+        goJudged = true;
+        note("GO refused");
+        port.event("GO refused: the rover did not start driving.");
+    }
+
+    /** The sticks in use are at rest: the pad's (triggers out, steering centred), else the radio's last frame. */
+    public boolean sticksCentred() {
+        if (padActive) return triggersOut && RoverRules.safeToArm(steeringUs, throttleUs);
+        short[] f = radioFrame;
+        int st = layout.steeringIndex(), th = layout.throttleIndex();
+        return f != null && f.length > Math.max(st, th) && RoverRules.safeToArm(f[st], f[th]);
+    }
+
+    /** The radio's frame as the RC session has it, each poll while the radio drives (null: none). */
+    public void radioSticks(short[] channels) {
+        if (!padActive) radioFrame = channels;
     }
 
     /** ARM on and the rover not armed (refused, or disarmed by itself) after ARM_CONFIRM_MS: ARM low again. */
@@ -223,9 +369,11 @@ public final class DriveInput {
         if (armOn && s.has(RoverWire.FLAG_ARMED)) armedSeen = true;
         if (armOn && !s.has(RoverWire.FLAG_ARMED) && s.has(RoverWire.FLAG_LOCKED)) {
             armOn = false; // locked: an ARM left on would arm it the moment it is unlocked
+            goAfterArm = false;
             note("ARM off: locked");
         }
         sets.onState(s, now);
+        checkGo(now);
         if (!startLimitDone) {
             startLimitDone = true;
             if (!s.has(RoverWire.FLAG_ARMED) && s.throttleLimitPct > START_LIMIT_PCT)
@@ -305,6 +453,11 @@ public final class DriveInput {
     /** The pad's ARM channel is on (not the same as the rover armed: that is ROVER_STATE's word). */
     public boolean armOn() {
         return armOn;
+    }
+
+    /** The vehicle's mode now (the link's word; -1 not known). */
+    public int modeNow() {
+        return port.mode();
     }
 
     /** The pad drives now. */

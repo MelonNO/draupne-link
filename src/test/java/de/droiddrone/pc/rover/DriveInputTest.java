@@ -1,5 +1,6 @@
 package de.droiddrone.pc.rover;
 
+import de.droiddrone.rover.RoverRules;
 import de.droiddrone.rover.RoverWire;
 import org.junit.jupiter.api.Test;
 
@@ -15,8 +16,10 @@ class DriveInputTest {
     static final class FakePort implements RoverLinkPort {
         final List<byte[]> aims = new ArrayList<>();
         final List<RoverWire.Set> sets = new ArrayList<>();
-        int stops;
+        int stops, gos;
         boolean ground = true;
+        /** The vehicle's mode as the link would say it (-1: not known). */
+        int mode = RoverRules.MODE_HOLD;
         final List<String> events = new ArrayList<>();
 
         @Override
@@ -34,8 +37,23 @@ class DriveInputTest {
         }
 
         @Override
+        public boolean go() {
+            gos++;
+            return true;
+        }
+
+        @Override
+        public int mode() {
+            return mode;
+        }
+
+        @Override
         public boolean isGroundVehicle() {
             return ground;
+        }
+
+        long disarms() {
+            return sets.stream().filter(x -> x.item == RoverWire.SET_DISARM).count();
         }
 
         @Override
@@ -348,6 +366,168 @@ class DriveInputTest {
         mapper.lost();
         short[] f = hold(menu, 1500);
         assertEquals(1000, f[4], "Menu still held after the pad came back is not a press");
+    }
+
+    // ------------------------------------------------------------------ round 2: GO, DISARM
+
+    /** ARM by the pad: Menu held a second, let go; the rover says ARMED in HOLD - then GO, once. */
+    @Test
+    void oneHoldArmsAndThenGoesOnce() {
+        drive.onRoverState(state(false, false));
+        hold(PadState.rest().press(MENU, true), 1100);
+        assertTrue(drive.armOn());
+        assertEquals(0, port.gos, "no GO while Menu is still held");
+        hold(PadState.rest(), 100);
+        assertEquals(0, port.gos, "no GO before the rover says ARMED");
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest(), 100);
+        assertEquals(1, port.gos, "ARMED, Menu let go, sticks at rest, in HOLD: GO");
+        port.mode = RoverRules.MODE_MANUAL;
+        for (int i = 0; i < 10; i++) {
+            drive.onRoverState(state(true, false));
+            hold(PadState.rest(), 300);
+        }
+        assertEquals(1, port.gos, "GO never again by itself");
+        assertNotEquals("GO refused", drive.note(now));
+    }
+
+    @Test
+    void goNeverWithATriggerPressedOrTheSteeringOff() {
+        drive.onRoverState(state(false, false));
+        hold(PadState.rest().press(MENU, true), 1000);
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest().with(RIGHT_TRIGGER, 0f), 200); // let go of Menu with a trigger pressed
+        assertEquals(0, port.gos);
+        assertEquals("No GO: centre sticks", drive.note(now));
+        hold(PadState.rest(), 500);
+        assertEquals(0, port.gos, "the automatic GO is over: Menu again for GO");
+        // Menu held for GO, the steering off centre: refused for the whole press
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest().press(MENU, true).with(LEFT_X, 0.6f), 1500);
+        assertEquals(0, port.gos);
+        assertEquals("No GO: centre sticks", drive.note(now));
+        hold(PadState.rest(), 20);
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest().press(MENU, true).with(LEFT_TRIGGER, 1f), 1500);
+        assertEquals(0, port.gos, "nor with the reverse trigger");
+        hold(PadState.rest(), 20);
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest().press(MENU, true), 1000);
+        assertEquals(1, port.gos, "at rest a full second: GO");
+    }
+
+    @Test
+    void afterAStopMenuIsGoAgain() {
+        drive.onRoverState(state(false, false));
+        hold(PadState.rest().press(MENU, true), 1000);
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest(), 100);
+        assertEquals(1, port.gos);
+        port.mode = RoverRules.MODE_MANUAL;
+        hold(PadState.rest().press(VIEW, true), 100); // STOP
+        assertEquals(1, port.stops);
+        port.mode = RoverRules.MODE_HOLD;
+        hold(PadState.rest(), 20);
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest().press(MENU, true), 999);
+        assertEquals(1, port.gos, "not before the full second");
+        now += 1;
+        tick(PadState.rest().press(MENU, true));
+        assertEquals(2, port.gos);
+        assertTrue(drive.armOn(), "GO leaves ARM as it is");
+        hold(PadState.rest().press(MENU, true), 2000);
+        assertEquals(2, port.gos, "one GO per press");
+    }
+
+    @Test
+    void aStopRightAfterArmEndsTheGoToCome() {
+        drive.onRoverState(state(false, false));
+        hold(PadState.rest().press(MENU, true), 1000);
+        tick(PadState.rest().press(VIEW, true));
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest(), 500);
+        assertEquals(0, port.gos, "STOP pressed: no GO by itself after it");
+    }
+
+    @Test
+    void goRefusedWhenTheModeStaysHold() {
+        drive.onRoverState(state(false, false));
+        hold(PadState.rest().press(MENU, true), 1000);
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest(), 20);
+        assertEquals(1, port.gos);
+        hold(PadState.rest(), 1900);
+        assertNotEquals("GO refused", drive.note(now));
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest(), 200);
+        assertEquals("GO refused", drive.note(now));
+        assertEquals(1, port.gos, "refused: not sent again");
+    }
+
+    @Test
+    void noGoWithTheModeUnknownOrAlreadyDriving() {
+        port.mode = -1;
+        drive.onRoverState(state(false, false));
+        hold(PadState.rest().press(MENU, true), 1000);
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest(), 100);
+        assertEquals(0, port.gos);
+        assertEquals("No GO: mode unknown", drive.note(now));
+        port.mode = RoverRules.MODE_MANUAL;
+        assertFalse(drive.goOffered());
+        assertFalse(drive.go());
+        assertEquals("No GO: already driving", drive.note(now));
+    }
+
+    @Test
+    void viewHeldDisarmsBySetAlsoWhenOurArmIsOff() {
+        drive.onRoverState(state(true, false)); // armed by someone else (a take-over, a restart): our ARM is off
+        assertFalse(drive.armOn());
+        port.sets.clear();
+        hold(PadState.rest().press(VIEW, true), 2000);
+        assertEquals(1, port.disarms(), "SET_DISARM goes: the ARM channel has no edge to give");
+        RoverWire.Set d = port.sets.get(port.sets.size() - 1);
+        hold(PadState.rest().press(VIEW, true), 400);
+        assertTrue(port.disarms() >= 2, "repeated until answered");
+        RoverWire.State answered = state(false, false);
+        answered.lastSetSeq = d.seq;
+        answered.lastSetResult = RoverWire.RESULT_DONE;
+        drive.onRoverState(answered);
+        long n = port.disarms();
+        hold(PadState.rest(), 1000);
+        assertEquals(n, port.disarms(), "answered: no more");
+    }
+
+    @Test
+    void disarmGoesAheadOfAnythingAsked() {
+        RoverWire.State s = state(true, false);
+        drive.onRoverState(s);
+        drive.toggle(RoverWire.LIGHTS);
+        drive.toggle(RoverWire.GEAR);
+        port.sets.clear();
+        drive.disarm("Screen");
+        assertEquals(RoverWire.SET_DISARM, port.sets.get(0).item, "sent at once, not after the lights");
+        assertFalse(drive.armOn());
+    }
+
+    @Test
+    void theScreensGoTakesTheRadiosSticksWhenTheRadioDrives() {
+        drive.onRoverState(state(true, false));
+        assertFalse(drive.goOffered(), "no sticks known: no GO");
+        short[] radio = new short[8];
+        java.util.Arrays.fill(radio, (short) 1500);
+        drive.radioSticks(radio);
+        assertTrue(drive.goOffered());
+        radio = radio.clone();
+        radio[3] = 1000; // full reverse on a rover
+        drive.radioSticks(radio);
+        assertFalse(drive.goOffered());
+        assertFalse(drive.go());
+        assertEquals(0, port.gos);
+        radio[3] = 1500;
+        drive.radioSticks(radio);
+        assertTrue(drive.go());
+        assertEquals(1, port.gos);
     }
 
     @Test

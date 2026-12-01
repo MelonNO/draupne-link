@@ -36,7 +36,19 @@ class RoverPanelRenderTest {
 
         @Override
         public boolean stop() {
+            stops++;
             return true;
+        }
+
+        @Override
+        public boolean go() {
+            gos++;
+            return true;
+        }
+
+        @Override
+        public int mode() {
+            return mode;
         }
 
         @Override
@@ -44,6 +56,7 @@ class RoverPanelRenderTest {
             return ground;
         }
     };
+    int gos, stops, mode = de.droiddrone.rover.RoverRules.MODE_HOLD;
     final GamepadInput.Source noPads = new GamepadInput.Source() {
         @Override
         public List<Joystick.Info> pads() {
@@ -124,7 +137,9 @@ class RoverPanelRenderTest {
             p.follow(driving);
             for (int i = 0; i < RoverWire.AUX_COUNT; i++) assertEquals("?", p.auxWord(i));
             assertFalse(p.lockOffered(), "nothing to lock or unlock without the rover's word");
-            assertEquals("No rover state", p.statusText());
+            assertEquals("NO STATE", p.stateText());
+            assertTrue(p.noPadShown());
+            assertFalse(p.goEnabled());
             assertEquals(40, p.limitShown(), "starts at 40 %");
             assertTrue(render(p));
         });
@@ -209,6 +224,90 @@ class RoverPanelRenderTest {
             p.follow(driving);
             assertEquals(65, p.limitShown());
         });
+    }
+
+    @Test
+    void theRoversStateInAFewWords() throws Exception {
+        onEdt(() -> {
+            RoverPanel p = new RoverPanel();
+            int off = RoverWire.POS_OFF;
+            driving.drive().onRoverState(state(RoverWire.FLAG_LOCKED, off, off, off, off));
+            p.follow(driving);
+            assertEquals("LOCKED", p.stateText());
+            assertTrue(render(p));
+            driving.drive().onRoverState(state(0, off, off, off, off));
+            p.follow(driving);
+            assertEquals("DISARMED", p.stateText());
+            assertTrue(render(p));
+            driving.drive().onRoverState(state(RoverWire.FLAG_ARMED, off, off, off, off));
+            p.follow(driving);
+            assertEquals("ARMED - HOLD", p.stateText());
+            assertTrue(render(p));
+            mode = de.droiddrone.rover.RoverRules.MODE_MANUAL;
+            p.follow(driving);
+            assertEquals("ARMED - MANUAL", p.stateText());
+            assertTrue(render(p));
+            mode = -1;
+            p.follow(driving);
+            assertEquals("ARMED", p.stateText(), "mode not known");
+        });
+    }
+
+    @Test
+    void goIsOfferedOnlyArmedStoppedAndAtRest() throws Exception {
+        onEdt(() -> {
+            RoverPanel p = new RoverPanel();
+            int off = RoverWire.POS_OFF;
+            short[] rest = new short[8];
+            java.util.Arrays.fill(rest, (short) 1500);
+            driving.drive().radioSticks(rest);
+            driving.drive().onRoverState(state(0, off, off, off, off));
+            p.follow(driving);
+            assertFalse(p.goEnabled(), "disarmed");
+            driving.drive().onRoverState(state(RoverWire.FLAG_ARMED, off, off, off, off));
+            p.follow(driving);
+            assertTrue(p.goEnabled(), "armed in HOLD, sticks at rest");
+            short[] forward = rest.clone();
+            forward[3] = 1800;
+            driving.drive().radioSticks(forward);
+            p.follow(driving);
+            assertFalse(p.goEnabled(), "a stick not at rest");
+            driving.drive().radioSticks(rest);
+            mode = de.droiddrone.rover.RoverRules.MODE_MANUAL;
+            p.follow(driving);
+            assertFalse(p.goEnabled(), "already driving");
+            mode = de.droiddrone.rover.RoverRules.MODE_HOLD;
+            p.follow(driving);
+            p.pressGo();
+            assertEquals(1, gos);
+            assertTrue(render(p));
+        });
+    }
+
+    @Test
+    void stopAndDisarmNeedNoPad() throws Exception {
+        onEdt(() -> {
+            RoverPanel p = new RoverPanel();
+            int off = RoverWire.POS_OFF;
+            driving.drive().onRoverState(state(RoverWire.FLAG_ARMED, off, off, off, off));
+            p.follow(driving);
+            p.pressStop();
+            assertEquals(1, stops);
+            sets.clear();
+            p.pressDisarm();
+            assertEquals(1, sets.size());
+            assertEquals(RoverWire.SET_DISARM, sets.get(0).item, "DISARM asks no confirmation");
+            assertEquals("DISARM", p.statusText());
+        });
+    }
+
+    /** The test build's mark on the main window's title; the version itself untouched. */
+    @Test
+    void theTitleMark() {
+        assertEquals(" - ROVER TEST", MainWindow.titleMark("ROVER TEST"));
+        assertEquals("", MainWindow.titleMark(null));
+        assertEquals("", MainWindow.titleMark("  "));
+        assertEquals("draupne.mark", MainWindow.TITLE_MARK_KEY);
     }
 
     @Test
