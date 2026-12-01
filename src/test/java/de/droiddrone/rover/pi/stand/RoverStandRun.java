@@ -76,6 +76,8 @@ public final class RoverStandRun implements AutoCloseable {
     private volatile int videoConfigs, videoFragments, videoKeyFragments;
     private volatile long videoBytes, videoFirstAt;
     private volatile String videoCodec = "-";
+    /** The step's StartVideo (restartVideo) and the first VideoInitialFrame / key frame fragment after it (0: none). */
+    private volatile long videoAskedAt, videoConfigAt, videoKeyAt;
 
     public RoverStandRun(InetSocketAddress pi, String key, PrintWriter log) {
         this.pi = pi;
@@ -148,12 +150,14 @@ public final class RoverStandRun implements AutoCloseable {
             @Override
             public void onVideoConfig(int width, int height, boolean hevc, boolean frontCamera, byte[] codecConfig) {
                 videoConfigs++;
+                if (videoAskedAt != 0 && videoConfigAt == 0) videoConfigAt = MonoClock.ms();
                 videoCodec = (hevc ? "H.265 " : "H.264 ") + width + "x" + height;
             }
 
             @Override
             public void onVideoFragment(boolean keyFrame, short frameNum, int offset, int frameSize, byte[] buf, int dataOffset, int length) {
                 if (videoFirstAt == 0) videoFirstAt = MonoClock.ms();
+                if (keyFrame && offset == 0 && videoAskedAt != 0 && videoKeyAt == 0) videoKeyAt = MonoClock.ms();
                 videoFragments++;
                 if (keyFrame) videoKeyFragments++;
                 videoBytes += length;
@@ -410,6 +414,7 @@ public final class RoverStandRun implements AutoCloseable {
                 case "front", "rear", "gear", "lights" -> outputStep(name, arg);
                 case "interlock" -> interlockStep();
                 case "aim" -> aimStep();
+                case "zoom" -> zoomStep(arg);
                 case "linkcut" -> linkCutStep(Long.parseLong(arg));
                 case "video" -> videoStep(Integer.parseInt(arg));
                 case "watch" -> watchStep(Integer.parseInt(arg));
@@ -548,8 +553,22 @@ public final class RoverStandRun implements AutoCloseable {
         padRest();
     }
 
+    void zoomStep(String arg) throws Exception {
+        String[] a = arg == null ? new String[0] : arg.split(",");
+        if (a.length != 2 || !(a[0].equals("in") || a[0].equals("out"))) {
+            check(false, "zoom needs in|out,<ms>");
+            return;
+        }
+        long ms = Math.min(5000, Long.parseLong(a[1].trim()));
+        deadline(ms + 3000);
+        say("  before: " + gimbalLine());
+        hold(a[0].equals("in") ? PadState.RB : PadState.LB, ms);
+        Thread.sleep(1500); // after the once-a-second zoom poll
+        say("  zoom " + a[0] + " " + ms + " ms: " + gimbalLine());
+    }
+
     void aimStep() throws Exception {
-        deadline(10_000);
+        deadline(14_000);
         Object[][] moves = {{"pan right", PadState.RIGHT_X, 1f}, {"pan back", PadState.RIGHT_X, -1f},
                 {"tilt down", PadState.RIGHT_Y, 1f}, {"tilt back", PadState.RIGHT_Y, -1f}};
         for (Object[] m : moves) {
@@ -560,8 +579,10 @@ public final class RoverStandRun implements AutoCloseable {
             say("  " + m[0] + ": " + gimbalLine());
         }
         hold(PadState.RB, 1000);
+        Thread.sleep(1500); // the zoom level is polled once a second: read after the poll
         say("  zoom in: " + gimbalLine());
         hold(PadState.LB, 1000);
+        Thread.sleep(1500);
         say("  zoom out: " + gimbalLine());
         hold(PadState.RIGHT_THUMB, 150);
         Thread.sleep(1000);
@@ -602,10 +623,17 @@ public final class RoverStandRun implements AutoCloseable {
         deadline(seconds * 1000L + 3000);
         int c0 = videoConfigs, f0 = videoFragments, k0 = videoKeyFragments;
         long b0 = videoBytes, start = MonoClock.ms();
+        videoConfigAt = 0;
+        videoKeyAt = 0;
+        videoAskedAt = start;
+        link.restartVideo(); // StartVideo goes out again: what the pilot waits for after it
         Thread.sleep(seconds * 1000L);
+        say("  StartVideo -> VideoInitialFrame " + (videoConfigAt == 0 ? "none" : (videoConfigAt - start) + " ms")
+                + ", -> first KEY frame fragment " + (videoKeyAt == 0 ? "none" : (videoKeyAt - start) + " ms")
+                + " (the step's start; the link sends StartVideo on its next turn)");
         int frags = videoFragments - f0;
         long bytes = videoBytes - b0;
-        say("  video (packet level; no decoding here): configs " + (videoConfigs - c0) + " (" + videoCodec + "), fragments " + frags
+        say("  video (packet level; no decoding here): VideoInitialFrame packets " + (videoConfigs - c0) + " (" + videoCodec + "), fragments " + frags
                 + ", key-frame fragments " + (videoKeyFragments - k0) + ", " + Math.round(bytes * 8.0 / Math.max(1, MonoClock.ms() - start)) + " kbit/s"
                 + (videoFirstAt > 0 ? ", first fragment " + (videoFirstAt - t0) + " ms after start" : "") + ", FLAG_CAMERA " + has(RoverWire.FLAG_CAMERA));
     }

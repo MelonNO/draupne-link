@@ -122,6 +122,12 @@ class RoverPiLoopbackTest {
             msg_rc_channels_override o = rover.lastOverride();
             return o != null && o.chan1_raw == 1700 && o.chan2_raw == 1600;
         }, 5000, "the pilot's steering on channel 1 and throttle on channel 2");
+        // the PC's "STICKS n MS": PHONE_STATE ten a second, the newest pilot frame's age when written (frames every 20 ms)
+        Waits.waitFor(() -> {
+            de.droiddrone.pc.FcTelemetry.PhoneState ps = pc.getTelemetry().getPhoneState();
+            return ps != null && ps.rcWriteAgeMs() >= 0 && ps.rcWriteAgeMs() < 100
+                    && de.droiddrone.pc.MonoClock.ms() - ps.receivedAt() < 300;
+        }, 3000, "PHONE_STATE with the sticks' age under 100 ms");
         for (msg_rc_channels_override o : rover.overrides()) {
             int[] all = FakeArduRover.fields(o);
             for (int c = 3; c <= 18; c++) assertEquals(0xFFFF, all[c - 1], "channel " + c + " left alone");
