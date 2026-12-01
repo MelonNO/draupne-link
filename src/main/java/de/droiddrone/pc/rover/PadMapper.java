@@ -1,0 +1,99 @@
+package de.droiddrone.pc.rover;
+
+import de.droiddrone.rover.RoverRules;
+
+/**
+ * The pad layout (the pilot's decision) as numbers, one poll at a time. No GLFW: GamepadInput feeds it what GLFW read.
+ * <ul>
+ * <li>right trigger forward, left trigger reverse: throttle = 1500 + 500 * (RT - LT), exactly 1500 with both out;</li>
+ * <li>left stick X steers: 1500 +/- 500, a small dead zone, exactly 1500 at rest;</li>
+ * <li>right stick aims the camera (dead zone, slight expo), LB / RB zoom out / in while held, right-stick click looks
+ * forward;</li>
+ * <li>A lights, X front diff, B rear diff, Y gear: one press each;</li>
+ * <li>Menu and View: pressed, and how long held (DriveInput judges ARM, STOP and disarm).</li>
+ * </ul>
+ * Not thread-safe: the joystick thread only.
+ */
+public final class PadMapper {
+    /** Steering stick: inside this (of full travel) it reads centre. A worn pad rests up to about 0.05 off. */
+    public static final float STEER_DEAD = 0.10f;
+    /** A trigger pressed less than this (0..1) is out. */
+    public static final float TRIGGER_DEAD = 0.05f;
+    /** Camera stick dead zone and expo (0 = linear, 1 = cubic). */
+    public static final float AIM_DEAD = 0.15f, AIM_EXPO = 0.3f;
+
+    private boolean[] last = new boolean[PadState.BUTTONS];
+    private long menuDownAt = -1, viewDownAt = -1;
+
+    /** The reading of this poll at now (ms, any monotonic clock). */
+    public PadReading next(PadState s, long now) {
+        if (s == null) s = PadState.rest();
+        float steer = dead(s.axis(PadState.LEFT_X), STEER_DEAD);
+        int steeringUs = toUs(steer);
+        float lt = trigger(s.axis(PadState.LEFT_TRIGGER)), rt = trigger(s.axis(PadState.RIGHT_TRIGGER));
+        int throttleUs = toUs(rt - lt);
+        boolean released = lt == 0f && rt == 0f;
+        int yaw = rate(s.axis(PadState.RIGHT_X));
+        int pitch = rate(-s.axis(PadState.RIGHT_Y)); // GLFW: stick up is -1; the camera's + is up
+        boolean in = s.button(PadState.RB), out = s.button(PadState.LB);
+        int zoom = in == out ? 0 : in ? 100 : -100;
+        boolean menu = s.button(PadState.MENU), view = s.button(PadState.VIEW);
+        boolean menuPressed = menu && !last[PadState.MENU], viewPressed = view && !last[PadState.VIEW];
+        if (menuPressed) menuDownAt = now;
+        if (!menu) menuDownAt = -1;
+        if (viewPressed) viewDownAt = now;
+        if (!view) viewDownAt = -1;
+        PadReading r = new PadReading(steeringUs, throttleUs, released, yaw, pitch, zoom,
+                pressed(s, PadState.RIGHT_THUMB), pressed(s, PadState.A), pressed(s, PadState.B), pressed(s, PadState.X),
+                pressed(s, PadState.Y), menuPressed, menu, menuDownAt < 0 ? 0 : Math.max(0, now - menuDownAt),
+                viewPressed, view, viewDownAt < 0 ? 0 : Math.max(0, now - viewDownAt));
+        boolean[] b = new boolean[PadState.BUTTONS];
+        for (int i = 0; i < b.length; i++) b[i] = s.button(i);
+        last = b;
+        return r;
+    }
+
+    /**
+     * The pad went away: everything let go. A button still down when it comes back is not a new press (it never went
+     * up here), and no hold counts on from before.
+     */
+    public void lost() {
+        boolean[] b = new boolean[PadState.BUTTONS];
+        java.util.Arrays.fill(b, true);
+        last = b;
+        menuDownAt = -1;
+        viewDownAt = -1;
+    }
+
+    private boolean pressed(PadState s, int button) {
+        return s.button(button) && !last[button];
+    }
+
+    /** -1..1 to 1000..2000, 0 exactly 1500. */
+    static int toUs(float v) {
+        float c = Math.max(-1f, Math.min(1f, v));
+        return RoverRules.NEUTRAL_US + Math.round(500f * c);
+    }
+
+    /** A dead zone with the rest of the travel stretched to full, so the output starts at 0 at its edge. */
+    static float dead(float v, float zone) {
+        if (!Float.isFinite(v)) return 0f;
+        float a = Math.abs(v);
+        if (a <= zone) return 0f;
+        float out = Math.min(1f, (a - zone) / (1f - zone));
+        return Math.signum(v) * out;
+    }
+
+    /** GLFW's trigger -1 (out) .. 1 (in) as 0..1, 0 inside the dead zone. */
+    static float trigger(float axis) {
+        float t = Math.max(0f, Math.min(1f, (axis + 1f) / 2f));
+        return t < TRIGGER_DEAD ? 0f : (t - TRIGGER_DEAD) / (1f - TRIGGER_DEAD);
+    }
+
+    /** A camera stick axis as a rate -100..100: dead zone, then a slight expo for fine aiming near the middle. */
+    static int rate(float axis) {
+        float d = dead(axis, AIM_DEAD);
+        float e = (1f - AIM_EXPO) * d + AIM_EXPO * d * d * d;
+        return Math.round(100f * Math.max(-1f, Math.min(1f, e)));
+    }
+}

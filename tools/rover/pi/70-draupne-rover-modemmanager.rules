@@ -1,0 +1,18 @@
+# DRAUPNE Link rover (install.sh): ModemManager leaves flight controllers' USB serial ports alone. Without this it may
+# probe a Pixhawk's /dev/ttyACM0 with AT commands for half a minute after it is plugged in, and the rover program finds
+# the port busy or gets garbage. Only these vendors are ignored: a real USB 4G modem stays ModemManager's.
+ACTION!="add|change|move|bind", GOTO="draupne_rover_mm_end"
+SUBSYSTEM!="tty|usb", GOTO="draupne_rover_mm_end"
+# ArduPilot ChibiOS boards (pid.codes)
+ATTRS{idVendor}=="1209", ATTRS{idProduct}=="5740|5741", ENV{ID_MM_DEVICE_IGNORE}="1"
+# 3D Robotics / PX4 (Pixhawk 1, 2)
+ATTRS{idVendor}=="26ac", ENV{ID_MM_DEVICE_IGNORE}="1"
+# Holybro
+ATTRS{idVendor}=="3162", ENV{ID_MM_DEVICE_IGNORE}="1"
+# CubePilot (Cube Orange, Black)
+ATTRS{idVendor}=="2dae", ENV{ID_MM_DEVICE_IGNORE}="1"
+# CUAV
+ATTRS{idVendor}=="3163", ENV{ID_MM_DEVICE_IGNORE}="1"
+# STMicroelectronics virtual COM port (ArduPilot / ChibiOS bootloaders and many flight controllers)
+ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", ENV{ID_MM_DEVICE_IGNORE}="1"
+LABEL="draupne_rover_mm_end"

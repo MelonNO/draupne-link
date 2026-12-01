@@ -5,3 +5,7 @@ gradlew text eol=lf
 *.jar binary
 *.ico binary
 *.sh text eol=lf
+# >>> rover E2: the Pi side runs on Linux - LF only (the .cmd for Windows stays CRLF)
+tools/rover/** text eol=lf
+tools/rover/*.cmd text eol=crlf
+# <<< rover E2

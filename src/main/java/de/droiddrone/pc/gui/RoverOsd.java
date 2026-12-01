@@ -1,0 +1,127 @@
+package de.droiddrone.pc.gui;
+
+import de.droiddrone.rover.RoverWire;
+
+import javax.swing.JComponent;
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Path2D;
+import java.util.function.Supplier;
+
+/**
+ * The rover's line on the OSD: where the camera looks against the nose (a small dial, nose up), the zoom, the diffs,
+ * gear and lights as the rover reads them, and THROTTLE BLOCKED / LOCKED when they hold. Drawn from ROVER_STATE only,
+ * never from what was asked. {@link #paint} draws it anywhere (the video's OSD); the component shows it in a panel.
+ */
+final class RoverOsd extends JComponent {
+    static final int HEIGHT = 26;
+    private final Supplier<RoverWire.State> state;
+
+    RoverOsd(Supplier<RoverWire.State> state) {
+        this.state = state;
+        setOpaque(false);
+        Dimension d = new Dimension(440, HEIGHT);
+        setPreferredSize(d);
+        setMinimumSize(d);
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+        Graphics2D g = Theme.smooth((Graphics2D) graphics.create());
+        try {
+            paint(g, state.get(), 0, 0, getHeight());
+        } finally {
+            g.dispose();
+        }
+    }
+
+    /** The marks' words: front diff, rear diff, gear, lights - at the off end, the on end, between (and unknown, with "?"). */
+    static final String[][] WORDS = {{"F", "F", "F"}, {"R", "R", "R"}, {"LO", "HI", "G"}, {"L", "L", "L"}};
+
+    /**
+     * Draws the line from (x, y), h high; null state: the dial and marks unknown. Returns the width used.
+     */
+    static int paint(Graphics2D g, RoverWire.State s, int x, int y, int h) {
+        int cx = x;
+        // the camera dial: nose up; the line is where the camera looks
+        int d = h - 4;
+        boolean gimbal = s != null && s.has(RoverWire.FLAG_GIMBAL);
+        g.setColor(new Color(0, 0, 0, 150));
+        g.fill(new Ellipse2D.Float(cx, y + 2, d, d));
+        g.setColor(gimbal ? Theme.TEXT : Theme.MUTED);
+        g.setStroke(new BasicStroke(1.2f));
+        g.draw(new Ellipse2D.Float(cx, y + 2, d, d));
+        Path2D nose = new Path2D.Float();
+        float mx = cx + d / 2f, top = y + 2;
+        nose.moveTo(mx - 3, top + 4);
+        nose.lineTo(mx, top);
+        nose.lineTo(mx + 3, top + 4);
+        g.draw(nose);
+        if (gimbal) {
+            double a = Math.toRadians(s.gimbalYawCd / 100.0);
+            float r = d / 2f - 2, cy = y + 2 + d / 2f;
+            float ex = (float) (mx + r * Math.sin(a)), ey = (float) (cy - r * Math.cos(a));
+            g.setColor(Theme.WARN);
+            g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.drawLine(Math.round(mx), Math.round(cy), Math.round(ex), Math.round(ey));
+        }
+        cx += d + 6;
+        g.setFont(Theme.headingFont(11.5f));
+        FontMetrics fm = g.getFontMetrics();
+        int base = y + (h + fm.getAscent()) / 2 - 2;
+        String zoom = s == null || s.zoomX10 <= 0 ? "-x" : String.format(java.util.Locale.ROOT, "%.1fx", s.zoomX10 / 10.0);
+        g.setColor(s == null || s.zoomX10 <= 0 ? Theme.MUTED : Theme.TEXT);
+        g.drawString(zoom, cx, base);
+        cx += fm.stringWidth("00.0x") + 6;
+        for (int i = 0; i < RoverWire.AUX_COUNT; i++) {
+            int pos = s == null ? RoverWire.POS_UNKNOWN : s.aux[i];
+            String w = pos == RoverWire.POS_UNKNOWN ? WORDS[i][2] + "?" : pos == RoverWire.POS_ON ? WORDS[i][1]
+                    : pos == RoverWire.POS_BETWEEN ? WORDS[i][2] : WORDS[i][0];
+            cx += mark(g, w, cx, y + 4, h - 8, base, pos);
+        }
+        if (s != null && s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) cx += flag(g, "THROTTLE BLOCKED", cx, y + 3, h - 6, base, Theme.BAD);
+        if (s != null && s.has(RoverWire.FLAG_LOCKED)) cx += flag(g, "LOCKED", cx, y + 3, h - 6, base, Theme.ACCENT);
+        return cx - x;
+    }
+
+    /** Colour of a mark: on lit, between yellow, off dim, unknown muted. */
+    static Color markColor(int pos) {
+        return switch (pos) {
+            case RoverWire.POS_ON -> Theme.OK;
+            case RoverWire.POS_BETWEEN -> Theme.WARN;
+            case RoverWire.POS_OFF -> Theme.PANEL_2;
+            default -> null;
+        };
+    }
+
+    private static int mark(Graphics2D g, String w, int x, int y, int h, int base, int pos) {
+        FontMetrics fm = g.getFontMetrics();
+        int width = Math.max(h, fm.stringWidth(w) + 8);
+        Color fill = markColor(pos);
+        if (fill != null) {
+            g.setColor(fill);
+            g.fillRoundRect(x, y, width, h, 4, 4);
+        }
+        g.setColor(Theme.LINE);
+        g.drawRoundRect(x, y, width, h, 4, 4);
+        g.setColor(pos == RoverWire.POS_ON || pos == RoverWire.POS_BETWEEN ? Theme.BG
+                : pos == RoverWire.POS_UNKNOWN ? Theme.MUTED : Theme.TEXT);
+        g.drawString(w, x + (width - fm.stringWidth(w)) / 2, base);
+        return width + 4;
+    }
+
+    private static int flag(Graphics2D g, String w, int x, int y, int h, int base, Color c) {
+        FontMetrics fm = g.getFontMetrics();
+        int width = fm.stringWidth(w) + 10;
+        g.setColor(c);
+        g.fillRect(x + 2, y, width, h);
+        g.setColor(Theme.BG);
+        g.drawString(w, x + 7, base);
+        return width + 6;
+    }
+}

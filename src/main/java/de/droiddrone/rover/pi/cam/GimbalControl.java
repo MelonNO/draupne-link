@@ -1,0 +1,533 @@
+package de.droiddrone.rover.pi.cam;
+
+import com.MAVLink.Messages.MAVLinkMessage;
+import com.MAVLink.common.msg_camera_settings;
+import com.MAVLink.common.msg_command_long;
+import com.MAVLink.common.msg_gimbal_device_attitude_status;
+import com.MAVLink.common.msg_gimbal_manager_set_pitchyaw;
+import com.MAVLink.common.msg_mount_orientation;
+import com.MAVLink.enums.CAMERA_ZOOM_TYPE;
+import com.MAVLink.enums.GIMBAL_DEVICE_FLAGS;
+import com.MAVLink.enums.GIMBAL_MANAGER_FLAGS;
+import com.MAVLink.enums.MAV_CMD;
+import com.MAVLink.enums.MAV_RESULT;
+import de.droiddrone.rover.RoverWire;
+
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
+
+/**
+ * The camera's aim and zoom from the pilot's ROVER_AIM, through the Pixhawk's gimbal manager (ArduRover's AP_Mount,
+ * SIYI driver) and its camera driver (CAM1_TYPE = 4, mount). The pictures themselves come over RTSP (pi.video).
+ * What is sent and read here was measured on the rover (ArduRover 4.7.3, SIYI ZR10): docs/rover/CAMERA.md.
+ *
+ * <p><b>Messages.</b> The rate stream is the GIMBAL_MANAGER_SET_PITCHYAW <i>message</i> (287; angles NaN, rates
+ * rad/s, flags 0 = yaw follows the nose): no COMMAND_ACK per update at up to 20 a second, nothing waited for. The
+ * one-shots (look forward / back) are MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW (1000) as a COMMAND_LONG (p1 pitch deg, p2
+ * yaw deg, p3/p4 NaN, p5 flags 0), so their ack is seen ({@link #lastLookResult()}). DO_MOUNT_CONTROL (205) is the old
+ * interface and not used. Zoom: MAV_CMD_SET_CAMERA_ZOOM (531, p1 = 1 continuous, p2 = +1 / -1 / 0), on a change
+ * only; its level is polled with MAV_CMD_REQUEST_MESSAGE (512, p1 = 260 CAMERA_SETTINGS) once a second while zooming
+ * and once after it stops.
+ *
+ * <p><b>Taking the mount.</b> After a Pixhawk restart the mount is in RC targeting (MNT1_DEFLT_MODE = 3) and the head
+ * need not be level. {@link #fcLinkUp()} - at start and whenever the Pixhawk link comes back - sends the look-forward
+ * command (angles 0 / 0), which puts AP_Mount into MAVLink targeting. RC mount options on the Pixhawk's RC channels
+ * may take it back: see CAMERA.md.
+ *
+ * <p><b>Safety.</b> ArduPilot keeps a rate target until told otherwise (rate 0 stops the head and it stays), so: a zero
+ * rate is sent once when the pilot lets go, and the watchdog sends zero rate and zoom stop once if no ROVER_AIM came
+ * for {@link Options#watchdogMs} while anything moves. The PC must therefore repeat ROVER_AIM while a stick is held
+ * (at least every 250 ms). Zero is never held back by the rate cap. A refused zoom (ack 3: no camera instance) is
+ * counted ({@link #zoomRefused()}) and no new zoom start goes for {@link #ZOOM_REFUSED_BACKOFF_MS}.
+ *
+ * <p><b>Limits.</b> Angle targets are clamped to the mount's limits ({@link #setLimits}); look-back (yaw 180) is a
+ * counted no-op ({@link #lookBackRefused()}) unless the yaw range reaches 180 - the rover's mount stops at +/-80.
+ *
+ * <p><b>Signs.</b> RoverWire + = right / up / zoom in; MAVLink yaw + = right, pitch + = up, times {@link
+ * Options#yawSign} for yaw (commanded and read back) in case the picture pans the wrong way.
+ *
+ * <p><b>Read back.</b> GIMBAL_DEVICE_ATTITUDE_STATUS (285, streamed by default, flags 44 = roll lock + pitch lock + yaw
+ * in vehicle frame) through {@link #mountYawPitch}: the ZR10 hangs upside down. MOUNT_ORIENTATION (265) only when no
+ * 285 came for 2 s. Zoom from CAMERA_SETTINGS.zoomLevel (percent of the optical range).
+ *
+ * <p>Threads: {@link #onAim} (the link's receive thread) and {@link #tick} (the caller's timer, or {@link #start()})
+ * are synchronized; the read-back runs on the port's receive thread and only writes volatile fields.
+ * Plain Java, no AWT: the Pi program is headless.
+ */
+public final class GimbalControl implements AutoCloseable {
+    /** Settings; the defaults are the rover's. */
+    public static final class Options {
+        /** Full stick, deg/s. */
+        public double yawFullRateDegS = 30, pitchFullRateDegS = 30;
+        /** +1, or -1 if "stick right" pans the picture left: applied to the yaw sent and the yaw read back. */
+        public int yawSign = 1;
+        /** Yaw held against north instead of following the nose (the rate stream's YAW_LOCK). */
+        public boolean earthFrameYaw = false;
+        /** The Pixhawk. */
+        public int targetSystem = 1, targetComponent = 1;
+        /** 0 = the primary mount (the rover's reports itself as device 1). */
+        public int gimbalDeviceId = 0;
+        /** No ROVER_AIM this long while moving: everything stops. */
+        public long watchdogMs = 300;
+        /** At most one rate message per this gap (20 a second); zero is never held back. */
+        public long minSendGapMs = 50;
+        /** An unchanged non-zero rate is sent again this often while aims keep coming. */
+        public long refreshMs = 500;
+        /** |zoomRate| below this is "no zoom". */
+        public int zoomDeadband = 10;
+        /** Zoom at 100 % of CAMERA_SETTINGS.zoomLevel: the ZR10's optical 10x (measured: percent of that range). */
+        public double zoomMaxX = 10;
+        /** CAMERA_SETTINGS asked for this often while zooming, and once this long after it stops. */
+        public long zoomPollMs = 1000, zoomSettleMs = 300;
+        /** The own ticker's period ({@link #start()}). */
+        public long tickMs = 20;
+        /**
+         * The rover's heading, hundredths of a degree, or {@link #UNKNOWN}: only needed if the gimbal ever reports yaw
+         * against north (the rover's does not). Null = unknown.
+         */
+        public IntSupplier vehicleHeadingCd;
+        /**
+         * The mount's limits, degrees (MNT1_YAW_MIN/MAX, MNT1_PITCH_MIN/MAX; the rover: -80/80, -90/25); NaN = not
+         * known. Every angle target is clamped to them; look-back needs the yaw range to reach 180. Also {@link #setLimits}.
+         */
+        public double yawMinDeg = Double.NaN, yawMaxDeg = Double.NaN, pitchMinDeg = Double.NaN, pitchMaxDeg = Double.NaN;
+    }
+
+    public static final int UNKNOWN = Integer.MIN_VALUE;
+    /** An attitude older than this counts as gone. */
+    public static final long ATTITUDE_STALE_MS = 2000;
+    /** A result getter before any answer. */
+    public static final int NO_RESULT = -2;
+    /** After a refused zoom, no new zoom start for this long (a stop still goes). */
+    public static final long ZOOM_REFUSED_BACKOFF_MS = 5000;
+
+    private final MavPort port;
+    private final Options o;
+    private final LongSupplier clock;
+
+    // ---- control (synchronized)
+    private double wantPitch, wantYaw;          // deg/s, from the last aim (yaw before yawSign)
+    private double sentPitch, sentYaw;          // deg/s, last sent
+    private boolean ratesActive;                // the last rate sent was not zero
+    private boolean pendingRate;
+    private long lastRateSentMs = Long.MIN_VALUE / 2;
+    private int zoomDir;                        // last zoom sent: -1, 0, +1
+    private long lastZoomPollMs, zoomPollDueMs = Long.MAX_VALUE;
+    private long lastAimMs;
+    private boolean lookForwardHeld, lookBackHeld;
+    private int watchdogStops, lookBackRefused, fcLinkUps;
+    private ScheduledExecutorService ticker;
+    private volatile double yawMin, yawMax, pitchMin, pitchMax;
+
+    // ---- read-back (port thread writes)
+    private volatile int yawCd, pitchCd;
+    private volatile boolean yawKnown;
+    private volatile long attitudeAtMs = Long.MIN_VALUE / 2, fallbackAtMs = Long.MIN_VALUE / 2;
+    private volatile int zoomX10;
+    private volatile int lastZoomResult = NO_RESULT, lastLookResult = NO_RESULT;
+    private volatile int zoomRefused;
+    private volatile long zoomRefusedAtMs = Long.MIN_VALUE / 2;
+
+    public GimbalControl(MavPort port, Options options) {
+        this(port, options, () -> System.nanoTime() / 1_000_000L);
+    }
+
+    /** @param clockMs a monotonic clock in ms (tests: a fake one) */
+    public GimbalControl(MavPort port, Options options, LongSupplier clockMs) {
+        this.port = port;
+        this.o = options == null ? new Options() : options;
+        this.clock = clockMs;
+        setLimits(o.yawMinDeg, o.yawMaxDeg, o.pitchMinDeg, o.pitchMaxDeg);
+        port.on(msg_gimbal_device_attitude_status.MAVLINK_MSG_ID_GIMBAL_DEVICE_ATTITUDE_STATUS, this::onAttitude);
+        port.on(msg_mount_orientation.MAVLINK_MSG_ID_MOUNT_ORIENTATION, this::onMountOrientation);
+        port.on(msg_camera_settings.MAVLINK_MSG_ID_CAMERA_SETTINGS, this::onCameraSettings);
+    }
+
+    // ------------------------------------------------------------------ control
+
+    /** The mount's limits in degrees; NaN = not known (no clamping, no look-back). */
+    public void setLimits(double yawMinDeg, double yawMaxDeg, double pitchMinDeg, double pitchMaxDeg) {
+        yawMin = yawMinDeg;
+        yawMax = yawMaxDeg;
+        pitchMin = pitchMinDeg;
+        pitchMax = pitchMaxDeg;
+    }
+
+    /** Yaw 180 (straight back) is inside the mount's known yaw limits. */
+    public boolean lookBackAvailable() {
+        return yawMax >= 179.5 || yawMin <= -179.5;
+    }
+
+    /** Look-back presses not done because the mount can't turn that far. */
+    public synchronized int lookBackRefused() {
+        return lookBackRefused;
+    }
+
+    /**
+     * The Pixhawk link is up (at start, and every time it comes back): the look-forward command takes the mount out
+     * of RC targeting into MAVLink targeting, level and ahead, and the zoom level is asked for. The camera moves.
+     */
+    public synchronized void fcLinkUp() {
+        fcLinkUps++;
+        lookCommand(0, 0);
+        ratesActive = false;
+        sentPitch = sentYaw = 0;
+        pendingRate = false;
+        pollZoom(clock.getAsLong());
+    }
+
+    /** A ROVER_AIM from the PC. */
+    public void onAim(RoverWire.Aim a) {
+        onAim(a, clock.getAsLong());
+    }
+
+    public synchronized void onAim(RoverWire.Aim a, long nowMs) {
+        if (a == null) return;
+        lastAimMs = nowMs;
+        boolean fwd = a.lookForward, back = a.lookBack && !a.lookForward;
+        if (back && !lookBackAvailable()) {
+            if (!lookBackHeld) lookBackRefused++; // the mount can't turn that far: the press does nothing
+            back = false;
+        }
+        if ((fwd && !lookForwardHeld) || (back && !lookBackHeld)) {
+            // the angle target replaces any rate on ArduPilot's side: no zero rate after it (that would stop the move)
+            lookCommand(0, fwd ? 0 : 180);
+            ratesActive = false;
+            sentPitch = sentYaw = 0;
+            pendingRate = false;
+        }
+        lookForwardHeld = a.lookForward;
+        lookBackHeld = a.lookBack;
+        if (fwd || back) {
+            wantPitch = wantYaw = 0; // the button wins over the stick while held
+        } else {
+            wantYaw = a.yawRate / 100.0 * o.yawFullRateDegS;
+            wantPitch = a.pitchRate / 100.0 * o.pitchFullRateDegS;
+            if (wantYaw == 0 && wantPitch == 0) {
+                if (ratesActive) sendRate(0, 0, nowMs); // released: once, at once
+                pendingRate = false;
+            } else if (wantYaw != sentYaw || wantPitch != sentPitch || nowMs - lastRateSentMs >= o.refreshMs) {
+                if (nowMs - lastRateSentMs >= o.minSendGapMs) sendRate(wantPitch, wantYaw, nowMs);
+                else pendingRate = true;
+            }
+        }
+        int dir = Math.abs(a.zoomRate) < o.zoomDeadband ? 0 : Integer.signum(a.zoomRate);
+        if (dir != 0 && nowMs - zoomRefusedAtMs < ZOOM_REFUSED_BACKOFF_MS) dir = 0; // refused lately: not again yet
+        if (dir != zoomDir) sendZoom(dir, nowMs);
+    }
+
+    /** The timer: a held-back rate, the zoom poll, the watchdog. Call every 10-50 ms (or use {@link #start()}). */
+    public void tick() {
+        tick(clock.getAsLong());
+    }
+
+    public synchronized void tick(long nowMs) {
+        if ((ratesActive || zoomDir != 0) && nowMs - lastAimMs > o.watchdogMs) {
+            watchdogStops++;
+            stopLocked(nowMs);
+        }
+        if (pendingRate && nowMs - lastRateSentMs >= o.minSendGapMs) {
+            pendingRate = false;
+            if (wantPitch != 0 || wantYaw != 0) sendRate(wantPitch, wantYaw, nowMs);
+            else if (ratesActive) sendRate(0, 0, nowMs);
+        }
+        if (zoomDir != 0 && nowMs - lastZoomPollMs >= o.zoomPollMs) pollZoom(nowMs);
+        else if (zoomDir == 0 && nowMs >= zoomPollDueMs) pollZoom(nowMs);
+    }
+
+    /** Stops the camera's turning and zooming now if it is moving (lock, link lost, shutdown). Silent otherwise. */
+    public synchronized void stopNow() {
+        stopLocked(clock.getAsLong());
+    }
+
+    private void stopLocked(long nowMs) {
+        wantPitch = wantYaw = 0;
+        pendingRate = false;
+        if (ratesActive) sendRate(0, 0, nowMs);
+        if (zoomDir != 0) sendZoom(0, nowMs);
+    }
+
+    /** Ticks on a daemon thread of its own every {@link Options#tickMs}. */
+    public synchronized void start() {
+        if (ticker != null) return;
+        ticker = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "gimbalTick");
+            t.setDaemon(true);
+            return t;
+        });
+        ticker.scheduleAtFixedRate(() -> {
+            try {
+                tick();
+            } catch (RuntimeException ignored) {
+                // the next tick
+            }
+        }, o.tickMs, o.tickMs, TimeUnit.MILLISECONDS);
+    }
+
+    /** Stops the ticker and anything moving. */
+    @Override
+    public void close() {
+        ScheduledExecutorService t;
+        synchronized (this) {
+            t = ticker;
+            ticker = null;
+        }
+        if (t != null) t.shutdownNow();
+        stopNow();
+    }
+
+    /**
+     * Makes this side the gimbal manager's primary control (MAV_CMD_DO_GIMBAL_MANAGER_CONFIGURE, -2 = "me"). Not
+     * needed on the rover (the look-forward command and the rate messages are obeyed without it); there if a
+     * firmware ever wants it.
+     */
+    public void claimControl() {
+        port.command(commandLong(MAV_CMD.MAV_CMD_DO_GIMBAL_MANAGER_CONFIGURE, -2, -2, -1, -1, 0, 0, o.gimbalDeviceId));
+    }
+
+    private void sendRate(double pitchDegS, double yawDegS, long nowMs) {
+        float yawRad = (float) Math.toRadians(o.yawSign * yawDegS);
+        long flags = o.earthFrameYaw ? GIMBAL_MANAGER_FLAGS.GIMBAL_MANAGER_FLAGS_YAW_LOCK : 0;
+        msg_gimbal_manager_set_pitchyaw m = new msg_gimbal_manager_set_pitchyaw(flags, Float.NaN, Float.NaN,
+                (float) Math.toRadians(pitchDegS), yawRad, (short) o.targetSystem, (short) o.targetComponent, (short) o.gimbalDeviceId);
+        m.isMavlink2 = true; // id 287: MAVLink 2 only
+        port.send(m);
+        sentPitch = pitchDegS;
+        sentYaw = yawDegS;
+        ratesActive = pitchDegS != 0 || yawDegS != 0;
+        lastRateSentMs = nowMs;
+    }
+
+    /** The one-shot angle target, clamped to the limits, flags 0 (yaw against the nose); its ack kept. */
+    private void lookCommand(double pitchDeg, double yawDeg) {
+        float p = (float) clamp(pitchDeg, pitchMin, pitchMax);
+        float y = (float) clamp(o.yawSign * yawDeg, yawMin, yawMax);
+        port.command(commandLong(MAV_CMD.MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW, p, y, Float.NaN, Float.NaN, 0, 0, o.gimbalDeviceId))
+                .thenAccept(r -> lastLookResult = r == null ? -1 : r);
+    }
+
+    /** v into lo..hi; a NaN bound is no bound. */
+    static double clamp(double v, double lo, double hi) {
+        if (!Double.isNaN(hi) && v > hi) v = hi;
+        if (!Double.isNaN(lo) && v < lo) v = lo;
+        return v;
+    }
+
+    private void sendZoom(int dir, long nowMs) {
+        zoomDir = dir;
+        if (dir != 0) {
+            lastZoomPollMs = nowMs; // the first level a poll period in
+            zoomPollDueMs = Long.MAX_VALUE;
+        } else {
+            zoomPollDueMs = nowMs + o.zoomSettleMs; // once after it stops
+        }
+        // param3 = 0: all cameras (newer MAVLink reads it as the camera id; older ignores it)
+        port.command(commandLong(MAV_CMD.MAV_CMD_SET_CAMERA_ZOOM, CAMERA_ZOOM_TYPE.ZOOM_TYPE_CONTINUOUS, dir, 0, 0, 0, 0, 0))
+                .thenAccept(r -> {
+                    int result = r == null ? -1 : r;
+                    lastZoomResult = result;
+                    if (result != MAV_RESULT.MAV_RESULT_ACCEPTED && result != MAV_RESULT.MAV_RESULT_IN_PROGRESS) {
+                        zoomRefused++; // e.g. CAM1_TYPE = 0: no camera instance on the Pixhawk (ack 3)
+                        zoomRefusedAtMs = nowMs; // the back-off counts from the send, on the aims' clock
+                    }
+                });
+    }
+
+    private void pollZoom(long nowMs) {
+        lastZoomPollMs = nowMs;
+        zoomPollDueMs = Long.MAX_VALUE;
+        port.command(commandLong(MAV_CMD.MAV_CMD_REQUEST_MESSAGE, msg_camera_settings.MAVLINK_MSG_ID_CAMERA_SETTINGS, 0, 0, 0, 0, 0, 0));
+    }
+
+    private msg_command_long commandLong(int command, float p1, float p2, float p3, float p4, float p5, float p6, float p7) {
+        msg_command_long c = new msg_command_long();
+        c.target_system = (short) o.targetSystem;
+        c.target_component = (short) o.targetComponent;
+        c.command = command;
+        c.param1 = p1;
+        c.param2 = p2;
+        c.param3 = p3;
+        c.param4 = p4;
+        c.param5 = p5;
+        c.param6 = p6;
+        c.param7 = p7;
+        return c;
+    }
+
+    /** Watchdog stops so far (diagnostics). */
+    public synchronized int watchdogStops() {
+        return watchdogStops;
+    }
+
+    /** {@link #fcLinkUp()} calls so far (diagnostics). */
+    public synchronized int fcLinkUps() {
+        return fcLinkUps;
+    }
+
+    /** The camera is being turned or zoomed right now. */
+    public synchronized boolean moving() {
+        return ratesActive || zoomDir != 0;
+    }
+
+    // ------------------------------------------------------------------ read-back
+
+    private void onAttitude(MAVLinkMessage msg) {
+        if (!(msg instanceof msg_gimbal_device_attitude_status m)) return;
+        if (o.gimbalDeviceId != 0 && m.gimbal_device_id != 0 && m.gimbal_device_id != o.gimbalDeviceId) return;
+        double[] e = eulerDeg(m.q);
+        if (e == null) return;
+        double[] yp = mountYawPitch(e[0], e[1], e[2]);
+        int flags = m.flags;
+        // MAVLink: YAW_IN_VEHICLE_FRAME (32) / YAW_IN_EARTH_FRAME (64) decide; with neither, YAW_LOCK (16) = earth
+        // and delta_yaw is to be ignored. ArduRover 4.7.3 sends 44 = roll lock + pitch lock + vehicle frame.
+        boolean inVehicle = (flags & GIMBAL_DEVICE_FLAGS.GIMBAL_DEVICE_FLAGS_YAW_IN_VEHICLE_FRAME) != 0;
+        boolean inEarth = (flags & GIMBAL_DEVICE_FLAGS.GIMBAL_DEVICE_FLAGS_YAW_IN_EARTH_FRAME) != 0;
+        boolean earth = inEarth || (!inVehicle && (flags & GIMBAL_DEVICE_FLAGS.GIMBAL_DEVICE_FLAGS_YAW_LOCK) != 0);
+        int pitch = (int) Math.round(yp[1] * 100);
+        boolean known = !Double.isNaN(yp[0]);
+        long yaw = known ? Math.round(yp[0] * 100) : 0;
+        if (known && earth) {
+            if (inEarth && Float.isFinite(m.delta_yaw)) {
+                yaw -= Math.round(Math.toDegrees(m.delta_yaw) * 100); // q_earth = q_delta_yaw * q_vehicle
+            } else {
+                int heading = o.vehicleHeadingCd == null ? UNKNOWN : o.vehicleHeadingCd.getAsInt();
+                if (heading == UNKNOWN) known = false;
+                else yaw -= heading;
+            }
+        }
+        pitchCd = pitch;
+        if (known) yawCd = wrapCd(o.yawSign * yaw);
+        else if (Double.isNaN(yp[0])) known = yawKnown; // straight up / down: yaw undefined, the last one stands
+        yawKnown = known;
+        attitudeAtMs = clock.getAsLong();
+    }
+
+    private void onMountOrientation(MAVLinkMessage msg) {
+        if (!(msg instanceof msg_mount_orientation m)) return;
+        long now = clock.getAsLong();
+        if (now - attitudeAtMs <= ATTITUDE_STALE_MS) return; // 285 is the source while it comes
+        if (!Float.isFinite(m.pitch) || !Float.isFinite(m.yaw)) return;
+        pitchCd = Math.round(m.pitch * 100);
+        yawCd = wrapCd(o.yawSign * Math.round(m.yaw * 100.0)); // MOUNT_ORIENTATION.yaw: relative to the vehicle
+        yawKnown = true;
+        fallbackAtMs = now;
+    }
+
+    private void onCameraSettings(MAVLinkMessage msg) {
+        if (!(msg instanceof msg_camera_settings m)) return;
+        int x10 = zoomX10FromPercent(m.zoomLevel, o.zoomMaxX);
+        if (x10 > 0) zoomX10 = x10;
+    }
+
+    /** An attitude came within {@link #ATTITUDE_STALE_MS}. */
+    public boolean hasGimbal() {
+        long now = clock.getAsLong();
+        return now - attitudeAtMs <= ATTITUDE_STALE_MS || now - fallbackAtMs <= ATTITUDE_STALE_MS;
+    }
+
+    /** Yaw against the nose, hundredths of a degree, -18000..17999, + = right; 0 when unknown. */
+    public int getYawCd() {
+        return hasGimbal() && yawKnown ? yawCd : 0;
+    }
+
+    /** The yaw read back is against the nose (false: none yet, or earth frame without a heading). */
+    public boolean isYawKnown() {
+        return hasGimbal() && yawKnown;
+    }
+
+    /** Pitch, hundredths of a degree, + = up; 0 when unknown. */
+    public int getPitchCd() {
+        return hasGimbal() ? pitchCd : 0;
+    }
+
+    /** Zoom times ten (10 = 1.0x): the last CAMERA_SETTINGS answer; 0 = none yet. */
+    public int getZoomX10() {
+        return zoomX10;
+    }
+
+    /** Zoom commands refused or unanswered so far (ack 3 = no camera instance, CAM1_TYPE 0). */
+    public int zoomRefused() {
+        return zoomRefused;
+    }
+
+    /** The last zoom command's MAV_RESULT, -1 = no answer, {@link #NO_RESULT} = none answered yet. */
+    public int lastZoomResult() {
+        return lastZoomResult;
+    }
+
+    /** The last look command's (DO_GIMBAL_MANAGER_PITCHYAW) MAV_RESULT, -1 = no answer, {@link #NO_RESULT} = none yet. */
+    public int lastLookResult() {
+        return lastLookResult;
+    }
+
+    /** The camera answers through the Pixhawk: a zoom level came, or the last zoom command was accepted. */
+    public boolean cameraAnswers() {
+        int r = lastZoomResult;
+        return r == MAV_RESULT.MAV_RESULT_ACCEPTED || (r == NO_RESULT && zoomX10 > 0);
+    }
+
+    /**
+     * Into a ROVER_STATE: gimbal yaw / pitch / zoom, FLAG_GIMBAL set or cleared; FLAG_CAMERA only ever set here (when
+     * {@link #cameraAnswers()}), never cleared - the video side may have set it. The caller decides the final flag.
+     */
+    public void fill(RoverWire.State s) {
+        boolean g = hasGimbal();
+        s.gimbalYawCd = g ? getYawCd() : 0;
+        s.gimbalPitchCd = g ? getPitchCd() : 0;
+        s.zoomX10 = getZoomX10();
+        s.flags = g ? s.flags | RoverWire.FLAG_GIMBAL : s.flags & ~RoverWire.FLAG_GIMBAL;
+        if (cameraAnswers()) s.flags |= RoverWire.FLAG_CAMERA;
+    }
+
+    // ------------------------------------------------------------------ maths
+
+    /**
+     * {roll, pitch, yaw} in degrees from a MAVLink quaternion (w, x, y, z; NED / FRD, ZYX order): pitch + = up, yaw
+     * + = right. Yaw is NaN when the camera looks straight up or down (undefined there). Null for a bad quaternion.
+     */
+    public static double[] eulerDeg(float[] q) {
+        if (q == null || q.length < 4) return null;
+        double w = q[0], x = q[1], y = q[2], z = q[3];
+        double n = Math.sqrt(w * w + x * x + y * y + z * z);
+        if (!(n > 1e-6) || Double.isNaN(n)) return null;
+        w /= n;
+        x /= n;
+        y /= n;
+        z /= n;
+        double sinp = 2 * (w * y - z * x);
+        sinp = Math.max(-1, Math.min(1, sinp));
+        double pitch = Math.toDegrees(Math.asin(sinp));
+        double roll = Math.toDegrees(Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)));
+        double yaw = Math.abs(sinp) > 0.99999 ? Double.NaN : Math.toDegrees(Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)));
+        return new double[]{roll, pitch, yaw};
+    }
+
+    /**
+     * {yaw against the nose, pitch} in degrees from the reported Euler angles. The ZR10 hangs upside down: at rest
+     * (ahead, level) it reports roll 180, pitch 0, yaw 179 (measured on the rover). So when the roll is beyond +/-90
+     * the yaw is wrap180(180 - yaw); otherwise as reported. Pitch as reported either way. NaN yaw stays NaN.
+     */
+    public static double[] mountYawPitch(double rollDeg, double pitchDeg, double yawDeg) {
+        if (Double.isNaN(yawDeg)) return new double[]{Double.NaN, pitchDeg};
+        double yaw = Math.abs(rollDeg) > 90 ? 180 - yawDeg : yawDeg;
+        yaw = yaw - 360 * Math.floor((yaw + 180) / 360); // -180..180
+        return new double[]{yaw, pitchDeg};
+    }
+
+    /** Hundredths of a degree into -18000..17999. */
+    public static int wrapCd(long cd) {
+        return (int) (Math.floorMod(cd + 18000, 36000L) - 18000);
+    }
+
+    /**
+     * CAMERA_SETTINGS.zoomLevel (percent of the zoom range, NaN = unknown) into times ten: 0 % = 1x, 100 % = maxX,
+     * linear (rover: 10 + round(pct / 100 * 90)). 0 = unknown.
+     */
+    public static int zoomX10FromPercent(float pct, double maxX) {
+        if (!Float.isFinite(pct) || pct < 0 || !(maxX >= 1)) return 0;
+        return 10 + (int) Math.round(Math.min(100, pct) / 100.0 * (maxX * 10 - 10));
+    }
+}

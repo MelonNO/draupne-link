@@ -53,6 +53,11 @@ public final class Joystick {
         source = other == null ? new Glfw() : other;
     }
 
+    /** Rover: the devices are GLFW's (not the test bench's made-up radio), so GLFW's gamepad calls may be made. */
+    public static boolean isGlfw() {
+        return source instanceof Glfw;
+    }
+
     public static boolean init() {
         return source.init();
     }

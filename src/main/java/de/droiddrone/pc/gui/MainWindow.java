@@ -774,6 +774,9 @@ public class MainWindow extends JFrame {
                 + ControlLink.FC_COMMAND_MIN_PC_BUILD + " or newer).");
         return sent;
     });
+    /** Rover: its buttons and OSD line under the video (shown for a ground vehicle only), and the pad's driving (per connection). */
+    private final RoverPanel roverPanel = new RoverPanel();
+    private volatile de.droiddrone.pc.rover.RoverDriving roverDriving;
     static final String AUDIO_MUTED_KEY = "audio.muted";
     private boolean audioMuted;
     /**
@@ -834,6 +837,51 @@ public class MainWindow extends JFrame {
         DemoMode d = demo;
         WedgeDemo w = d == null ? null : d.wedge();
         return w == null ? null : w.keySticks(flownName);
+    }
+
+    /**
+     * Rover: the pad's driving on this link - steering on roll, the triggers on the throttle stick, ARM where Drone setup
+     * put the radio's (3 + its AUX; AUX1 when "off"). Pad or radio as saved (RoverDriving.PICK_KEY), read at connect.
+     */
+    private de.droiddrone.pc.rover.RoverDriving roverDriving(ControlLink link) {
+        de.droiddrone.pc.rover.RoverLinkPort port = roverPort(link);
+        int armAux = de.droiddrone.pc.setup.ModeSwitch.parseArmAux(config.getString(de.droiddrone.pc.setup.ModeSwitch.ARM_KEY));
+        de.droiddrone.pc.rover.DriveInput.Layout layout = new de.droiddrone.pc.rover.DriveInput.Layout(0,
+                de.droiddrone.pc.PcConfig.THROTTLE_INDEX, armAux > 0 ? 3 + armAux : 4, -1);
+        de.droiddrone.pc.rover.RoverDriving.Pick pick = de.droiddrone.pc.rover.RoverDriving.Pick.parse(
+                config.getString(de.droiddrone.pc.rover.RoverDriving.PICK_KEY));
+        return new de.droiddrone.pc.rover.RoverDriving(port, new de.droiddrone.pc.rover.DriveInput(port, layout, MonoClock::ms),
+                de.droiddrone.pc.rover.GamepadInput.glfw(), () -> pick, MonoClock::ms);
+    }
+
+    /**
+     * Rover: what the pad and the rover's buttons need of this link. STOP is the rover's HOLD as the mode buttons send a
+     * mode. Not wired yet: the rover packets (ControlLink has no sender for them) and the vehicle's kind - until both
+     * are, isGroundVehicle stays false and nothing of the pad reaches any vehicle. ROVER_STATE goes to
+     * roverDriving.drive().onRoverState once ControlLink hands it over.
+     */
+    private de.droiddrone.pc.rover.RoverLinkPort roverPort(ControlLink link) {
+        return new de.droiddrone.pc.rover.RoverLinkPort() {
+            @Override
+            public boolean send(byte packetId, byte[] payload) {
+                return false; // to wire: ControlLink's sender for ROVER_AIM / ROVER_SET
+            }
+
+            @Override
+            public boolean stop() {
+                return link.sendFcCommand(de.droiddrone.common.FcCommand.mode(de.droiddrone.rover.RoverRules.MODE_HOLD));
+            }
+
+            @Override
+            public boolean isGroundVehicle() {
+                return false; // to wire: the vehicle's kind (a rover or boat connected)
+            }
+
+            @Override
+            public void event(String line) {
+                SwingUtilities.invokeLater(() -> logLine(line));
+            }
+        };
     }
 
     /** This PC watches that pilot PC as SPECTATOR now (DEMO mode's card). */
@@ -2221,6 +2269,7 @@ public class MainWindow extends JFrame {
         videoBar.add(arduModes); // shown only while an ArduPilot drone is connected
         videoBar.add(Box.createVerticalGlue());
         video.add(videoBar, BorderLayout.EAST);
+        video.add(roverPanel, BorderLayout.SOUTH); // Rover: shown only while a ground vehicle is connected
         videoView.setToolTipText("Double-click: video only    F11: full screen    F2: OSD    M: sound    P: mark    S: still");
         videoView.addMouseListener(new MouseAdapter() {
             @Override
@@ -2781,7 +2830,16 @@ public class MainWindow extends JFrame {
             connection.getLink().setDetectionAreas(detection.areasFor(target.name())); // and its areas (1.0.58)
         }
         // STANDBY / DEEP SLEEP: no sticks, and a WAKE starts with the throttle-low rule (not a radio blip's quick resume)
+        de.droiddrone.pc.rover.RoverDriving rover = watch ? null : roverDriving(connection.getLink());
+        roverDriving = rover;
         service.setInputListener(state -> {
+            // Rover: a ground vehicle's pad - its frame (or none) through every rule a radio's goes through; null: as before
+            de.droiddrone.pc.rover.RoverDriving.Out pad = rover == null || sticksPaused() ? null
+                    : rover.poll(state, service.getSnapshot().selected());
+            if (pad != null) {
+                if (pad.frame() != null) s.onStandIn(pad.frame()); else s.onInput(null);
+                return;
+            }
             // 2026-11-26 (Q-99 flyable demo): no radio and a DEMO wedge drone flown - its keys stand in for the sticks
             short[] keys = state == null && !sticksPaused() ? demoKeySticks() : null;
             if (keys != null) s.onStandIn(keys);
@@ -2990,6 +3048,7 @@ public class MainWindow extends JFrame {
         nameService.resume();
         updateFlightLayout();
         session = null;
+        roverDriving = null;
         stanagStreams.refresh(); // its STANAG stream lets go of the video before the video ends: back to its page
         // 1.0.64: its end (the recording's, up to 2 s, then its own thread's, up to 1 s) off the Swing thread
         VideoPipeline ended = video;
@@ -7830,6 +7889,7 @@ public class MainWindow extends JFrame {
             showConnectedName(null);
             refreshPhoneApp(null);
             arduModes.update(null, -1, null, MonoClock.ms());
+            roverPanel.follow(null);
             mpBridge.follow(null); // fleet AP-11: no link, no bridge
             return;
         }
@@ -7840,6 +7900,7 @@ public class MainWindow extends JFrame {
         FcTelemetry modeT = link.getTelemetry();
         arduModes.update(modeT.getStatus(), modeT.getArduMode(), modeT.getLastCommandAck(), MonoClock.ms(),
                 !link.isSpectator() && !link.isWatchOnly()); // GU-8: never on a spectator's or a watcher's video
+        roverPanel.follow(roverDriving); // Rover: none for a spectator or a watcher (no driving made for them)
         String stateText = connection.describe(state);
         if (state != lastState || !Objects.equals(stateText, lastStateText)) {
             // 1.0.64: not "Waiting for the phone... (DRAUPNE Flight open? ...)" while a sleeper is waited for, nor

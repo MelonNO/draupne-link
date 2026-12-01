@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# DRAUPNE Link rover program on the Pi: picks a Java, reads /etc/draupne-rover.conf, waits for the Tailscale address,
+# starts de.droiddrone.rover.pi.RoverPi headless. Started by draupne-rover.service; can also be run by hand:
+#   /opt/draupne-rover/current/bin/rover-pi --state /tmp/rover-try
+# Its own arguments go to the program after the ones from the conf file.
+#
+# Conf keys (key=value, # comments; empty values are left out):
+#   FC=serial:<device>[:baud] -> --fc ...              the Pixhawk. A device with * or ? is a pattern: its first match,
+#                               else /dev/ttyACM0 (the default pattern is /dev/serial/by-id/usb-ArduPilot_*-if00)
+#   CAMERA_URL=              -> --camera <value>    (only when the rover program knows --camera: it refuses unknown options)
+#   NAME=                    -> --name <value>
+# The link key is not here (this file is readable by all): key= in <state>/rover.properties (tools/rover/pi-linkkey.ps1).
+#   ARGS=                    more program arguments, split at spaces
+#   WAIT_TAILSCALE=60        seconds to wait for an address on tailscale0 before starting (0: do not wait); without
+#                            one the launcher ends with an error and systemd starts it again 2 s later
+#   JAVA=                    a java to use (empty: the system's when 21 or newer, else the bundled one)
+#   JAVA_OPTS=               more JVM options, split at spaces
+# Environment: DRAUPNE_ROVER_CONF (another conf file), DRAUPNE_ROVER_HOME (instead of /opt/draupne-rover),
+#              DRAUPNE_ROVER_DRY=1 (print the java command instead of running it, no waiting)
+set -euo pipefail
+
+MAIN_CLASS=de.droiddrone.rover.pi.RoverPi
+FC_FALLBACK=/dev/ttyACM0
+TS_IF=tailscale0
+
+self="$(readlink -f "${BASH_SOURCE[0]}")"
+release="$(cd "$(dirname "$self")/.." && pwd)"
+home="${DRAUPNE_ROVER_HOME:-$(cd "$release/../.." 2>/dev/null && pwd || echo /opt/draupne-rover)}"
+conf="${DRAUPNE_ROVER_CONF:-/etc/draupne-rover.conf}"
+dry="${DRAUPNE_ROVER_DRY:-0}"
+
+say() { printf 'rover-pi: %s\n' "$*"; }
+
+# ---- the conf file, read as data (never sourced)
+declare -A cfg=()
+if [[ -r "$conf" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+        [[ "$line" == *=* ]] || { say "ignoring a line without '=' in $conf: $line" >&2; continue; }
+        key="${line%%=*}"; val="${line#*=}"
+        key="${key//[[:space:]]/}"
+        val="${val#"${val%%[![:space:]]*}"}"; val="${val%"${val##*[![:space:]]}"}"
+        if [[ ${#val} -ge 2 && ( ( "${val:0:1}" == '"' && "${val: -1}" == '"' ) || ( "${val:0:1}" == "'" && "${val: -1}" == "'" ) ) ]]; then
+            val="${val:1:${#val}-2}"
+        fi
+        cfg["$key"]="$val"
+    done < "$conf"
+elif [[ -e "$conf" ]]; then
+    say "cannot read $conf" >&2
+else
+    say "no $conf: built-in defaults" >&2
+fi
+
+# ---- which Java: JAVA= in the conf, the system's when 21 or newer, else the bundled runtime
+java_major() { # the major version of the java given, or nothing
+    "$1" -version 2>&1 | awk -F'"' '/version/ {split($2, v, "."); print (v[1] == "1" ? v[2] : v[1]); exit}'
+}
+java=""
+if [[ -n "${cfg[JAVA]:-}" ]]; then
+    java="${cfg[JAVA]}"
+else
+    sysmajor=""
+    if command -v java >/dev/null 2>&1; then sysmajor="$(java_major java || true)"; fi
+    if [[ "$sysmajor" =~ ^[0-9]+$ && "$sysmajor" -ge 21 ]]; then
+        java="$(command -v java)"
+    elif [[ -x "$home/jre/bin/java" ]]; then
+        java="$home/jre/bin/java"
+    else
+        say "no Java 21: the system's is ${sysmajor:-missing}, no bundled runtime in $home/jre (sudo apt-get install openjdk-21-jre-headless)" >&2
+        exit 2
+    fi
+fi
+
+# ---- the state folder (from --state): the JVM's temporary files go there (jSerialComm unpacks its native part)
+state=""
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+    if [[ "${args[i]}" == "--state" && $((i + 1)) -lt ${#args[@]} ]]; then state="${args[i + 1]}"; fi
+done
+tmp="${TMPDIR:-/tmp}"
+if [[ -n "$state" ]] && mkdir -p "$state/tmp" 2>/dev/null; then tmp="$state/tmp"; fi
+
+# ---- the Pixhawk: serial:<device>[,<more>]; a device with * or ? is a pattern
+resolve_fc() { # value -> value with the device pattern resolved; serial:<device>[:<baud>] (the rover program's form)
+    local v="$1" kind="" dev rest="" m
+    if [[ "$v" == serial:* ]]; then kind="serial:"; v="${v#serial:}"; else [[ "$v" == /dev/* ]] || { printf '%s' "$1"; return; }; fi
+    dev="$v"
+    # a baud rate after the device (by-path names have colons of their own: only a last ":<digits>" on a path that is
+    # not there as it is)
+    if [[ ! -e "$dev" && "$dev" =~ ^(.+):([0-9]+)$ ]]; then dev="${BASH_REMATCH[1]}"; rest=":${BASH_REMATCH[2]}"; fi
+    if [[ "$dev" == *[*?]* ]]; then
+        m="$(compgen -G "$dev" | LC_ALL=C sort | head -n 1 || true)"
+        if [[ -n "$m" ]]; then
+            say "flight controller: $m (pattern $dev)" >&2
+            dev="$m"
+        else
+            say "flight controller: nothing matches $dev - trying $FC_FALLBACK" >&2
+            dev="$FC_FALLBACK"
+        fi
+    fi
+    printf '%s%s%s' "$kind" "$dev" "$rest"
+}
+fc="${cfg[FC]-serial:/dev/serial/by-id/usb-ArduPilot_*-if00}"
+
+# ---- the link is bound to the Tailscale address: wait for it
+wait_ts="${cfg[WAIT_TAILSCALE]:-60}"
+[[ "$wait_ts" =~ ^[0-9]+$ ]] || { say "WAIT_TAILSCALE is not a number of seconds: $wait_ts - using 60" >&2; wait_ts=60; }
+ts_address() {
+    ip -o addr show dev "$TS_IF" scope global 2>/dev/null | awk '{print $4; exit}'
+}
+if [[ "$dry" != 1 && "$wait_ts" -gt 0 ]]; then
+    addr="$(ts_address || true)"
+    if [[ -z "$addr" ]]; then
+        say "waiting up to ${wait_ts}s for an address on $TS_IF (tailscaled)"
+        for ((s = 0; s < wait_ts; s++)); do
+            sleep 1
+            addr="$(ts_address || true)"
+            [[ -n "$addr" ]] && break
+        done
+    fi
+    if [[ -z "$addr" ]]; then
+        say "no address on $TS_IF after ${wait_ts}s - ending; systemd starts it again (is tailscaled up? 'tailscale status')" >&2
+        exit 3
+    fi
+    say "Tailscale address $addr"
+fi
+
+# ---- the program's arguments from the conf
+prog=()
+[[ -n "$fc" ]] && prog+=(--fc "$(resolve_fc "$fc")")
+[[ -n "${cfg[CAMERA_URL]:-}" ]] && prog+=(--camera "${cfg[CAMERA_URL]}")
+[[ -n "${cfg[NAME]:-}" ]] && prog+=(--name "${cfg[NAME]}")
+extra=()
+[[ -n "${cfg[ARGS]:-}" ]] && read -r -a extra <<< "${cfg[ARGS]}"
+jvm=()
+[[ -n "${cfg[JAVA_OPTS]:-}" ]] && read -r -a jvm <<< "${cfg[JAVA_OPTS]}"
+
+classpath="$release/lib/*"
+# Git Bash on Windows (tools/rover/test/install-test.sh): a Windows java needs a Windows path
+if command -v cygpath >/dev/null 2>&1; then classpath="$(cygpath -w "$release/lib")\*"; fi
+
+build="$(sed -n 's/^BUILD=//p' "$release/VERSION" 2>/dev/null || true)"
+say "build ${build:-unknown}, java $java"
+cmd=("$java"
+    -Djava.awt.headless=true
+    -Dfile.encoding=UTF-8
+    -Djava.io.tmpdir="$tmp"
+    -XX:+ExitOnOutOfMemoryError
+    "${jvm[@]}"
+    -cp "$classpath"
+    "$MAIN_CLASS" "${prog[@]}" "${extra[@]}" "$@")
+if [[ "$dry" == 1 ]]; then
+    printf '%q ' "${cmd[@]}"; printf '\n'
+    exit 0
+fi
+exec "${cmd[@]}"
