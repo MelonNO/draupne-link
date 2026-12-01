@@ -49,6 +49,7 @@ import java.util.List;
  * </ol>
  * Lock on or the Pixhawk link down while pressing ends the request (REFUSED_LOCKED / NO_FC) and the very next frame
  * carries the release: the channel's value is derived from the state on every call, so no exit path can leave it high.
+ * "Released" is {@link OutputsConfig#idleUs}: 0 (the override let go) by default, or an explicit low value.
  *
  * <h2>Lights</h2>
  * A pass-through: from the first request on, the wanted end's value goes out on the lights channel in every frame
@@ -63,7 +64,9 @@ import java.util.List;
  *   <li>{@link #onConditions} whenever lock, Pixhawk link, armed or ground speed change (or simply before each frame);</li>
  *   <li>{@link #channelUs} for every override frame, for every RC channel except steering and throttle;</li>
  *   <li>{@link #request} once per new ROVER_SET of items 0-3 (a repeated packet of a seq already answered must be
- *       answered from the stored result, not passed in again: a new call is a new request).</li>
+ *       answered from the stored result, not passed in again: a new call is a new request);</li>
+ *   <li>{@link #result} of the latest SET's item for ROVER_STATE.lastSetResult, {@link #position} for State.aux;</li>
+ *   <li>{@link #tick} now and then if frames stop (timeouts move on with any call).</li>
  * </ul>
  */
 public final class SwitchedOutputs {
