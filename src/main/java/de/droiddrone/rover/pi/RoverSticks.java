@@ -1,0 +1,256 @@
+package de.droiddrone.rover.pi;
+
+import de.droiddrone.rover.RoverRules;
+
+/**
+ * The pilot's stick frames to ArduRover's RC_CHANNELS_OVERRIDE - for a ground vehicle only TWO values of the frame
+ * ever reach the Pixhawk:
+ * <ul>
+ *   <li>steering: the frame's channel 0 (roll), on the RC channel RCMAP_ROLL names (ArduRover steers with the roll
+ *       channel);</li>
+ *   <li>throttle: the frame's channel 3, on the RC channel RCMAP_THROTTLE names - after the pilot's limit
+ *       ({@link RoverRules#limitThrottle}) and the interlock ({@link ThrottleGate}: held at neutral while it says no).</li>
+ * </ul>
+ * Both parameters are read from the Pixhawk; until both are known no override goes out at all. Every other channel
+ * 1..18 comes from {@link AuxChannels} (by default released): the frame's pitch, yaw and switch channels never reach
+ * the Pixhawk (the rover's Lua script toggles a diff lock on a channel held above 1800).
+ * <p>
+ * Neutral (1500, stopped and straight) is sent for both while: the Pixhawk is not known ARMED (it can't drive, and
+ * full steering with centred throttle is ArduPilot's rudder-arming gesture - never made by this side), no frame has
+ * come, or the newest is {@link RoverRules#LINK_LOST_MS} old ({@link RoverLinkLoss}). The Pi sends a frame at least
+ * every {@link #REPEAT_MS} while it runs (the tick), so ArduPilot's override never times out under a live Pi
+ * (RC_OVERRIDE_TIME 1 s on the rover) and the switched outputs stay where they are; at most one every
+ * {@link #MIN_GAP_MS}. The lock refuses them all in FcLink.
+ * <p>
+ * ARM: the PC's ARM switch travels in the frame (index {@code armIndex}, 4 = AUX1 as the PC counts) and never reaches
+ * the Pixhawk as a channel: the Pi arms and disarms it with MAV_CMD_COMPONENT_ARM_DISARM on the switch's edges, as
+ * ArduPilot's own ARM/DISARM switch option acts on edges.
+ * <ul>
+ *   <li>Turned on (off before, in this session) while the Pixhawk says DISARMED: ARM is asked only if
+ *       {@link RoverRules#safeToArm} holds for this very frame - both sticks at rest in the middle - else refused
+ *       (counted) until the switch is turned off and on again. A session's first frame with the switch on arms
+ *       nothing: it must be seen off first. Not known DISARMED (no fresh heartbeat, F-247): nothing.</li>
+ *   <li>Turned off while the Pixhawk is not known DISARMED: DISARM, always.</li>
+ *   <li>A channel the frame doesn't carry, or sends as 0, is unknown: no edge either way.</li>
+ * </ul>
+ * Thread-safe: the link's receive thread gives frames, the Pi's tick thread repeats them.
+ */
+public final class RoverSticks {
+    /** A frame is sent at least this often (ms) while the Pi runs. */
+    public static final long REPEAT_MS = 100;
+    /** Frames closer together than this are not sent (the Pixhawk's serial line, 115200 baud). */
+    public static final long MIN_GAP_MS = 10;
+    /** The ARM channel counts as on above this (the PC's ArmThrottleGate.ON_ABOVE_US). */
+    public static final int ARM_ON_ABOVE_US = 1200;
+    /** MAVLink's "release" in channels 9-18 (UINT16_MAX - 1); 0 there means "ignore". */
+    static final int RELEASE_HIGH = 0xFFFE;
+    public static final String RCMAP_ROLL = "RCMAP_ROLL", RCMAP_THROTTLE = "RCMAP_THROTTLE";
+
+    private final FcLink fc;
+    private final RoverLinkLoss linkLoss;
+    private final int armIndex;
+    private volatile ThrottleGate gate = ThrottleGate.OPEN;
+    private volatile AuxChannels aux = AuxChannels.RELEASE_ALL;
+    private volatile int limitPct = 100;
+
+    // under this
+    private int steerUs = RoverRules.NEUTRAL_US, throttleUs = RoverRules.NEUTRAL_US;
+    private long frameAt;
+    private int frames;
+    /** The ARM switch: 0 off, 1 on, -1 not seen in this session. */
+    private int armWas = -1;
+    private boolean armHeld;
+    private long sentAt;
+    private int[] lastSent;
+    private boolean throttleBlocked;
+    private int armAsked, disarmAsked, armRefusedOffCentre, overridesSent;
+
+    /** @param armIndex the ARM switch's index in the PC's frame (4 = AUX1); below 4: none, the Pi never arms */
+    public RoverSticks(FcLink fc, RoverLinkLoss linkLoss, int armIndex) {
+        this.fc = fc;
+        this.linkLoss = linkLoss;
+        this.armIndex = armIndex >= 4 ? armIndex : -1;
+        fc.requestParam(RCMAP_ROLL);
+        fc.requestParam(RCMAP_THROTTLE);
+    }
+
+    public void gate(ThrottleGate g) {
+        gate = g == null ? ThrottleGate.OPEN : g;
+    }
+
+    public void aux(AuxChannels a) {
+        aux = a == null ? AuxChannels.RELEASE_ALL : a;
+    }
+
+    /** The pilot's throttle limit, 5..100 percent of full travel. */
+    public void limitPct(int pct) {
+        limitPct = Math.max(5, Math.min(100, pct));
+    }
+
+    public int limitPct() {
+        return limitPct;
+    }
+
+    /** A new pilot session: its ARM switch must be seen off before it arms anything. */
+    public synchronized void newSession() {
+        armWas = -1;
+        armHeld = false;
+    }
+
+    /** A stick frame of the pilot's session (PC order: 0 roll, 1 pitch, 2 yaw, 3 throttle, 4.. AUX), taken now. */
+    public void frame(short[] ch, int count, long now) {
+        if (ch == null || count < 4 || count > ch.length) return;
+        boolean arm = false, disarm = false;
+        synchronized (this) {
+            steerUs = ch[0] & 0xFFFF;
+            throttleUs = ch[3] & 0xFFFF;
+            frameAt = now;
+            frames++;
+            int sw = armIndex < 0 || armIndex >= count || ch[armIndex] == 0 || (ch[armIndex] & 0xFFFF) == 0xFFFF ? -1
+                    : (ch[armIndex] & 0xFFFF) > ARM_ON_ABOVE_US ? 1 : 0;
+            if (sw == 0) {
+                if (armWas == 1 && !fc.disarmedKnown()) disarm = true;
+                armHeld = false;
+                armWas = 0;
+            } else if (sw == 1) {
+                if (armWas == 0 && fc.disarmedKnown()) {
+                    if (RoverRules.safeToArm(steerUs, throttleUs)) {
+                        arm = true;
+                    } else {
+                        armHeld = true;
+                        armRefusedOffCentre++;
+                    }
+                }
+                if (armWas == -1 && fc.disarmedKnown()) armHeld = true; // on from the session's start: not an edge
+                armWas = 1;
+            }
+            if (arm) armAsked++;
+            if (disarm) disarmAsked++;
+        }
+        if (disarm) fc.armDisarm(false);
+        if (arm) fc.armDisarm(true);
+        send(now, false);
+    }
+
+    /** The Pi's tick: a frame when none went for {@link #REPEAT_MS}. */
+    public void tick(long now) {
+        send(now, true);
+    }
+
+    private void send(long now, boolean onlyIfDue) {
+        int[] f;
+        synchronized (this) {
+            if (sentAt != 0 && now - sentAt < (onlyIfDue ? REPEAT_MS : MIN_GAP_MS)) return;
+            f = fields(now);
+            if (f == null) return;
+            sentAt = now;
+            lastSent = f;
+        }
+        if (fc.sendOverride(f)) {
+            synchronized (this) {
+                overridesSent++;
+            }
+        }
+    }
+
+    /** The 18 override fields now, or null while RCMAP_ROLL / RCMAP_THROTTLE are not known. Under this. */
+    int[] fields(long now) {
+        int steerCh = channel(RCMAP_ROLL), throttleCh = channel(RCMAP_THROTTLE);
+        if (steerCh < 1 || throttleCh < 1 || steerCh == throttleCh) return null;
+        boolean fresh = frameAt != 0 && now - frameAt < RoverRules.LINK_LOST_MS && !linkLoss.active();
+        boolean drive = fresh && fc.armed();
+        int steer = drive ? clamp(steerUs) : RoverRules.NEUTRAL_US;
+        int throttle = drive ? RoverRules.limitThrottle(throttleUs, limitPct) : RoverRules.NEUTRAL_US;
+        boolean blocked;
+        try {
+            blocked = !gate.throttleAllowed(now);
+        } catch (RuntimeException e) {
+            blocked = true;
+        }
+        throttleBlocked = blocked;
+        if (blocked) throttle = RoverRules.NEUTRAL_US;
+        int[] f = new int[18];
+        AuxChannels a = aux;
+        for (int c = 1; c <= 18; c++) {
+            int v;
+            if (c == steerCh) {
+                v = steer;
+            } else if (c == throttleCh) {
+                v = throttle;
+            } else {
+                int u;
+                try {
+                    u = a.us(c);
+                } catch (RuntimeException e) {
+                    u = AuxChannels.RELEASE;
+                }
+                v = u == AuxChannels.RELEASE ? (c <= 8 ? 0 : RELEASE_HIGH) : Math.max(800, Math.min(2200, u));
+            }
+            f[c - 1] = v;
+        }
+        return f;
+    }
+
+    private int channel(String param) {
+        Float v = fc.param(param);
+        if (v == null || v.isNaN()) return -1;
+        int c = Math.round(v);
+        return c >= 1 && c <= 18 ? c : -1;
+    }
+
+    private static int clamp(int us) {
+        return Math.max(1000, Math.min(2000, us));
+    }
+
+    // ------------------------------------------------------------------ what it did (ROVER_STATE, tests)
+
+    /** When the newest frame was taken (the link's clock), 0: none since start. */
+    public synchronized long lastFrameAt() {
+        return frameAt;
+    }
+
+    public synchronized int frames() {
+        return frames;
+    }
+
+    /** The pilot's newest steering and throttle as they came (not as sent). */
+    public synchronized int[] pilotSticks() {
+        return new int[]{steerUs, throttleUs};
+    }
+
+    /** The last 18 fields sent to FcLink (null: none yet). */
+    public synchronized int[] lastSent() {
+        return lastSent == null ? null : lastSent.clone();
+    }
+
+    public synchronized boolean throttleBlocked() {
+        return throttleBlocked;
+    }
+
+    /** The ARM switch is held: turned on off-centre or on from the session's start - off and on again to arm. */
+    public synchronized boolean armHeld() {
+        return armHeld;
+    }
+
+    public synchronized int armAsked() {
+        return armAsked;
+    }
+
+    public synchronized int disarmAsked() {
+        return disarmAsked;
+    }
+
+    public synchronized int armRefusedOffCentre() {
+        return armRefusedOffCentre;
+    }
+
+    public synchronized int overridesSent() {
+        return overridesSent;
+    }
+
+    /** Both stick channels known: the Pi can send sticks. */
+    public boolean mapKnown() {
+        int s = channel(RCMAP_ROLL), t = channel(RCMAP_THROTTLE);
+        return s >= 1 && t >= 1 && s != t;
+    }
+}

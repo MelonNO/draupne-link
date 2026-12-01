@@ -1,0 +1,69 @@
+package de.droiddrone.rover.pi;
+
+import com.MAVLink.MAVLinkPacket;
+
+/**
+ * The Pi's LOCK, message by message: while it is on, only what reads the Pixhawk or keeps the link alive goes out.
+ * Everything else - RC override, arming, a mode, a servo or actuator, a mission or parameter write, a guided target,
+ * a calibration or reboot, and any message not named here - is refused. A list of what may pass, not of what may not:
+ * a message this list has never heard of stays inside the Pi while the lock is on.
+ * <p>
+ * One exception that is no move: DISARM (COMPONENT_ARM_DISARM with param1 0) passes - stopping the vehicle is never
+ * held back by the lock. Nothing in the Pi sends it on its own today.
+ * <p>
+ * Pure; FcLink asks it for every outgoing message at its one choke point.
+ */
+public final class LockRule {
+    private LockRule() {}
+
+    static final int HEARTBEAT = 0, SYSTEM_TIME = 2, PARAM_REQUEST_READ = 20, PARAM_REQUEST_LIST = 21,
+            MISSION_REQUEST = 40, MISSION_REQUEST_LIST = 43, MISSION_ACK = 47, MISSION_REQUEST_INT = 51,
+            REQUEST_DATA_STREAM = 66, COMMAND_INT = 75, COMMAND_LONG = 76, TIMESYNC = 111, LOG_REQUEST_LIST = 117,
+            LOG_REQUEST_DATA = 119, LOG_REQUEST_END = 122;
+
+    /** COMMAND_LONG / COMMAND_INT that only ask for data. */
+    static final int[] READ_COMMANDS = {
+            511, // SET_MESSAGE_INTERVAL
+            512, // REQUEST_MESSAGE
+            519, // REQUEST_PROTOCOL_VERSION
+            520, // REQUEST_AUTOPILOT_CAPABILITIES
+            410, // GET_HOME_POSITION
+    };
+    static final int COMPONENT_ARM_DISARM = 400;
+
+    /** Whether this message may go to the Pixhawk while the lock is on. */
+    public static boolean allowedWhileLocked(MAVLinkPacket p) {
+        if (p == null) return false;
+        switch (p.msgid) {
+            case HEARTBEAT:
+            case SYSTEM_TIME:
+            case PARAM_REQUEST_READ:
+            case PARAM_REQUEST_LIST:
+            case MISSION_REQUEST:
+            case MISSION_REQUEST_LIST:
+            case MISSION_REQUEST_INT:
+            case MISSION_ACK:
+            case REQUEST_DATA_STREAM:
+            case TIMESYNC:
+            case LOG_REQUEST_LIST:
+            case LOG_REQUEST_DATA:
+            case LOG_REQUEST_END:
+                return true;
+            case COMMAND_LONG: {
+                com.MAVLink.common.msg_command_long c = new com.MAVLink.common.msg_command_long(FcLink.padded(p));
+                return readCommand(c.command) || c.command == COMPONENT_ARM_DISARM && c.param1 == 0f;
+            }
+            case COMMAND_INT: {
+                com.MAVLink.common.msg_command_int c = new com.MAVLink.common.msg_command_int(FcLink.padded(p));
+                return readCommand(c.command) || c.command == COMPONENT_ARM_DISARM && c.param1 == 0f;
+            }
+            default:
+                return false;
+        }
+    }
+
+    static boolean readCommand(int command) {
+        for (int c : READ_COMMANDS) if (c == command) return true;
+        return false;
+    }
+}
