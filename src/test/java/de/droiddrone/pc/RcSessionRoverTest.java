@@ -159,6 +159,25 @@ class RcSessionRoverTest {
         assertTrue(c.isRcEnabled());
     }
 
+    /**
+     * The pad at rest (DriveInput's frame: every stick and AUX centred, ARM off) on a disarmed rover: exactly what goes
+     * out before ARM - steering 1500, throttle 1500, ARM 1000, the rest as the pad has it.
+     */
+    @Test
+    void theIdlePadGoesOutCentredBeforeArm() {
+        ArduVehicle[] v = {ArduVehicle.ROVER};
+        RcSession s = session(v, new boolean[]{false}, new boolean[]{true});
+        short[] idlePad = {1500, 1500, 1500, 1500, 1000, 1500, 1500, 1500};
+        now[0] += 20;
+        s.onStandIn(idlePad);
+        assertTrue(s.isRcEnabled(), "centred: live at once");
+        assertArrayEquals(idlePad, s.lastSent(), "sent as it is");
+        assertEquals(1500, s.lastSent()[0], "steering");
+        assertEquals(1500, s.lastSent()[3], "throttle");
+        assertEquals(1000, s.lastSent()[ARM], "ARM off");
+        assertNull(s.osdWhy());
+    }
+
     /** The idle sticks of a ground vehicle rest in the centre: throttle 1500, steering 1500. */
     @Test
     void idleSticksOfARoverAreCentred() {

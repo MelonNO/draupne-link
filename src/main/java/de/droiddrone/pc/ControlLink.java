@@ -1025,6 +1025,7 @@ public class ControlLink {
                     videoCheckAt = videoListener != null && videoConfigReceived ? now + VIDEO_CHECK_MS : 0;
                 }
                 wasConnected = connected;
+                if (connected && !watchOnly) roverHelloTick(now); // rover work: the hello, until the rover answers it
                 if (connected) { // the next loss starts its Connects at once
                     connectRoundAt = 0;
                     connectRoundLen = 0;
@@ -1345,6 +1346,7 @@ public class ControlLink {
                 }
                 versionMismatch = true;
             }
+            case de.droiddrone.rover.RoverWire.ROVER_STATE -> onRoverState(data); // rover work: the rover's own parts
             case UdpCommon.FcInfo -> {
                 fcRefreshAskedAt = 0;
                 fcInfo = new FcInfo(buffer.readByte(), buffer.readByte(), buffer.readByte(),
@@ -2670,6 +2672,104 @@ public class ControlLink {
     ArduVehicle vehicleForCommands() {
         ArduVehicle v = vehicle();
         return v == null ? ArduVehicle.ROVER : v;
+    }
+
+    /**
+     * Rover work: the connected vehicle drives (a rover or a boat, its FC's word or a rover's link not known yet counted
+     * as not). A few volatile reads: safe on every RC tick from the joystick thread.
+     */
+    public boolean isGroundVehicle() {
+        return vehicle() == ArduVehicle.ROVER;
+    }
+
+    /** The far end is a rover's Pi: its name or version says so, or its FC is a ground vehicle (whichever comes first). */
+    boolean roverFarEnd() {
+        return roverHint() || vehicle() == ArduVehicle.ROVER;
+    }
+
+    /**
+     * Rover work: one rover packet to the far end in this session - RoverWire.ROVER_AIM or ROVER_SET, [id][payload],
+     * unnumbered and once (RoverSets sends a ROVER_SET again until the rover answers it). False: no session, a watcher's
+     * or a spectator's link, another id, or the far end isn't a rover's (a phone never gets them).
+     */
+    public boolean sendRover(byte id, byte[] payload) {
+        if (id != de.droiddrone.rover.RoverWire.ROVER_AIM && id != de.droiddrone.rover.RoverWire.ROVER_SET) return false;
+        if (spectator != null || watchOnly || !isConnected() || !roverFarEnd()) return false;
+        try {
+            UdpPacketData p = new UdpPacketData(id);
+            if (payload != null) p.daos.write(payload);
+            byte[] data = p.getData();
+            socket.send(new DatagramPacket(data, data.length, remoteIp, remotePort));
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** The hello goes again this often until the rover's ROVER_STATE names its sequence number. */
+    static final long ROVER_HELLO_EVERY_MS = 300;
+    /** The session (sessionStarts) the hello is for; its sequence number (-1: none yet) and when it last went. */
+    private volatile long roverHelloSession = -1;
+    private volatile int roverHelloSeq = -1;
+    private long roverHelloSentAt;
+    /** The session whose hello the rover answered (-1: none): only this session's counts. */
+    private volatile long roverHelloAnsweredIn = -1;
+    private volatile java.util.function.Consumer<de.droiddrone.rover.RoverWire.State> roverStateSink;
+    private volatile de.droiddrone.rover.RoverWire.State roverState;
+
+    /**
+     * Rover work (session thread, each turn while connected): ROVER_SET SET_HELLO = RoverWire.VERSION to a rover's Pi,
+     * every {@link #ROVER_HELLO_EVERY_MS} until its ROVER_STATE says lastSetSeq = the hello's number - and again at the
+     * start of every new session (each Connect answer). Without it the Pi takes no sticks from this PC: a PC without rover
+     * support would send a copter's resting sticks (throttle 1000 = full reverse).
+     */
+    private void roverHelloTick(long now) {
+        long session = sessionStarts.get();
+        if (session != roverHelloSession) { // a new session: the Pi binds the hello to it
+            roverHelloSeq = -1;
+            roverHelloSession = session;
+            roverHelloSentAt = 0;
+        }
+        if (roverHelloAnswered() || !roverFarEnd()) return;
+        if (roverHelloSeq < 0) roverHelloSeq = 1 + java.util.concurrent.ThreadLocalRandom.current().nextInt(0xFFFE); // never 0
+        if (roverHelloSentAt != 0 && now - roverHelloSentAt < ROVER_HELLO_EVERY_MS) return;
+        if (sendRover(de.droiddrone.rover.RoverWire.ROVER_SET, new de.droiddrone.rover.RoverWire.Set(roverHelloSeq,
+                de.droiddrone.rover.RoverWire.SET_HELLO, de.droiddrone.rover.RoverWire.VERSION).encode())) {
+            roverHelloSentAt = now;
+        }
+    }
+
+    /** Rover work: the rover answered this session's hello (its ROVER_STATE named the hello's number). */
+    public boolean roverHelloAnswered() {
+        long in = roverHelloAnsweredIn;
+        return in >= 0 && in == sessionStarts.get(); // a new session (a reconnect) needs its own
+    }
+
+    /** Rover work: who gets each ROVER_STATE (on the link's session thread; must not block); null: nobody. */
+    public void setRoverStateSink(java.util.function.Consumer<de.droiddrone.rover.RoverWire.State> sink) {
+        roverStateSink = sink;
+    }
+
+    /** Rover work: the last ROVER_STATE from the rover, or null: none yet. */
+    public de.droiddrone.rover.RoverWire.State getRoverState() {
+        return roverState;
+    }
+
+    /** ROVER_STATE [0x48][payload], unnumbered: decoded, the hello's answer noted, handed on. */
+    private void onRoverState(byte[] data) {
+        de.droiddrone.rover.RoverWire.State s = data == null ? null : de.droiddrone.rover.RoverWire.State.decode(data, 1, data.length - 1);
+        if (s == null) return;
+        roverState = s;
+        long session = roverHelloSession;
+        int hello = roverHelloSeq;
+        if (hello >= 0 && s.lastSetSeq == hello) roverHelloAnsweredIn = session;
+        java.util.function.Consumer<de.droiddrone.rover.RoverWire.State> sink = roverStateSink;
+        if (sink == null) return;
+        try {
+            sink.accept(s);
+        } catch (RuntimeException e) {
+            log("Rover state handler error: " + e);
+        }
     }
 
     /** When a refusal for a ground vehicle was last logged: one line a second at most. */

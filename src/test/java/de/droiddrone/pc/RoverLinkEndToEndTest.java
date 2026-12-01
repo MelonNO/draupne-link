@@ -141,6 +141,80 @@ class RoverLinkEndToEndTest {
         assertTrue(pi.firstThrottle >= 1450 && pi.firstThrottle <= 1550, "the first frame it got was centred: " + pi.firstThrottle);
     }
 
+    /**
+     * The hello: ROVER_SET SET_HELLO = RoverWire.VERSION every 300 ms until the rover's ROVER_STATE names its number, then
+     * no more; every ROVER_STATE to the sink. The pad at rest (DriveInput's idle frame through onStandIn): the rover's
+     * first frame is steering 1500, throttle 1500, ARM off. A new session: a new hello, answered again.
+     */
+    @Test
+    void theHelloIsSentUntilAnsweredAndTheIdlePadIsCentred() throws Exception {
+        pi = new Pi();
+        pi.needHello = true;
+        link = new ControlLink(PcConfig.defaults(), InetAddress.getLoopbackAddress(), pi.port(), 0);
+        List<de.droiddrone.rover.RoverWire.State> states = new CopyOnWriteArrayList<>();
+        link.setRoverStateSink(states::add);
+        link.start();
+        RcSession s = new RcSession(link, mapper, l -> log.add("PC: " + l), (ArmSwitch) null);
+        session = s;
+        short[] idlePad = {1500, 1500, 1500, 1500, 1000, 1500, 1500, 1500}; // DriveInput.frame at rest: centred, ARM off
+        sending = true;
+        sticks = new Thread(() -> {
+            while (sending) {
+                s.onStandIn(idlePad);
+                try {
+                    Thread.sleep(20);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "testPad");
+        sticks.setDaemon(true);
+        sticks.start();
+        waitFor(() -> link.roverHelloAnswered(), 10_000, "the hello answered");
+        assertTrue(link.isGroundVehicle());
+        de.droiddrone.rover.RoverWire.Set hello = pi.hellos.get(0);
+        assertEquals(de.droiddrone.rover.RoverWire.SET_HELLO, hello.item);
+        assertEquals(de.droiddrone.rover.RoverWire.VERSION, hello.value);
+        assertNotEquals(0, hello.seq);
+        waitFor(() -> !states.isEmpty(), 3000, "ROVER_STATE handed on");
+        assertEquals(hello.seq, link.getRoverState().lastSetSeq);
+        waitFor(() -> pi.framesTaken.get() > 5, 5000, "the pad's frames reach it after the hello");
+        int[] first = pi.firstFrame;
+        assertEquals(1500, first[0], "steering");
+        assertEquals(1500, first[3], "throttle");
+        assertEquals(1000, first[ARM], "ARM off");
+        assertEquals(1500, first[1]);
+        assertEquals(1500, first[2]);
+        int hellos = pi.hellos.size();
+        Thread.sleep(1000);
+        assertEquals(hellos, pi.hellos.size(), "answered: no more hellos");
+
+        long starts = link.getSessionStarts();
+        pi.restart(); // the Pi program starts over: a new session needs a new hello
+        waitFor(() -> link.getSessionStarts() > starts && link.roverHelloAnswered(), 20_000, "a new session, a new hello answered");
+        assertTrue(pi.hellos.size() > hellos);
+        assertNotEquals(hello.seq, pi.hellos.get(pi.hellos.size() - 1).seq, "a new number");
+    }
+
+    /** A phone's link never gets a hello or any rover packet. */
+    @Test
+    void aPhoneGetsNoRoverPackets() throws Exception {
+        ArduPilotSticksEndToEndTest.Ardu phone = new ArduPilotSticksEndToEndTest.Ardu(false, 5);
+        ControlLink l = new ControlLink(PcConfig.defaults(), InetAddress.getLoopbackAddress(), phone.port(), 0);
+        try {
+            l.start();
+            waitFor(() -> l.getFcInfo() != null && l.isConnected(), 10_000, "connected to the phone");
+            assertFalse(l.isGroundVehicle());
+            assertFalse(l.sendRover(de.droiddrone.rover.RoverWire.ROVER_SET, new de.droiddrone.rover.RoverWire.Set(7, 16, 50).encode()));
+            assertFalse(l.sendRover(de.droiddrone.rover.RoverWire.ROVER_AIM, new de.droiddrone.rover.RoverWire.Aim().encode()));
+            Thread.sleep(700);
+            assertFalse(l.roverHelloAnswered());
+        } finally {
+            l.close();
+            phone.close();
+        }
+    }
+
     /** A made-up rover Pi: the phone's protocol, an ArduRover behind it. */
     static final class Pi implements AutoCloseable {
         static final FcInfo ARDUROVER = new FcInfo(FcInfo.FC_VARIANT_ARDUPILOT, 4, 6, 0, 0, 0, 3, RoverRules.MAV_TYPE_GROUND_ROVER);
@@ -154,9 +228,22 @@ class RoverLinkEndToEndTest {
         volatile int throttleAtArm = -1;
         final List<Integer> modesAsked = new CopyOnWriteArrayList<>();
         final AtomicInteger arms = new AtomicInteger(), framesTaken = new AtomicInteger();
-        /** The throttle in the first stick frame it got (-1: none yet). */
+        /** The throttle in the first stick frame it got (-1: none yet), and that whole frame's first five channels. */
         volatile int firstThrottle = -1;
+        volatile int[] firstFrame;
         private boolean armWas;
+        /** As the real Pi: no sticks taken before this session's hello (needHello); the hellos and other sets it got. */
+        volatile boolean needHello, helloed;
+        volatile int lastSetSeq;
+        final List<de.droiddrone.rover.RoverWire.Set> hellos = new CopyOnWriteArrayList<>();
+
+        /** The Pi program starts over: its session gone, the next Connect makes a new one that needs a new hello. */
+        void restart() throws IOException {
+            ReceiverBuffer old = session;
+            session = new ReceiverBuffer(sender, true, PcConfig.defaults().getKey(), null);
+            helloed = false;
+            old.close();
+        }
 
         Pi() throws IOException {
             socket = new DatagramSocket(0, InetAddress.getLoopbackAddress());
@@ -207,9 +294,13 @@ class RoverLinkEndToEndTest {
         private synchronized void frame(byte[] d) {
             int count = d[1] & 0xff;
             if (count <= ARM) return;
+            if (needHello && !helloed) return; // the real Pi drops a session's sticks until its hello
             framesTaken.incrementAndGet();
             int throttle = channel(d, 3);
-            if (firstThrottle < 0) firstThrottle = throttle;
+            if (firstThrottle < 0) {
+                firstThrottle = throttle;
+                firstFrame = new int[]{channel(d, 0), channel(d, 1), channel(d, 2), channel(d, 3), channel(d, ARM)};
+            }
             boolean on = channel(d, ARM) > 1200;
             if (on && !armWas && !armed) {
                 armed = true;
@@ -258,6 +349,15 @@ class RoverLinkEndToEndTest {
                         }
                         sender.sendPacket(p.getData());
                     }
+                    case de.droiddrone.rover.RoverWire.ROVER_SET -> {
+                        de.droiddrone.rover.RoverWire.Set s = de.droiddrone.rover.RoverWire.Set.decode(data, 1, data.length - 1);
+                        if (s == null) return;
+                        lastSetSeq = s.seq;
+                        if (s.item == de.droiddrone.rover.RoverWire.SET_HELLO) {
+                            hellos.add(s);
+                            helloed = s.value >= 1;
+                        }
+                    }
                     case FcCommand.PACKET -> {
                         byte[] c = new byte[1 + r.getRemaining()];
                         c[0] = name;
@@ -290,6 +390,12 @@ class RoverLinkEndToEndTest {
                         p.daos.writeShort(v.length);
                         p.daos.write(v);
                         sender.sendPacket(p.getData());
+                        de.droiddrone.rover.RoverWire.State st = new de.droiddrone.rover.RoverWire.State();
+                        st.lastSetSeq = lastSetSeq;
+                        st.roverSw = 1;
+                        UdpPacketData r = new UdpPacketData(de.droiddrone.rover.RoverWire.ROVER_STATE);
+                        r.daos.write(st.encode());
+                        sender.sendPacket(r.getData());
                     }
                     Thread.sleep(250);
                 } catch (InterruptedException e) {
