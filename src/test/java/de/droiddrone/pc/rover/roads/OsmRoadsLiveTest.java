@@ -30,4 +30,22 @@ class OsmRoadsLiveTest {
         System.out.println("plan: " + p.status() + " " + p.summary() + " " + p.message());
         assertTrue(p.status() != RoadPath.Status.NO_ROADS, p.message());
     }
+
+    /** Norway's two sources for the one tile of the forest north of Sognsvann, then a path on all three joined. */
+    @Test
+    void norwaysSourcesForOneTile(@TempDir Path dir) throws Exception {
+        Net net = new Net("DRAUPNE-Link-test (+https://github.com/MelonNO/draupne-link)", () -> false, Duration.ofSeconds(90),
+                OsmRoads.GAP_MS, OsmRoads.BUSY_WAITS_MS);
+        NorwayRoads n = new NorwayRoads(dir, net, URI.create(NorwayRoads.NVDB), URI.create(NorwayRoads.TUR));
+        OsmRoads.Tile tile = new OsmRoads.Tile(1999, 178);
+        OsmRoads.Report r = n.fetch(java.util.List.of(tile));
+        System.out.println("norway fetch: " + r);
+        assertTrue(r.ok(), r.message());
+        RoadGraph g = new RoadGraph();
+        OsmRoads.Loaded l = n.load(java.util.List.of(tile), g);
+        System.out.println("norway load: " + l + ", " + g.segmentCount() + " segments");
+        assertTrue(l.read() == 2 && g.segmentCount() > 100, l.toString());
+        RoadPath p = new RoadPlanner(g).plan(FROM, TO);
+        System.out.println("plan on Norway's data alone: " + p.status() + " " + p.summary());
+    }
 }
