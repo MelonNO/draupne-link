@@ -503,7 +503,6 @@ final class MapWindow extends JFrame {
         if (main != null) map.setFleetItems(main::fleetItems); // fleet G1: the map's drones too
         // GROUP FLIGHT (2026-11-24, the pilot): FLEET's second tab - the group's people, heights, floor, design, reserves
         if (main != null && main.fleetOps != null) fleetPanel.setGroupPanel(new GroupFlightPanel(main.fleetOps));
-        if (main != null) map.setFleetPlaceItems((lat, lon) -> main.fleetOps.placeItems(lat, lon)); // fleet FD-3: DISPATCH here
         if (main != null) map.setGroupFloor(new MapView.GroupFloor() { // FL-14: the floor on the group's label
             public boolean shown() {
                 return main.fleetOps.floorControls();

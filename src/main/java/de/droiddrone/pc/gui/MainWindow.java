@@ -485,14 +485,6 @@ public class MainWindow extends JFrame {
         }
 
         @Override
-        public boolean confirmTitled(String title, String text) {
-            javax.swing.JTextArea area = new javax.swing.JTextArea(text);
-            area.setEditable(false);
-            area.setFont(Theme.monoFont(java.awt.Font.PLAIN, 13f));
-            return Dialogs.confirm(MainWindow.this, area, title, javax.swing.JOptionPane.OK_CANCEL_OPTION) == javax.swing.JOptionPane.OK_OPTION;
-        }
-
-        @Override
         public boolean watchOnly() {
             return fleetWatchOnly(); // GU-8
         }

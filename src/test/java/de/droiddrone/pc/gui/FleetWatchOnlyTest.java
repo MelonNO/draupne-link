@@ -135,19 +135,16 @@ class FleetWatchOnlyTest {
             assertTrue(texts(ops.items("MobileB")).stream().noneMatch(t -> t.startsWith("FOLLOW GROUP")));
             ops.items("MobileB").stream().filter(i -> i.getText().startsWith("SAFE TO AUTOLAUNCH, ADD TO RESERVE")).findFirst().orElseThrow().doClick();
             assertTrue(ops.isMarked("MobileB"));
-            assertTrue(texts(ops.placeItems(LAT, LON)).get(0).startsWith("DISPATCH 1 marked drone here"));
 
             // a spectator's or an observation PC's: nothing of it
             host.watchOnly = true;
             assertEquals(List.of(), ops.items("MobileB"), "no right-click fleet items");
             assertEquals(List.of(), ops.items("MobileC"));
             assertEquals(List.of(), ops.groupItems("MobileB"), "nor GROUP FLIGHT's");
-            assertEquals(List.of(), ops.placeItems(LAT, LON), "no DISPATCH");
 
             // the map's right-click on a drone and on a place, as the map window wires them
             MapView map = map(dir);
             map.setFleetItems(ops::items);
-            map.setFleetPlaceItems(ops::placeItems);
             map.setNetDrones(List.of(new MapView.NetDrone("MobileB", LAT, LON, "ACTIVE - IDLE - IN GROUP", MapView.Kind.ACTIVE, false, null)),
                     (n, w) -> { });
             Point2D at = map.projection().toScreen(LAT, LON);
@@ -159,7 +156,7 @@ class FleetWatchOnlyTest {
             host.watchOnly = false;
             List<String> pilots = texts(map.menu((int) at.getX(), (int) at.getY()));
             assertTrue(pilots.contains("REMOVE FROM RESERVE"), "the same map on the pilot's PC: " + pilots);
-            assertTrue(texts(map.menu(20, 20)).stream().anyMatch(t -> t.startsWith("DISPATCH")));
+            assertTrue(texts(map.menu(20, 20)).stream().noneMatch(t -> t.startsWith("DISPATCH")), "round 5: DISPATCH gone, the pilot's PC too");
             host.watchOnly = true;
 
             // the elements still show: the group from above, the drone's state on its label

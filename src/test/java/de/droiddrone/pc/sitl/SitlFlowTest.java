@@ -133,17 +133,14 @@ class SitlFlowTest {
         ops.onFlyOut((d, lat, lon, alt, ms) -> phones.get(d) == null ? "no such drone" : phones.get(d).flyOut(lat, lon, alt));
         for (ArduSitl s : sitls) s.awaitPreArm(120_000);
 
-        // FD-3: dispatched, each to its slot and layer
+        // round 5 (the pilot: DISPATCH removed "for everything"): the four go up by AUTOLAUNCH, each holding over itself
         for (String n : sent) ops.click(n, "SAFE TO AUTOLAUNCH, ADD TO RESERVE");
         Thread.sleep(2500);
-        double[] target = GeoLocal.offset(LAT, LON, 40, 300);
-        ops.dispatch(target[0], target[1]);
-        fly(() -> phones.entrySet().stream().filter(e -> !e.getKey().equals("R1")).allMatch(e -> holding(e.getValue(), target)),
-                300_000, "all four at their slots");
-        assertTrue(String.valueOf(ops.stateOf("D1")).startsWith("YOUR TURN"), "FLEET says YOUR TURN: " + ops.stateOf("D1"));
+        for (String n : sent) ops.click(n, "AUTOLAUNCH");
+        fly(() -> java.util.Arrays.stream(sent).allMatch(n -> up(phones.get(n))), 300_000, "all four up and holding");
 
-        // FD-4 / FL-1: the pilot takes D1; the others follow it
-        ops.click("D1", "TAKE CONTROL");
+        // FL-1: the pilot flies D1; the others follow it
+        ops.setFlown("D1");
         assertEquals("D1", ops.flown());
         phones.get("D1").setPiloted(true);
         for (String f : List.of("D2", "D3", "D4")) ops.click(f, "FOLLOW GROUP: add");
@@ -257,10 +254,9 @@ class SitlFlowTest {
         assertTrue(best < 25, d + " landed " + Math.round(best) + " m from its own home or rally point: " + where());
     }
 
-    /** In AUTO, within 80 m of the target, standing still: at its LOITER_UNLIM. */
-    private static boolean holding(SitlFleetPhone p, double[] target) {
+    /** Armed, over 10 m up, standing still: holding where AUTOLAUNCH took it. */
+    private static boolean up(SitlFleetPhone p) {
         double[] pos = p.fc.position();
-        if (pos == null || p.fc.customMode() != 3) return false;
-        return GeoLocal.distance(target[0], target[1], pos[0], pos[1]) < 80 && Math.hypot(pos[5], pos[6]) < 0.5;
+        return pos != null && p.fc.armedFlag() && pos[3] > 10 && Math.hypot(pos[5], pos[6]) < 0.5;
     }
 }

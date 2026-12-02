@@ -86,7 +86,7 @@ class TourFleetTest {
                 new Tour.Step("FLEET", "", () -> null));
         assertEquals(1, Tour.arduStepIndex(steps));
         assertEquals(-1, Tour.arduStepIndex(List.of(new Tour.Step("MENU", "", () -> null))));
-        assertTrue(Tour.FEATURES.containsAll(List.of(Tour.FEATURE_ARDUPILOT, Tour.FEATURE_ROUTES, Tour.FEATURE_DISPATCH,
+        assertTrue(Tour.FEATURES.containsAll(List.of(Tour.FEATURE_ARDUPILOT, Tour.FEATURE_ROUTES,
                 Tour.FEATURE_FOLLOW, Tour.FEATURE_AUTOLAUNCH)));
     }
 }
