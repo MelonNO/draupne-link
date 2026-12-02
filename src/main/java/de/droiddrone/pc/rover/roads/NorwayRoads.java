@@ -220,7 +220,7 @@ public final class NorwayRoads {
         JsonObject ref = seg.has("vegsystemreferanse") && seg.get("vegsystemreferanse").isJsonObject() ? seg.getAsJsonObject("vegsystemreferanse") : null;
         JsonObject sys = ref != null && ref.has("vegsystem") && ref.get("vegsystem").isJsonObject() ? ref.getAsJsonObject("vegsystem") : null;
         String fase = sys == null ? "V" : str(sys, "fase");
-        if (!fase.isEmpty() && !fase.equals("V")) return null; // planned, being built, made up
+        if (!fase.isEmpty() && !fase.equals("V") && !fase.equals("A")) return null; // only planned, or made up: nothing on the ground
         String cat = sys == null ? "" : str(sys, "vegkategori");
         String type = norm(seg.has("typeVeg_sosi") ? str(seg, "typeVeg_sosi") : str(seg, "typeVeg"));
         if (type.isEmpty()) type = norm(str(seg, "typeVeg"));
@@ -274,6 +274,11 @@ public final class NorwayRoads {
             }
             if (with && !against) t.put("oneway", "yes");
             else if (against && !with) t.put("oneway", "-1");
+        }
+        if (fase.equals("A") && !t.get("highway").equals("steps")) {
+            // being built: used and marked (round 3, the pilot decides)
+            t.put("construction", t.get("highway"));
+            t.put("highway", "construction");
         }
         return t;
     }
@@ -379,8 +384,8 @@ public final class NorwayRoads {
     }
 
     /**
-     * A route's fields as OpenStreetMap's tags (null: never - water, no track on the ground, a lane on a road the
-     * other sources have, a winter-only route).
+     * A route's fields as OpenStreetMap's tags (null: never - water, a lane on a road the other sources have, a
+     * winter-only route over snow and ice). A route with no track on the ground is used as a hard trail.
      */
     static Map<String, String> turTags(String ruteFolger, String underlag, String sesong) {
         if ("V".equals(sesong)) return null;
@@ -406,8 +411,12 @@ public final class NorwayRoads {
             case "GS", "SV" -> t.put("highway", "cycleway");
             case "FO" -> t.put("highway", "footway");
             case "BV" -> t.put("highway", "unclassified");
+            case "IT" -> {
+                t.put("highway", "path");
+                t.put("sac_scale", "demanding_mountain_hiking"); // no track on the ground: a hard trail
+            }
             default -> {
-                return null; // VV water, IT no track, SF a cycle lane on a road
+                return null; // VV water, SF a cycle lane on a road
             }
         }
         switch (underlag) {
