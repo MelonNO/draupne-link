@@ -461,3 +461,25 @@ has `SCR_HEAP_SIZE` 204800); a parameter table (key 72, prefix `DRV_`) - not use
 must be copied to the SD card's `APM/scripts` and the board restarted. The wait counts from about 1.6 s after HOLD.
 A route ticked "continue without link" does NOT go on when the Pi dies: the RC failsafe stops AUTO
 (`FS_THR_ENABLE 2` would let every AUTO route go on - not per route, not set). Not tried on the real Pixhawk.
+
+## Mode requests refused, and internal errors (round 3, 2026-12-02)
+
+Builder K measured twice: RTL asked of a DISARMED rover is refused and raises "Internal Errors 0x100000" (flow of
+control), after which every ARM is refused until the Pixhawk restarts. The Pi now refuses GUIDED, AUTO, RTL,
+SMART_RTL, a route's START / CONTINUE, a guided target and DO_REPOSITION unless the heartbeat says ARMED ("arm
+first"), and its link-loss drive back never asks them of a disarmed rover.
+
+What I did (`RoverModeRefusalExperiments`, logs `mr1-disarmed.log`, `mr2-armed.log`): on a fresh SITL boot with the
+recommended values, a 3D fix and a position, the stand-in Pi sending neutral overrides, each of GUIDED, AUTO (no route),
+SPEED (ACRO), LOITER, STEERING, SMART_RTL, RTL asked in turn (HOLD after each), disarmed and armed, before and after
+the EKF used the GPS; ARM tried after each round.
+
+| | EKF not on GPS yet | EKF on GPS |
+|---|---|---|
+| disarmed | GUIDED, SPEED, LOITER, STEERING, **RTL accepted**; AUTO refused (no route), SMART_RTL refused | all accepted but AUTO (no route) |
+| armed | SPEED, STEERING accepted; GUIDED, AUTO, LOITER, SMART_RTL, RTL refused ("Flight mode change failed") | all accepted but AUTO (no route) |
+
+**No internal error appeared in any of these 28 requests, and ARM worked after every round.** K's internal error did not
+reproduce in this order on this boot (RTL disarmed was even accepted here); the difference is not found (K's run may
+differ in home or timing). The Pi's "arm first" rule stands either way. Note: SPEED (ACRO) armed was accepted before
+the EKF used the GPS (once it had its origin) - the Pi's own rule (SPEED needs a 3D fix and a position) is stricter.
