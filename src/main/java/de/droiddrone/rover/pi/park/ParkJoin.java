@@ -12,7 +12,6 @@ import de.droiddrone.rover.pi.video.VideoPart;
 
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
-import java.util.List;
 
 /**
  * Builder N's parts joined to the Pi program from RoverPi's constructor, after the video is made:
@@ -22,15 +21,25 @@ import java.util.List;
  * </pre>
  * - the Pi's health, the router's mobile network, and with a camera (video not null) the video extra, standby,
  * overwatch and deep sleep. The observer tiles' power rule reads {@code parkPart.normalPower()} and
- * {@code parkPart.overwatching()}.
+ * {@code parkPart.overwatching()}. A virtual rover joins with {@link #join(RoverPi, PiVideo, GimbalControl, ObserverTiles,
+ * CommandRunner, boolean)} and {@link CommandRunner#NONE}, no router: it runs no system command (no halt, no
+ * vcgencmd) and asks no router; only its own ffmpeg (the overwatch's clip).
  */
 public final class ParkJoin {
     private ParkJoin() {}
 
-    /** The rover's Pi. Null: no camera, no park part. */
+    /** The rover's Pi: the system's runner (the sleep helper, vcgencmd), the router read. Null: no camera, no park part. */
     public static ParkPart join(RoverPi pi, PiVideo video, GimbalControl gimbal, ObserverTiles tiles) {
-        CommandRunner system = CommandRunner.SYSTEM;
-        boolean router = true;
+        return join(pi, video, gimbal, tiles, CommandRunner.SYSTEM, true);
+    }
+
+    /**
+     * @param runner the system commands' runner (CommandRunner.SYSTEM on the Pi, CommandRunner.NONE on a virtual rover)
+     * @param router read the router's mobile network (never on a virtual rover)
+     * @return the park part (null without a camera)
+     */
+    public static ParkPart join(RoverPi pi, PiVideo video, GimbalControl gimbal, ObserverTiles tiles, CommandRunner runner, boolean router) {
+        CommandRunner system = runner == null ? CommandRunner.NONE : runner;
         pi.add(new PiHealth(system, Path.of("/")));
         if (router) pi.add(new RouterWatch());
         if (video == null) return null;
@@ -87,7 +96,7 @@ public final class ParkJoin {
     /** The overwatch's clip is made by the video's own ffmpeg, and nothing else is run through it. */
     static CommandRunner onlyFfmpeg(String ffmpeg) {
         return (command, timeoutMs) -> !command.isEmpty() && command.get(0).equals(ffmpeg) ? CommandRunner.SYSTEM.run(command, timeoutMs)
-                : new CommandRunner.Result(-1, "not run: only " + ffmpeg + " " + List.of());
+                : new CommandRunner.Result(-1, "not run: only " + ffmpeg + " is");
     }
 
     /** The overwatch's views through GimbalControl (builder L's): where it looks, and its absolute aim (lookAt). */
