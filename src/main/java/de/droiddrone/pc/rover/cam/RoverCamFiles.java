@@ -104,6 +104,9 @@ public final class RoverCamFiles {
         return listTotal;
     }
 
+    /** The camera's answer for a card with no file of the kind (the real ZR10: count -1, an empty list). */
+    public static final String NO_FILES = "No files on the camera's card";
+
     /** As {@link #listWords(long)} now. */
     public String listWords() {
         return listWords(clock.getAsLong());
@@ -113,7 +116,8 @@ public final class RoverCamFiles {
     public synchronized String listWords(long now) {
         if (listReq < 0) return null;
         if (listResult < 0) return now - listAskedAt > 5000 ? "NO ANSWER FROM THE ROVER" : "ASKING THE CAMERA...";
-        return listResult == RoverCamWire.FILE_OK ? null : resultWords(listResult);
+        if (listResult == RoverCamWire.FILE_OK) return listTotal == 0 && names.isEmpty() ? NO_FILES : null;
+        return resultWords(listResult);
     }
 
     // ------------------------------------------------------------------ the download

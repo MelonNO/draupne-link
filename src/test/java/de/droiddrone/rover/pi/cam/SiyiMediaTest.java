@@ -29,14 +29,29 @@ class SiyiMediaTest {
         assertTrue(SiyiMedia.list("{\"code\":200,\"data\":{\"media_type\":0,\"path\":\"\",\"list\":[]},\"success\":true}").isEmpty());
     }
 
+    /** As the real ZR10 answered (probed from the rover's Pi, 2 Dec). */
+    @Test
+    void theRealCamerasAnswers() throws IOException {
+        List<SiyiMedia.Dir> d = SiyiMedia.directories("{\"code\":200,\"data\":{\"media_type\":0,\"directories\":[{\"name\":\"101SIYI_IMG\",\"path\":\"101SIYI_IMG\"}]},\"success\":true}");
+        assertEquals(List.of(new SiyiMedia.Dir("101SIYI_IMG", "101SIYI_IMG")), d);
+        IOException e = assertThrows(IOException.class, () -> SiyiMedia.count("{\"code\":401,\"success\":false,\"message\":\"Invalid parameter\"}"));
+        assertTrue(e.getMessage().contains("Invalid parameter"), "an empty path, refused in a delivered answer: " + e.getMessage());
+        assertThrows(IOException.class, () -> SiyiMedia.list("{\"code\":400,\"success\":false,\"message\":\"Invalid parameter\"}"));
+        assertEquals(-1, SiyiMedia.count("{\"code\":200,\"data\":{\"media_type\":0,\"count\":-1,\"path\":\"101SIYI_IMG\"},\"success\":true}"),
+                "no files: -1");
+        assertTrue(SiyiMedia.list("{\"code\":200,\"data\":{\"media_type\":0,\"path\":\"101SIYI_IMG\",\"list\":[]},\"success\":true}").isEmpty());
+    }
+
     @Test
     void addressesAndUrls() {
         assertEquals("192.0.2.25", SiyiMedia.hostOf("rtsp://192.0.2.25:8554/main.264"));
         assertNull(SiyiMedia.hostOf(null));
         assertNull(SiyiMedia.hostOf("  "));
-        assertEquals("http://192.0.2.25:82/cgi-bin/media.cgi/api/v1/getmedialist?media_type=1&path=&start=20&count=20",
-                SiyiMedia.listUrl("192.0.2.25", 1, 20, 20), "media_type first");
-        assertEquals("http://192.0.2.25:82/cgi-bin/media.cgi/api/v1/getmediacount?media_type=0&path=", SiyiMedia.countUrl("192.0.2.25", 0));
+        assertEquals("http://192.0.2.25:82/cgi-bin/media.cgi/api/v1/getmedialist?media_type=1&path=100SIYI_VID&start=20&count=20",
+                SiyiMedia.listUrl("192.0.2.25", 1, "100SIYI_VID", 20, 20), "media_type first, a folder's path (the real ZR10 refuses none)");
+        assertEquals("http://192.0.2.25:82/cgi-bin/media.cgi/api/v1/getmediacount?media_type=0&path=101SIYI_IMG",
+                SiyiMedia.countUrl("192.0.2.25", 0, "101SIYI_IMG"));
+        assertEquals("http://192.0.2.25:82/cgi-bin/media.cgi/api/v1/getdirectories?media_type=0", SiyiMedia.directoriesUrl("192.0.2.25", 0));
         assertEquals("http://192.0.2.25:82/photo/101SIYI_IMG/a.jpg", SiyiMedia.fixUrl("http://198.51.100.7:82/photo/101SIYI_IMG/a.jpg", "192.0.2.25"),
                 "the camera's address put in, as ArduPilot's tool does");
         assertEquals("http://192.0.2.25/yyy/aa.jpg", SiyiMedia.fixUrl("http://xxx/yyy/aa.jpg", "192.0.2.25"));

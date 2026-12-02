@@ -70,24 +70,37 @@ final class CamFiles {
             return;
         }
         host.slow(() -> {
-            int total = RoverCamWire.TOTAL_UNKNOWN;
+            // the real ZR10 (probed 2 Dec) wants a folder's path: the folders first, each one's count, then the page
+            // across them in the camera's order; a folder's count -1 (no files) counts as none
             try {
-                total = Math.min(0xFFFE, SiyiMedia.count(text(SiyiMedia.countUrl(camera, a.media()))));
-            } catch (IOException | RuntimeException e) {
-                host.log("camera files: count not read (" + e.getMessage() + ")"); // the list may still come
-            }
-            try {
-                List<SiyiMedia.Entry> files = SiyiMedia.list(text(SiyiMedia.listUrl(camera, a.media(), a.start(), a.count())));
-                List<String> names = new ArrayList<>();
-                for (int i = 0; i < files.size() && i < RoverCamWire.LIST_MAX; i++) {
-                    names.add(files.get(i).name());
-                    String u = SiyiMedia.fixUrl(files.get(i).url(), camera);
-                    if (u != null) urls.put(key(a.media(), a.start() + i), u);
+                List<SiyiMedia.Dir> dirs = SiyiMedia.directories(text(SiyiMedia.directoriesUrl(camera, a.media())));
+                int[] counts = new int[dirs.size()];
+                long total = 0;
+                for (int i = 0; i < dirs.size(); i++) {
+                    counts[i] = Math.max(0, SiyiMedia.count(text(SiyiMedia.countUrl(camera, a.media(), dirs.get(i).path()))));
+                    total += counts[i];
                 }
-                reply(a, RoverCamWire.FILE_OK, total, names);
+                List<String> names = new ArrayList<>();
+                int skip = a.start(), want = Math.min(RoverCamWire.LIST_MAX, a.count()), index = a.start();
+                for (int i = 0; i < dirs.size() && names.size() < want; i++) {
+                    if (skip >= counts[i]) {
+                        skip -= counts[i];
+                        continue;
+                    }
+                    int n = Math.min(want - names.size(), counts[i] - skip);
+                    List<SiyiMedia.Entry> files = SiyiMedia.list(text(SiyiMedia.listUrl(camera, a.media(), dirs.get(i).path(), skip, n)));
+                    for (int k = 0; k < files.size() && names.size() < want; k++) {
+                        names.add(files.get(k).name());
+                        String u = SiyiMedia.fixUrl(files.get(k).url(), camera);
+                        if (u != null) urls.put(key(a.media(), index), u);
+                        index++;
+                    }
+                    skip = 0;
+                }
+                reply(a, RoverCamWire.FILE_OK, (int) Math.min(0xFFFE, total), names);
             } catch (IOException | RuntimeException e) {
                 host.log("camera files: list not read (" + e.getMessage() + ")");
-                reply(a, RoverCamWire.FILE_CAMERA_FAILED, total, List.of());
+                reply(a, RoverCamWire.FILE_CAMERA_FAILED, RoverCamWire.TOTAL_UNKNOWN, List.of());
             }
         });
     }
