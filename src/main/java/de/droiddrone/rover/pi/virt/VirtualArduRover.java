@@ -181,7 +181,9 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                 "MNT1_TYPE", 8, "MNT1_DEFLT_MODE", 3, "MNT1_YAW_MIN", -80, "MNT1_YAW_MAX", 80, "MNT1_PITCH_MIN", -90,
                 "MNT1_PITCH_MAX", 25, "MNT1_ROLL_MIN", -30, "MNT1_ROLL_MAX", 30, "MNT1_RC_RATE", 90, "CAM1_TYPE", 4,
                 "COMPASS_USE", 0, "COMPASS_USE2", 1, "COMPASS_USE3", 1, "SCR_ENABLE", 1, "SERVO_RC_FS_MSK", 0,
-                "SYSID_THISMAV", 1};
+                "SYSID_THISMAV", 1,
+                // tools/rover/draupne-driveback.lua's table (the Pi writes DRV_WAIT: the pilot's link-loss wait; 0 off)
+                "DRV_WAIT", 0, "DRV_OUTS", 44, "DRV_OUT_LO", 1100, "DRV_OUT_HI", 1900, "DRV_GONE_MS", 3000};
         for (int i = 0; i < v.length; i += 2) p.put((String) v[i], ((Number) v[i + 1]).floatValue());
         int[] fn = {26, 70, 94, 95, 55, 96, 56, 56, 0, 0, 0, 0, 0, 0, 0, 0};
         for (int i = 1; i <= 16; i++) {
@@ -266,6 +268,15 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
 
     // mission
     private final List<MissionItem> mission = new ArrayList<>();
+    /** The route's id: never 0 with a route, another one for another route (ArduPilot 4.7's opaque id is a checksum). */
+    private long missionId;
+
+    static long routeId(List<MissionItem> items) {
+        java.util.zip.CRC32 c = new java.util.zip.CRC32();
+        for (MissionItem i : items) c.update(i.toString().getBytes(StandardCharsets.US_ASCII));
+        long v = c.getValue();
+        return v == 0 ? 1 : v;
+    }
     private int missionCurrent;
     private boolean missionRunning, missionDone;
     private List<MissionItem> upload;
@@ -373,7 +384,10 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
             mode = iparam("INITIAL_MODE", 0);
             text(6, "ArduPilot Ready");
             text(6, "Rover V4.7.3 (7881f752)");
-            if (iparam("SCR_ENABLE", 0) == 1) text(6, "toggle_servos.lua loaded");
+            if (iparam("SCR_ENABLE", 0) == 1) {
+                text(6, "toggle_servos.lua loaded");
+                text(6, "draupne-driveback.lua loaded");
+            }
             if (iparam("MNT1_TYPE", 0) == 8 && o.gimbal) text(6, "Mount: Siyi ZR10");
         }
         if (!homeTold && positionOk(now)) { // measured: "Set HOME to 59.90000 10.70000 at 100.00m" at the first fix
@@ -540,6 +554,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                 if (!forMe(c.target_system) || c.mission_type != 0) return;
                 if (c.count == 0) {
                     mission.clear();
+                    missionId = 0;
                     missionAck(p.sysid, p.compid, 0);
                     return;
                 }
@@ -566,6 +581,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                 if (!forMe(r.target_system) || r.mission_type != 0) return;
                 msg_mission_count c = new msg_mission_count();
                 c.count = mission.isEmpty() ? 0 : mission.size();
+                c.opaque_id = missionId;
                 c.target_system = (short) p.sysid;
                 c.target_component = (short) p.compid;
                 send(c);
@@ -582,6 +598,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                 msg_mission_clear_all c = new msg_mission_clear_all(p);
                 if (!forMe(c.target_system) || c.mission_type != 0) return;
                 mission.clear();
+                missionId = 0;
                 missionRunning = false;
                 missionAck(p.sysid, p.compid, 0);
             }
@@ -701,14 +718,22 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                 if (r == RESULT_ACCEPTED) setMissionCurrent(s, now);
             }
             case 179 -> r = setHome(p1, p5, p6, isInt, now); // DO_SET_HOME
-            case 178 -> { // DO_CHANGE_SPEED
-                if (p2 > 0) navSpeedMs = p2;
-                r = RESULT_ACCEPTED;
+            case 178 -> { // DO_CHANGE_SPEED - measured (SITL-FINDINGS, self-driving speed): refused in HOLD and in GUIDED
+                // before its first target; it lasts until the next mode change
+                if (mode == RoverRules.MODE_HOLD || (mode == RoverRules.MODE_GUIDED && !guidedTargetGiven) || !(p2 > 0)) r = RESULT_FAILED;
+                else {
+                    navSpeedMs = p2;
+                    r = RESULT_ACCEPTED;
+                }
             }
-            case 192 -> { // DO_REPOSITION: GUIDED there
-                double la = isInt ? p5 / 1e7 : p5, lo = isInt ? p6 / 1e7 : p6;
-                if (!positionOk(now) || Double.isNaN(la) || Double.isNaN(lo)) r = RESULT_FAILED;
+            case 192 -> { // DO_REPOSITION, as ArduRover 4.7.3 answers it (measured, builder H's round 3):
+                // COMMAND_LONG: UNSUPPORTED; COMMAND_INT: enters GUIDED, then with a speed (or NaN) FAILED - GUIDED refuses a
+                // speed before its first target - and with -1 ("no change") drives there, ACCEPTED
+                double la = p5 / 1e7, lo = p6 / 1e7;
+                if (!isInt) r = RESULT_UNSUPPORTED;
+                else if (!positionOk(now) || (la == 0 && lo == 0)) r = RESULT_FAILED;
                 else if (mode != RoverRules.MODE_GUIDED && !setMode(RoverRules.MODE_GUIDED, now)) r = RESULT_FAILED;
+                else if (Float.isNaN(p1) || (p1 > 0 && !guidedTargetGiven)) r = RESULT_FAILED;
                 else {
                     if (p1 > 0) navSpeedMs = p1;
                     guidedTo((int) Math.round(la * 1e7), (int) Math.round(lo * 1e7));
@@ -942,6 +967,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
     private void enter(int m, long now) {
         mode = m;
         target = null;
+        guidedTargetGiven = false;
         missionRunning = false;
         srtlIndex = -1;
         navSpeedMs = Double.NaN;
@@ -961,7 +987,11 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
         }
     }
 
+    /** GUIDED has had a target since it was entered (a speed is taken only then). */
+    private boolean guidedTargetGiven;
+
     private void guidedTo(int latE7, int lonE7) {
+        guidedTargetGiven = true;
         target = toNe(latE7 / 1e7, lonE7 / 1e7);
     }
 
@@ -996,6 +1026,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
         }
         mission.clear();
         mission.addAll(upload);
+        missionId = routeId(mission);
         upload = null;
         missionCurrent = Math.min(1, mission.size() - 1);
         missionDone = false;
@@ -1006,6 +1037,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
     private void missionAck(int sysid, int compid, int type) {
         msg_mission_ack a = new msg_mission_ack();
         a.type = (short) type;
+        a.opaque_id = type == 0 ? missionId : 0;
         a.target_system = (short) sysid;
         a.target_component = (short) compid;
         send(a);
@@ -1140,6 +1172,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
         c.total = Math.max(0, mission.size() - 1);
         c.mission_state = (short) (mission.size() < 2 ? 1 : missionDone ? 5 : missionRunning ? 3 : mode == RoverRules.MODE_AUTO ? 4 : 2);
         c.mission_mode = (short) (mode == RoverRules.MODE_AUTO ? 1 : 0);
+        c.mission_id = missionId; // the route's id (4.7: a checksum of it), as MISSION_ACK's opaque_id gave it
         send(c);
     }
 
@@ -1219,6 +1252,55 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                 scriptHighSince[ch] = 0;
             }
         }
+    }
+
+    /** draupne-driveback.lua: the HOLD it found the Pi gone in (0: none), and once a stop. */
+    private long driveBackHeldSince;
+    private boolean driveBackDone;
+
+    /**
+     * tools/rover/draupne-driveback.lua, as it reads (5 a second there; every tick here): armed, in HOLD, the Pi gone (no
+     * RC input and no ground station for DRV_GONE_MS): after DRV_WAIT s SMART_RTL, else RTL - only with a position and
+     * every DRV_OUTS output at an end; once a stop; DRV_WAIT 0 is off.
+     */
+    private void driveBack(long now) {
+        if (iparam("SCR_ENABLE", 0) != 1) return;
+        float wait = param("DRV_WAIT", 0);
+        boolean rcValid = !rcFailsafe;
+        boolean gone = !rcValid && (gcsSeenAt == 0 || now - gcsSeenAt >= param("DRV_GONE_MS", 3000));
+        if (wait <= 0 || !armed || !gone) {
+            driveBackHeldSince = 0;
+            driveBackDone = false;
+            return;
+        }
+        if (driveBackDone) return;
+        if (mode != RoverRules.MODE_HOLD) {
+            driveBackHeldSince = 0;
+            return;
+        }
+        if (driveBackHeldSince == 0) {
+            driveBackHeldSince = now;
+            text(4, "DRAUPNE: Pi gone: holding, driving back in " + (int) wait + " s");
+        }
+        if (now - driveBackHeldSince < wait * 1000) return;
+        driveBackDone = true;
+        if (!positionOk(now)) {
+            text(4, "DRAUPNE: Pi gone: no GPS position, staying in HOLD");
+            return;
+        }
+        int mask = iparam("DRV_OUTS", 0);
+        float lo = param("DRV_OUT_LO", 1100), hi = param("DRV_OUT_HI", 1900);
+        for (int ch = 0; ch < 16; ch++) {
+            if ((mask >> ch & 1) == 0) continue;
+            int pwm = servo[ch];
+            if (Math.abs(pwm - lo) > 25 && Math.abs(pwm - hi) > 25) {
+                text(4, "DRAUPNE: Pi gone: output " + (ch + 1) + " not at an end, staying in HOLD");
+                return;
+            }
+        }
+        if (setMode(RoverRules.MODE_SMART_RTL, now)) text(4, "DRAUPNE: Pi gone: driving back along the track (SMART_RTL)");
+        else if (setMode(RoverRules.MODE_RTL, now)) text(4, "DRAUPNE: Pi gone: driving back straight home (RTL)");
+        else text(4, "DRAUPNE: Pi gone: SMART_RTL and RTL refused, staying in HOLD");
     }
 
     // ------------------------------------------------------------------ the gimbal and camera
@@ -1315,6 +1397,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
         failsafes(now);
         rudderArming(now);
         script(now);
+        driveBack(now);
         drive(now, dt);
         updateOutputs(now);
         physics(dt);
