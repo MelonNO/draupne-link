@@ -25,7 +25,7 @@ import java.util.Map;
  * "Set up a new rover", steps 7, 8 and 10 on USB: CALIBRATE (level on flat ground; the compass by a known heading - the
  * rover is too heavy to turn over), OUTPUTS with the wheels off the ground (steering direction, centre and ends; drive
  * direction; each switch and the lights), CONTROLS. Nothing moves when a page opens: each move asks WHEELS OFF THE
- * GROUND first; the drive test is refused unless both diffs and the gear read at an end.
+ * GROUND first; the drive test is refused unless both diffs read at an end (round 4: no gear any more).
  */
 final class RoverSetupBenchPages {
     private RoverSetupBenchPages() {
@@ -246,7 +246,7 @@ final class RoverSetupBenchPages {
         @Override
         String hint() {
             return "WHEELS OFF THE GROUND, nobody near them. Each button asks first. Steering: right must steer right. Drive: "
-                    + "forward must turn the wheels forward (only with both diffs and the gear at an end). Then each switch.";
+                    + "forward must turn the wheels forward (only with both diffs at an end). Then each switch.";
         }
 
         @Override
@@ -266,7 +266,7 @@ final class RoverSetupBenchPages {
                     button("DRIVE WRONG WAY", () -> flip(state.outputs.throttle(), "drive"))));
             WizardDialog.addRow(rows, Theme.sectionTitle("SWITCHES"));
             WizardDialog.addRow(rows, RoverSetupPages.row(button("FRONT DIFF", () -> press(RoverPlan.RC_FRONT_DIFF, "front diff")),
-                    button("REAR DIFF", () -> press(RoverPlan.RC_REAR_DIFF, "rear diff")), button("GEAR", () -> press(RoverPlan.RC_GEAR, "gear")),
+                    button("REAR DIFF", () -> press(RoverPlan.RC_REAR_DIFF, "rear diff")),
                     button("LIGHTS ON", () -> lights(true)), button("LIGHTS OFF", () -> lights(false))));
             WizardDialog.addRow(rows, now);
             p.add(rows, BorderLayout.NORTH);
@@ -343,7 +343,7 @@ final class RoverSetupBenchPages {
             Map<String, Float> p = state.params == null ? Map.of() : state.params;
             String blocked = RoverTools.switchesAtEnd(o, m, p);
             now.setText("<html>steer " + o[m.steering()] + "  throttle " + o[m.throttle()] + "  front diff " + o[m.frontDiff()] + "  rear diff "
-                    + o[m.rearDiff()] + "  gear " + o[m.gear()] + "  lights " + o[m.lights()]
+                    + o[m.rearDiff()] + "  lights " + o[m.lights()]
                     + (blocked == null ? "" : "<br>THROTTLE BLOCKED: " + blocked) + "</html>");
         }
 
@@ -469,7 +469,7 @@ final class RoverSetupBenchPages {
             for (String l : List.of("Right trigger forward, left trigger reverse, left stick steers.",
                     "Menu held 1 s: ARM (triggers out, steering centred). View: STOP; held 2 s: disarm.",
                     "Right stick aims the camera, LB / RB zoom, right-stick click looks forward.",
-                    "A lights, X front diff, B rear diff, Y gear.")) {
+                    "A lights, X front diff, B rear diff, Y photo.")) {
                 WizardDialog.addRow(p, WizardDialog.paragraph(l));
             }
             WizardDialog.addRow(p, Theme.sectionTitle("TX16S AND KEYS"));

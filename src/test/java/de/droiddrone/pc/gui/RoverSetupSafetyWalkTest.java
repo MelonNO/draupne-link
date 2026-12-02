@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * The rover guide's safety findings (review R4, 2 Dec), each walked through the real pages against made-up boards on
  * made-up USB, never shown: a drone's board gets no firmware offer; a different board after RESTART PIXHAWK is refused
  * and nothing is written to it; leaving OUTPUTS cancels what was about to move; the switch script's CONFIRM and RESTART
- * say the diffs and gear will move to OFF, and ask first.
+ * say the diffs will move to OFF, and ask first.
  */
 class RoverSetupSafetyWalkTest {
     @TempDir
@@ -89,7 +89,7 @@ class RoverSetupSafetyWalkTest {
     private FakeRoverBoard setUpRover() {
         FakeRoverBoard b = board();
         for (Map.Entry<String, Integer> e : Map.of("SERVO2_FUNCTION", 70, "SERVO3_FUNCTION", 94, "SERVO4_FUNCTION", 95, "SERVO5_FUNCTION", 55,
-                "SERVO6_FUNCTION", 96, "SCR_ENABLE", 1, "RCMAP_THROTTLE", 2, "RCMAP_PITCH", 12, "RCMAP_YAW", 11).entrySet()) {
+                "SCR_ENABLE", 1, "RCMAP_THROTTLE", 2, "RCMAP_PITCH", 12, "RCMAP_YAW", 11).entrySet()) {
             b.params.put(e.getKey(), (float) e.getValue());
         }
         b.folders.add(SwitchScript.CARD_DIR);
@@ -265,7 +265,7 @@ class RoverSetupSafetyWalkTest {
         assertTrue(onUsb.overrides.size() <= frames + 1, "neutral sticks stopped with the page");
     }
 
-    // ------------------------------------------------------------------ 4. the script's start moves the diffs and gear
+    // ------------------------------------------------------------------ 4. the script's start moves the diffs (no gear since round 4)
 
     @Test
     void theScriptPageSaysTheDiffsAndGearMoveAndAsksFirst() throws Exception {
@@ -281,19 +281,19 @@ class RoverSetupSafetyWalkTest {
             script.onShow();
         });
         waitForOnSwing(() -> text(script).contains("Then the scripts restart"), 10_000, "the card read");
-        assertTrue(script.hint().contains("the diffs and gear move to OFF"), script.hint());
-        assertTrue(text(script).contains("The diffs and gear will move to OFF"), text(script));
+        assertTrue(script.hint().contains("the diffs move to OFF"), script.hint());
+        assertTrue(text(script).contains("The diffs will move to OFF"), text(script));
         // CONFIRM asks first; CANCEL writes nothing
         answer = javax.swing.JOptionPane.CANCEL_OPTION;
         click(button(script.view(), "CONFIRM"));
-        assertTrue(asked.contains("Diffs and gear"), asked.toString());
+        assertTrue(asked.contains("Diffs"), asked.toString());
         Thread.sleep(300);
         assertTrue(onUsb.ftpOps.stream().noneMatch(op -> op == 6 || op == 7), "nothing written: " + onUsb.ftpOps);
         int restarts = onUsb.restarts;
         click(button(script.view(), "RESTART PIXHAWK"));
         Thread.sleep(300);
         assertEquals(restarts, onUsb.restarts, "CANCEL: no restart");
-        assertEquals(2, asked.stream().filter("Diffs and gear"::equals).count());
+        assertEquals(2, asked.stream().filter("Diffs"::equals).count());
         // OK: written, and the script starts
         answer = javax.swing.JOptionPane.OK_OPTION;
         click(button(script.view(), "CONFIRM"));
@@ -306,7 +306,7 @@ class RoverSetupSafetyWalkTest {
         click(button(settings.view(), "RESTART PIXHAWK"));
         Thread.sleep(300);
         assertEquals(restarts, onUsb.restarts, "CANCEL: no restart");
-        assertEquals(4, asked.stream().filter("Diffs and gear"::equals).count(), "CONFIRM, RESTART, CONFIRM, SETTINGS' RESTART: each asked");
+        assertEquals(4, asked.stream().filter("Diffs"::equals).count(), "CONFIRM, RESTART, CONFIRM, SETTINGS' RESTART: each asked");
     }
 
     // ------------------------------------------------------------------ 1b. a new rover's board that runs other firmware

@@ -86,10 +86,10 @@ public final class FakeRoverBoard implements MavSession.Wire {
 
     /** The outputs 1-16 now (index = output). */
     public final int[] outputs = new int[17];
-    /** The switch script's switches: front diff, rear diff, gear (on, latched, high since ms). */
-    private final boolean[] on = new boolean[3], latched = new boolean[3];
-    private final long[] since = new long[3];
-    private static final int[] SWITCH_RC = {3, 4, 6}, SWITCH_FN = {94, 95, 96};
+    /** The switch script's switches: front diff, rear diff (on, latched, high since ms). */
+    private final boolean[] on = new boolean[2], latched = new boolean[2];
+    private final long[] since = new long[2];
+    private static final int[] SWITCH_RC = {3, 4}, SWITCH_FN = {94, 95};
     /** Every override frame that came (8 channels each). */
     public final List<int[]> overrides = new CopyOnWriteArrayList<>();
     /** Motor tests: {order, type, value, seconds}. */
@@ -105,7 +105,7 @@ public final class FakeRoverBoard implements MavSession.Wire {
             int fn = f == null ? 0 : Math.round(f);
             Float trim = params.get("SERVO" + n + "_TRIM");
             o[n] = fn == 26 || fn == 70 ? (trim == null ? 1500 : Math.round(trim)) : 0;
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < SWITCH_RC.length; i++) {
                 if (fn == SWITCH_FN[i] && running.contains(SwitchScript.NAME)) o[n] = switchEnd(n, on[i]);
             }
             if (fn == 55) o[n] = rc5;
@@ -266,7 +266,7 @@ public final class FakeRoverBoard implements MavSession.Wire {
         long now = de.droiddrone.pc.MonoClock.ms();
         if (ch[4] != 65535 && ch[4] != 0) rc5 = ch[4];
         if (!running.contains(SwitchScript.NAME)) return;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < SWITCH_RC.length; i++) {
             int pwm = ch[SWITCH_RC[i] - 1];
             if (pwm == 65535) continue;
             if (latched[i]) {

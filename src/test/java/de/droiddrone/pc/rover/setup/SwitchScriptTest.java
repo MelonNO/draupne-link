@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * The switch script onto a made-up ArduRover's card by MAVLink FTP: the app's copy is tools/rover's, a script that also
- * drives the diff and gear outputs is saved here and taken off the card, ours is written and read back byte for byte
+ * drives the diff outputs is saved here and taken off the card, ours is written and read back byte for byte
  * (also with answers lost on the way), the scripts restart and it says it is ready; a second plan has nothing to do.
  */
 class SwitchScriptTest {
@@ -47,7 +47,8 @@ class SwitchScriptTest {
         String tools = Files.readString(root.resolve("tools/rover/draupne_switches.lua")).replace("\r\n", "\n");
         assertEquals(tools, new String(SwitchScript.content(), StandardCharsets.UTF_8), "src/main/resources' copy is tools/rover's");
         String s = new String(SwitchScript.content(), StandardCharsets.UTF_8);
-        for (String must : new String[]{"rc = 3, func = 94", "rc = 4, func = 95", "rc = 6, func = 96", "PRESS_US   = 1800",
+        assertFalse(s.contains("func = 96"), "no gear (round 4)");
+        for (String must : new String[]{"rc = 3, func = 94", "rc = 4, func = 95", "PRESS_US   = 1800",
                 "RELEASE_US = 1600", "HOLD_MS    = 60", "\"" + SwitchScript.READY + "\""}) {
             assertTrue(s.contains(must), must);
         }

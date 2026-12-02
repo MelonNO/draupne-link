@@ -103,13 +103,12 @@ final class RoverControlsDialog extends JDialog {
     static final int STOP = 100;
     private final JButton learnStop = Theme.secondaryButton("LEARN STOP");
     /**
-     * Round 3: the radio's four switches (optional, learnt on their own as STOP is), each the way it is held at NEXT:
-     * the "on" end is LOCKED, HIGH, ON.
+     * Round 3: the radio's switches (optional, learnt on their own as STOP is), each the way it is held at NEXT: the "on"
+     * end is LOCKED, ON. Round 4 (the pilot, 2 Dec): the gear servo is removed - no GEAR step.
      */
     static final ControlsLearner.Step[] SWITCH_STEPS = {
             new ControlsLearner.Step("fdiff", "FRONT DIFF", "Flip your FRONT DIFF switch to LOCKED and leave it", true),
             new ControlsLearner.Step("rdiff", "REAR DIFF", "Flip your REAR DIFF switch to LOCKED and leave it", true),
-            new ControlsLearner.Step("gear", "GEAR", "Flip your GEAR switch to HIGH and leave it", true),
             new ControlsLearner.Step("lights", "LIGHTS", "Flip your LIGHTS switch to ON and leave it", true)};
     static final int SWITCHES = 101;
     private final JButton learnSwitches = Theme.secondaryButton("LEARN SWITCHES");
@@ -171,14 +170,14 @@ final class RoverControlsDialog extends JDialog {
         learnStop.addActionListener(e -> startStopLearning());
         body.add(left(stopRow));
         radioButtons.add(learnSwitches);
-        learnSwitches.setToolTipText("Optional: the radio's switches for the front diff, rear diff, gear and lights (as the pad's X, B, Y, A)");
+        learnSwitches.setToolTipText("Optional: the radio's switches for the front diff, rear diff and lights (as the pad's X, B, A)");
         learnSwitches.addActionListener(e -> startSwitchLearning());
         body.add(left(switchesRow));
         body.add(left(radioButtons));
         body.add(heading("PAD"));
         body.add(left(row(Theme.label("Throttle curve", Theme.font(Font.PLAIN, 12f), Theme.TEXT), triggerCurve, triggerText)));
         body.add(left(row(Theme.label("Steering expo", Theme.font(Font.PLAIN, 12f), Theme.TEXT), steerExpo, steerText)));
-        body.add(left(Theme.label("Switches on the pad: A lights, X front diff, B rear diff, Y gear (they light up on the picture)",
+        body.add(left(Theme.label("Switches on the pad: A lights, X front diff, B rear diff (they light up on the picture)",
                 Theme.font(Font.PLAIN, 12f), Theme.MUTED)));
         body.add(heading("WARNINGS"));
         body.add(left(row(Theme.label("Pitch: amber from", Theme.font(Font.PLAIN, 12f), Theme.TEXT), pitchWarn,
@@ -315,7 +314,7 @@ final class RoverControlsDialog extends JDialog {
         stepShown();
     }
 
-    /** LEARN SWITCHES: front diff, rear diff, gear, lights, each optional; on a rover known disarmed, as LEARN. */
+    /** LEARN SWITCHES: front diff, rear diff, lights, each optional; on a rover known disarmed, as LEARN. */
     void startSwitchLearning() {
         String why = source.learnRefused();
         if (why != null) {

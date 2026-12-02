@@ -55,7 +55,7 @@ class RoverPlanTest {
         assertChange(plan, "SERVO3_FUNCTION", 70, 94);
         assertChange(plan, "SERVO4_FUNCTION", 0, 95);
         assertChange(plan, "SERVO5_FUNCTION", 0, 55);
-        assertChange(plan, "SERVO6_FUNCTION", 0, 96);
+        assertNull(change(plan, "SERVO6_FUNCTION"), "output 6 stays off on a fresh board: no gear (round 4)");
         assertNull(change(plan, "SERVO1_FUNCTION"), "steering is on 1 already");
         // the sticks: throttle on channel 2, the unused ones out of the way
         assertChange(plan, "RCMAP_THROTTLE", 3, 2);
@@ -141,8 +141,8 @@ class RoverPlanTest {
         assertEquals(2.22f, w.get("WP_SPEED").value(), 1e-4, "8 km/h");
         assertThrows(IllegalArgumentException.class, () -> new RoverPlan.Choices(0, 4, 3300, RoverOutputs.REAL, 1, 21, 6));
         assertThrows(IllegalArgumentException.class, () -> new RoverPlan.Choices(1, 4, 3300, RoverOutputs.REAL, 1, 21, 40));
-        assertThrows(IllegalArgumentException.class, () -> new RoverOutputs(1, 1, 3, 4, 5, 6));
-        assertThrows(IllegalArgumentException.class, () -> new RoverOutputs(1, 2, 3, 4, 5, 17));
+        assertThrows(IllegalArgumentException.class, () -> new RoverOutputs(1, 1, 3, 4, 5));
+        assertThrows(IllegalArgumentException.class, () -> new RoverOutputs(1, 2, 3, 4, 17));
     }
 
     @Test
@@ -212,7 +212,8 @@ class RoverPlanTest {
         // round 3 (the pilot, 2 Dec): nothing on outputs 7-9 (the real rover passes channel 6 through there) and no
         // Mission Planner camera sticks on channels 7-9 (the real rover still has them) - differences on purpose
         assertEquals(Set.of("MODE1", "MODE2", "MODE3", "MODE4", "MODE5", "MODE6", "BATT_LOW_VOLT", "BATT_CRT_VOLT", "WP_SPEED",
-                        "SERVO7_FUNCTION", "SERVO8_FUNCTION", "SERVO9_FUNCTION", "RC7_OPTION", "RC8_OPTION", "RC9_OPTION"),
+                        "SERVO7_FUNCTION", "SERVO8_FUNCTION", "SERVO9_FUNCTION", "RC7_OPTION", "RC8_OPTION", "RC9_OPTION",
+                        "SERVO6_FUNCTION"), // round 4: the gear servo is removed - the real rover still has its script output on 6
                 differ.keySet(), differ.toString());
         assertEquals("56.0 -> 0.0", differ.get("SERVO7_FUNCTION"), "the real rover: RCIN6 on output 7");
         assertEquals("214.0 -> 0.0", differ.get("RC7_OPTION"), "the real rover: Mission Planner pans the camera on 7");

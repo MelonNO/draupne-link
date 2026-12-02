@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * The rover setup's bench commands against a made-up ArduRover wired as the real rover: steering and throttle tests
- * within their limits, NO THROTTLE unless both diffs and the gear read at an end (the pilot's rule), the switches
+ * within their limits, NO THROTTLE unless both diffs read at an end (the pilot's rule; no gear since round 4), the switches
  * pressed as the Pi presses them (never 0 on a channel), the lights, the compass by a known heading, and nothing while
  * armed.
  */
@@ -27,7 +27,7 @@ class RoverToolsTest {
     void open() throws Exception {
         board = new FakeRoverBoard();
         for (Map.Entry<String, Integer> e : Map.of("SERVO2_FUNCTION", 70, "SERVO3_FUNCTION", 94, "SERVO4_FUNCTION", 95,
-                "SERVO5_FUNCTION", 55, "SERVO6_FUNCTION", 96, "SCR_ENABLE", 1).entrySet()) {
+                "SERVO5_FUNCTION", 55, "SCR_ENABLE", 1).entrySet()) {
             board.params.put(e.getKey(), (float) e.getValue());
         }
         fc = new MavSession(board);
@@ -49,7 +49,7 @@ class RoverToolsTest {
     }
 
     @Test
-    void noThrottleUnlessTheDiffsAndTheGearReadAtAnEnd() throws Exception {
+    void noThrottleUnlessTheDiffsReadAtAnEnd() throws Exception {
         Waits.waitFor(() -> tools.outputs() != null, 3000, "outputs read");
         // no script running: the switch outputs send nothing (0) - not an end
         IOException e = assertThrows(IOException.class, () -> tools.drive(10, 1, RoverOutputs.REAL, board.params));
@@ -60,7 +60,7 @@ class RoverToolsTest {
         assertNull(RoverTools.switchesAtEnd(new int[]{0, 1500, 1500, 1110, 1890, 0, 1100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, RoverOutputs.REAL, board.params));
         assertNotNull(RoverTools.switchesAtEnd(null, RoverOutputs.REAL, board.params), "outputs unknown: blocked");
         scriptOnTheCard();
-        Waits.waitFor(() -> tools.outputs() != null && tools.outputs()[3] == 1100 && tools.outputs()[6] == 1100, 3000, "the switches off");
+        Waits.waitFor(() -> tools.outputs() != null && tools.outputs()[3] == 1100 && tools.outputs()[4] == 1100, 3000, "both diffs off");
         assertEquals(0, tools.drive(50, 9, RoverOutputs.REAL, board.params));
         float[] t = board.motorTests.get(0);
         assertEquals(RoverTools.TEST_THROTTLE, Math.round(t[0]));
@@ -84,11 +84,12 @@ class RoverToolsTest {
         Waits.waitFor(() -> tools.outputs() != null && tools.outputs()[3] == 1100, 3000, "front diff off");
         tools.press(RoverPlan.RC_FRONT_DIFF);
         Waits.waitFor(() -> tools.outputs()[3] == 1900, 2000, "front diff on");
-        tools.press(RoverPlan.RC_GEAR);
-        Waits.waitFor(() -> tools.outputs()[6] == 1900, 2000, "high gear");
+        tools.press(RoverPlan.RC_REAR_DIFF);
+        Waits.waitFor(() -> tools.outputs()[4] == 1900, 2000, "rear diff on");
+        assertThrows(java.io.IOException.class, () -> tools.press(RoverPlan.RC_UNUSED), "channel 6: no switch since the gear went");
         tools.press(RoverPlan.RC_FRONT_DIFF);
         Waits.waitFor(() -> tools.outputs()[3] == 1100, 2000, "front diff off again");
-        assertEquals(1100, tools.outputs()[4], "rear diff untouched");
+        assertEquals(1900, tools.outputs()[4], "rear diff untouched by the front diff's press");
         tools.lights(true);
         Waits.waitFor(() -> tools.outputs()[5] == 1900, 2000, "lights on");
         tools.lights(false);

@@ -47,7 +47,7 @@ public final class SwitchScript {
         }
     }
 
-    /** A Lua script that would fight ours for the diff and gear outputs. */
+    /** A Lua script that would fight ours for the diff outputs, or still drives the removed gear's (96). */
     public static boolean drivesSwitches(String lua) {
         return lua != null && DRIVES_SWITCHES.matcher(lua).matches();
     }
@@ -85,7 +85,7 @@ public final class SwitchScript {
             }
         }
         List<String> lines = new ArrayList<>();
-        for (String a : aside) lines.add("SET ASIDE: " + dir + "/" + a + " - also drives the diffs or gear (saved on this PC first)");
+        for (String a : aside) lines.add("SET ASIDE: " + dir + "/" + a + " - also drives the diffs or the old gear (saved on this PC first)");
         lines.add(present ? "KEEP: " + dir + "/" + NAME + " - already there" : "WRITE: " + dir + "/" + NAME + " (" + content().length + " bytes)");
         lines.add("Then the scripts restart; it says \"" + READY + "\".");
         return new Plan(dir, exists, List.copyOf(aside), present, List.copyOf(lines));

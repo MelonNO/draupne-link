@@ -24,13 +24,16 @@ import java.awt.geom.RoundRectangle2D;
  * {@link PadState} (null: no pad - everything at rest, greyed). Window thread only.
  */
 class PadView extends JComponent {
-    /** What each control does on a rover (DriveInput / PadMapper, round 3's layout). */
+    /**
+     * What each control does on a rover - round 4's table (ROUND4 1: the coordinator's default until the pilot answers on
+     * the D-pad; this one table changes with it): no gear and no pad menu any more.
+     */
     static final String[][] WORDS = {
             {"RT", "forward"}, {"LT", "reverse"}, {"LS", "steer"}, {"RS", "camera"}, {"LB / RB", "zoom"},
-            {"A", "lights"}, {"X", "front diff"}, {"B", "rear diff"}, {"Y", "gear"},
-            {"MENU", "hold 1 s: unlock / arm / GO"}, {"VIEW", "STOP; hold 2 s: disarm / lock"},
-            {"D-PAD UP", "MANUAL / SPEED"}, {"D-PAD RIGHT", "PHOTO"}, {"D-PAD DOWN", "LOOK BACK"}, {"D-PAD LEFT", "menu"},
-            {"RS CLICK", "look forward"}};
+            {"A", "lights"}, {"X", "front diff"}, {"B", "rear diff"}, {"Y", "PHOTO"},
+            {"MENU", "hold 1 s: unlock / arm / disarm; tap: GO"}, {"VIEW", "STOP; hold 2 s: disarm / lock"},
+            {"D-PAD UP", "throttle limit up"}, {"D-PAD DOWN", "throttle limit down"}, {"D-PAD LEFT", "LOOK FORWARD"},
+            {"D-PAD RIGHT", "LOOK BACK"}, {"LS CLICK", "MANUAL / SPEED"}};
 
     private volatile PadState state;
     private volatile PadModel model;
@@ -277,6 +280,7 @@ class PadView extends JComponent {
             case "D-PAD DOWN" -> s.button(PadState.DPAD_DOWN);
             case "D-PAD LEFT" -> s.button(PadState.DPAD_LEFT);
             case "RS CLICK" -> s.button(PadState.RIGHT_THUMB);
+            case "LS CLICK" -> s.button(PadState.LEFT_THUMB);
             default -> false;
         };
     }

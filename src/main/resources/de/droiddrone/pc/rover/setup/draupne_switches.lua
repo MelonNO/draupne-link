@@ -1,25 +1,24 @@
--- draupne_switches.lua - DRAUPNE rover: the switched outputs (front diff, rear diff, gear) on ArduRover 4.7.
+-- draupne_switches.lua - DRAUPNE rover: the switched outputs (front diff, rear diff) on ArduRover 4.7.
 --
 -- The Pi presses a switch by holding its RC channel above 1800 us (it sends 1900 for about 200 ms, then rests at
 -- 1000). A press counts once the channel has stayed above 1800 for 60 ms; it flips the matching output once between
--- its SERVOn_MIN ("off": diff open, low gear) and SERVOn_MAX ("on"). The channel must drop below 1600 before the next
+-- its SERVOn_MIN ("off": diff open) and SERVOn_MAX ("on": locked). The channel must drop below 1600 before the next
 -- press counts. After a restart of the Pixhawk every switch is "off".
 --
 --   RC3 -> Script Out 1 (SERVOn_FUNCTION 94): front diff lock
 --   RC4 -> Script Out 2 (SERVOn_FUNCTION 95): rear diff lock
---   RC6 -> Script Out 3 (SERVOn_FUNCTION 96): low/high gear
+-- (The gear servo, RC6 / Script Out 3, is removed: output 6 and channel 6 are unused.)
 --
 -- The outputs are found by their function, so any output may carry them. SERVOn_REVERSED 1 swaps the ends.
 -- The lights are not here: their output passes RC5 through (SERVOn_FUNCTION 55).
 --
 -- Needs SCR_ENABLE 1 (a restart after it). DRAUPNE Link's "Set up a new rover" writes this file to APM/scripts/ on the
 -- SD card by MAVLink FTP, sets the parameters and restarts the scripts. By hand: Mission Planner > Config > MAVFtp.
--- Only one script may drive outputs 94 - 96: the setup sets any other such script aside (saved on the PC first).
+-- Only one script may drive outputs 94 and 95: the setup sets any other such script aside (saved on the PC first).
 
 local SWITCHES = {
   { name = "Front diff", rc = 3, func = 94 },
   { name = "Rear diff",  rc = 4, func = 95 },
-  { name = "Gear",       rc = 6, func = 96 },
 }
 
 local PRESS_US   = 1800 -- above this = pressed
