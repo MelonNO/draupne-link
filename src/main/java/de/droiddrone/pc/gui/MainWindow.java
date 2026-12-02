@@ -1781,7 +1781,7 @@ public class MainWindow extends JFrame {
         menu.setBorder(BorderFactory.createLineBorder(Theme.ACCENT, 1));
         addMenuItem(menu, "First-time setup", SetupWizard.menuLine(SetupWizard.finishedOnce(config)), () -> SetupWizard.open(this));
         // round 4 (I, the pilot): one entry - ROVER or DRONE, a drone then ARDUPILOT or BETAFLIGHT, each into its own guide;
-        // controller calibration is CALIBRATE under the video, the rover's keys are in TOOLS > Rover settings
+        // controller calibration is CALIBRATE under the video, the rover's keys are in ROVER > DRIVING (round 6)
         addMenuItem(menu, "Set up a new vehicle", "Rover or drone (ArduPilot or Betaflight), step by step", () -> VehicleSetupChooser.open(this,
                 () -> RoverSetupPages.open(this), () -> ArduSetupPages.open(this), () -> DroneSetup.openNewDrone(this)));
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
@@ -1915,8 +1915,6 @@ public class MainWindow extends JFrame {
 
     private JPopupMenu toolsMenu() {
         JPopupMenu menu = styledMenu();
-        menu.add(new MenuRows.WindowRow("Rover settings", "Self-driving speed, drive back, keys, camera, overwatch, lock", // round 4 (I)
-                () -> RoverSettingsWindow.open(this, () -> roverDriving, roverAuto, config::getString, this::save)));
         if (!roverChosen()) menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or its device's", // round 4 (N): a rover's own GPS only
                 new String[]{"DRONE", "DEVICE"}, preferPhone ? 1 : 0, i -> {
                     preferPhone = i == 1;

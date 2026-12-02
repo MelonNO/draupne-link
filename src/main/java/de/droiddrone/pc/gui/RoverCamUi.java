@@ -75,8 +75,8 @@ public final class RoverCamUi implements RoverUiPart {
     }
 
     // ------------------------------------------------------------------ no pad menu (round 4)
-    // The pad menu went (the pilot): REC WHEN ARMED and BACK WHEN REVERSING are in TOOLS > Rover settings (builder M,
-    // through RoverCamControl's recordWhenArmed / backWhenReversing); LOOK FORWARD, LOOK BACK and FOCUS are pad buttons
+    // The pad menu went (the pilot): LOOK BACK WHEN REVERSING is in ROVER > CAMERA (round 6, through RoverCamControl's
+    // backWhenReversing; REC WHEN ARMED went: the app's own recording setting covers rovers); LOOK FORWARD, LOOK BACK and FOCUS are pad buttons
     // (builder G's table: D-pad UP / DOWN, the right-stick click). Round 5: no PHOTO, no REC by hand.
 
     /** The camera's entry in the rover's fresh state, or null. */
