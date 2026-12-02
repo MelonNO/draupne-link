@@ -874,7 +874,6 @@ public class MainWindow extends JFrame {
     private final RoverPanel roverPanel = new RoverPanel();
     /** Rover round 2: self-driving (GO HERE, HOME, routes, earlier drives, STOP) beside the video, for a rover flown here. */
     final RoverAutoStrip roverAuto = new RoverAutoStrip(this, this::flownLink, () -> this.flownName, () -> this.roverDriving, this::logLine);
-    private final RoverCamBar roverCamBar = new RoverCamBar(() -> this.roverDriving, this::save); // Rover: the camera's row (L)
     private volatile de.droiddrone.pc.rover.RoverDriving roverDriving;
     static final String AUDIO_MUTED_KEY = "audio.muted";
     private boolean audioMuted;
@@ -1788,6 +1787,9 @@ public class MainWindow extends JFrame {
                         logLine("Recording stopped.");
                     }
                 }));
+        // Rover (round 3): the camera card's photos and videos - the camera row went; only while a rover is connected
+        if (roverDriving != null) menu.add(new MenuRows.WindowRow(RoverCamFilesDialog.MENU_TITLE, RoverCamFilesDialog.MENU_LINE,
+                () -> RoverCamFilesDialog.open(this, () -> this.roverDriving)));
         if (!advanced) return menu; // the rest: TOOLS > Advanced (POP OUT VIDEO and FULL SCREEN are on the video card)
         menu.add(new MenuRows.SwitchRow("Hardware video decoding", "GPU, from the next connection",
                 hardwareDecode, on -> {
@@ -2432,7 +2434,6 @@ public class MainWindow extends JFrame {
         videoBar.add(Box.createVerticalGlue());
         video.add(videoBar, BorderLayout.EAST);
         video.add(roverPanel, BorderLayout.SOUTH); // Rover: shown only while a ground vehicle is connected
-        roverPanel.add(roverCamBar); // Rover: the camera's row (L) - TODO(builder L): goes when its pad-menu items and OSD land (round 3, D; G removes this line)
         videoView.setToolTipText("Double-click: video only    F11: full screen    F2: OSD    M: sound    P: mark    S: still");
         videoView.addMouseListener(new MouseAdapter() {
             @Override
@@ -2998,7 +2999,7 @@ public class MainWindow extends JFrame {
         de.droiddrone.pc.rover.RoverDriving rover = watch ? null : roverDriving(connection.getLink());
         roverDriving = rover;
         if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);
-        connection.getLink().setRoverCamSink(roverCamBar::onRoverCam); // Rover: the camera card's files (L)
+        connection.getLink().setRoverCamSink(de.droiddrone.pc.rover.cam.RoverCamFiles.sink(() -> this.roverDriving)); // Rover: the camera card's files (L)
         if (rover != null) rover.settings(new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)); // Rover: CONTROLS, the pad's feel, tilt
         ControlLink roverLink = connection.getLink();
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)

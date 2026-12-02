@@ -19,9 +19,10 @@ import java.util.Locale;
 
 /**
  * The rover camera's part of the screen (round 3; the camera row under the video went): its pad-menu items under CAMERA -
- * REC, REC WHEN ARMED, BACK WHEN REVERSING - and its OSD lights in the style of the rover's others (a dark tile, the
- * size of the gear's): REC with its time while the camera says it records, NO CARD when it says so, and a short PHOTO
- * flash with the count after a photo (red when the camera said it failed), the newest bad answer in words for 4 s.
+ * LOOK FORWARD, LOOK BACK, REC, REC WHEN ARMED, BACK WHEN REVERSING - and its OSD lights in the style of the rover's others (a dark tile, the
+ * size of the gear's): REC with its time while the camera says it records, NO CARD when it says so, a short PHOTO
+ * flash with the count after a photo (red when the camera said it failed), the zoom while zoomed in, and the newest bad
+ * answer in words for 4 s.
  * Upper left, out of the picture's middle; scaled with it. Joined through RoverUiPart (META-INF/services).
  */
 public final class RoverCamUi implements RoverUiPart {
@@ -34,7 +35,8 @@ public final class RoverCamUi implements RoverUiPart {
 
     @Override
     public List<PadMenu.Item> menuItems(RoverDriving d) {
-        return List.of(new Rec(d), new Switch(d, "REC WHEN ARMED", RoverCamWire.FLAG_RECORD_WHEN_ARMED, RoverCamWire.SET_RECORD_WHEN_ARMED),
+        return List.of(new Look(d, false), new Look(d, true), new Rec(d),
+                new Switch(d, "REC WHEN ARMED", RoverCamWire.FLAG_RECORD_WHEN_ARMED, RoverCamWire.SET_RECORD_WHEN_ARMED),
                 new Switch(d, "BACK WHEN REVERSING", RoverCamWire.FLAG_BACK_WHEN_REVERSING, RoverCamWire.SET_BACK_WHEN_REVERSING));
     }
 
@@ -42,6 +44,51 @@ public final class RoverCamUi implements RoverUiPart {
     static RoverCamWire.State cam(RoverDriving d) {
         RoverWire.State s = d == null ? null : d.drive().freshState();
         return RoverCamControl.cam(s);
+    }
+
+    /**
+     * LOOK FORWARD / LOOK BACK from the menu (a driver with no pad stick click and no keys has no other way to them): A
+     * turns the camera. LOOK BACK only on a mount that turns far enough (the rover's camera entry says it).
+     */
+    static final class Look implements PadMenu.Item {
+        private final RoverDriving d;
+        private final boolean back;
+
+        Look(RoverDriving d, boolean back) {
+            this.d = d;
+            this.back = back;
+        }
+
+        @Override
+        public String section() {
+            return SECTION;
+        }
+
+        @Override
+        public String label() {
+            return back ? "LOOK BACK" : "LOOK FORWARD";
+        }
+
+        @Override
+        public String value() {
+            if (!back) return "";
+            RoverCamWire.State c = cam(d);
+            return c != null && !c.has(RoverCamWire.FLAG_LOOK_BACK_OK) && c.yawReachDeg > 0 ? "MOUNT " + c.yawReachDeg + "°" : "";
+        }
+
+        @Override
+        public boolean enabled() {
+            RoverWire.State s = d.drive().freshState();
+            if (s == null || !(s.has(RoverWire.FLAG_GIMBAL) || s.has(RoverWire.FLAG_CAMERA))) return false;
+            RoverCamWire.State c = RoverCamControl.cam(s);
+            return !back || c != null && c.has(RoverCamWire.FLAG_LOOK_BACK_OK);
+        }
+
+        @Override
+        public void act() {
+            if (back) d.cam().lookBack();
+            else d.drive().lookForward();
+        }
     }
 
     /** REC: A starts or stops; its value the camera's own word ("01:23", OFF, NO CARD, ?). */
@@ -158,7 +205,8 @@ public final class RoverCamUi implements RoverUiPart {
         RoverCamWire.State c = RoverCamControl.cam(d.drive().freshState(now));
         RoverCamControl control = d.cam();
         control.onState(c, now); // the answers and the PHOTO flash follow the rover's state
-        paintLights(g, picture, c, control.photoFlash(now), control.answer(now));
+        RoverWire.State fresh = d.drive().freshState(now);
+        paintLights(g, picture, c, control.photoFlash(now), control.answer(now), fresh == null ? 0 : fresh.zoomX10);
     }
 
     /** One light's size on this picture: the size of the rover's other lights (the gear's tile is 0.8 of it). */
@@ -171,6 +219,12 @@ public final class RoverCamUi implements RoverUiPart {
      * @return what was drawn, for the tests
      */
     static List<String> paintLights(Graphics2D g0, Rectangle picture, RoverCamWire.State c, RoverCamControl.Flash flash, String answer) {
+        return paintLights(g0, picture, c, flash, answer, 0);
+    }
+
+    /** As above, with the zoom as the rover reads it (zoomX10; shown while zoomed in, 1.0x and unknown not). */
+    static List<String> paintLights(Graphics2D g0, Rectangle picture, RoverCamWire.State c, RoverCamControl.Flash flash, String answer,
+                                    int zoomX10) {
         List<String> drawn = new java.util.ArrayList<>();
         Graphics2D g = Theme.smooth((Graphics2D) g0.create());
         try {
@@ -187,7 +241,12 @@ public final class RoverCamUi implements RoverUiPart {
             }
             if (flash != null) {
                 String t = flash.good() ? (flash.count() == RoverCamWire.UNKNOWN ? "PHOTO" : "PHOTO " + flash.count()) : "PHOTO !";
-                tile(g, x, y, h, t, flash.good() ? Theme.TEXT : Theme.BAD, flash.good() ? CAMERA_GREEN : CAMERA_RED);
+                x += tile(g, x, y, h, t, flash.good() ? Theme.TEXT : Theme.BAD, flash.good() ? CAMERA_GREEN : CAMERA_RED) + u * 0.25f;
+                drawn.add(t);
+            }
+            if (zoomX10 > 10) { // the zoom (the old line under the picture said it; the instruments do not)
+                String t = String.format(Locale.ROOT, "%.1fx", zoomX10 / 10.0);
+                tile(g, x, y, h, t, Theme.TEXT, null);
                 drawn.add(t);
             }
             if (answer != null && RoverCamControl.bad(answer)) {

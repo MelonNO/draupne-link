@@ -32,10 +32,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class RoverCamUiTest {
     long now = 1_000;
     final List<RoverWire.Set> sets = new ArrayList<>();
+    final List<RoverWire.Aim> aims = new ArrayList<>();
     final RoverLinkPort port = new RoverLinkPort() {
         @Override
         public boolean send(byte packetId, byte[] payload) {
             if (packetId == RoverWire.ROVER_SET) sets.add(RoverWire.Set.decode(payload, 0, payload.length));
+            if (packetId == RoverWire.ROVER_AIM) aims.add(RoverWire.Aim.decode(payload, 0, payload.length));
             return true;
         }
 
@@ -103,15 +105,16 @@ class RoverCamUiTest {
     void joinedThroughTheHookWithItsThreeItems() {
         assertTrue(RoverUiPart.all().stream().anyMatch(p -> p instanceof RoverCamUi), "META-INF/services names it");
         List<PadMenu.Item> items = camera();
-        assertEquals(List.of("REC", "REC WHEN ARMED", "BACK WHEN REVERSING"), items.stream().map(PadMenu.Item::label).toList());
+        assertEquals(List.of("LOOK FORWARD", "LOOK BACK", "REC", "REC WHEN ARMED", "BACK WHEN REVERSING"),
+                items.stream().map(PadMenu.Item::label).toList());
         rover(RoverWire.FLAG_FC_LINK, null);
-        assertFalse(items.get(0).enabled(), "no camera entry: nothing to ask");
-        assertEquals("?", items.get(1).value());
+        assertFalse(items.get(2).enabled(), "no camera entry: nothing to ask");
+        assertEquals("?", items.get(3).value());
     }
 
     @Test
     void theValuesAreWhatTheRoverSaysAndThePressesAskTheRover() {
-        List<PadMenu.Item> items = camera();
+        List<PadMenu.Item> items = camera().subList(2, 5); // REC and the two switches
         rover(RoverWire.FLAG_FC_LINK, cam(RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORD_WHEN_ARMED, RoverCamWire.UNKNOWN));
         assertEquals("OFF", items.get(0).value());
         assertEquals("ON", items.get(1).value());
@@ -139,6 +142,31 @@ class RoverCamUiTest {
         assertFalse(items.get(0).enabled(), "locked: REC is refused by the rover's lock");
         assertEquals("NO CARD", RoverCamUi.recValue(withNoCard()));
         assertEquals("?", RoverCamUi.recValue(null));
+    }
+
+    /** LOOK FORWARD and LOOK BACK from the menu: the same ROVER_AIM the pad's buttons send; LOOK BACK only where the mount reaches. */
+    @Test
+    void lookForwardAndBackFromTheMenu() {
+        List<PadMenu.Item> items = camera();
+        PadMenu.Item forward = items.get(0), back = items.get(1);
+        rover(RoverWire.FLAG_FC_LINK, null);
+        assertFalse(forward.enabled(), "no gimbal: nothing to turn");
+        RoverCamWire.State c = cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN);
+        c.yawReachDeg = 80;
+        rover(RoverWire.FLAG_FC_LINK | RoverWire.FLAG_GIMBAL, c);
+        assertTrue(forward.enabled());
+        assertFalse(back.enabled(), "a mount of 80: no look back");
+        assertEquals("MOUNT 80°", back.value());
+        c.flags |= RoverCamWire.FLAG_LOOK_BACK_OK;
+        c.yawReachDeg = 135;
+        rover(RoverWire.FLAG_FC_LINK | RoverWire.FLAG_GIMBAL, c);
+        assertTrue(back.enabled());
+        aims.clear();
+        back.act();
+        assertEquals(1, aims.size());
+        assertTrue(aims.get(0).lookBack);
+        forward.act();
+        assertTrue(aims.stream().anyMatch(a -> a.lookForward), "LOOK FORWARD goes as the pad's stick click");
     }
 
     private static RoverCamWire.State withNoCard() {
@@ -170,6 +198,8 @@ class RoverCamUiTest {
         assertEquals(List.of(), RoverCamUi.paintLights(img.createGraphics(), picture, dead, null, null), "a dead camera's REC is no word");
         assertEquals(List.of("PHOTO !", "PHOTO FAILED"), RoverCamUi.paintLights(img.createGraphics(), picture, null,
                 new RoverCamControl.Flash(false, 3), "PHOTO FAILED"));
+        assertEquals(List.of("2.5x"), RoverCamUi.paintLights(img.createGraphics(), picture, null, null, null, 25), "zoomed in");
+        assertEquals(List.of(), RoverCamUi.paintLights(img.createGraphics(), picture, null, null, null, 10), "1.0x: nothing");
     }
 
     @Test
@@ -210,7 +240,7 @@ class RoverCamUiTest {
                         g.drawImage(RoverInstrumentsTest.busy(size[0], size[1]), 0, 0, null);
                     }
                     Rectangle picture = new Rectangle(0, 0, size[0], size[1]);
-                    RoverCamUi.paintLights(g, picture, (RoverCamWire.State) c[1], (RoverCamControl.Flash) c[2], (String) c[3]);
+                    RoverCamUi.paintLights(g, picture, (RoverCamWire.State) c[1], (RoverCamControl.Flash) c[2], (String) c[3], 35);
                     RoverInstruments.paint(g, picture, new RoverInstruments.Values(-30, 20, 8, -4), de.droiddrone.pc.rover.cam.RoverCamView.Tilt.DEFAULT);
                     g.dispose();
                     String name = "L-osd-" + size[0] + "x" + size[1] + "-" + bg + "-" + c[0];
