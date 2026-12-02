@@ -62,6 +62,7 @@ class RoverFleetCardTest {
             }
         });
         SwingUtilities.invokeAndWait(() -> p.setCards(List.of(card("RoverYankee", "ACTIVE"), card("MobileZulu", "ASLEEP"))));
+        assertEquals("2 VEHICLES", p.countText(), "round 5: a rover is no drone in the count");
         for (int round = 0; round < 2; round++) { // the drone's card back as it was after the rover's, both ways
             SwingUtilities.invokeAndWait(() -> p.select("RoverYankee"));
             assertNull(button(p, "DEEP SLEEP"), "no DEEP SLEEP on a rover's card");
