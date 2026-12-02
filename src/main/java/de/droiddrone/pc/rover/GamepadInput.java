@@ -86,6 +86,11 @@ public final class GamepadInput {
         return mapper.next(s, now);
     }
 
+    /** The pilot's trigger curve and steering expo for the pad's mapping (null: straight). */
+    public void curves(PadMapper.Curves c) {
+        mapper.curves(c);
+    }
+
     /** A pad is there and read now. */
     public boolean present() {
         return present;

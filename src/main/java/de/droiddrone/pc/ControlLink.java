@@ -2317,6 +2317,27 @@ public class ControlLink {
         }
     }
 
+    /**
+     * Rover work (SPEED): a stick mode to a ground vehicle - MANUAL or SPEED (ArduRover's ACRO) - as the mode command,
+     * past the mode bar's list (ArduVehicle.modeAllowed: MANUAL and HOLD); the rover's Pi takes it only while the pilot's
+     * sticks are at rest. Nothing else, and nothing to a drone. Sent twice, as sendFcCommand.
+     * @return true if sent
+     */
+    public boolean sendRoverStickMode(int mode) {
+        if (!de.droiddrone.rover.RoverRules.isStickMode(mode) || !isGroundVehicle()) return false;
+        if (spectator != null || watchOnly || !isConnected() || telemetry.getPhonePcBuild() < FC_COMMAND_MIN_PC_BUILD) return false;
+        FcInfo fc = fcInfo;
+        if (fc == null || fc.getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT) return false;
+        byte[] command = de.droiddrone.common.FcCommand.mode(mode);
+        try {
+            for (int i = 0; i < 2; i++) socket.send(new DatagramPacket(command, command.length, remoteIp, remotePort));
+            log("Command to the FC: " + ArduVehicle.ROVER.modeName(mode));
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     private static String describe(byte[] c, ArduVehicle v) {
         de.droiddrone.common.FcCommand k = de.droiddrone.common.FcCommand.read(c, c.length);
         if (k == null) return "?";
