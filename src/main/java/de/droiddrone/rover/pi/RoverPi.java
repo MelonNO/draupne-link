@@ -245,6 +245,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         fc.rawFrames(this::tunnelToPc);
         fc.onMessage(msg_command_ack.MAVLINK_MSG_ID_COMMAND_ACK, this::commandAck);
         sticks.limitPct(readLimit(o.stateDir));
+        sticks.speedLimit(drive::handLimitX10, fc::groundSpeedMs, this::positionOk, this::acroTopSpeedMs);
+        for (String p : List.of(SPEED_MAX, CRUISE_SPEED, CRUISE_THROTTLE)) fc.requestParam(p);
 
         // the switched outputs (agent F): their channels in every frame, the interlock as the throttle gate
         outputsConfig = o.outputs == null ? null : o.outputs.copy();
@@ -831,6 +833,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         int flags = 0;
         if (positionOk()) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_POSITION_OK;
         if (outputsAtEnds(now)) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_OUTPUTS_OK;
+        if (sticks.governing()) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_GOVERNOR;
         int phase = fc.armed() && linkLoss.active() ? linkLoss.phase() : de.droiddrone.rover.RoverDriveWire.PHASE_NONE;
         if (phase == de.droiddrone.rover.RoverDriveWire.PHASE_NONE && fc.armed() && linkLoss.active()) {
             phase = de.droiddrone.rover.RoverDriveWire.PHASE_HOLDING; // asking HOLD, not shown yet
@@ -1061,6 +1064,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         if (RoverRules.isStickMode(mode)) {
             if (!sticks.modeAllowed(mode, now)) return "the sticks are not centred, or no fresh frame comes";
             if (mode == RoverRules.MODE_ACRO && !positionOk()) return "SPEED needs the GPS";
+            if (mode == RoverRules.MODE_ACRO && drive.handLimitX10() > 0 && Double.isNaN(acroTopSpeedMs())) {
+                return "SPEED's top speed not read yet (SPEED_MAX, CRUISE_SPEED, CRUISE_THROTTLE)";
+            }
             return null;
         }
         return selfDrivingRefused(now, mode);

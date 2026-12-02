@@ -277,8 +277,12 @@ public final class RoverSticks {
         } catch (RuntimeException ignored) {
             // the interlock then judges on what it had
         }
+        // SPEED (ACRO): ArduRover makes a speed of the stick (its share of the top speed): the hand limit as a share of
+        // the stick's travel, under the throttle limit
+        int pct = limitPct;
+        if (drive && mode == RoverRules.MODE_ACRO) pct = Math.min(pct, acroPct());
         int steer = drive ? stick(steerUs) : RoverRules.NEUTRAL_US;
-        int throttle = drive ? RoverRules.limitThrottle(stick(throttleUs), limitPct) : RoverRules.NEUTRAL_US;
+        int throttle = drive ? RoverRules.limitThrottle(stick(throttleUs), pct) : RoverRules.NEUTRAL_US;
         // the other channels first (a press the outputs start in this frame), then the interlock judges this frame
         int[] auxUs = new int[19];
         AuxChannels a = aux;
@@ -300,7 +304,8 @@ public final class RoverSticks {
         if (blocked) throttle = RoverRules.NEUTRAL_US;
         // the channels' dead zones (RCn_DZ, 30 on the rover): travel starts at the zone's edge, exactly centred stays 1500
         steer = deadZone(steer, map[4], 500);
-        throttle = deadZone(throttle, map[5], limitPct * 5);
+        throttle = deadZone(throttle, map[5], Math.max(1, pct) * 5);
+        throttle = governed(throttle, drive && mode == RoverRules.MODE_MANUAL, now); // MANUAL: eased off above the hand limit
         logicalThrottle = throttle; // exactly 1500 when neutral (the dead zone keeps it so)
         if (steerReversed) steer = 3000 - steer; // the channel's own sense: ArduPilot reverses override values too
         if (throttleReversed) throttle = 3000 - throttle;
@@ -318,6 +323,75 @@ public final class RoverSticks {
             f[c - 1] = v;
         }
         return f;
+    }
+
+    // ------------------------------------------------------------------ the hand speed limit
+
+    /** The hand limit (km/h x10, 0 none), the ground speed (m/s), whether the GPS is good, SPEED's top speed (m/s). */
+    private volatile java.util.function.IntSupplier handLimitX10 = () -> 0;
+    private volatile java.util.function.DoubleSupplier groundSpeedMs = () -> Double.NaN, acroTopMs = () -> Double.NaN;
+    private volatile java.util.function.BooleanSupplier gpsOk = () -> false;
+
+    /**
+     * The hand limit's inputs (RoverPi): in SPEED (ACRO) the stick asks a share of ArduRover's top speed, so the stick's
+     * travel is scaled to {@link RoverDrive#CRUISE_SHARE} of the limit (the speed controller's overshoot); in MANUAL the
+     * governor eases the forward throttle off above the limit by GPS speed.
+     */
+    public void speedLimit(java.util.function.IntSupplier handLimitX10, java.util.function.DoubleSupplier groundSpeedMs,
+                           java.util.function.BooleanSupplier gpsOk, java.util.function.DoubleSupplier acroTopSpeedMs) {
+        this.handLimitX10 = handLimitX10 == null ? () -> 0 : handLimitX10;
+        this.groundSpeedMs = groundSpeedMs == null ? () -> Double.NaN : groundSpeedMs;
+        this.gpsOk = gpsOk == null ? () -> false : gpsOk;
+        this.acroTopMs = acroTopSpeedMs == null ? () -> Double.NaN : acroTopSpeedMs;
+    }
+
+    /** SPEED: the stick's share (percent) that asks the hand limit at full travel; 100 with no limit; 0 while the top speed is unknown. */
+    int acroPct() {
+        int hand = handLimitX10.getAsInt();
+        if (hand <= 0) return 100;
+        double top = acroTopMs.getAsDouble();
+        if (!(top > 0.1)) return 0; // not read: no throttle in SPEED (steering stays)
+        return (int) Math.max(1, Math.min(100, Math.floor(100 * hand / 36.0 * RoverDrive.CRUISE_SHARE / top)));
+    }
+
+    /**
+     * The MANUAL governor: a gain 0..1 on the forward throttle's travel from neutral - down while the GPS speed is above
+     * the hand limit ({@link #GOV_DOWN} a second per m/s over), up again below it less {@link #GOV_BAND}
+     * ({@link #GOV_UP} a second). It never adds throttle (gain at most 1), never goes below neutral (at least 0), never
+     * touches reverse. No GPS, no limit, not MANUAL: gain 1, off. No delay: the frame is built and sent as before, its
+     * throttle multiplied.
+     */
+    static final double GOV_DOWN = 1.2, GOV_UP = 0.8, GOV_BAND = 0.25;
+    private double govGain = 1;
+    private long govAt;
+    private boolean governing;
+
+    private int governed(int throttle, boolean manual, long now) {
+        double dt = govAt == 0 ? 0 : Math.min(0.2, (now - govAt) / 1000.0);
+        govAt = now;
+        int hand = handLimitX10.getAsInt();
+        double v = groundSpeedMs.getAsDouble();
+        if (!manual || hand <= 0 || Double.isNaN(v) || !gpsOk.getAsBoolean()) {
+            govGain = 1;
+            governing = false;
+            return throttle;
+        }
+        double lim = hand / 36.0;
+        if (v > lim) govGain = Math.max(0, govGain - dt * GOV_DOWN * Math.max(0.25, v - lim));
+        else if (v < lim - GOV_BAND) govGain = Math.min(1, govGain + dt * GOV_UP);
+        governing = govGain < 0.999;
+        if (throttle <= RoverRules.NEUTRAL_US) return throttle; // reverse and neutral: the pilot's
+        return RoverRules.NEUTRAL_US + (int) Math.round((throttle - RoverRules.NEUTRAL_US) * govGain);
+    }
+
+    /** The governor is easing the throttle off now (RoverDriveWire.FLAG_GOVERNOR). */
+    public synchronized boolean governing() {
+        return governing;
+    }
+
+    /** The governor's gain now (1: not easing). */
+    public synchronized double governorGain() {
+        return govGain;
     }
 
     static final int MODE_NONE = Integer.MIN_VALUE;
