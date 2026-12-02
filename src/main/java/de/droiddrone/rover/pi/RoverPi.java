@@ -221,6 +221,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         telemetry = new PiTelemetry(fc, VERSION);
         drive = new RoverDrive(o.stateDir);
         missions = new PiMissions(fc, telemetry, lock::locked, drive::autoCruiseMs);
+        missions.onNewRoute(drive::endContinue); // "continue without link" ends with its route (review 3, 7)
         InetAddress bind = o.bind;
         boolean tailscaleOnly = false;
         if (bind == null) {
@@ -398,7 +399,12 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
 
     /** A line for the Pi's log (the service's journal): what was refused and why, never per frame. */
     static void logLine(String line) {
-        System.out.println("RoverPi: " + line);
+        // never written on the caller's thread (the stick thread, inside a lock): one logging thread, in order (review 3, 10)
+        try {
+            LOG.execute(() -> System.out.println("RoverPi: " + line));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // never shut down
+        }
     }
 
     // ------------------------------------------------------------------ the parts (PiPart) and what the core gives them
