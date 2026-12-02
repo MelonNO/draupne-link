@@ -296,8 +296,90 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         } else {
             video = null;
         }
+        // other PCs' observer tiles (OBSERVE from outside the session: watchers, never a pilot) - with a camera only
+        de.droiddrone.rover.pi.video.ObserverTiles tiles = null;
+        if (video != null) {
+            tiles = new de.droiddrone.rover.pi.video.ObserverTiles(observeLink(), video.source(), video.smallOptions());
+            link.observe(tiles::onPacket);
+        }
         // builder N's parts: the Pi's health, the router's 4G, and with a camera the video extra, standby, overwatch, sleep
-        de.droiddrone.rover.pi.park.ParkJoin.join(this, video, gimbal, null);
+        de.droiddrone.rover.pi.park.ParkJoin.join(this, video, gimbal, tiles);
+    }
+
+    /** The parked part's entry of the last ROVER_STATE (RoverParkWire.EXTRA_PARK), null: none yet. */
+    private volatile byte[] parkEntry;
+
+    /** What the observer tiles are given: the link's key and port, the pilot's session, the Pixhawk's word, the park state. */
+    private de.droiddrone.rover.pi.video.ObserverTiles.Link observeLink() {
+        return new de.droiddrone.rover.pi.video.ObserverTiles.Link() {
+            @Override
+            public String key() {
+                return options.key;
+            }
+
+            @Override
+            public void sendTo(java.net.InetSocketAddress to, byte[] packet) {
+                link.sendTo(to, packet);
+            }
+
+            @Override
+            public boolean pilotConnected() {
+                return link.inSession();
+            }
+
+            @Override
+            public long pilotSilentMs() {
+                return link.pilotSilentMs();
+            }
+
+            @Override
+            public InetAddress lastPilotIp() {
+                return link.lastPilotIp();
+            }
+
+            @Override
+            public boolean disarmedKnown() {
+                return fc.disarmedKnown();
+            }
+
+            @Override
+            public boolean normalPower() {
+                int p = parkPower();
+                return p == de.droiddrone.rover.RoverParkWire.Park.NORMAL || p == de.droiddrone.rover.RoverParkWire.Park.STANDBY;
+            }
+
+            @Override
+            public boolean overwatching() {
+                return parkPower() == de.droiddrone.rover.RoverParkWire.Park.OVERWATCH;
+            }
+
+            @Override
+            public byte[] fcInfoPacket() {
+                de.droiddrone.common.FcInfo f = fc.fcInfo();
+                try {
+                    return f == null ? null : PiLink.fcInfoPacket(f);
+                } catch (IOException e) {
+                    return null;
+                }
+            }
+
+            @Override
+            public de.droiddrone.common.Observe.Position position() {
+                double[] p = telemetry.position();
+                if (p == null) return null;
+                double h = telemetry.headingDeg();
+                int flags = de.droiddrone.common.Observe.POS_VALID | de.droiddrone.common.Observe.POS_FROM_FC
+                        | (fc.armed() ? de.droiddrone.common.Observe.ARMED : 0) | (fc.alive() ? 0 : de.droiddrone.common.Observe.ARMED_UNKNOWN);
+                return new de.droiddrone.common.Observe.Position(flags, p[0], p[1], 0, (int) Math.min(255, p[2] / 1000),
+                        Double.isNaN(h) ? Double.NaN : h, Double.NaN, -1, -1, 0);
+            }
+        };
+    }
+
+    /** The parked rover's power state from the last ROVER_STATE (RoverParkWire.Park.*); NORMAL when none came yet. */
+    private int parkPower() {
+        de.droiddrone.rover.RoverParkWire.Park p = de.droiddrone.rover.RoverParkWire.Park.decode(parkEntry);
+        return p == null ? de.droiddrone.rover.RoverParkWire.Park.NORMAL : p.power();
     }
 
     /** A line for the Pi's log (the service's journal): what was refused and why, never per frame. */
@@ -765,10 +847,10 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                     stateAt = now;
                     stateRound(now);
                     stateDue = false;
-                    link.sendToPilot(RoverWire.ROVER_STATE, state().encode());
+                    sendStateNow();
                 } else if (stateDue) {
                     stateDue = false;
-                    link.sendToPilot(RoverWire.ROVER_STATE, state().encode());
+                    sendStateNow();
                 }
             } catch (RuntimeException e) {
                 // the next tick
@@ -847,6 +929,13 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     /** The driving settings (tests, other parts). */
     public RoverDrive drive() {
         return drive;
+    }
+
+    /** The state thread: ROVER_STATE filled and sent; the parked part's entry kept for the observer tiles. */
+    private void sendStateNow() {
+        RoverWire.State st = state();
+        parkEntry = st.extra(de.droiddrone.rover.RoverParkWire.EXTRA_PARK);
+        link.sendToPilot(RoverWire.ROVER_STATE, st.encode());
     }
 
     /** A ROVER_STATE now: the state thread sends it on its next round (within TICK_MS), the parts' entries filled there. */

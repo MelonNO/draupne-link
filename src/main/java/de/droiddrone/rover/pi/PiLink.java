@@ -69,6 +69,13 @@ public final class PiLink implements AutoCloseable {
         void handle(byte[] data, int off, int len);
     }
 
+    /** OBSERVE / OBSERVE_STOP from another PC's observer tile, with its address (keyed, past the Tailscale filter). */
+    @FunctionalInterface
+    public interface Observer {
+        /** @return true: taken (the packet is the observation's) */
+        boolean onPacket(byte[] data, int len, InetSocketAddress from);
+    }
+
     /** The pilot's stick frames and session starts. */
     public interface Sticks {
         void frame(short[] channels, int count, long nowMs);
@@ -129,6 +136,7 @@ public final class PiLink implements AutoCloseable {
     private volatile BooleanSupplier disarmed = () -> false;
     private volatile Sticks sticks;
     private volatile NameSource names;
+    private volatile Observer observer;
     private Thread receiver, sessionThread;
 
     /**
@@ -165,6 +173,37 @@ public final class PiLink implements AutoCloseable {
     public PiLink names(NameSource n) {
         names = n;
         return this;
+    }
+
+    /**
+     * Where OBSERVE (0x50) and OBSERVE_STOP (0x52) go (null: dropped). They never reach the session: an observer is a
+     * watcher of its own, never a session, never a pilot - its stick frames, commands and SETs go the way of any
+     * session-less packet (the session gate drops them).
+     */
+    public PiLink observe(Observer o) {
+        observer = o;
+        return this;
+    }
+
+    /** A whole packet from the link's port to there (the observers' answers and pictures). False: not sent. */
+    public boolean sendTo(InetSocketAddress to, byte[] packet) {
+        if (to == null || packet == null || packet.length == 0 || !open) return false;
+        try {
+            socket.send(new DatagramPacket(packet, packet.length, to));
+            return true;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** ms since the pilot's session was last heard (SessionGate's count; large: none). */
+    public long pilotSilentMs() {
+        return gate.silentMs(now());
+    }
+
+    /** The address of the PC the rover last had a session with, or null. */
+    public InetAddress lastPilotIp() {
+        return lastPcIp;
     }
 
     /** A handler for the pilot session's packets of this id (several may listen to one id). */
@@ -353,6 +392,12 @@ public final class PiLink implements AutoCloseable {
                 InetAddress from = p.getAddress();
                 if (tailscaleOnly && !TailscaleOnly.peer(from)) continue;
                 byte[] d = java.util.Arrays.copyOf(p.getData(), len);
+                if (d[0] == de.droiddrone.common.Observe.OBSERVE || d[0] == de.droiddrone.common.Observe.STOP) {
+                    Observer o = observer;
+                    String k = de.droiddrone.common.Observe.keyOf(d, len);
+                    if (o != null && key.equals(k)) o.onPacket(d, len, new InetSocketAddress(from, p.getPort()));
+                    continue; // never a session's
+                }
                 if (d[0] == PacketIds.NAME_QUERY || d[0] == PacketIds.NAME_ASSIGN) {
                     answerName(d, len, from, p.getPort());
                     continue;
