@@ -96,6 +96,12 @@ public final class VirtualRoverCamera implements AutoCloseable {
     }
 
     private volatile long lastPictureNs;
+    private volatile double workMsAvg;
+
+    /** Drawing and encoding a picture, ms (a running mean): the delay this camera adds before the Pi's sender. */
+    public double workMsAvg() {
+        return workMsAvg;
+    }
 
     /** Pictures drawn and encoded so far. */
     public long frames() {
@@ -123,6 +129,7 @@ public final class VirtualRoverCamera implements AutoCloseable {
                 }
                 if (encoder == null) encoder = new H264Encoder(width, height, fps, bitRate, Integer.MAX_VALUE / 4);
                 drawing = true;
+                long t0 = System.nanoTime();
                 VirtualArduRover.Snapshot s = fc.snapshot();
                 draw(s);
                 boolean key = wantKey || sinceKey >= fps * 2; // the camera's own key frame every 2 s
@@ -137,6 +144,8 @@ public final class VirtualRoverCamera implements AutoCloseable {
                 }
                 frames++;
                 lastPictureNs = System.nanoTime();
+                double ms = (lastPictureNs - t0) / 1e6;
+                workMsAvg = workMsAvg == 0 ? ms : workMsAvg * 0.95 + ms * 0.05;
                 next += periodNs;
                 long wait = next - System.nanoTime();
                 if (wait > 0) Thread.sleep(wait / 1_000_000L, (int) (wait % 1_000_000L));
