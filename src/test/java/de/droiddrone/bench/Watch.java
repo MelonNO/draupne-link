@@ -25,6 +25,22 @@ public final class Watch implements AutoCloseable {
 
     /** The window not answering for longer than this is a freeze the pilot sees. */
     public static final long FREEZE_MS = 500;
+    /**
+     * 2026-12-02: the Swing thread is looked at (stack, every thread to a file) after this long without an answer -
+     * FREEZE_MS, or less for a hunt (-Dbench.lookMs=150 / BENCH_LOOK_MS): what is slower than that is written down,
+     * and only what reaches FREEZE_MS counts as a problem.
+     */
+    static final long LOOK_MS = lookMs();
+
+    private static long lookMs() {
+        String v = System.getProperty("bench.lookMs");
+        if (v == null || v.isBlank()) v = System.getenv("BENCH_LOOK_MS");
+        try {
+            return v == null || v.isBlank() ? FREEZE_MS : Math.max(50, Math.min(FREEZE_MS, Long.parseLong(v.trim())));
+        } catch (NumberFormatException e) {
+            return FREEZE_MS;
+        }
+    }
 
     private final List<Problem> problems = new CopyOnWriteArrayList<>();
     private final Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler();
@@ -54,21 +70,91 @@ public final class Watch implements AutoCloseable {
             SwingUtilities.invokeLater(ran::countDown);
             try {
                 String stack = null;
-                if (!ran.await(FREEZE_MS, TimeUnit.MILLISECONDS)) {
+                StringBuilder samples = null;
+                String dump = null;
+                if (!ran.await(LOOK_MS, TimeUnit.MILLISECONDS)) {
                     stack = swingStack(); // what it is doing while it does not answer
-                    ran.await(60, TimeUnit.SECONDS);
+                    // 2026-12-02 (the rover walk's "window frozen" with no app frame in it): every thread, with the locks
+                    // each holds and waits for - and the Swing thread sampled every 50 ms until it answers
+                    dump = allThreads();
+                    samples = new StringBuilder();
+                    String lastTop = null;
+                    while (!ran.await(50, TimeUnit.MILLISECONDS)) {
+                        String top = swingTop();
+                        if (!top.equals(lastTop)) samples.append(NL).append("  +").append((System.nanoTime() - t0) / 1_000_000).append(" ms:").append(top);
+                        lastTop = top;
+                        if ((System.nanoTime() - t0) / 1_000_000 > 60_000) break;
+                    }
                 }
                 long lag = (System.nanoTime() - t0) / 1_000_000;
+                String where = dump != null && running && freezesCount ? writeFreeze(lag, stack, samples, dump) : null;
+                if (where != null) stack = " (" + where + ")" + stack;
                 if (lag > maxLagMs) maxLagMs = lag;
                 // Windows' own file dialog takes 0.3 to 0.6 s to come up (its folders, its pictures, the window itself): not
                 // the app's to shorten, and no freeze of a flight - up to 1.5 s of it is let pass (F-030)
                 boolean fileDialog = stack != null && (stack.contains("javax.swing.JFileChooser.") || stack.contains("sun.awt.shell.")) && lag < 1500;
-                if (stack != null && running && freezesCount && !fileDialog) problems.add(new Problem(System.currentTimeMillis(), "window frozen " + lag + " ms", stack));
+                if (stack != null && lag >= FREEZE_MS && running && freezesCount && !fileDialog) problems.add(new Problem(System.currentTimeMillis(), "window frozen " + lag + " ms", stack));
                 Thread.sleep(100);
             } catch (InterruptedException e) {
                 return;
             }
         }
+    }
+
+    private static final String NL = System.lineSeparator();
+
+    /** The freeze's evidence to a file in the run's folder (freeze-HHmmss-SSS.txt): its wall time, the samples, every thread. */
+    private static String writeFreeze(long lag, String stack, StringBuilder samples, String dump) {
+        try {
+            String at = new java.text.SimpleDateFormat("HHmmss-SSS").format(new java.util.Date());
+            java.nio.file.Path f = Sandbox.runRoot().resolve("freeze-" + at + ".txt");
+            String text = "window frozen " + lag + " ms, answered at " + new java.text.SimpleDateFormat("HH:mm:ss.SSS").format(new java.util.Date())
+                    + NL + "Swing thread at " + LOOK_MS + " ms:" + stack + NL + NL + "Swing thread sampled every 50 ms after that (changes only):" + samples
+                    + NL + NL + "Every thread at " + LOOK_MS + " ms:" + NL + dump;
+            java.nio.file.Files.writeString(f, text, java.nio.charset.StandardCharsets.UTF_8);
+            return "ended " + new java.text.SimpleDateFormat("HH:mm:ss.SSS").format(new java.util.Date()) + ", every thread in " + f.getFileName();
+        } catch (Exception e) {
+            return "ended " + new java.text.SimpleDateFormat("HH:mm:ss.SSS").format(new java.util.Date()); // the problem itself is in the list anyway
+        }
+    }
+
+    /** The Swing thread's top frames and its first frame of the app's (a sample). */
+    private static String swingTop() {
+        for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
+            if (!e.getKey().getName().startsWith("AWT-EventQueue")) continue;
+            StringBuilder s = new StringBuilder();
+            StackTraceElement[] st = e.getValue();
+            for (int i = 0; i < Math.min(6, st.length); i++) s.append(NL).append("      at ").append(st[i]);
+            for (StackTraceElement f : st) {
+                if (f.getClassName().startsWith("de.droiddrone.")) {
+                    s.append(NL).append("      (app) ").append(f);
+                    break;
+                }
+            }
+            return s.toString();
+        }
+        return " (no Swing thread)";
+    }
+
+    /** Every thread: its state, the lock it waits for and who holds it, the monitors and locks it holds, its whole stack. */
+    static String allThreads() {
+        StringBuilder s = new StringBuilder();
+        for (java.lang.management.ThreadInfo t : ManagementFactory.getThreadMXBean().dumpAllThreads(true, true)) {
+            s.append('"').append(t.getThreadName()).append("\" ").append(t.getThreadState());
+            if (t.getLockName() != null) s.append(" on ").append(t.getLockName());
+            if (t.getLockOwnerName() != null) s.append(" held by \"").append(t.getLockOwnerName()).append('"');
+            s.append(NL);
+            StackTraceElement[] st = t.getStackTrace();
+            for (int i = 0; i < st.length; i++) {
+                s.append("    at ").append(st[i]).append(NL);
+                for (java.lang.management.MonitorInfo m : t.getLockedMonitors()) {
+                    if (m.getLockedStackDepth() == i) s.append("      - locked ").append(m).append(NL);
+                }
+            }
+            for (java.lang.management.LockInfo l : t.getLockedSynchronizers()) s.append("    - holds ").append(l).append(NL);
+            s.append(NL);
+        }
+        return s.toString();
     }
 
     private static String swingStack() {

@@ -64,7 +64,9 @@ class RoverWalkScenario {
     private long t0;
 
     private void step(AppRig rig, String text) {
-        String line = String.format(java.util.Locale.ROOT, "%6.1f s  %s", (System.currentTimeMillis() - t0) / 1000.0, text);
+        long wall = System.currentTimeMillis();
+        String line = String.format(java.util.Locale.ROOT, "%6.1f s  %s  %s", (wall - t0) / 1000.0,
+                new java.text.SimpleDateFormat("HH:mm:ss.SSS").format(new java.util.Date(wall)), text);
         steps.add(line);
         rig.film.remark(line);
     }
