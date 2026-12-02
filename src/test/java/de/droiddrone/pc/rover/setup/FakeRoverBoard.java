@@ -1,0 +1,340 @@
+package de.droiddrone.pc.rover.setup;
+
+import com.MAVLink.MAVLinkPacket;
+import com.MAVLink.Parser;
+import com.MAVLink.common.msg_command_ack;
+import com.MAVLink.common.msg_command_long;
+import com.MAVLink.common.msg_file_transfer_protocol;
+import com.MAVLink.common.msg_param_request_list;
+import com.MAVLink.common.msg_param_request_read;
+import com.MAVLink.common.msg_param_set;
+import com.MAVLink.common.msg_param_value;
+import com.MAVLink.common.msg_statustext;
+import com.MAVLink.minimal.msg_heartbeat;
+import de.droiddrone.pc.setup.ardu.MavSession;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * A made-up ArduRover 4.7 Pixhawk on the far end of a {@link MavSession.Wire}, for the rover setup's tests: a rover's
+ * heartbeat (MAV_TYPE 10), a factory-fresh parameter list (RoverBoards) whose hidden groups show once their enable is
+ * written - the network's addresses only after a restart, as may be on the real board - parameter reads and writes,
+ * commands answered (and kept), MAVLink FTP on a folder tree in memory, and the switch script's lines. Names and
+ * numbers are made up or ArduPilot's own; no real board is touched.
+ */
+public final class FakeRoverBoard implements MavSession.Wire {
+    public final Map<String, Float> params = new ConcurrentHashMap<>();
+    private final List<String> order = new CopyOnWriteArrayList<>();
+    public final List<float[]> commands = new CopyOnWriteArrayList<>();
+    /** Answers to COMMAND_LONG by command (default 0 = accepted). */
+    public final Map<Integer, Integer> results = new ConcurrentHashMap<>();
+    /** The card: path -> bytes; folders as path -> null. */
+    public final Map<String, byte[]> files = new ConcurrentHashMap<>();
+    public final List<String> folders = new CopyOnWriteArrayList<>();
+    public volatile boolean armed;
+    public volatile int sysId = 1, mavType = 10;
+    public volatile int sets, restarts;
+    /** A parameter that keeps its value whatever is set. */
+    public volatile String stuck;
+    /** The scripts the board runs now (names), and whether the scripts start at all (SCR_ENABLE read at the start). */
+    public final List<String> running = new CopyOnWriteArrayList<>();
+    private volatile boolean scripting;
+    private final BlockingQueue<byte[]> out = new LinkedBlockingQueue<>();
+    private final Parser parser = new Parser();
+    private volatile boolean closed;
+    private final Thread beat;
+    private final Map<String, Float> hidden = RoverBoards.hidden();
+
+    public FakeRoverBoard() {
+        for (Map.Entry<String, Float> e : RoverBoards.fresh().entrySet()) put(e.getKey(), e.getValue());
+        folders.add("/APM");
+        beat = new Thread(() -> {
+            while (!closed) {
+                emit(new msg_heartbeat(4, (short) mavType, (short) 3, (short) (armed ? 128 | 1 : 1), (short) 3, (short) 3, sysId, 1, true).pack());
+                tick();
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "fakeRoverBoard");
+        beat.setDaemon(true);
+        beat.start();
+    }
+
+    /** Ten times a second, after the heartbeat (the outputs' stream, later). */
+    void tick() {
+    }
+
+    private void put(String name, float v) {
+        if (!params.containsKey(name)) order.add(name);
+        params.put(name, v);
+    }
+
+    synchronized void emit(MAVLinkPacket p) {
+        out.add(p.encodePacket());
+    }
+
+    public void text(String t) {
+        emit(new msg_statustext((short) 6, t.getBytes(StandardCharsets.US_ASCII), 0, (short) 0, sysId, 1, true).pack());
+    }
+
+    /** A restart: what waits for one shows, the scripts start again if SCR_ENABLE is on. */
+    public void restart() {
+        restarts++;
+        if (on("NET_ENABLE")) for (Map.Entry<String, Float> e : RoverBoards.netAddressDefaults().entrySet()) if (!params.containsKey(e.getKey())) put(e.getKey(), e.getValue());
+        scripting = on("SCR_ENABLE");
+        startScripts();
+    }
+
+    private boolean on(String name) {
+        Float v = params.get(name);
+        return v != null && v != 0;
+    }
+
+    void startScripts() {
+        running.clear();
+        if (!scripting) return;
+        for (String f : files.keySet()) {
+            if (f.startsWith(SwitchScript.CARD_DIR + "/") && f.endsWith(".lua")) {
+                String n = f.substring(SwitchScript.CARD_DIR.length() + 1);
+                running.add(n);
+                if (n.equals(SwitchScript.NAME)) text(SwitchScript.READY);
+            }
+        }
+    }
+
+    @Override
+    public void write(byte[] data) throws java.io.IOException {
+        if (closed) throw new java.io.IOException("write failed");
+        for (byte b : data) {
+            MAVLinkPacket p = parser.mavlink_parse_char(b & 0xff);
+            if (p != null) handle(MavSession.pad(p));
+        }
+    }
+
+    void handle(MAVLinkPacket p) {
+        switch (p.msgid) {
+            case msg_param_request_list.MAVLINK_MSG_ID_PARAM_REQUEST_LIST -> {
+                List<String> names = new ArrayList<>(order);
+                for (int i = 0; i < names.size(); i++) value(names.get(i), i, names.size());
+            }
+            case msg_param_request_read.MAVLINK_MSG_ID_PARAM_REQUEST_READ -> {
+                msg_param_request_read r = new msg_param_request_read(p);
+                List<String> names = new ArrayList<>(order);
+                if (r.param_index >= 0) {
+                    if (r.param_index < names.size()) value(names.get(r.param_index), r.param_index, names.size());
+                } else if (params.containsKey(r.getParam_Id())) {
+                    value(r.getParam_Id(), names.indexOf(r.getParam_Id()), names.size());
+                }
+            }
+            case msg_param_set.MAVLINK_MSG_ID_PARAM_SET -> {
+                msg_param_set s = new msg_param_set(p);
+                String n = s.getParam_Id();
+                sets++;
+                if (!params.containsKey(n)) return; // ArduPilot says nothing for a name it hasn't
+                if (!n.equals(stuck)) params.put(n, s.param_value);
+                if (s.param_value != 0) { // an enable on: its group shows (the network's addresses after a restart)
+                    for (Map.Entry<String, Float> h : hidden.entrySet()) {
+                        String en = RoverPlan.shownBy(h.getKey());
+                        if (n.equals(en) || n.equals("NET_ENABLE") && en != null && en.startsWith("NET_")) {
+                            if (!params.containsKey(h.getKey())) put(h.getKey(), h.getValue());
+                        }
+                    }
+                }
+                List<String> names = new ArrayList<>(order);
+                value(n, names.indexOf(n), names.size());
+            }
+            case msg_command_long.MAVLINK_MSG_ID_COMMAND_LONG -> {
+                msg_command_long c = new msg_command_long(p);
+                commands.add(new float[]{c.command, c.param1, c.param2, c.param3, c.param4, c.param5, c.param6, c.param7});
+                int result = results.getOrDefault(c.command, 0);
+                emit(new msg_command_ack(c.command, (short) result, (short) 0, 0, (short) 255, (short) 190, sysId, 1, true).pack());
+                if (result == 0) command(c);
+            }
+            case msg_file_transfer_protocol.MAVLINK_MSG_ID_FILE_TRANSFER_PROTOCOL -> ftp(new msg_file_transfer_protocol(p));
+            default -> other(p);
+        }
+    }
+
+    /** An accepted command's effect. */
+    void command(msg_command_long c) {
+        if (c.command == SwitchScript.MAV_CMD_SCRIPTING && Math.round(c.param1) == SwitchScript.SCRIPTING_RESTART) startScripts();
+        if (c.command == 246 && Math.round(c.param1) == 1) restart();
+    }
+
+    /** Messages the skeleton doesn't take (overrides, later). */
+    void other(MAVLinkPacket p) {
+    }
+
+    // ------------------------------------------------------------------ MAVLink FTP
+
+    private final Map<Integer, String> sessions = new ConcurrentHashMap<>();
+    /** Requests answered (opcode each), for the tests. */
+    public final List<Integer> ftpOps = new CopyOnWriteArrayList<>();
+    /** Every n-th FTP answer lost on the way (0: none) - the client asks again. */
+    public volatile int dropFtpEvery;
+    private int ftpCount;
+
+    private void ftp(msg_file_transfer_protocol m) {
+        short[] pl = m.payload;
+        int seq = (pl[0] & 0xff) | (pl[1] & 0xff) << 8, session = pl[2] & 0xff, op = pl[3] & 0xff, size = pl[4] & 0xff;
+        long offset = (pl[8] & 0xffL) | (pl[9] & 0xffL) << 8 | (pl[10] & 0xffL) << 16 | (pl[11] & 0xffL) << 24;
+        byte[] data = new byte[size];
+        for (int i = 0; i < size && i < 239; i++) data[i] = (byte) pl[12 + i];
+        String path = new String(data, StandardCharsets.US_ASCII);
+        ftpOps.add(op);
+        byte[] reply;
+        int rSession = session;
+        boolean ack = true;
+        switch (op) {
+            case MavFtp.RESET, MavFtp.TERMINATE -> {
+                if (op == MavFtp.RESET) sessions.clear(); else sessions.remove(session);
+                reply = new byte[0];
+            }
+            case MavFtp.LIST -> {
+                if (!folders.contains(path)) {
+                    ack = false;
+                    reply = new byte[]{MavFtp.NOT_FOUND};
+                    break;
+                }
+                List<String> entries = new ArrayList<>();
+                for (String f : folders) if (parent(f).equals(path)) entries.add("D" + f.substring(path.length() + 1));
+                for (Map.Entry<String, byte[]> f : files.entrySet()) {
+                    if (parent(f.getKey()).equals(path)) entries.add("F" + f.getKey().substring(path.length() + 1) + "\t" + f.getValue().length);
+                }
+                java.util.Collections.sort(entries);
+                if (offset >= entries.size()) {
+                    ack = false;
+                    reply = new byte[]{MavFtp.EOF};
+                    break;
+                }
+                StringBuilder sb = new StringBuilder();
+                for (int i = (int) offset; i < entries.size() && sb.length() + entries.get(i).length() + 1 < 239; i++) sb.append(entries.get(i)).append('\0');
+                reply = sb.toString().getBytes(StandardCharsets.US_ASCII);
+            }
+            case MavFtp.MKDIR -> {
+                if (folders.contains(path)) {
+                    ack = false;
+                    reply = new byte[]{MavFtp.FAIL_ERRNO, MavFtp.ERRNO_EXISTS};
+                } else if (!folders.contains(parent(path))) {
+                    ack = false;
+                    reply = new byte[]{MavFtp.FAIL_ERRNO, MavFtp.ERRNO_NOT_FOUND};
+                } else {
+                    folders.add(path);
+                    reply = new byte[0];
+                }
+            }
+            case MavFtp.CREATE -> {
+                if (!folders.contains(parent(path))) {
+                    ack = false;
+                    reply = new byte[]{MavFtp.FAIL_ERRNO, MavFtp.ERRNO_NOT_FOUND};
+                    break;
+                }
+                files.put(path, new byte[0]);
+                rSession = sessions.size() + 1;
+                sessions.put(rSession, path);
+                reply = new byte[0];
+            }
+            case MavFtp.OPEN_RO -> {
+                byte[] f = files.get(path);
+                if (f == null) {
+                    ack = false;
+                    reply = new byte[]{MavFtp.FAIL_ERRNO, MavFtp.ERRNO_NOT_FOUND};
+                    break;
+                }
+                rSession = sessions.size() + 1;
+                sessions.put(rSession, path);
+                reply = new byte[]{(byte) f.length, (byte) (f.length >> 8), (byte) (f.length >> 16), 0};
+            }
+            case MavFtp.WRITE -> {
+                String f = sessions.get(session);
+                byte[] old = files.get(f);
+                byte[] grown = java.util.Arrays.copyOf(old, Math.max(old.length, (int) offset + size));
+                System.arraycopy(data, 0, grown, (int) offset, size);
+                files.put(f, grown);
+                reply = new byte[0];
+            }
+            case MavFtp.READ -> {
+                byte[] f = files.get(sessions.get(session));
+                if (offset >= f.length) {
+                    ack = false;
+                    reply = new byte[]{MavFtp.EOF};
+                    break;
+                }
+                reply = java.util.Arrays.copyOfRange(f, (int) offset, (int) Math.min(f.length, offset + size));
+            }
+            case MavFtp.REMOVE -> {
+                if (files.remove(path) == null) {
+                    ack = false;
+                    reply = new byte[]{MavFtp.FAIL_ERRNO, MavFtp.ERRNO_NOT_FOUND};
+                } else {
+                    reply = new byte[0];
+                }
+            }
+            default -> {
+                ack = false;
+                reply = new byte[]{7};
+            }
+        }
+        if (dropFtpEvery > 0 && ++ftpCount % dropFtpEvery == 0) return; // lost: asked again with the same number
+        short[] r = new short[251];
+        int s = (seq + 1) & 0xffff;
+        r[0] = (short) (s & 0xff);
+        r[1] = (short) (s >> 8);
+        r[2] = (short) rSession;
+        r[3] = (short) (ack ? MavFtp.ACK : MavFtp.NAK);
+        r[4] = (short) reply.length;
+        r[5] = (short) op;
+        for (int i = 0; i < 4; i++) r[8 + i] = (short) (offset >> (8 * i) & 0xff);
+        for (int i = 0; i < reply.length; i++) r[12 + i] = (short) (reply[i] & 0xff);
+        emit(new msg_file_transfer_protocol((short) 0, (short) 255, (short) 190, r, sysId, 1, true).pack());
+    }
+
+    private static String parent(String path) {
+        int i = path.lastIndexOf('/');
+        return i <= 0 ? (i == 0 ? "/" : "") : path.substring(0, i);
+    }
+
+    private void value(String name, int index, int count) {
+        emit(new msg_param_value(params.get(name), count, index, id16(name), (short) 9, sysId, 1, true).pack());
+    }
+
+    private static byte[] id16(String name) {
+        byte[] id = new byte[16];
+        byte[] b = name.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(b, 0, id, 0, Math.min(16, b.length));
+        return id;
+    }
+
+    @Override
+    public int read(byte[] buf, int timeoutMs) {
+        if (closed) return -1;
+        byte[] chunk;
+        try {
+            chunk = out.poll(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            return 0;
+        }
+        if (chunk == null) return 0;
+        int n = Math.min(buf.length, chunk.length);
+        System.arraycopy(chunk, 0, buf, 0, n);
+        if (n < chunk.length) out.add(java.util.Arrays.copyOfRange(chunk, n, chunk.length));
+        return n;
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+        beat.interrupt();
+    }
+}

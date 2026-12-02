@@ -56,16 +56,19 @@ class RoverSetupSitlTest {
      * on Windows, and RoverSitl refuses a port in use.
      */
     static RoverSitl start(List<String> defaults) throws Exception {
-        long end = System.currentTimeMillis() + 20_000;
-        while (System.currentTimeMillis() < end) {
-            try (java.net.Socket s = new java.net.Socket()) {
-                s.connect(new java.net.InetSocketAddress("127.0.0.1", RoverSitl.consolePort(INSTANCE)), 300);
-            } catch (java.io.IOException free) {
-                return RoverSitl.start(INSTANCE, defaults);
-            }
-            Thread.sleep(500);
+        if (!de.droiddrone.testing.Waits.until(() -> !answers(RoverSitl.consolePort(INSTANCE)), 20_000)) {
+            throw new java.io.IOException("instance " + INSTANCE + " still in use");
         }
-        throw new java.io.IOException("instance " + INSTANCE + " still in use");
+        return RoverSitl.start(INSTANCE, defaults);
+    }
+
+    private static boolean answers(int tcp) {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", tcp), 300);
+            return true;
+        } catch (java.io.IOException e) {
+            return false;
+        }
     }
 
     /** Names the setup pages read or write besides the plan: calibration, the outputs page, the stick map. */
