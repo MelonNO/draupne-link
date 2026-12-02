@@ -224,7 +224,10 @@ public final class RoverDriving {
      * click to the autofocus (builder L's call, given by {@link #focusAction}). No photo, no record button any more.
      */
     private void camera(PadReading r) {
-        if (r.pressed(PadButtons.Act.CAM_BACK)) cam.lookBack();
+        if (r.pressed(PadButtons.Act.CAM_BACK)) { // LOOK BACK lets go of a tracked target at once (builder T)
+            de.droiddrone.pc.rover.track.RoverTracking.of(drive).release("LOOK BACK");
+            cam.lookBack();
+        }
         Runnable t = track, f = focus;
         if (r.pressed(PadButtons.Act.TRACK) && t != null) t.run();
         if (r.pressed(PadButtons.Act.AUTOFOCUS) && f != null) f.run();
