@@ -246,7 +246,14 @@ class RoverPiSitlTest {
                 radio = frame(1700, 1500, 2000);
                 Thread.sleep(1500);
                 assertFalse(armed, "ARM with the steering off centre");
-                assertTrue(pi.sticks().armRefusedOffCentre() >= 2);
+                // round 4, G's stand pass: a 10 % trigger (1550) is inside the old 50 us band, but the Pi would send it as
+                // a real throttle: ARM refused (armed in MANUAL it would creep at once)
+                radio = frame(1500, 1550, 1000);
+                Thread.sleep(300);
+                radio = frame(1500, 1550, 2000);
+                Thread.sleep(1500);
+                assertFalse(armed, "ARM with a 10 % trigger");
+                assertTrue(pi.sticks().armRefusedOffCentre() >= 3);
                 radio = frame(1500, 1500, 1000);
                 Thread.sleep(300);
                 long armAt = now();
@@ -309,8 +316,14 @@ class RoverPiSitlTest {
                 assertTrue(neutralMs <= 1500 && holdMs <= 1500, "neutral " + neutralMs + " ms, HOLD " + holdMs + " ms");
                 Thread.sleep(2000);
                 assertEquals(RoverRules.MODE_HOLD, mode, "no frames: it stays in HOLD");
-                radio = frame(1500, 1500, 2000);
+                // back with a 10 % trigger still held (G's stand pass): it stays in HOLD, no throttle, still armed
+                radio = frame(1500, 1550, 2000);
                 t = radio(pc);
+                Thread.sleep(2500);
+                assertEquals(RoverRules.MODE_HOLD, mode, "back with a 10 % trigger held: HOLD");
+                assertTrue(Math.abs(out3 - 1500) <= 5 && armed, "at rest and armed: throttle output " + out3 + ", armed " + armed);
+                say("d. back with a 10 % trigger held: HOLD 2.5 s, throttle output " + out3 + ", armed");
+                radio = frame(1500, 1500, 2000);
                 long backAt = now();
                 long backMs = timeUntil(backAt, () -> mode == RoverRules.MODE_MANUAL, 3000, "frames back centred: MANUAL by the Pi");
                 Thread.sleep(500);
