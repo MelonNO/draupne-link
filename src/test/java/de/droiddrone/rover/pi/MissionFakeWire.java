@@ -55,13 +55,47 @@ final class MissionFakeWire implements MavSession.Wire {
         gpsThread.start();
     }
 
+    /** DO_REPOSITION as ArduRover 4.7.3 answers it (builder I, SITL): COMMAND_LONG unsupported; COMMAND_INT enters GUIDED, then FAILED with a positive speed. */
+    final List<com.MAVLink.common.msg_command_int> repositions = new CopyOnWriteArrayList<>();
+
     @Override
     public void write(byte[] data) throws java.io.IOException {
-        rover.write(data);
+        // DO_REPOSITION is answered here, as the real one does, not by the plain fake (which accepts any COMMAND_LONG)
+        java.io.ByteArrayOutputStream rest = new java.io.ByteArrayOutputStream();
+        Parser one = new Parser();
+        int start = 0;
+        for (int i = 0; i < data.length; i++) {
+            MAVLinkPacket q = one.mavlink_parse_char(data[i] & 0xff);
+            if (q == null) continue;
+            q = MavSession.pad(q);
+            boolean repo = q.msgid == com.MAVLink.common.msg_command_long.MAVLINK_MSG_ID_COMMAND_LONG
+                    && new com.MAVLink.common.msg_command_long(q).command == 192;
+            if (!repo) rest.write(data, start, i + 1 - start);
+            else {
+                rover.fromPi.add(q);
+                rover.fromPiAt.add(new long[]{FcLink.now()});
+                rover.out(new com.MAVLink.common.msg_command_ack(192, (short) 3, (short) 0, 0, (short) 255, (short) 1, FakeArduRover.SYSID, 1, true).pack());
+            }
+            start = i + 1;
+        }
+        if (start < data.length) rest.write(data, start, data.length - start);
+        byte[] forward = rest.toByteArray();
+        if (forward.length > 0) rover.write(forward);
         for (byte b : data) {
             MAVLinkPacket p = parser.mavlink_parse_char(b & 0xff);
             if (p == null) continue;
             p = MavSession.pad(p);
+            if (p.msgid == com.MAVLink.common.msg_command_int.MAVLINK_MSG_ID_COMMAND_INT) {
+                com.MAVLink.common.msg_command_int c = new com.MAVLink.common.msg_command_int(p);
+                if (c.command == 192) {
+                    repositions.add(c);
+                    rover.mode = 15; // it enters GUIDED first
+                    rover.heartbeat();
+                    int result = c.param1 > 0 ? 4 : 0; // then a positive speed: FAILED
+                    rover.out(new com.MAVLink.common.msg_command_ack(192, (short) result, (short) 0, 0, (short) 255, (short) 1, FakeArduRover.SYSID, 1, true).pack());
+                }
+                continue;
+            }
             switch (p.msgid) {
                 case com.MAVLink.common.msg_param_set.MAVLINK_MSG_ID_PARAM_SET -> { // as ArduPilot: kept, answered with its PARAM_VALUE
                     com.MAVLink.common.msg_param_set ps = new com.MAVLink.common.msg_param_set(p);

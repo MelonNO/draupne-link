@@ -1356,8 +1356,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     static final int CMD_DO_CHANGE_SPEED = 178;
 
     /**
-     * A COMMAND_LONG / COMMAND_INT DO_CHANGE_SPEED or DO_REPOSITION whose speed is above the self-driving limit (or not a
-     * number), as a new message with the limit's speed (sent as the Pi's); null: the frame goes as it came.
+     * A COMMAND_LONG / COMMAND_INT DO_CHANGE_SPEED or DO_REPOSITION whose speed is above the self-driving speed, as a new
+     * message with that speed (sent as the Pi's); DO_CHANGE_SPEED not a number: that speed; DO_REPOSITION not a number:
+     * -1, no speed (the rover drives at WP_SPEED). Null: the frame goes as it came.
      */
     com.MAVLink.MAVLinkPacket tunnelCapped(byte[] f, int off, int len) {
         int id = MavTunnel.msgId(f, off, len);
@@ -1371,14 +1372,16 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         if (id == 76) {
             com.MAVLink.common.msg_command_long c = new com.MAVLink.common.msg_command_long(p);
             if (c.command == CMD_DO_CHANGE_SPEED && (c.param2 > cap || Float.isNaN(c.param2))) c.param2 = cap;
-            else if (c.command == CMD_DO_REPOSITION && (c.param1 > cap || Float.isNaN(c.param1))) c.param1 = cap;
+            else if (c.command == CMD_DO_REPOSITION && Float.isNaN(c.param1)) c.param1 = -1; // no speed: WP_SPEED, under the limit
+            else if (c.command == CMD_DO_REPOSITION && c.param1 > cap) c.param1 = cap;
             else return null;
             c.isMavlink2 = true;
             return c.pack();
         }
         com.MAVLink.common.msg_command_int c = new com.MAVLink.common.msg_command_int(p);
         if (c.command == CMD_DO_CHANGE_SPEED && (c.param2 > cap || Float.isNaN(c.param2))) c.param2 = cap;
-        else if (c.command == CMD_DO_REPOSITION && (c.param1 > cap || Float.isNaN(c.param1))) c.param1 = cap;
+        else if (c.command == CMD_DO_REPOSITION && Float.isNaN(c.param1)) c.param1 = -1; // no speed (a speed of NaN: FAILED in 4.7.3)
+        else if (c.command == CMD_DO_REPOSITION && c.param1 > cap) c.param1 = cap; // ArduRover 4.7.3 FAILs any positive speed (I, SITL)
         else return null;
         c.isMavlink2 = true;
         return c.pack();
