@@ -32,12 +32,12 @@ class RoverCalibrationWindowTest {
             try {
                 t.radio(d);
                 assertEquals(RoverControlsDialog.Mode.RADIO, d.mode());
-                assertEquals("Check and save", d.titleText(), "opens on its last page");
+                assertEquals("CHECK AND SAVE", d.titleText(), "opens on its last page");
                 assertTrue(d.calibrateOffered());
                 assertFalse(t.driving.learning(), "nothing learnt by opening it");
                 d.calibrate();
                 assertTrue(t.driving.learning());
-                assertEquals("Steer right", d.titleText());
+                assertEquals("STEER RIGHT", d.titleText());
                 assertEquals(1500, t.radio(d).frame()[3], "R4-5: a centred frame first");
                 t.axes[0] = 1f;
                 assertNull(t.radio(d).frame(), "no frames while it learns");
@@ -59,7 +59,7 @@ class RoverCalibrationWindowTest {
                 d.nextStep(false);
                 d.nextStep(false);
                 assertTrue(t.driving.learning(), "CALIBRATE goes on into the switches: still no frames");
-                assertEquals("Front diff switch", d.titleText());
+                assertEquals("FRONT DIFF SWITCH", d.titleText());
                 t.radio(d);
                 t.axes[6] = 0.3f; // half way: not held yet
                 t.radio(d);
@@ -70,11 +70,11 @@ class RoverCalibrationWindowTest {
                 d.nextStep(true);
                 d.nextStep(false); // rear diff
                 d.nextStep(false); // lights
-                assertEquals("STOP control", d.titleText());
+                assertEquals("STOP CONTROL", d.titleText());
                 assertTrue(t.driving.learning());
                 d.nextStep(false);
                 assertFalse(t.driving.learning(), "done: the radio may drive again");
-                assertEquals("Check and save", d.titleText());
+                assertEquals("CHECK AND SAVE", d.titleText());
                 assertTrue(d.switchesText().contains("FRONT DIFF axis 7"), d.switchesText());
                 t.radio(d);
                 assertFalse(d.saveEnabled(), "ARM reads ARMED: no FINISH");
@@ -102,7 +102,7 @@ class RoverCalibrationWindowTest {
                 d.calibrate();
                 assertFalse(t.driving.learning(), "no word from the rover: no steps");
                 assertTrue(d.promptText().startsWith("LEARN: no word from the rover"), d.promptText());
-                assertEquals("Check and save", d.titleText());
+                assertEquals("CHECK AND SAVE", d.titleText());
             } finally {
                 d.dispose();
             }
@@ -161,7 +161,7 @@ class RoverCalibrationWindowTest {
             RoverControlsDialog d = new RoverControlsDialog(null, s, null);
             try {
                 assertEquals(RoverControlsDialog.Mode.PAD, d.mode());
-                assertEquals("Check and save", d.titleText());
+                assertEquals("CHECK AND SAVE", d.titleText());
                 assertTrue(d.padWizard().isEmpty(), "nothing saved: nothing to show yet");
                 s.refused = "disarm the rover first";
                 d.startPadSteps();
@@ -170,7 +170,7 @@ class RoverCalibrationWindowTest {
                 s.refused = null;
                 d.startPadSteps();
                 assertTrue(s.learning, "no frames while the pad's steps run");
-                assertEquals("Steer right", d.titleText());
+                assertEquals("STEER RIGHT", d.titleText());
                 PadState r = PadState.rest();
                 hold(d, s, r.with(PadState.LEFT_X, 1f), 500);
                 hold(d, s, r.with(PadState.LEFT_X, -1f), 500);
@@ -189,7 +189,7 @@ class RoverCalibrationWindowTest {
                     hold(d, s, r, 40);
                 }
                 assertFalse(s.learning, "done: the pad may drive again");
-                assertEquals("Check and save", d.titleText());
+                assertEquals("CHECK AND SAVE", d.titleText());
                 assertTrue(d.padWizard().allPass(), d.padWizard().verdicts().toString());
                 d.saveAll();
             } finally {
@@ -201,7 +201,7 @@ class RoverCalibrationWindowTest {
         SwingUtilities.invokeAndWait(() -> {
             RoverControlsDialog again = new RoverControlsDialog(null, new PadOnly(settings), null);
             try {
-                assertEquals("Check and save", again.titleText(), "opened again: on the check");
+                assertEquals("CHECK AND SAVE", again.titleText(), "opened again: on the check");
                 assertTrue(again.padWizard().isCheckingSaved());
                 assertFalse(again.padWizard().isEmpty(), "showing what was saved");
                 again.saveAll();

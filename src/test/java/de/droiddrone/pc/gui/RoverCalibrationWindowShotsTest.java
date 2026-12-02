@@ -141,4 +141,30 @@ class RoverCalibrationWindowShotsTest {
         shoot(d[0], dir.resolve("M-cal-tx16s-check.png"));
         SwingUtilities.invokeAndWait(() -> d[0].dispose());
     }
+
+    /** The drone's TX16S calibration as it opens now (round 4): on Check and save with the saved calibration, CALIBRATE offered. */
+    @Test
+    void theDronesOpensOnTheCheck() throws Exception {
+        Path dir = RoverCalibrationShotsTest.dir();
+        SwingUtilities.invokeAndWait(Theme::install);
+        de.droiddrone.pc.Joystick.Info radio = new de.droiddrone.pc.Joystick.Info(2, "EdgeTX Radiomaster TX16S Joystick", "tx");
+        float[] axes = new float[8];
+        axes[0] = 0.4f;
+        axes[2] = -0.6f;
+        de.droiddrone.pc.Joystick.State st = new de.droiddrone.pc.Joystick.State(axes, new boolean[24]);
+        de.droiddrone.pc.JoystickService service = new de.droiddrone.pc.JoystickService("", 50) {
+            @Override
+            public Snapshot getSnapshot() {
+                return new Snapshot(java.util.List.of(radio), radio, st);
+            }
+        };
+        CalibrationDialog[] d = {null};
+        SwingUtilities.invokeAndWait(() -> {
+            d[0] = CalibrationDialog.forTests(service, radio, st, new de.droiddrone.pc.setup.ModeSwitch.Purpose[0],
+                    CalibrationCheckFirstTest.SAVED, CalibrationCheckFirstTest.CAL);
+            d[0].tickForTests();
+        });
+        shoot(d[0], dir.resolve("M-cal-drone-check-first.png"));
+        SwingUtilities.invokeAndWait(() -> d[0].dispose());
+    }
 }

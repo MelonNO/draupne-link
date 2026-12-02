@@ -701,7 +701,7 @@ final class RoverControlsDialog extends JDialog {
         PadCalibrationWizard.Step st = padWizard.step();
         progress.setProgress(padWizard.stepIndex(), PadCalibrationWizard.stepCount());
         stepCounter.setText("STEP " + (padWizard.stepIndex() + 1) + " OF " + PadCalibrationWizard.stepCount());
-        title.setText(st.title());
+        title.setText(st.title().toUpperCase(Locale.ROOT)); // as the drone's
         if (checking) {
             prompt.setText(padWizard.isEmpty() ? "Not calibrated yet: CALIBRATE takes you through each control."
                     : padLearnt ? "Move every stick, trigger and button: each must follow. Then FINISH."
@@ -762,13 +762,13 @@ final class RoverControlsDialog extends JDialog {
         progress.setProgress(radioIndex(), radioCount());
         stepCounter.setText("STEP " + (radioIndex() + 1) + " OF " + radioCount());
         if (checking) {
-            title.setText("Check and save");
+            title.setText("CHECK AND SAVE");
             if (!prompt.getText().startsWith("LEARN:")) {
                 prompt.setText(working.complete() ? "Your calibration now. Move every control: it must follow. CALIBRATE if one does not, else FINISH."
                         : "Not calibrated yet: CALIBRATE takes you through each control.");
             }
         } else {
-            title.setText(RADIO_LOOK.get(current().name())[0]);
+            title.setText(RADIO_LOOK.get(current().name())[0].toUpperCase(Locale.ROOT));
             prompt.setText(current().prompt());
         }
         radioPicture();
