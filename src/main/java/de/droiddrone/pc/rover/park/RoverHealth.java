@@ -11,8 +11,9 @@ import java.util.Locale;
  * The rover's health in one short line for the OSD (builder G's hook: {@code RoverHealth.line(link.getRoverState())}),
  * read from ROVER_STATE's extras - the Pi's, the router's and the video's. Only what is worth a look: what is wrong
  * comes first and in capitals, the rest is terse. Empty when the rover sends none of it (an older Pi).
- * <p>Examples: {@code "PI UNDER-VOLTAGE · PI 71°C · 4G -97 dBm 4G · VIDEO SMALL 640x360 0.9 Mbit/s"},
- * {@code "PI 48°C · DISK 11 GB · 4G -85 dBm 4G 1.2 GB · VIDEO 1.5 Mbit/s"}.
+ * <p>Examples: {@code "PI UNDER-VOLTAGE · PI 71°C · mobile -97 dBm LTE · video SMALL 640x360 0.9 Mbit/s"},
+ * {@code "Pi 48°C · disk 11 GB · mobile -85 dBm LTE 1.2 GB · video 1.5 Mbit/s"}. The mobile network is never named by
+ * its generation (the pilot's word is "mobile network"; DocsTest): its radio, LTE or NR, is.
  */
 public final class RoverHealth {
     private RoverHealth() {}
@@ -41,17 +42,17 @@ public final class RoverHealth {
         RoverParkWire.Router r = RoverParkWire.Router.decode(s.extra(RoverParkWire.EXTRA_ROUTER));
         if (r != null) {
             if (r.has(RoverParkWire.Router.NO_CREDENTIALS)) {
-                ok.add("4G not read");
+                ok.add("mobile not read");
             } else if (r.has(RoverParkWire.Router.LOGIN_REFUSED)) {
-                bad.add("4G LOGIN REFUSED");
+                bad.add("ROUTER LOGIN REFUSED");
             } else if (!r.has(RoverParkWire.Router.READ_OK)) {
-                ok.add("4G ?");
+                ok.add("mobile ?");
             } else {
                 String sig = r.rsrp() != RoverParkWire.Router.NONE ? r.rsrp() + " dBm" : r.rssi() != RoverParkWire.Router.NONE ? r.rssi() + " dBm" : "?";
                 String used = gb(r.txMb() + r.rxMb());
-                String t = "4G " + sig + " " + RoverParkWire.Router.networkName(r.network()) + (used.isEmpty() ? "" : " " + used)
+                String t = "mobile " + sig + " " + RoverParkWire.Router.networkName(r.network()) + (used.isEmpty() ? "" : " " + used)
                         + (r.ageS() > 30 ? " (" + r.ageS() + " s old)" : "");
-                if (!r.has(RoverParkWire.Router.CONNECTED)) bad.add("4G DOWN");
+                if (!r.has(RoverParkWire.Router.CONNECTED)) bad.add("MOBILE NETWORK DOWN");
                 else ok.add(t);
             }
         }

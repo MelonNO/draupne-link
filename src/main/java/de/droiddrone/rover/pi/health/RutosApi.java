@@ -194,12 +194,12 @@ public final class RutosApi implements RouterApi {
                 nz(str(pick, "operator")), longOr(pick, "txbytes", -1), longOr(pick, "rxbytes", -1));
     }
 
-    /** "LTE", "4G (LTE)", "5G-NSA", "5G NSA", "5G-SA", "NR5G", "WCDMA", "HSPA+", "GSM", "EDGE" ... */
+    /** RutOS's conntype / ntype: "LTE" (also inside longer names), "5G-NSA", "5G NSA", "5G-SA", "NR5G", "WCDMA", "HSPA+", "GSM", "EDGE" ... */
     static int network(String t) {
         if (t == null) return RoverParkWire.Router.NET_UNKNOWN;
         String s = t.toUpperCase(Locale.ROOT);
         if (s.contains("5G") || s.contains("NR")) return s.contains("SA") && !s.contains("NSA") ? RoverParkWire.Router.NET_5G_SA : RoverParkWire.Router.NET_5G_NSA;
-        if (s.contains("LTE") || s.contains("4G")) return RoverParkWire.Router.NET_4G;
+        if (s.contains("LTE")) return RoverParkWire.Router.NET_4G;
         if (s.contains("WCDMA") || s.contains("UMTS") || s.contains("HSPA") || s.contains("HSDPA") || s.contains("3G")) return RoverParkWire.Router.NET_3G;
         if (s.contains("GSM") || s.contains("EDGE") || s.contains("GPRS") || s.contains("2G")) return RoverParkWire.Router.NET_2G;
         return RoverParkWire.Router.NET_UNKNOWN;

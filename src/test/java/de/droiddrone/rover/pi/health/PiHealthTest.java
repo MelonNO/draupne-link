@@ -103,7 +103,7 @@ class PiHealthTest {
                 | RoverParkWire.Router.UNPROVEN, -61, -97, -11, 8, RoverParkWire.Router.NET_4G, "Telia", 3, 400, 800).encode());
         s.extras.put(RoverParkWire.EXTRA_VIDEO, new RoverParkWire.Video(RoverParkWire.Video.PATH_SMALL, 910, 40, 640, 360, 30, 1000, 22,
                 0, 1480, 30).encode());
-        assertEquals("PI UNDER-VOLTAGE · PI THROTTLED · Pi 52°C · disk 11 GB · 4G -97 dBm 4G 1.2 GB · video SMALL 640x360 0.9 Mbit/s",
+        assertEquals("PI UNDER-VOLTAGE · PI THROTTLED · Pi 52°C · disk 11 GB · mobile -97 dBm LTE 1.2 GB · video SMALL 640x360 0.9 Mbit/s",
                 RoverHealth.line(s));
         s.piTempC = 78;
         s.extras.put(RoverParkWire.EXTRA_HEALTH, new RoverParkWire.Health(0, 500, 10, 7000, 3600).encode());
@@ -111,7 +111,7 @@ class PiHealthTest {
                 0, 0, 0, 0, 0, 2, 0, 0).encode());
         s.extras.put(RoverParkWire.EXTRA_ROUTER, new RoverParkWire.Router(RoverParkWire.Router.NO_CREDENTIALS, RoverParkWire.Router.NONE,
                 RoverParkWire.Router.NONE, RoverParkWire.Router.NONE, RoverParkWire.Router.NONE, 0, "", 0, 0, 0).encode());
-        assertEquals("DISK 500 MB · PI 78°C · NO CAMERA · 4G not read · video 1.5 Mbit/s · 2 watching", RoverHealth.line(s));
+        assertEquals("DISK 500 MB · PI 78°C · NO CAMERA · mobile not read · video 1.5 Mbit/s · 2 watching", RoverHealth.line(s));
     }
 
     @Test
