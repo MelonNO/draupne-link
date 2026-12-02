@@ -31,13 +31,20 @@ class RoverStandSitlTest {
     @TempDir
     Path state;
 
+    /** The SITL instance: DRAUPNE_SITL_INSTANCE when set (a builder's own one), else a free one of 44 - 47. */
+    static int instance() {
+        String e = System.getenv("DRAUPNE_SITL_INSTANCE");
+        if (e != null && e.matches("4[0-7]")) return Integer.parseInt(e);
+        return RoverPiSitlTest.freeInstance();
+    }
+
     @Test
     void aFullStandPassOnArduRover() throws Exception {
         Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
         List<String> params = RoverSitlExperiments.with(RoverSitlExperiments.RECOMMENDED,
                 "SERVO4_FUNCTION 0", "SERVO6_FUNCTION 0", "SERVO5_FUNCTION 0", "SERVO7_FUNCTION 0", "SERVO8_FUNCTION 0",
                 "SERVO9_FUNCTION 94", "SERVO10_FUNCTION 95", "SERVO11_FUNCTION 96", "SERVO12_FUNCTION 55");
-        try (RoverSitl sitl = RoverSitl.start(RoverPiSitlTest.freeInstance(), params, 1.0, List.of(), Map.of("toggles.lua", RoverPiSitlTest.TOGGLES_LUA))) {
+        try (RoverSitl sitl = RoverSitl.start(instance(), params, 1.0, List.of(), Map.of("toggles.lua", RoverPiSitlTest.TOGGLES_LUA))) {
             de.droiddrone.rover.pi.RoverPi.Options o = new de.droiddrone.rover.pi.RoverPi.Options();
             o.bind = LOOP;
             o.allowAnyNetwork = true; // loopback: tests and the bench only
@@ -48,7 +55,7 @@ class RoverStandSitlTest {
             OutputsConfig c = OutputsConfig.defaults();
             c.outputs[RoverWire.FRONT_DIFF] = new OutputsConfig.Output(3, 9, 1100, 1900);
             c.outputs[RoverWire.REAR_DIFF] = new OutputsConfig.Output(4, 10, 1100, 1900);
-            c.outputs[RoverWire.GEAR] = new OutputsConfig.Output(6, 11, 1100, 1900);
+            c.outputs[RoverWire.GEAR] = null; // round 4: no gear servo (the Pi refuses a config that names one)
             c.outputs[RoverWire.LIGHTS] = new OutputsConfig.Output(5, 12, 1100, 1900);
             o.outputs = c;
             java.nio.file.Files.writeString(state.resolve("rover-lock"), "unlocked");
