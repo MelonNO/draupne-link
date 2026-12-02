@@ -31,6 +31,14 @@ public final class RoverCamUi implements RoverUiPart {
 
     static final String SECTION = "CAMERA";
 
+    // ------------------------------------------------------------------ the movable OSD elements (round 3)
+
+    /** The pilot's three dials (yaw, pitch, roll), movable, sized and hidden in SETTINGS > OSD. */
+    @Override
+    public List<de.droiddrone.pc.rover.RoverOsdElement> osdElements() {
+        return RoverInstruments.elements();
+    }
+
     // ------------------------------------------------------------------ the pad menu
 
     @Override
