@@ -128,27 +128,6 @@ public final class RoverDriveOsd implements RoverUiPart {
         return drawn;
     }
 
-    /** LOCKED, large, top middle (until unlocked); the Menu / View ring comes right under it. Its own element (round 3). */
-    static void paintLocked(Graphics2D g, Rectangle picture) {
-        Graphics2D r = Theme.smooth((Graphics2D) g.create());
-        try {
-            // round 4: under the heading strip (a rover's heading number is below the strip now), above the status line
-            Rectangle b = lockedBox(picture);
-            float u = Math.max(18f, Math.min(56f, picture.height / 13f));
-            r.setFont(Theme.headingFont(u * 0.72f));
-            FontMetrics fm = r.getFontMetrics();
-            String w = "LOCKED";
-            r.setColor(new Color(0, 0, 0, 170));
-            r.fill(new RoundRectangle2D.Float(b.x, b.y, b.width, b.height, 10, 10));
-            r.setColor(Theme.ACCENT);
-            r.setStroke(new BasicStroke(Math.max(2f, u * 0.06f)));
-            r.draw(new RoundRectangle2D.Float(b.x, b.y, b.width, b.height, 10, 10));
-            r.drawString(w, b.x + (b.width - fm.stringWidth(w)) / 2f, b.y + b.height / 2f + (fm.getAscent() - fm.getDescent()) / 2f);
-        } finally {
-            r.dispose();
-        }
-    }
-
     /** The drive-line from above in a box of size u: front axle at the top, rear at the bottom, wheels, an X when locked. */
     static void drawDriveLine(Graphics2D r, float x, float y, float u, boolean frontX, boolean rearX, Color c) {
         float w = Math.max(1.5f, u * 0.09f);
@@ -205,60 +184,108 @@ public final class RoverDriveOsd implements RoverUiPart {
     /** One text line and its colour. */
     record Line(String text, Color color) {}
 
-    /** The right column's lines now. */
+    /**
+     * The right column's lines now - round 6: only what is not a warning (who drives when it is not the pad, the
+     * throttle limit for 3 s after a change, DRIVE BACK's setting); every warning and notice is in the warnings box.
+     */
     List<Line> lines(RoverDriving d, RoverWire.State s, long now) {
         List<Line> l = new ArrayList<>();
         DriveInput in = d.drive();
         RoverDriving.Use u = d.using();
-        // round 4: who drives only when it is not the pad (and a lost controller, always)
-        String who = u == RoverDriving.Use.KEYS ? "KEYS" : u == RoverDriving.Use.RADIO ? (d.radioPresent() ? "RADIO" : "NO RADIO")
-                : u == RoverDriving.Use.PAD ? (d.padPresent() ? null : "PAD LOST") : d.padPresent() ? null : "NO CONTROLLER";
-        if (who != null) l.add(new Line(who, who.startsWith("NO") || who.endsWith("LOST") ? Theme.BAD : Theme.TEXT));
-        if (s != null && s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) l.add(new Line("THROTTLE BLOCKED", Theme.BAD));
+        String who = u == RoverDriving.Use.KEYS ? "KEYS" : u == RoverDriving.Use.RADIO && d.radioPresent() ? "RADIO" : null;
+        if (who != null) l.add(new Line(who, OsdRenderer.WHITE));
         int limit = in.limitShown(now); // round 4: 3 s after a change, then gone
-        if (limit >= 0) l.add(new Line("THROTTLE " + limit + " %", Theme.TEXT));
+        if (limit >= 0) l.add(new Line("THROTTLE " + limit + " %", OsdRenderer.WHITE));
         RoverDriveWire.State dw = RoverDriveWire.State.of(s);
-        if (dw != null)
-            l.add(new Line("DRIVE BACK " + DriveSettings.waitWords(dw.waitS), DriveSettings.driveBackOn(dw) ? AMBER : Theme.MUTED));
+        if (dw != null && DriveSettings.driveBackOn(dw)) l.add(new Line("DRIVE BACK " + DriveSettings.waitWords(dw.waitS), OsdRenderer.WHITE));
+        return l;
+    }
+
+    /**
+     * Round 6 (the pilot: "combine all warning messages so they all follow the same style and locations ... if there are
+     * multiple at the same time they just stack"): every warning and notice of the rover, most serious first - NOT ARMED
+     * with how to arm, the link lost and its countdown, the battery, TILT, NO GPS, the self-driving's refusals (HOME: no
+     * position ...), THROTTLE BLOCKED, STOP NOT CONFIRMED, a lost controller, the refusals and notes (4 s), the keys let go.
+     * @param autoWarnings the self-driving's warning lines (builder I's), in its words
+     */
+    List<Line> warnings(RoverDriving d, RoverWire.State s, long now, List<String> autoWarnings) {
+        List<Line> l = new ArrayList<>();
+        DriveInput in = d.drive();
+        DriveInput.ArmHint hint = in.armHint(now);
+        if (hint != null) {
+            String[] w = hintWords(hint, in.armHintSource());
+            l.add(new Line(w[0], OsdRenderer.RED));
+            l.add(new Line(w[1].toUpperCase(java.util.Locale.ROOT), OsdRenderer.WHITE));
+        }
+        DriveSettings.Banner b = s != null ? DriveSettings.linkLoss(RoverDriveWire.State.of(s))
+                : DriveSettings.noLink(in.lastState(), in.lastStateAt(), now);
+        if (b == null && s == null) b = DriveSettings.noLink(in.lastState(), in.lastStateAt(), now);
+        if (b != null) l.add(new Line(b.text(), b.level() == DriveSettings.Level.ALARM ? OsdRenderer.RED : OsdRenderer.YELLOW));
         boolean beat = (System.currentTimeMillis() / BLINK_MS) % 2 == 0;
         for (RoverWarnings.Warning w : d.warnings().now(d.port().telemetry(), now)) // TILT past red: red and blinking
-            l.add(new Line(w.text(), w.blink() && !beat ? new Color(110, 30, 30) : w.level() == RoverWarnings.Level.ALARM ? Theme.BAD : Theme.WARN));
+            if (!w.blink() || beat) l.add(new Line(w.text(), w.level() == RoverWarnings.Level.ALARM ? OsdRenderer.RED : OsdRenderer.YELLOW));
+        if (autoWarnings != null) for (String a : autoWarnings) l.add(new Line(a, OsdRenderer.YELLOW));
+        if (s != null && s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) l.add(new Line("THROTTLE BLOCKED", OsdRenderer.RED));
         String alarm = in.alarm();
-        if (alarm != null) l.add(new Line(alarm, Theme.BAD));
+        if (alarm != null) l.add(new Line(alarm, OsdRenderer.RED));
+        RoverDriving.Use u = d.using();
+        if (u == RoverDriving.Use.PAD && !d.padPresent()) l.add(new Line("PAD LOST", OsdRenderer.RED));
+        else if (u == RoverDriving.Use.RADIO && !d.radioPresent()) l.add(new Line("NO RADIO", OsdRenderer.RED));
+        else if (u == null && !d.padPresent()) l.add(new Line("NO CONTROLLER", OsdRenderer.YELLOW));
         String refused = in.modeRefusal(now);
         if (refused == null) refused = in.refusal(now);
-        if (refused != null) l.add(new Line(refused, Theme.BAD));
-        String note = in.note(now); // ARM refused: ..., UNLOCK, STOP ... - for 4 s
-        if (note != null) l.add(new Line(note, note.contains("refused") || note.startsWith("No ") ? Theme.BAD : Theme.TEXT));
+        if (refused != null) l.add(new Line(refused, OsdRenderer.RED));
+        String note = in.note(now); // ARM refused: ..., ARM, CANCELLED ... - for 4 s
+        if (note != null && !note.equals(refused))
+            l.add(new Line(note, note.contains("refused") || note.startsWith("No ") || note.startsWith("NOT ") ? OsdRenderer.RED : OsdRenderer.WHITE));
         if (d.keys().on() && d.keys().doubt() != null && !d.keys().anyDown() && u == RoverDriving.Use.KEYS)
-            l.add(new Line("KEYS RELEASED: " + d.keys().doubt(), Theme.WARN));
+            l.add(new Line("KEYS RELEASED: " + d.keys().doubt(), OsdRenderer.YELLOW));
         return l;
+    }
+
+    /**
+     * Round 6: the warnings box - its lines stacked from the top of the box, each centred across it, in the base OSD's
+     * own text (round 5: the Betaflight OSD style - the OSD's value font, outlined, no tile); the Menu sign (\u2261)
+     * drawn. Clipped to the box. Nothing for no lines.
+     */
+    static void paintWarnings(Graphics2D g, java.awt.geom.Rectangle2D box, List<Line> lines, Rectangle picture) {
+        if (lines == null || lines.isEmpty() || box == null) return;
+        Graphics2D r = Theme.smooth((Graphics2D) g.create());
+        try {
+            r.clip(box.getBounds2D().createUnion(new java.awt.geom.Rectangle2D.Double(box.getX() - 2, box.getY() - 2, box.getWidth() + 4, box.getHeight() + 4)));
+            float unit = picture.height / 720f;
+            r.setFont(OsdRenderer.valueFont(unit));
+            FontMetrics fm = r.getFontMetrics();
+            float y = (float) box.getY() + fm.getAscent() + 2;
+            for (Line l : lines) {
+                if (y + fm.getDescent() > box.getMaxY()) break;
+                float w = lineWidth(r, r.getFont(), l.text());
+                drawWithSign(r, r.getFont(), l.text(), (float) (box.getCenterX() - w / 2), y, l.color());
+                y += fm.getHeight() + 2 * unit;
+            }
+        } finally {
+            r.dispose();
+        }
     }
 
     /** Round 4: the right column's room (fractions of the height). */
     static final float WORDS_TOP = 0.29f, WORDS_BOTTOM = 0.59f;
 
-    /** The right column, under the base OSD's own right column. */
+    /** The right column, under the base OSD's own right column - round 5: the base OSD's own text, no tiles. */
     static void paintText(Graphics2D g, Rectangle picture, List<Line> lines) {
         if (lines.isEmpty() || picture == null || picture.width <= 0) return;
         Graphics2D r = Theme.smooth((Graphics2D) g.create());
         try {
-            float size = Math.max(11f, Math.min(24f, picture.height / 38f));
-            r.setFont(Theme.headingFont(size));
+            float unit = picture.height / 720f;
+            r.setFont(OsdRenderer.valueFont(unit));
             FontMetrics fm = r.getFontMetrics();
             float right = picture.x + picture.width * 0.97f;
-            // round 4: under the base OSD's right column (ping ... sticks age, to 0.275 of the height), above L's dials
-            float y = picture.y + picture.height * WORDS_TOP;
+            float y = picture.y + picture.height * WORDS_TOP + fm.getAscent();
             float limit = picture.y + picture.height * WORDS_BOTTOM;
             for (Line line : lines) {
-                if (y + fm.getHeight() > limit) break;
-                int w = fm.stringWidth(line.text());
-                float x = right - w;
-                r.setColor(new Color(0, 0, 0, 150));
-                r.fill(new RoundRectangle2D.Float(x - 5, y, w + 10, fm.getHeight() + 2, 6, 6));
-                r.setColor(line.color());
-                r.drawString(line.text(), x, y + fm.getAscent() + 1);
-                y += fm.getHeight() + 4;
+                if (y + fm.getDescent() > limit) break;
+                OsdRenderer.outlined(r, line.text(), right - fm.stringWidth(line.text()), y, line.color());
+                y += fm.getHeight() + 2 * unit;
             }
         } finally {
             r.dispose();
@@ -277,46 +304,6 @@ public final class RoverDriveOsd implements RoverUiPart {
         return new String[]{"NOT ARMED", how};
     }
 
-    /**
-     * "NOT ARMED" large over "hold [Menu sign] to arm" (LOCKED: to unlock), on a dark plate with an amber edge, fitted
-     * into the box, centred in it. Warn only. Nothing for no hint.
-     */
-    static void paintArmHint(Graphics2D g, java.awt.geom.Rectangle2D box, DriveInput.ArmHint h, String source) {
-        if (h == null || box == null || box.getWidth() <= 0) return;
-        String[] w = hintWords(h, source);
-        Graphics2D r = Theme.smooth((Graphics2D) g.create());
-        try {
-            float big = (float) Math.min(box.getHeight() * 0.42, 60), small = big * 0.6f;
-            java.awt.Font f1 = Theme.headingFont(big), f2 = Theme.headingFont(small);
-            float pad = small * 0.5f;
-            for (int i = 0; i < 8; i++) { // smaller until both lines fit the box's width
-                float need = Math.max(r.getFontMetrics(f1).stringWidth(w[0]), lineWidth(r, f2, w[1])) + 2 * pad;
-                if (need <= box.getWidth()) break;
-                big *= 0.88f;
-                small *= 0.88f;
-                pad *= 0.88f;
-                f1 = Theme.headingFont(big);
-                f2 = Theme.headingFont(small);
-            }
-            FontMetrics m1 = r.getFontMetrics(f1), m2 = r.getFontMetrics(f2);
-            float tw = Math.max(m1.stringWidth(w[0]), lineWidth(r, f2, w[1])) + 2 * pad;
-            float th = m1.getAscent() + m1.getDescent() + m2.getAscent() + m2.getDescent() + 2 * pad;
-            float x = (float) (box.getCenterX() - tw / 2), y = (float) box.getY();
-            r.setColor(new Color(0, 0, 0, 200));
-            r.fill(new RoundRectangle2D.Float(x, y, tw, th, pad, pad));
-            r.setColor(Theme.WARN);
-            r.setStroke(new BasicStroke(Math.max(1.5f, small * 0.1f)));
-            r.draw(new RoundRectangle2D.Float(x, y, tw, th, pad, pad));
-            r.setFont(f1);
-            r.drawString(w[0], (float) (box.getCenterX() - m1.stringWidth(w[0]) / 2.0), y + pad + m1.getAscent());
-            r.setColor(Theme.TEXT);
-            drawWithSign(r, f2, w[1], (float) (box.getCenterX() - lineWidth(r, f2, w[1]) / 2.0),
-                    y + pad + m1.getAscent() + m1.getDescent() + m2.getAscent());
-        } finally {
-            r.dispose();
-        }
-    }
-
     /** A line's width with the Menu sign (\u2261) drawn as a small square of three bars. */
     private static float lineWidth(Graphics2D r, java.awt.Font f, String s) {
         FontMetrics m = r.getFontMetrics(f);
@@ -325,46 +312,49 @@ public final class RoverDriveOsd implements RoverUiPart {
         return m.stringWidth(s.substring(0, at)) + m.getAscent() * 1.1f + m.stringWidth(s.substring(at + 1));
     }
 
-    private static void drawWithSign(Graphics2D r, java.awt.Font f, String s, float x, float baseline) {
+    private static void drawWithSign(Graphics2D r, java.awt.Font f, String s, float x, float baseline, Color c) {
         r.setFont(f);
         FontMetrics m = r.getFontMetrics();
         int at = s.indexOf('\u2261');
         if (at < 0) {
-            r.drawString(s, x, baseline);
+            OsdRenderer.outlined(r, s, x, baseline, c);
             return;
         }
         String a = s.substring(0, at), b = s.substring(at + 1);
-        r.drawString(a, x, baseline);
+        OsdRenderer.outlined(r, a, x, baseline, c);
         float k = m.getAscent(), sx = x + m.stringWidth(a) + k * 0.05f, sy = baseline - k;
-        Color c = r.getColor();
-        r.setStroke(new BasicStroke(Math.max(1.2f, k * 0.08f)));
-        r.draw(new RoundRectangle2D.Float(sx, sy, k, k, k * 0.3f, k * 0.3f));
-        r.setStroke(new BasicStroke(Math.max(1.4f, k * 0.11f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        for (int i = 0; i < 3; i++) {
-            float ly = sy + k * (0.3f + 0.2f * i);
-            r.draw(new Line2D.Float(sx + k * 0.25f, ly, sx + k * 0.75f, ly));
+        // the Menu sign: three bars in a rounded square, outlined as the OSD's text is
+        for (int pass = 0; pass < 2; pass++) {
+            r.setColor(pass == 0 ? new Color(0, 0, 0, 200) : c);
+            float wid = (pass == 0 ? 3f : 0f) + Math.max(1.2f, k * 0.09f);
+            r.setStroke(new BasicStroke(wid, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            r.draw(new RoundRectangle2D.Float(sx, sy, k, k, k * 0.3f, k * 0.3f));
+            for (int i = 0; i < 3; i++) {
+                float ly = sy + k * (0.3f + 0.2f * i);
+                r.draw(new Line2D.Float(sx + k * 0.25f, ly, sx + k * 0.75f, ly));
+            }
         }
-        r.setColor(c);
-        r.drawString(b, sx + k * 1.05f, baseline);
+        OsdRenderer.outlined(r, b, sx + k * 1.05f, baseline, c);
     }
 
     // ------------------------------------------------------------------ where things are (the tour's spots use these)
 
     /** LOCKED's box: top middle, about this wide (its word at its size plus its margins). */
+    /** Round 6: where LOCKED was (no lock any more) - the ring's place; the tour's spots still ask it. */
     static Rectangle lockedBox(Rectangle picture) {
         float u = Math.max(18f, Math.min(56f, picture.height / 13f)), lw = 3.9f * u;
         return new Rectangle(Math.round(picture.x + picture.width * 0.5f - lw / 2), Math.round(picture.y + picture.height * LOCKED_TOP),
                 Math.round(lw), Math.round(0.95f * u));
     }
 
-    /** Round 4: LOCKED's top - under the heading strip with its number (0.135 of the height), above the status line. */
+    /** Round 4: the ring's top - under the heading strip with its number (0.135 of the height), above the status line. */
     static final float LOCKED_TOP = 0.145f;
 
-    /** The hold ring's box with its word: right beside LOCKED's place (round 4: the status line is under it). */
+    /** The hold ring's box with its word (round 6: the ring alone, where the pilot put roverLock). */
     static Rectangle holdBox(Rectangle picture) {
         Rectangle l = lockedBox(picture);
-        float u = Math.max(18f, Math.min(56f, picture.height / 13f)), d = l.height;
-        return new Rectangle(Math.round(l.x + l.width + u * 0.2f), l.y, Math.round(d * 2.6f), l.height);
+        int d = l.height, w = Math.round(d * 2.6f);
+        return new Rectangle(Math.round(picture.x + picture.width * 0.5f - w / 2f), l.y, w, d);
     }
 
     // ------------------------------------------------------------------ the hold ring
@@ -387,14 +377,11 @@ public final class RoverDriveOsd implements RoverUiPart {
             r.draw(new Ellipse2D.Float(cx - size / 2, cy - size / 2, size, size));
             r.setColor(c);
             r.draw(new Arc2D.Float(cx - size / 2, cy - size / 2, size, size, 90, -360f * h.fraction(), Arc2D.OPEN));
-            r.setFont(Theme.headingFont(size * 0.32f));
+            r.setFont(OsdRenderer.valueFont(picture.height / 720f)); // round 5: the base OSD's own text, no tile
             FontMetrics fm = r.getFontMetrics();
             String w = h.what();
             float tx = b.x + b.height + 4, ty = cy + (fm.getAscent() - fm.getDescent()) / 2f;
-            r.setColor(new Color(0, 0, 0, 160));
-            r.fillRoundRect(Math.round(tx - 4), Math.round(ty - fm.getAscent() - 1), fm.stringWidth(w) + 8, fm.getHeight() + 2, 6, 6);
-            r.setColor(Theme.TEXT);
-            r.drawString(w, tx, ty);
+            OsdRenderer.outlined(r, w, tx, ty, OsdRenderer.WHITE);
         } finally {
             r.dispose();
         }

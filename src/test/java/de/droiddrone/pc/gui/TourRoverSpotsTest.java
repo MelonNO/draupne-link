@@ -58,13 +58,15 @@ class TourRoverSpotsTest {
         for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
             int w = size[0], h = size[1];
             Rectangle pic = new Rectangle(0, 0, w, h);
-            // LOCKED alone: its word (round 4: no gear badge beside the lights any more)
-            double lockedIn = inside(w, h, g -> RoverDriveOsd.paintLocked(g, pic), TourRover.spot(TourRover.Osd.LOCKED, pic));
-            assertTrue(lockedIn > 0.97, "LOCKED inside its spot: " + lockedIn);
+            // round 6: no LOCKED word any more (the lock is gone) - the tour's LOCKED spot is builder K's to retire
             double lightsIn = inside(w, h, g -> RoverDriveOsd.paintLights(g, pic, state(false, true, true), false, 0),
                     TourRover.spot(TourRover.Osd.LIGHTS, pic));
             assertTrue(lightsIn > 0.97, "the diff light and lamp inside LIGHTS at " + w + ": " + lightsIn);
-            double holdIn = inside(w, h, g -> RoverDriveOsd.paintHold(g, pic, new DriveInput.Hold("ARM", 0.6f)),
+            double holdIn = inside(w, h, g -> { // round 6: the ring alone, where its element is (the pilot's place)
+                        java.awt.geom.Rectangle2D at = RoverOsdItems.boxNow(pic, RoverDriveElements.LOCK), std = RoverDriveElements.lockBox(pic);
+                        g.translate(at.getX() - std.getX(), at.getY() - std.getY());
+                        RoverDriveOsd.paintHold(g, pic, new DriveInput.Hold("ARM", 0.6f));
+                    },
                     TourRover.spot(TourRover.Osd.HOLD, pic));
             assertTrue(holdIn > 0.97, "the hold ring and its word inside HOLD at " + w + ": " + holdIn);
             RoverInstruments.Values v = new RoverInstruments.Values(30, 45, 12, -8);

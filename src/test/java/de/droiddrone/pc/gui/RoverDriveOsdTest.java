@@ -125,7 +125,9 @@ class RoverDriveOsdTest {
         assertTrue(driving.drive().stepThrottleLimit(1, "Pad"));
         assertTrue(osd.lines(driving, t, now).stream().anyMatch(l -> l.text().equals("THROTTLE 60 %")), "a step: shown at once");
         driving.drive().noteNow("ARM refused: centre steering");
-        assertTrue(osd.lines(driving, t, now).stream().anyMatch(l -> l.text().startsWith("ARM refused")), "refusals shown");
+        assertFalse(osd.lines(driving, t, now).stream().anyMatch(l -> l.text().startsWith("ARM refused")), "round 6: not in the words");
+        assertTrue(osd.warnings(driving, t, now, List.of()).stream().anyMatch(l -> l.text().startsWith("ARM refused")),
+                "refusals in the warnings box");
     }
 
     @Test
