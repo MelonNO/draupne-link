@@ -19,7 +19,7 @@ import java.util.function.Supplier;
  * Window thread only.
  */
 final class RoverAutoRoads {
-    private final RoverAutoStrip strip;
+    private final RoverAutoUi strip;
     /** Makes J's box with its two hooks; tests give one with a made-up planner. */
     BiFunction<Consumer<RoadPath>, Runnable, RoverRoadsBox> boxes = RoverRoadsBox::forThisPc;
     /** The map the path is drawn on (the map window's if open, else the small one); null: none. */
@@ -27,7 +27,7 @@ final class RoverAutoRoads {
     private JDialog dialog;
     private RoverRoadsBox box;
 
-    RoverAutoRoads(RoverAutoStrip strip) {
+    RoverAutoRoads(RoverAutoUi strip) {
         this.strip = strip;
     }
 

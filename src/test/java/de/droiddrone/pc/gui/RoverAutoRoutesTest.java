@@ -102,11 +102,11 @@ class RoverAutoRoutesTest {
     @Test
     void aRoversRouteGoesToItsOwnBoxAndStartsFromThere() throws Exception {
         Port port = new Port();
-        RoverAutoStrip[] strip = {null};
+        RoverAutoUi[] strip = {null};
         RouteWindow[] window = {null};
         MapView[] map = {null};
         onSwing(() -> {
-            strip[0] = new RoverAutoStrip(null, port);
+            strip[0] = new RoverAutoUi(null, port);
             strip[0].showBoxes = false;
             map[0] = new MapView(new TileCache(dir, "test", false));
             window[0] = new RouteWindow(null, map[0], new TerrainStore(null), (lat, lon) -> {
@@ -151,11 +151,11 @@ class RoverAutoRoutesTest {
     void aDronesRouteWindowIsAsBefore() throws Exception {
         Port port = new Port();
         port.pilot = false;
-        RoverAutoStrip[] strip = {null};
+        RoverAutoUi[] strip = {null};
         RouteWindow[] window = {null};
         List<double[]> looked = new ArrayList<>();
         onSwing(() -> {
-            strip[0] = new RoverAutoStrip(null, port);
+            strip[0] = new RoverAutoUi(null, port);
             strip[0].showBoxes = false;
             MapView map = new MapView(new TileCache(dir, "test", false));
             window[0] = new RouteWindow(null, map, new TerrainStore(null), (lat, lon) -> {
@@ -191,9 +191,9 @@ class RoverAutoRoutesTest {
         Thread.sleep(300);
         Path track = gpx;
         Port port = new Port();
-        RoverAutoStrip[] strip = {null};
+        RoverAutoUi[] strip = {null};
         onSwing(() -> {
-            strip[0] = new RoverAutoStrip(null, port);
+            strip[0] = new RoverAutoUi(null, port);
             strip[0].showBoxes = false;
             strip[0].drivesSource = () -> de.droiddrone.pc.rover.auto.Drives.of(List.of(
                     new de.droiddrone.pc.flights.FlightLibrary.Flight(1000, 9000, "RoverBravo", track, null, null, null, null, 60),

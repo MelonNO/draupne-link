@@ -873,7 +873,7 @@ public class MainWindow extends JFrame {
     /** Rover: its buttons and OSD line under the video (shown for a ground vehicle only), and the pad's driving (per connection). */
     private final RoverPanel roverPanel = new RoverPanel();
     /** Rover round 2: self-driving (GO HERE, HOME, routes, earlier drives, STOP) beside the video, for a rover flown here. */
-    final RoverAutoStrip roverAuto = new RoverAutoStrip(this, this::flownLink, () -> this.flownName, () -> this.roverDriving, this::logLine);
+    final RoverAutoUi roverAuto = new RoverAutoUi(this, this::flownLink, () -> this.flownName, () -> this.roverDriving, this::logLine);
     private volatile de.droiddrone.pc.rover.RoverDriving roverDriving;
     static final String AUDIO_MUTED_KEY = "audio.muted";
     private boolean audioMuted;
@@ -2431,7 +2431,6 @@ public class MainWindow extends JFrame {
         videoBar.add(Box.createVerticalStrut(8));
         arduModes.setAlignmentX(CENTER_ALIGNMENT);
         videoBar.add(arduModes); // shown only while an ArduPilot drone is connected
-        videoBar.add(roverAuto); // rover round 2: shown only while a rover is flown from here - TODO(builder I): the strip goes when the map's right-click menu and the pad's HOME have it (round 3, D; G removes this line)
         videoBar.add(Box.createVerticalGlue());
         video.add(videoBar, BorderLayout.EAST);
         video.add(roverPanel, BorderLayout.SOUTH); // Rover: shown only while a ground vehicle is connected
@@ -7255,6 +7254,11 @@ public class MainWindow extends JFrame {
         @Override
         public java.util.List<double[]> path() {
             return roverAuto.mapPath(); // rover round 2: the route the rover's box shows or it drives
+        }
+
+        @Override
+        public java.util.List<javax.swing.JMenuItem> moreItems(double lat, double lon) {
+            return roverAuto.menuItems(lat, lon); // rover round 3: ROUTE TO HERE, HOME, DRIVES ... (no strip any more)
         }
     };
 

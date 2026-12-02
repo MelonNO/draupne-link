@@ -175,15 +175,15 @@ class RoverAutoGoHereTest {
     @Test
     void theBoxShowsTheFactsAndOnlyItsGoSends() throws Exception {
         Port port = new Port();
-        RoverAutoStrip[] strip = {null};
+        RoverAutoUi[] strip = {null};
         onSwing(() -> {
-            strip[0] = new RoverAutoStrip(null, port);
+            strip[0] = new RoverAutoUi(null, port);
             strip[0].showBoxes = false;
             strip[0].tick();
         });
-        RoverAutoStrip s = strip[0];
+        RoverAutoUi s = strip[0];
         onSwing(() -> {
-            assertTrue(s.isVisible(), "shown for a rover flown here");
+            assertFalse(s.menuItems(59.901, 10.7).isEmpty(), "offered for a rover flown here");
             assertTrue(s.goHere("RoverAlpha", 59.901, 10.7));
         });
         RoverAutoBox box = s.box();
@@ -218,8 +218,7 @@ class RoverAutoGoHereTest {
         onSwing(() -> {
             assertNull(s.box(), "GO closes the box");
             assertEquals("GO HERE: ASKED", s.words());
-            s.clickStop();
-            assertEquals(1, port.stops);
+            s.auto().pilotActed("STOP"); // round 3: STOP is the pad's View and the mode bar's (their HOLD goes by the rover's port)
             assertEquals("STOPPED", s.words());
         });
     }
@@ -227,9 +226,9 @@ class RoverAutoGoHereTest {
     @Test
     void anotherRoverNamedOpensNothingAndADroneIsNotTaken() throws Exception {
         Port port = new Port();
-        RoverAutoStrip[] strip = {null};
+        RoverAutoUi[] strip = {null};
         onSwing(() -> {
-            strip[0] = new RoverAutoStrip(null, port);
+            strip[0] = new RoverAutoUi(null, port);
             strip[0].showBoxes = false;
         });
         onSwing(() -> {
@@ -239,19 +238,19 @@ class RoverAutoGoHereTest {
             port.pilot = false;
             assertFalse(strip[0].goHere("MobileOscar", 59.901, 10.7), "a drone's GUIDED POINT goes on as before");
             strip[0].tick();
-            assertFalse(strip[0].isVisible());
+            assertTrue(strip[0].menuItems(59.901, 10.7).isEmpty(), "nothing on a drone's right-click");
         });
     }
 
     @Test
     void homeOffersTheArmedSpotTheHomePointAndTheTrack() throws Exception {
         Port port = new Port();
-        RoverAutoStrip[] strip = {null};
+        RoverAutoUi[] strip = {null};
         onSwing(() -> {
-            strip[0] = new RoverAutoStrip(null, port);
+            strip[0] = new RoverAutoUi(null, port);
             strip[0].showBoxes = false;
         });
-        RoverAutoStrip s = strip[0];
+        RoverAutoUi s = strip[0];
         onSwing(() -> {
             s.openHome();
             assertTrue(s.box().texts().contains("59.89900, 10.70000"), s.box().texts().toString());
@@ -259,7 +258,7 @@ class RoverAutoGoHereTest {
         });
         assertEquals(RoverRules.MODE_RTL, FcCommand.read(port.sent.get(0), port.sent.get(0).length).mode);
         onSwing(() -> {
-            s.setHomeWay(RoverAutoStrip.HomeWay.TRACK);
+            s.setHomeWay(RoverAutoUi.HomeWay.TRACK);
             s.openHome();
             s.box().clickGo();
         });
@@ -272,7 +271,7 @@ class RoverAutoGoHereTest {
             }
             assertNull(s.box());
             assertEquals(2, port.sent.size(), "SET AS HOME sends nothing");
-            s.setHomeWay(RoverAutoStrip.HomeWay.POINT);
+            s.setHomeWay(RoverAutoUi.HomeWay.POINT);
             s.openHome();
             assertTrue(s.box().texts().contains("59.90200, 10.70100"), s.box().texts().toString());
             s.box().clickGo();
@@ -287,21 +286,19 @@ class RoverAutoGoHereTest {
     void disarmedNothingIsOffered() throws Exception {
         Port port = new Port();
         port.armed = false;
-        RoverAutoStrip[] strip = {null};
+        RoverAutoUi[] strip = {null};
         onSwing(() -> {
-            strip[0] = new RoverAutoStrip(null, port);
+            strip[0] = new RoverAutoUi(null, port);
             strip[0].showBoxes = false;
             strip[0].tick();
         });
-        RoverAutoStrip s = strip[0];
+        RoverAutoUi s = strip[0];
         onSwing(() -> {
-            assertTrue(s.isVisible());
-            for (Component c : allButtons(s)) {
-                if (c instanceof javax.swing.JButton b && (b.getText().equals("HOME") || b.getText().equals("ROUTE"))) {
-                    assertFalse(b.isEnabled(), b.getText());
-                    assertEquals("ARM first", b.getToolTipText());
-                }
-                if (c instanceof javax.swing.JButton b && b.getText().equals("STOP")) assertTrue(b.isEnabled(), "STOP always");
+            for (JMenuItem i : s.menuItems(59.901, 10.7)) { // round 3: the right-click's rover items, greyed
+                String t = i.getText();
+                boolean startsNothing = t.startsWith("SET HOME POINT") || t.startsWith("DRIVES");
+                assertEquals(startsNothing, i.isEnabled(), t);
+                if (!startsNothing) assertTrue(t.endsWith("(arm first)") || t.endsWith("none set"), t);
             }
             assertEquals("arm first", s.goHereWhyNot());
             assertTrue(s.goHere("RoverAlpha", 59.901, 10.7), "handled (a menu left open): nothing opened");
