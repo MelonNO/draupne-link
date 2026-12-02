@@ -1,0 +1,130 @@
+package de.droiddrone.pc.rover.setup;
+
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * The steps of "Set up a new rover" that need the rover's router and its Pi (2 router, 3 Pi card, 4 Pi install,
+ * 9 camera, 11 link and bench check), behind interfaces: the pages' flow and texts are built and walked now; the real
+ * router (RUTX50 API) and Pi (SSH install) parts are filled in later. {@link #later()} answers each with "not in this
+ * build yet" and lets the owner go on; the tests give made-up ones.
+ */
+public final class RoverSetupSteps {
+    /** One step's answer: done or not, and one line for the page. */
+    public record Outcome(boolean done, String line) {
+        public static Outcome ok(String line) {
+            return new Outcome(true, line);
+        }
+
+        public static Outcome no(String line) {
+            return new Outcome(false, line);
+        }
+    }
+
+    /** The line a step not built yet answers with. */
+    public static final String LATER = "Not in this build yet: done by hand for now (docs/rover/PI-INSTALL.md).";
+
+    /** Step 2: the router, through its API, from a PC on its network. */
+    public interface Router {
+        /** The PC reaches the router at its factory or set address. */
+        Outcome reachable();
+
+        /** What apply would change, one line each. */
+        List<String> plan(String apn);
+
+        /** Admin password (kept on this PC with Windows' own encryption), LAN, the Pi's fixed address, APN, the Pi's read-only user. */
+        Outcome apply(char[] adminPassword, String apn, Consumer<String> log);
+    }
+
+    /** Steps 3 and 4: the Pi's SD card, then the install over SSH from this PC. */
+    public interface Pi {
+        /** This PC's SSH public key for the card (null: none yet). */
+        String publicKey();
+
+        /** The Pi found on the router's network. */
+        Outcome find();
+
+        /** Tailscale (its login link shown), the rover software, the read-only system, the clock wake-up. */
+        Outcome install(String roverName, Consumer<String> log);
+    }
+
+    /** Step 9's checks. */
+    public enum CameraCheck { PICTURE, AIM, ZOOM, RECORD }
+
+    public interface Camera {
+        Outcome check(CameraCheck what, Consumer<String> log);
+    }
+
+    /** Step 11's checks, in order; {@link #moves}: the wheels turn (wheels off the ground, asked first). */
+    public enum LinkStep {
+        CONNECT("Connect over 4G", false), ARM("Arm", true), DRIVE("Steer and drive", true), CUT_4G("Cut 4G: the wheels stop", true),
+        STOP_PI("Stop the Pi: the wheels stop", true), WIFI_OFF("Router Wi-Fi off", false);
+
+        public final String words;
+        public final boolean moves;
+
+        LinkStep(String words, boolean moves) {
+            this.words = words;
+            this.moves = moves;
+        }
+    }
+
+    /**
+     * The link check's steps. Never a self-driving mode of a disarmed rover ({@link #mayAsk}): measured on ArduRover
+     * 4.7.3, RTL asked while disarmed raises an internal error and the Pixhawk refuses to arm until it restarts.
+     */
+    public interface Link {
+        Outcome run(LinkStep step, Consumer<String> log);
+    }
+
+    /**
+     * May a setup step ask the rover for this mode now? Never GUIDED, AUTO, RTL or SMART_RTL while it is disarmed (or
+     * not known to be armed): ArduRover 4.7.3 then raises an internal error and refuses to arm until restarted.
+     */
+    public static boolean mayAsk(int mode, boolean armed) {
+        return armed || !de.droiddrone.rover.RoverRules.isSelfDriving(mode);
+    }
+
+    public final Router router;
+    public final Pi pi;
+    public final Camera camera;
+    public final Link link;
+
+    public RoverSetupSteps(Router router, Pi pi, Camera camera, Link link) {
+        this.router = router;
+        this.pi = pi;
+        this.camera = camera;
+        this.link = link;
+    }
+
+    /** Every step answers "not in this build yet"; the Pi card's key is read from this PC. */
+    public static RoverSetupSteps later() {
+        Router r = new Router() {
+            public Outcome reachable() {
+                return Outcome.no(LATER);
+            }
+
+            public List<String> plan(String apn) {
+                return PiCard.routerPlan(apn);
+            }
+
+            public Outcome apply(char[] adminPassword, String apn, Consumer<String> log) {
+                return Outcome.no(LATER);
+            }
+        };
+        Pi p = new Pi() {
+            public String publicKey() {
+                return PiCard.publicKey(java.nio.file.Path.of(System.getProperty("user.home"), ".ssh"));
+            }
+
+            public Outcome find() {
+                return Outcome.no(LATER);
+            }
+
+            public Outcome install(String roverName, Consumer<String> log) {
+                return Outcome.no(LATER);
+            }
+        };
+        return new RoverSetupSteps(r, p, (what, log) -> Outcome.no(LATER), (step, log) -> Outcome.no(LATER));
+    }
+}

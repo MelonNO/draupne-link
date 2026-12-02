@@ -11,13 +11,9 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.Reader;
-import java.net.ConnectException;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,10 +24,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
@@ -63,8 +55,9 @@ public final class OsmRoads {
     /** The highway values a rover may use (WayRules): only these are asked for. */
     static final String HIGHWAYS = "trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link"
             + "|unclassified|residential|living_street|road|service|track|path|bridleway|cycleway|footway|pedestrian";
-    public static final String HELD = "Not while a vehicle is armed: roads kept on this PC only.";
-    public static final String BUSY = "The map server is too busy. Try again in a minute.";
+    public static final String HELD = Net.HELD;
+    static final String WHO = "the map server";
+    public static final String BUSY = Net.busy(WHO);
     /**
      * A busy server is asked again after these waits (it asks for that: "retry using exponential backoff"); the held
      * flag is watched while waiting.
@@ -97,14 +90,8 @@ public final class OsmRoads {
     public record Loaded(int read, int missing, int broken) {}
 
     private final Path dir;
-    private final String userAgent;
     private final URI server;
-    private final BooleanSupplier held;
-    private final Duration deadline;
-    private final long gapMs;
-    private final long[] busyWaitsMs;
-    private final HttpClient http;
-    private long lastRequest;
+    private final Net net;
 
     /**
      * @param held     true while nothing may be fetched (this PC's PossiblyFlying flag)
@@ -116,14 +103,13 @@ public final class OsmRoads {
 
     /** @param busyWaitsMs after "too busy", ask again after each of these waits (none: give up at once) */
     public OsmRoads(Path dir, String userAgent, URI server, BooleanSupplier held, Duration deadline, long gapMs, long[] busyWaitsMs) {
-        this.busyWaitsMs = busyWaitsMs.clone();
+        this(dir, server, new Net(userAgent, held, deadline, gapMs, busyWaitsMs));
+    }
+
+    OsmRoads(Path dir, URI server, Net net) {
         this.dir = dir;
-        this.userAgent = userAgent;
         this.server = server;
-        this.held = held;
-        this.deadline = deadline;
-        this.gapMs = gapMs;
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(Math.min(10_000, deadline.toMillis()))).build();
+        this.net = net;
     }
 
     /** This PC's: %APPDATA%\DraupneLink\roads, the public Overpass server, held while a vehicle here may be armed. */
@@ -178,8 +164,13 @@ public final class OsmRoads {
     }
 
     private boolean fresh(Tile t) {
+        return fresh(file(t));
+    }
+
+    /** Kept and younger than KEEP_DAYS. */
+    static boolean fresh(Path f) {
         try {
-            return kept(t) && System.currentTimeMillis() - Files.getLastModifiedTime(file(t)).toMillis() < KEEP_DAYS * 86_400_000L;
+            return Files.isRegularFile(f) && System.currentTimeMillis() - Files.getLastModifiedTime(f).toMillis() < KEEP_DAYS * 86_400_000L;
         } catch (IOException e) {
             return false;
         }
@@ -251,83 +242,22 @@ public final class OsmRoads {
                 fresh++;
                 continue;
             }
-            if (held.getAsBoolean()) return new Report(tiles.size(), fetched, fresh, HELD);
+            if (net.held()) return new Report(tiles.size(), fetched, fresh, HELD);
             String fail = fetchOne(t);
-            for (int i = 0; BUSY.equals(fail) && i < busyWaitsMs.length; i++) {
-                String w = pause(busyWaitsMs[i]);
-                fail = w != null ? w : fetchOne(t);
-            }
             if (fail != null) return new Report(tiles.size(), fetched, fresh, fail);
             fetched++;
         }
         return new Report(tiles.size(), fetched, fresh, null);
     }
 
-    /** A wait before asking a busy server again; null when waited, else why it stopped (armed meanwhile). */
-    private String pause(long ms) {
-        long end = System.nanoTime() + ms * 1_000_000;
-        try {
-            while (System.nanoTime() < end) {
-                if (held.getAsBoolean()) return HELD;
-                Thread.sleep(Math.max(1, Math.min(200, (end - System.nanoTime()) / 1_000_000)));
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return "Stopped.";
-        }
-        return held.getAsBoolean() ? HELD : null;
-    }
-
     /** One tile from the server, kept when whole; null when done, else what went wrong. */
     String fetchOne(Tile t) {
-        try {
-            synchronized (this) {
-                long wait = lastRequest + gapMs - System.currentTimeMillis();
-                if (wait > 0) Thread.sleep(wait);
-                lastRequest = System.currentTimeMillis();
-            }
-            if (held.getAsBoolean()) return HELD;
-            HttpRequest req = HttpRequest.newBuilder(server).timeout(deadline)
-                    .header("Content-Type", "application/x-www-form-urlencoded").header("User-Agent", userAgent)
-                    .POST(HttpRequest.BodyPublishers.ofString("data=" + URLEncoder.encode(query(t), StandardCharsets.UTF_8))).build();
-            CompletableFuture<HttpResponse<String>> f = http.sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            long end = System.nanoTime() + deadline.toNanos();
-            HttpResponse<String> r = null;
-            while (r == null) {
-                if (held.getAsBoolean()) {
-                    f.cancel(true);
-                    return HELD;
-                }
-                long left = end - System.nanoTime();
-                if (left <= 0) {
-                    f.cancel(true);
-                    return "The map server did not answer in time. Try again later.";
-                }
-                try {
-                    r = f.get(Math.min(TimeUnit.NANOSECONDS.toMillis(left) + 1, 200), TimeUnit.MILLISECONDS);
-                } catch (TimeoutException e) {
-                    // still waiting: look at the held flag and the deadline again
-                }
-            }
-            return keep(t, r);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return "Stopped.";
-        } catch (ExecutionException e) {
-            Throwable c = e.getCause();
-            if (c instanceof HttpTimeoutException) return "The map server did not answer in time. Try again later.";
-            if (c instanceof ConnectException) return "No connection to the map server.";
-            return "No connection to the map server.";
-        } catch (IllegalArgumentException e) {
-            return "The map server's address is not valid.";
-        }
+        Net.Got g = net.get(HttpRequest.newBuilder(server).header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString("data=" + URLEncoder.encode(query(t), StandardCharsets.UTF_8))), WHO);
+        return g.ok() ? keep(t, g.body()) : g.fail();
     }
 
-    private String keep(Tile t, HttpResponse<String> r) {
-        int code = r.statusCode();
-        if (code == 429 || code == 502 || code == 503 || code == 504) return BUSY;
-        if (code != 200) return "The map server answered with error " + code + ".";
-        String body = r.body();
+    private String keep(Tile t, String body) {
         JsonObject answer;
         try {
             JsonElement el = JsonParser.parseString(body);
@@ -339,13 +269,18 @@ public final class OsmRoads {
         if (answer.has("remark") && answer.get("remark").getAsString().toLowerCase(Locale.ROOT).contains("error")) {
             return "The map server sent only part of the area (it ran out of time). Try again later.";
         }
+        return write(dir, file(t), body);
+    }
+
+    /** Kept whole or not at all: written beside, then moved in place. Null when kept, else why not. */
+    static String write(Path dir, Path file, String body) {
         try {
             Files.createDirectories(dir);
-            Path tmp = Files.createTempFile(dir, "osm_", ".part");
+            Path tmp = Files.createTempFile(dir, "roads_", ".part");
             try (OutputStream o = new GZIPOutputStream(Files.newOutputStream(tmp))) {
                 o.write(body.getBytes(StandardCharsets.UTF_8));
             }
-            Files.move(tmp, file(t), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             return null;
         } catch (IOException e) {
             return "The roads could not be kept on this PC: " + e.getMessage();
