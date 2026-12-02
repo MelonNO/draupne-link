@@ -86,6 +86,10 @@ public final class CamPart implements PiPart {
     private final GimbalControl gimbal;
     private final LongSupplier clock;
     private volatile Host host;
+    /** The camera's RTSP URL (its address for the card's files), or null; how its web server is reached. */
+    private final String cameraUrl;
+    private final SiyiMedia.Http http;
+    private volatile CamFiles files;
 
     private volatile boolean backWhenReversing = true, recordWhenArmed = true;
 
@@ -113,13 +117,25 @@ public final class CamPart implements PiPart {
 
     /** @param gimbal the camera's aim (null: no mount part - no look back) */
     public CamPart(GimbalControl gimbal) {
-        this(gimbal, () -> System.nanoTime() / 1_000_000L); // the clock FcLink and the core tick on
+        this(gimbal, (String) null);
+    }
+
+    /** @param cameraUrl the camera's RTSP URL (the Pi's --camera; null: no card files) */
+    public CamPart(GimbalControl gimbal, String cameraUrl) {
+        this(gimbal, cameraUrl, () -> System.nanoTime() / 1_000_000L, null); // the clock FcLink and the core tick on
     }
 
     /** @param clockMs the Pi's monotonic clock (tests: a made-up one) */
     public CamPart(GimbalControl gimbal, LongSupplier clockMs) {
+        this(gimbal, null, clockMs, null);
+    }
+
+    /** @param http the camera's web server (tests: a made-up one; null: the real one) */
+    public CamPart(GimbalControl gimbal, String cameraUrl, LongSupplier clockMs, SiyiMedia.Http http) {
         this.gimbal = gimbal;
         this.clock = clockMs;
+        this.cameraUrl = cameraUrl;
+        this.http = http;
     }
 
     @Override
@@ -134,6 +150,9 @@ public final class CamPart implements PiPart {
         fc.onMessage(MSG_CAMERA_SETTINGS, this::onSettings);
         fc.onMessage(MSG_CAMERA_INFORMATION, this::onInformation);
         fc.onMessage(msg_statustext.MAVLINK_MSG_ID_STATUSTEXT, this::onText);
+        CamFiles f = new CamFiles(h, SiyiMedia.hostOf(cameraUrl), http, clock);
+        files = f;
+        h.on(RoverWire.ROVER_CAM, (d, off, len) -> f.handle(d, off, len, clock.getAsLong()));
     }
 
     @Override
@@ -165,6 +184,8 @@ public final class CamPart implements PiPart {
         if (h == null) return;
         reversingRule(h, nowMs);
         recordWhileArmed(h, nowMs);
+        CamFiles f = files;
+        if (f != null) f.tick(nowMs);
         poll(h, nowMs);
         synchronized (this) {
             sendRecordIfDue(nowMs);

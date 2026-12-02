@@ -128,4 +128,120 @@ public final class RoverCamWire {
             return rover == null ? null : decode(rover.extra(EXTRA_ID));
         }
     }
+
+    // ------------------------------------------------------------------ ROVER_CAM (0x4B): the camera card's files
+    //
+    // [VERSION][kind][...]. The PC asks for a page of the card's list, then a file piece by piece; the Pi fetches from
+    // the camera's web server (docs/rover/CAMERA.md "The camera's files over the network") and answers. Unnumbered: the
+    // PC asks again what did not come. Only the rover-aware pilot's session is answered.
+
+    public static final int KIND_LIST_ASK = 1, KIND_LIST = 2, KIND_FETCH_ASK = 3, KIND_DATA = 4;
+    /** The camera's media_type: pictures, videos. */
+    public static final int MEDIA_PHOTO = 0, MEDIA_VIDEO = 1;
+    /** Answers: done; being fetched from the camera (ask again); no such file; too big for the Pi to hold; the camera's
+     *  server failed or said no; no camera address on the Pi; a bad ask. */
+    public static final int FILE_OK = 0, FILE_LOADING = 1, FILE_NOT_FOUND = 2, FILE_TOO_BIG = 3, FILE_CAMERA_FAILED = 4,
+            FILE_NO_CAMERA = 5, FILE_BAD = 6;
+    /** Bytes per piece of a file; names per list page; pieces per ask; the biggest file the Pi fetches (in memory). */
+    public static final int CHUNK = 1000, LIST_MAX = 20, FETCH_WANT_MAX = 32, FILE_MAX_BYTES = 64 << 20;
+    /** A name on the wire is cut to this many bytes. */
+    public static final int NAME_MAX = 80;
+    /** Total not known. */
+    public static final int TOTAL_UNKNOWN = 0xFFFF;
+
+    /** The kind of a ROVER_CAM payload, or -1. */
+    public static int kind(byte[] p, int off, int len) {
+        if (p == null || off < 0 || len < 2 || off + len > p.length || (p[off] & 0xFF) < 1) return -1;
+        return p[off + 1] & 0xFF;
+    }
+
+    /** PC to Pi: a page of the card's list. */
+    public record ListAsk(int req, int media, int start, int count) {
+        public byte[] encode() {
+            return ByteBuffer.allocate(8).put((byte) RoverWire.VERSION).put((byte) KIND_LIST_ASK).putShort((short) req)
+                    .put((byte) media).putShort((short) start).put((byte) Math.max(1, Math.min(LIST_MAX, count))).array();
+        }
+
+        public static ListAsk decode(byte[] p, int off, int len) {
+            if (kind(p, off, len) != KIND_LIST_ASK || len < 8) return null;
+            ByteBuffer b = ByteBuffer.wrap(p, off + 2, len - 2);
+            return new ListAsk(b.getShort() & 0xFFFF, b.get() & 0xFF, b.getShort() & 0xFFFF, Math.min(LIST_MAX, b.get() & 0xFF));
+        }
+    }
+
+    /** Pi to PC: the page, its files' names in the card's order (index = start + position). */
+    public record ListReply(int req, int result, int media, int total, int start, java.util.List<String> names) {
+        public byte[] encode() {
+            ByteBuffer b = ByteBuffer.allocate(10 + LIST_MAX * (1 + NAME_MAX));
+            b.put((byte) RoverWire.VERSION).put((byte) KIND_LIST).putShort((short) req).put((byte) result).put((byte) media)
+                    .putShort((short) total).putShort((short) start);
+            int n = names == null ? 0 : Math.min(LIST_MAX, names.size());
+            b.put((byte) n);
+            for (int i = 0; i < n; i++) {
+                byte[] t = cut(names.get(i));
+                b.put((byte) t.length).put(t);
+            }
+            byte[] out = new byte[b.position()];
+            b.flip();
+            b.get(out);
+            return out;
+        }
+
+        public static ListReply decode(byte[] p, int off, int len) {
+            if (kind(p, off, len) != KIND_LIST || len < 11) return null;
+            ByteBuffer b = ByteBuffer.wrap(p, off + 2, len - 2);
+            int req = b.getShort() & 0xFFFF, result = b.get() & 0xFF, media = b.get() & 0xFF, total = b.getShort() & 0xFFFF,
+                    start = b.getShort() & 0xFFFF, n = b.get() & 0xFF;
+            java.util.List<String> names = new java.util.ArrayList<>();
+            for (int i = 0; i < n && b.remaining() >= 1; i++) {
+                int l = b.get() & 0xFF;
+                if (l > b.remaining()) return null;
+                byte[] t = new byte[l];
+                b.get(t);
+                names.add(new String(t, java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return new ListReply(req, result, media, total, start, names);
+        }
+    }
+
+    /** PC to Pi: pieces of a file from offset, want of them (each {@link #CHUNK}, the last shorter). */
+    public record FetchAsk(int req, int media, int index, long offset, int want) {
+        public byte[] encode() {
+            return ByteBuffer.allocate(12).put((byte) RoverWire.VERSION).put((byte) KIND_FETCH_ASK).putShort((short) req)
+                    .put((byte) media).putShort((short) index).putInt((int) offset).put((byte) Math.max(1, Math.min(FETCH_WANT_MAX, want))).array();
+        }
+
+        public static FetchAsk decode(byte[] p, int off, int len) {
+            if (kind(p, off, len) != KIND_FETCH_ASK || len < 12) return null;
+            ByteBuffer b = ByteBuffer.wrap(p, off + 2, len - 2);
+            return new FetchAsk(b.getShort() & 0xFFFF, b.get() & 0xFF, b.getShort() & 0xFFFF, b.getInt() & 0xFFFFFFFFL,
+                    Math.min(FETCH_WANT_MAX, b.get() & 0xFF));
+        }
+    }
+
+    /** Pi to PC: one piece (result OK), or why none (LOADING: ask again soon). size: the whole file's, 0 while not known. */
+    public record Data(int req, int result, int media, int index, long size, long offset, byte[] bytes) {
+        public byte[] encode() {
+            byte[] d = bytes == null ? new byte[0] : bytes;
+            return ByteBuffer.allocate(17 + d.length).put((byte) RoverWire.VERSION).put((byte) KIND_DATA).putShort((short) req)
+                    .put((byte) result).put((byte) media).putShort((short) index).putInt((int) size).putInt((int) offset)
+                    .put((byte) 0).put(d).array();
+        }
+
+        public static Data decode(byte[] p, int off, int len) {
+            if (kind(p, off, len) != KIND_DATA || len < 17) return null;
+            ByteBuffer b = ByteBuffer.wrap(p, off + 2, len - 2);
+            int req = b.getShort() & 0xFFFF, result = b.get() & 0xFF, media = b.get() & 0xFF, index = b.getShort() & 0xFFFF;
+            long size = b.getInt() & 0xFFFFFFFFL, offset = b.getInt() & 0xFFFFFFFFL;
+            b.get();
+            byte[] d = new byte[b.remaining()];
+            b.get(d);
+            return new Data(req, result, media, index, size, offset, d);
+        }
+    }
+
+    private static byte[] cut(String s) {
+        byte[] t = (s == null ? "" : s).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return t.length <= NAME_MAX ? t : java.util.Arrays.copyOf(t, NAME_MAX);
+    }
 }
