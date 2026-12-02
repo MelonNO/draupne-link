@@ -14,14 +14,13 @@ import java.awt.FlowLayout;
  * activated from either buttons on the controller or shown with osd elemtents"): no buttons of its own any more. What
  * it still does, each window tick ({@link #follow}): the OSD's connection (RoverOsd.current), the keys (the key
  * dispatcher, the window's liveness stamps, the keyboard's real state, KEYS off at every connect and while hidden),
- * CONTROLS' life with its connection (opened from SETUP > Rover controls), DRIVE BACK's OFF asked again until taken, the
+ * DRIVE BACK's OFF asked again until taken, the
  * repeats while no joystick thread runs. It hosts the rows of other parts until their owners have moved them to the
  * pad menu and the OSD (builder L's camera row - its TODO; N's PARKED row moved: RoverParkUi); with none left it is zero
  * high. Shown only while a ground vehicle is connected. Window thread only.
  */
 final class RoverPanel extends JPanel {
     private RoverDriving driving;
-    private RoverControlsDialog controls;
     /** Every key event of the app passes here first: while KEYS is on, the driving keys of this window are the rover's. */
     private final java.awt.KeyEventDispatcher keyDispatcher = this::dispatchKey;
     private final java.awt.event.WindowFocusListener focusLost = new java.awt.event.WindowAdapter() {
@@ -127,41 +126,6 @@ final class RoverPanel extends JPanel {
         watchFocus(null);
         clearKeys(null);
         super.removeNotify();
-    }
-
-    /** CONTROLS, on a disarmed rover only (its learning stops every controller's frames). */
-    void openControls() {
-        RoverDriving d = driving;
-        if (d == null) return;
-        RoverWire.State s = d.drive().freshState();
-        if (s != null && s.has(RoverWire.FLAG_ARMED)) {
-            d.drive().noteNow("CONTROLS: disarm first");
-            return;
-        }
-        RoverControlsDialog c = dialogFor(d);
-        if (c.isVisible()) c.toFront();
-        else c.setVisible(true);
-    }
-
-    /**
-     * R4-6: CONTROLS of this connection - the open one if it is this connection's, else a new one (an old connection's is
-     * closed first: it would save into the old connection's copy of the settings). Not shown here.
-     */
-    RoverControlsDialog dialogFor(RoverDriving d) {
-        if (controls != null && controls.isDisplayable() && controls.driving() == d) return controls;
-        closeControls();
-        controls = new RoverControlsDialog(javax.swing.SwingUtilities.getWindowAncestor(this), d);
-        return controls;
-    }
-
-    /** R4-6: CONTROLS closed (a connection's end, another connection); its learning ends with it. */
-    void closeControls() {
-        RoverControlsDialog c = controls;
-        controls = null;
-        if (c != null) {
-            c.dispose();
-            c.driving().learning(false);
-        }
     }
 
     /** Let go of every key (in doubt). */
@@ -280,7 +244,6 @@ final class RoverPanel extends JPanel {
     void follow(RoverDriving d) {
         RoverOsd.current = d != null && d.port().isGroundVehicle() ? d : null; // round 3: the OSD's connection
         if (d != driving && driving != null) driving.keys().on(false, driving.drive().now()); // a new connection: KEYS off
-        if (controls != null && controls.driving() != d) closeControls(); // R4-6: never outlives its connection
         if (d != null && d != driving) {
             java.util.function.Consumer<String> log = line -> d.port().event(line);
             d.keys().realState(de.droiddrone.pc.rover.KeyState.system(log), log); // the keyboard's real state (Windows)

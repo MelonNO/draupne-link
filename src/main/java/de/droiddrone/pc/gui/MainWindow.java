@@ -827,6 +827,23 @@ public class MainWindow extends JFrame {
         return ground && (s == null || s.extra(de.droiddrone.rover.RoverParkWire.EXTRA_PARK) == null);
     }
 
+    /** Round 3: a rover is connected from here (its driving made: not a spectator's or a watcher's link). */
+    private boolean roverConnected() {
+        de.droiddrone.pc.rover.RoverDriving rd = roverDriving;
+        return connection != null && rd != null && rd.port().isGroundVehicle();
+    }
+
+    /** Round 3: CALIBRATE opens the ROVER calibration while connected - only on a rover known disarmed. */
+    private boolean roverCalibrationOffered() {
+        de.droiddrone.pc.rover.RoverDriving rd = roverDriving;
+        return roverConnected() && roverCalibrationOffered(rd.drive().freshState());
+    }
+
+    /** Round 3: a rover's state that lets CALIBRATE (ROVER) open while connected: fresh and not armed. */
+    static boolean roverCalibrationOffered(de.droiddrone.rover.RoverWire.State s) {
+        return s != null && !s.has(de.droiddrone.rover.RoverWire.FLAG_ARMED);
+    }
+
     /** Rover work (A1): this mode command is HOLD for a ground vehicle (the mode bar's STP), which goes as STOP. */
     static boolean isRoverHold(byte[] command, boolean ground) {
         de.droiddrone.common.FcCommand k = command == null ? null : de.droiddrone.common.FcCommand.read(command, command.length);
@@ -1701,7 +1718,6 @@ public class MainWindow extends JFrame {
         addMenuItem(menu, "Set up a new rover", "Router, Pi, Pixhawk on USB, camera, controls", () -> RoverSetupPages.open(this)); // rover
         de.droiddrone.pc.rover.RoverDriving rd = roverDriving; // round 3: the rover's window things from the menu, not buttons
         if (rd != null && rd.port().isGroundVehicle()) {
-            addMenuItem(menu, "Rover controls", "Radio, pad feel, tilt - on a disarmed rover", roverPanel::openControls); // TODO(calibration owner): into CALIBRATE > ROVER
             addMenuItem(menu, "Rover keys: " + (rd.keys().on() ? "ON" : "OFF"), "Drive with the keyboard (W/S, A/D, M the menu)",
                     () -> rd.keys().on(!rd.keys().on(), rd.drive().now()));
         }
@@ -2513,6 +2529,12 @@ public class MainWindow extends JFrame {
             @Override
             public void mousePressed(MouseEvent e) {
                 if (calibrateButton.isEnabled()) return;
+                if (roverConnected()) { // round 3: a rover's own calibration while connected - only on a disarmed rover
+                    logLine("CALIBRATE: disarm the rover first.");
+                    calibrateLocked.computeIfAbsent("rover armed", b -> new LockedNotice(calibrateButton, video, "DISARM FIRST",
+                            "The rover is armed (or not heard): disarm it, then CALIBRATE (ROVER).")).pop();
+                    return;
+                }
                 String end = endLinkButton();
                 logLine("CALIBRATE locked while connected: " + end + " first.");
                 noController.dismiss();
@@ -8179,6 +8201,7 @@ public class MainWindow extends JFrame {
             logLine("Rover: ARM on AUX1, centred sticks to arm.");
         }
         roverPanel.follow(roverDriving); // Rover: none for a spectator or a watcher (no driving made for them)
+        if (roverConnected() && calibrateButton.isEnabled() != roverCalibrationOffered()) calibrateButton.setEnabled(roverCalibrationOffered()); // round 3
         roverCalibration.follow(roverDriving, true); // round 3 (M): never outlives its connection (R4-6)
         String stateText = connection.describe(state);
         if (state != lastState || !Objects.equals(stateText, lastStateText)) {
