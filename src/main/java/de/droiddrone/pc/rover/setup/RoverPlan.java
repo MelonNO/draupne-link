@@ -161,8 +161,9 @@ public final class RoverPlan {
         put(w, "SERIAL" + c.gimbalSerial() + "_BAUD", 115, "the gimbal at 115200");
         put(w, "MNT1_TYPE", MOUNT_SIYI, "SIYI gimbal");
         put(w, "MNT1_DEFLT_MODE", 3, "camera sticks aim it until the Pi takes it");
-        put(w, "MNT1_YAW_MIN", -80, "pan to 80 deg left");
-        put(w, "MNT1_YAW_MAX", 80, "pan to 80 deg right");
+        // the pilot's limits (2 Dec): LOOK BACK needs the camera to turn past 90 deg each way
+        put(w, "MNT1_YAW_MIN", -135, "pan to 135 deg left (look back)");
+        put(w, "MNT1_YAW_MAX", 135, "pan to 135 deg right (look back)");
         put(w, "MNT1_PITCH_MIN", -90, "tilt straight down");
         put(w, "MNT1_PITCH_MAX", 25, "tilt 25 deg up");
         put(w, "MNT1_RC_RATE", 90, "camera sticks turn it at 90 deg/s");

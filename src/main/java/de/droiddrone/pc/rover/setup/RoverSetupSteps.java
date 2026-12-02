@@ -69,8 +69,20 @@ public final class RoverSetupSteps {
         }
     }
 
+    /**
+     * The link check's steps. Never a self-driving mode of a disarmed rover ({@link #mayAsk}): measured on ArduRover
+     * 4.7.3, RTL asked while disarmed raises an internal error and the Pixhawk refuses to arm until it restarts.
+     */
     public interface Link {
         Outcome run(LinkStep step, Consumer<String> log);
+    }
+
+    /**
+     * May a setup step ask the rover for this mode now? Never GUIDED, AUTO, RTL or SMART_RTL while it is disarmed (or
+     * not known to be armed): ArduRover 4.7.3 then raises an internal error and refuses to arm until restarted.
+     */
+    public static boolean mayAsk(int mode, boolean armed) {
+        return armed || !de.droiddrone.rover.RoverRules.isSelfDriving(mode);
     }
 
     public final Router router;

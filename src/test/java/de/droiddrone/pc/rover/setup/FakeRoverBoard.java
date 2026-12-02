@@ -243,8 +243,12 @@ public final class FakeRoverBoard implements MavSession.Wire {
         if (c.command == 246 && Math.round(c.param1) == 1) restart();
     }
 
+    /** SET_MODE messages that came (custom mode each): a setup page asks none. */
+    public final List<Long> setModes = new CopyOnWriteArrayList<>();
+
     /** RC overrides from system 255: the switch script's channels and the lights' pass-through. */
     void other(MAVLinkPacket p) {
+        if (p.msgid == com.MAVLink.common.msg_set_mode.MAVLINK_MSG_ID_SET_MODE) setModes.add(new com.MAVLink.common.msg_set_mode(p).custom_mode);
         if (p.msgid != com.MAVLink.common.msg_rc_channels_override.MAVLINK_MSG_ID_RC_CHANNELS_OVERRIDE || p.sysid != 255) return;
         com.MAVLink.common.msg_rc_channels_override o = new com.MAVLink.common.msg_rc_channels_override(p);
         int[] ch = {o.chan1_raw, o.chan2_raw, o.chan3_raw, o.chan4_raw, o.chan5_raw, o.chan6_raw, o.chan7_raw, o.chan8_raw};
