@@ -1,7 +1,6 @@
 package de.droiddrone.rover.pi.virt;
 
 import de.droiddrone.pc.video.H264Encoder;
-import de.droiddrone.rover.pi.RoverPi;
 import de.droiddrone.rover.pi.video.AnnexB;
 import de.droiddrone.rover.pi.video.PiVideo;
 import de.droiddrone.rover.pi.video.PiVideoSender;
@@ -30,13 +29,13 @@ public final class VirtualRoverCamera implements AutoCloseable {
     /** The ZR10's widest horizontal view, degrees (1x). */
     static final double HFOV_DEG = 70;
 
-    private final PiVideo video;
-    private final PiVideoSender sender;
+    private volatile PiVideo video;
+    private volatile PiVideoSender sender;
     private final VirtualArduRover fc;
     private final int width, height, fps, bitRate;
     private final Consumer<String> log;
     private final int[] pixels;
-    private final AnnexB cutter;
+    private volatile AnnexB cutter;
     private volatile boolean open = true, drawing;
     private volatile String failed;
     private volatile long frames;
@@ -44,7 +43,7 @@ public final class VirtualRoverCamera implements AutoCloseable {
     private H264Encoder encoder;
     private final double startLat, startLon;
 
-    private VirtualRoverCamera(RoverPi pi, VirtualArduRover fc, int w, int h, int fps, int bitRate, Consumer<String> log) {
+    VirtualRoverCamera(VirtualArduRover fc, int w, int h, int fps, int bitRate, Consumer<String> log) {
         this.fc = fc;
         this.width = w & ~1;
         this.height = h & ~1;
@@ -52,32 +51,32 @@ public final class VirtualRoverCamera implements AutoCloseable {
         this.bitRate = bitRate;
         this.log = log == null ? s -> { } : log;
         pixels = new int[width * height];
-        // the Pi's REAL video part with this camera as its source (N's recipe): the weak link's small stream, the
-        // observer tiles, standby and overwatch work on these pictures as on the ZR10's
-        video = PiVideo.external(pi.link()::sendPacket, bundledFfmpeg());
-        video.smallOptions().encoder = "libopenh264"; // the PC's bundled ffmpeg has no libx264
-        video.smallOptions().inputFps = this.fps;
-        sender = video.sender();
-        sender.setFront(false);
-        sender.setDefaultSize(width, height);
-        cutter = new AnnexB(AnnexB.Codec.H264, 4 << 20, video.source()::offer);
         VirtualArduRover.Snapshot s = fc.snapshot();
         startLat = s.lat();
         startLon = s.lon();
     }
 
-    /** The camera wired into this Pi program (before its start), as RoverPi wires its RTSP camera. */
-    static VirtualRoverCamera attach(RoverPi pi, VirtualArduRover fc, int w, int h, int fps, int bitRate, Consumer<String> log) {
-        VirtualRoverCamera c = new VirtualRoverCamera(pi, fc, w, h, fps, bitRate, log);
-        // as RoverPi wires its RTSP camera's PiVideo; its FLAG_CAMERA (a picture within 2 s) comes from VideoPart's fill
-        pi.link().onEveryPacket((d, off, len) -> c.video.handle(d, d.length));
-        pi.link().onSessionEnd(c.video::sessionEnded);
-        de.droiddrone.rover.pi.park.ParkJoin.join(pi, c.video, null, null);
-        return c;
+    /**
+     * RoverPi.Options.externalVideo: the Pi's REAL video part with this camera as its source (N's recipe), made on the
+     * link's packet way - RoverPi wires it as the ZR10's (the session's packets, the camera flag, observer tiles, ParkJoin
+     * once), so the weak link's small stream, the tiles, standby and overwatch work on these pictures.
+     */
+    PiVideo make(PiVideoSender.PacketOut out) {
+        PiVideo v = PiVideo.external(out, bundledFfmpeg());
+        v.smallOptions().encoder = "libopenh264"; // the PC's bundled ffmpeg has no libx264
+        v.smallOptions().inputFps = fps;
+        PiVideoSender snd = v.sender();
+        snd.setFront(false);
+        snd.setDefaultSize(width, height);
+        cutter = new AnnexB(AnnexB.Codec.H264, 4 << 20, v.source()::offer);
+        sender = snd;
+        video = v;
+        return v;
     }
 
+    /** The drawing thread (after RoverPi's start, which starts the video part). */
     void start() {
-        video.start(); // the camera's stream wanted, as RoverPi starts its RTSP camera's
+        if (video == null) throw new IllegalStateException("not made into a video part (RoverPi.Options.externalVideo)");
         thread = new Thread(this::run, "virtualRoverCamera");
         thread.setDaemon(true);
         thread.setPriority(Thread.NORM_PRIORITY);
@@ -395,7 +394,7 @@ public final class VirtualRoverCamera implements AutoCloseable {
                 Thread.currentThread().interrupt();
             }
         }
-        video.close();
+        // the video part is RoverPi's: it closes it
         H264Encoder e = encoder;
         encoder = null;
         if (e != null && (t == null || !t.isAlive())) e.close();

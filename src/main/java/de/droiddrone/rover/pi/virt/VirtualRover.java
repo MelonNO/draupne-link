@@ -114,8 +114,13 @@ public final class VirtualRover implements AutoCloseable {
             p.name = o.name;
             p.stateDir = state;
             p.outputs = o.outputs ? OutputsConfig.defaults() : null;
+            p.systemCommands = false; // never a command on this PC (no halt for DEEP SLEEP, no vcgencmd)
+            p.router = false; // never a router's API
+            if (o.camera) {
+                cam = new VirtualRoverCamera(fc, o.cameraWidth, o.cameraHeight, o.cameraFps, o.cameraKbps * 1000, o.log);
+                p.externalVideo = cam::make; // RoverPi wires it as the real camera's and joins N's parts once
+            }
             pi = new RoverPi(p, fc);
-            if (o.camera) cam = VirtualRoverCamera.attach(pi, fc, o.cameraWidth, o.cameraHeight, o.cameraFps, o.cameraKbps * 1000, o.log);
             pi.start();
             if (cam != null) cam.start();
             return new VirtualRover(o, fc, pi, cam, temp);
