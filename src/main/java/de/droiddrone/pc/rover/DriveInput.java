@@ -724,7 +724,10 @@ public final class DriveInput {
         boolean on = r.armSwitch();
         if (!on) {
             radioArmSeenOff = true;
-            if (radioArmWas && armOn) disarm(source); // flipped off: DISARM (the ARM channel low and SET_DISARM)
+            // R4-2: OFF is a level - "not armed by this radio": a radio back from a USB loss with its switch off disarms
+            // what it armed. R4-3: and the switch turned off always asks SET_DISARM (as the pad's View held and the
+            // screen's DISARM do), also for a rover found armed that this PC never armed
+            if (radioArmWas || armOn) disarm(source);
             radioArmWas = false;
             return;
         }
@@ -774,6 +777,12 @@ public final class DriveInput {
         if (sw < 0 || was == -2 || sw == was) return; // none, its first look, or no flip
         RoverWire.State s = freshState(now);
         if (s == null || !s.has(RoverWire.FLAG_ARMED)) return; // disarmed: the switch only says what GO will be
+        // R4-2/3: the switch GOes only a rover this radio has armed and still holds armed (its ARM switch on)
+        if (!armOn || !r.armSwitch()) {
+            note(RoverRules.modeName(sw == RadioMapper.Reading.SPEED ? RoverRules.MODE_ACRO : RoverRules.MODE_MANUAL)
+                    + ": arm it with the radio first");
+            return;
+        }
         askDriveMode(sw == RadioMapper.Reading.SPEED ? RoverRules.MODE_ACRO : RoverRules.MODE_MANUAL, source, true);
     }
 

@@ -64,4 +64,17 @@ class RadioSeenSafeTest {
         assertTrue(port.asked.isEmpty(), "no mode asked: the switch's position was only noted");
         assertEquals(0, port.gos);
     }
+
+    @Test
+    void theSpeedSwitchNeverGoesARoverThisRadioDidNotArm() {
+        armed = true;
+        driving.drive().onRoverState(DriveModeTest.state(true, false, true)); // found armed (a reconnect)
+        for (int i = 0; i < 20; i++) poll();
+        radio = button(radio, 3, true); // SPEED flipped
+        for (int i = 0; i < 20; i++) poll();
+        radio = button(radio, 3, false); // MANUAL flipped
+        for (int i = 0; i < 20; i++) poll();
+        assertTrue(port.asked.isEmpty());
+        assertEquals(0, port.gos, "no GO: this radio never armed it");
+    }
 }
