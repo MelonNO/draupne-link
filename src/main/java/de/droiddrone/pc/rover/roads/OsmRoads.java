@@ -53,8 +53,9 @@ public final class OsmRoads {
     /** Between two requests to the server (its usage rules ask for restraint). */
     static final long GAP_MS = 1000;
     /** The highway values a rover may use (WayRules): only these are asked for. */
-    static final String HIGHWAYS = "trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link"
-            + "|unclassified|residential|living_street|road|service|track|path|bridleway|cycleway|footway|pedestrian";
+    static final String HIGHWAYS = "motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link"
+            + "|tertiary|tertiary_link|unclassified|residential|living_street|road|service|track|path|bridleway|cycleway"
+            + "|footway|pedestrian|construction|busway|raceway";
     public static final String HELD = Net.HELD;
     static final String WHO = "the map server";
     public static final String BUSY = Net.busy(WHO);

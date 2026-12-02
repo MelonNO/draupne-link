@@ -12,12 +12,15 @@ import java.util.Set;
  * <ul>
  * <li>All four of the pilot's kinds are used ({@link WayKind}); tracks and small roads are liked best, paths a little
  * less, roads with traffic least (the busier, the less).</li>
- * <li>Never: steps, motorways and motor roads (motor vehicles only, by law, like steps for wheels), ways being built
- * or only planned, closed ways (access=no with no exception), demanding mountain trails, impassable ones.</li>
- * <li>One-way holds only when it holds for every vehicle: oneway=yes with an exception for bicycles, or a one-way for
- * motor vehicles only, does not bind a rover.</li>
- * <li>Gates and other barriers: passable ones are marked and cost a detour of {@link #GATE_M} / {@link #BARRIER_M};
- * stiles, kissing gates, turnstiles, blocks, fences and locked gates are not passed.</li>
+ * <li>Round 3, the pilot: "all routes are okay even highways, the user should decide whats smart and legal not the
+ * program". Nothing is left out for legal or "is it wise" reasons: motorways, motor roads, ways closed to everyone,
+ * private ways, ways under construction, hard trails, a one-way driven against its direction and locked gates are
+ * used and marked, at a cost that leaves them when an ordinary way is about as short.</li>
+ * <li>Left out only what wheels cannot pass or what is not on the ground: steps, impassable ways, ways only planned or
+ * gone, indoor and area outlines, via ferratas; stiles, kissing gates, turnstiles, blocks, fences, and bollards or
+ * cycle barriers narrower than {@link #MIN_WIDTH_M}.</li>
+ * <li>A one-way counts only when it holds for every vehicle: oneway=yes with an exception for bicycles, or a one-way
+ * for motor vehicles only, is no one-way here.</li>
  * </ul>
  */
 public final class WayRules {
@@ -29,6 +32,14 @@ public final class WayRules {
     public static final double FORD_M = 500;
     /** A way through water costs this many times its length. */
     public static final double FORD_FACTOR = 3;
+    /** A locked gate: someone needs the key. */
+    public static final double LOCKED_M = 1000;
+    /** Driving against a one-way costs this many times its length. */
+    public static final double AGAINST_FACTOR = 4;
+    /** A way closed to everyone, a motor road, a way under construction: this many times. */
+    public static final double NO_ACCESS_FACTOR = 3, MOTOR_ROAD_FACTOR = 1.5, CONSTRUCTION_FACTOR = 3;
+    /** A gap narrower than this (bollards, cycle barrier with a stated width) is not passed. */
+    public static final double MIN_WIDTH_M = 1.0;
 
     /** One way's use: its kind, its cost factor, the marks along it, and one-way (0 both, 1 forward only, -1 backward only). */
     public record Way(WayKind kind, double factor, int marks, int oneway) {}
@@ -39,9 +50,9 @@ public final class WayRules {
         static final Point BLOCKED = new Point(true, 0, 0, "");
     }
 
-    private static final Set<String> NEVER = Set.of("steps", "motorway", "motorway_link", "construction", "proposed",
-            "abandoned", "disused", "razed", "platform", "raceway", "bus_guideway", "busway", "via_ferrata", "elevator",
-            "corridor", "escape", "rest_area", "services", "emergency_bay", "planned");
+    /** Not passable on wheels, or nothing on the ground. */
+    private static final Set<String> NEVER = Set.of("steps", "proposed", "planned", "abandoned", "disused", "razed",
+            "platform", "bus_guideway", "via_ferrata", "elevator", "corridor", "escape", "rest_area", "services", "emergency_bay");
     private static final Set<String> YES = Set.of("yes", "permissive", "designated", "public", "official");
     private static final Set<String> PRIVATE = Set.of("private", "customers", "agricultural", "forestry");
     private static final Set<String> GATES = Set.of("gate", "swing_gate", "lift_gate", "sliding_gate", "chain",
@@ -60,10 +71,33 @@ public final class WayRules {
         String hw = tag(tags, "highway");
         if (hw.isEmpty() || NEVER.contains(hw)) return null;
         if (YES.contains(tag(tags, "area")) || "yes".equals(tag(tags, "indoor"))) return null;
-        if ("yes".equals(tag(tags, "motorroad"))) return null;
+        int marks = 0;
+        double extra = 1;
+        if (hw.equals("construction")) {
+            // what it will be, else a small road
+            marks |= Mark.CONSTRUCTION.bit();
+            extra *= CONSTRUCTION_FACTOR;
+            String will = tag(tags, "construction");
+            hw = will.isEmpty() || NEVER.contains(will) || will.equals("construction") || will.equals("yes") ? "road" : will;
+        }
+        if ("yes".equals(tag(tags, "motorroad"))) {
+            marks |= Mark.MOTOR_ROAD.bit();
+            extra *= MOTOR_ROAD_FACTOR;
+        }
         WayKind kind;
         double f;
         switch (hw) {
+            case "motorway", "motorway_link" -> {
+                kind = WayKind.PUBLIC_ROAD;
+                f = 5.0;
+                marks |= Mark.MOTORWAY.bit();
+            }
+            case "busway", "raceway" -> {
+                kind = WayKind.SMALL_ROAD;
+                f = 1.3;
+                marks |= Mark.NO_ACCESS.bit(); // buses only, a race track: closed to the rest
+                extra *= NO_ACCESS_FACTOR;
+            }
             case "trunk", "trunk_link" -> { kind = WayKind.PUBLIC_ROAD; f = 4.0; }
             case "primary", "primary_link" -> { kind = WayKind.PUBLIC_ROAD; f = 3.0; }
             case "secondary", "secondary_link" -> { kind = WayKind.PUBLIC_ROAD; f = 2.2; }
@@ -85,17 +119,21 @@ public final class WayRules {
                 return null; // an unknown highway value: not a way we know a rover can use
             }
         }
+        f *= extra;
         // closed to everyone, unless some traffic is let through
         String access = tag(tags, "access");
         boolean someoneMay = YES.contains(tag(tags, "vehicle")) || YES.contains(tag(tags, "motor_vehicle"))
                 || YES.contains(tag(tags, "foot")) || YES.contains(tag(tags, "bicycle")) || YES.contains(tag(tags, "horse"));
-        if (access.equals("no") && !someoneMay) return null;
-        // mountain trails a hiker needs hands for
-        double sac = sacScale(tag(tags, "sac_scale"));
-        if (Double.isNaN(sac)) return null;
-        f *= sac;
+        if (access.equals("no") && !someoneMay && !Mark.NO_ACCESS.in(marks)) {
+            marks |= Mark.NO_ACCESS.bit();
+            f *= NO_ACCESS_FACTOR;
+        }
+        // mountain trails a hiker needs hands for: hard trails
+        String sacTag = tag(tags, "sac_scale");
+        f *= sacScale(sacTag);
+        if (!sacTag.isEmpty() && !sacTag.equals("hiking") && !sacTag.equals("mountain_hiking")) marks |= Mark.HARD_TRAIL.bit();
         String smooth = tag(tags, "smoothness");
-        if (smooth.equals("impassable")) return null;
+        if (smooth.equals("impassable")) return null; // wheels cannot pass
         f *= switch (smooth) {
             case "bad" -> 1.1;
             case "very_bad" -> 1.3;
@@ -103,7 +141,6 @@ public final class WayRules {
             case "very_horrible" -> 2.5;
             default -> 1.0;
         };
-        int marks = 0;
         String surface = tag(tags, "surface");
         if (surface.isEmpty()) {
             // roads are taken as paved or good gravel; a track or path untold may be anything
@@ -122,7 +159,7 @@ public final class WayRules {
             marks |= Mark.PRIVATE.bit();
             f *= 1.3;
         }
-        if (publicTraffic(hw) && !Mark.PRIVATE.in(marks)) marks |= Mark.PUBLIC_ROAD.bit();
+        if ((publicTraffic(hw) || Mark.MOTORWAY.in(marks)) && !Mark.PRIVATE.in(marks)) marks |= Mark.PUBLIC_ROAD.bit();
         return new Way(kind, Math.max(1, f), marks, oneway(tags));
     }
 
@@ -144,12 +181,14 @@ public final class WayRules {
         };
     }
 
-    /** NaN: never. */
     private static double sacScale(String s) {
         return switch (s) {
             case "", "hiking" -> 1.0;
             case "mountain_hiking" -> 1.5;
-            default -> Double.NaN; // demanding_mountain_hiking and harder: hands needed
+            case "demanding_mountain_hiking" -> 3.0;
+            case "alpine_hiking" -> 4.0;
+            case "demanding_alpine_hiking" -> 5.0;
+            default -> 6.0; // difficult_alpine_hiking and what else may come: hands needed
         };
     }
 
@@ -198,16 +237,37 @@ public final class WayRules {
         if (barrier.isEmpty() || OPEN.contains(barrier)) {
             return isFord ? new Point(false, FORD_M, Mark.FORD.bit(), "ford") : Point.FREE;
         }
-        if (SHUT.contains(barrier) || tag(tags, "locked").equals("yes")) return Point.BLOCKED;
-        String access = tag(tags, "access");
-        boolean someoneMay = YES.contains(tag(tags, "vehicle")) || YES.contains(tag(tags, "motor_vehicle"))
-                || YES.contains(tag(tags, "foot")) || YES.contains(tag(tags, "bicycle"));
-        if (access.equals("no") && !someoneMay) return Point.BLOCKED;
+        if (SHUT.contains(barrier) || narrow(tags)) return Point.BLOCKED; // wheels cannot pass
         int marks = isFord ? Mark.FORD.bit() : 0;
         double extra = isFord ? FORD_M : 0;
         String note = barrier.replace('_', ' ').toLowerCase(Locale.ROOT);
+        if (barrier.equals("yes")) note = "barrier";
+        // a locked one: passed only with the key - the pilot's call
+        if (tag(tags, "locked").equals("yes")) return new Point(false, LOCKED_M + extra, marks | Mark.LOCKED_GATE.bit(), "locked " + (GATES.contains(barrier) ? "gate" : note));
+        String access = tag(tags, "access");
+        boolean someoneMay = YES.contains(tag(tags, "vehicle")) || YES.contains(tag(tags, "motor_vehicle"))
+                || YES.contains(tag(tags, "foot")) || YES.contains(tag(tags, "bicycle"));
+        if (access.equals("no") && !someoneMay) {
+            note += ", no access";
+            extra += GATE_M;
+        }
         if (GATES.contains(barrier)) return new Point(false, GATE_M + extra, marks | Mark.GATE.bit(), note);
-        return new Point(false, BARRIER_M + extra, marks | Mark.BARRIER.bit(), barrier.equals("yes") ? "barrier" : note);
+        return new Point(false, BARRIER_M + extra, marks | Mark.BARRIER.bit(), note);
+    }
+
+    /** A stated gap narrower than a rover ({@link #MIN_WIDTH_M}). */
+    private static boolean narrow(Map<String, String> tags) {
+        for (String k : new String[]{"maxwidth:physical", "maxwidth", "width"}) {
+            String v = tag(tags, k);
+            if (v.isEmpty()) continue;
+            try {
+                double m = Double.parseDouble(v.replaceAll("[^0-9.]", ""));
+                return m > 0 && m < MIN_WIDTH_M;
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+        return false;
     }
 
     static String tag(Map<String, String> tags, String key) {
