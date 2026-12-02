@@ -1292,13 +1292,14 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
 
         @Override
         public void assign(String n) {
-            name = n;
+            // kept first, then taken: whoever sees the new name finds it in the state folder too
             try {
                 Files.createDirectories(options.stateDir);
                 Files.writeString(options.stateDir.resolve(NAME_FILE), n, StandardCharsets.UTF_8);
             } catch (IOException | RuntimeException ignored) {
-                // kept in memory: named again after a restart
+                // kept in memory only: named again after a restart
             }
+            name = n;
         }
     }
 
