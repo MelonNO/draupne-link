@@ -92,6 +92,16 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         public int maxStickLagMs = 400;
         /** The pilot's standing decision: HOLD by link loss, still no pilot frames this long after the HOLD, stopped: disarm. */
         public long leftDisarmMs = 30_000;
+        /**
+         * A camera made elsewhere (a virtual rover's drawn one), given the link's packet way; used when {@link #camera}
+         * is null. RoverPi wires it as the real camera's (the session's packets, the camera flag, observer tiles, ParkJoin
+         * once). Null: none.
+         */
+        public java.util.function.Function<de.droiddrone.rover.pi.video.PiVideoSender.PacketOut, de.droiddrone.rover.pi.video.PiVideo> externalVideo;
+        /** Parts that run system commands (the Pi's health: vcgencmd; the park part: the deep sleep's halt helper). False: a virtual rover. */
+        public boolean systemCommands = true;
+        /** The router's 4G part (RouterWatch). False: a virtual rover never asks a router. */
+        public boolean router = true;
         /** The switched outputs (diff locks, gear, lights); null: no outputs part ({@code --outputs off}). */
         public de.droiddrone.rover.pi.outputs.OutputsConfig outputs = de.droiddrone.rover.pi.outputs.OutputsConfig.defaults();
 
@@ -290,11 +300,15 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             v.log = line -> {
             };
             video = new de.droiddrone.rover.pi.video.PiVideo(v, link::sendPacket);
+        } else if (o.externalVideo != null) {
+            video = o.externalVideo.apply(link::sendPacket); // a camera made elsewhere (a virtual rover's drawn one)
+        } else {
+            video = null;
+        }
+        if (video != null) {
             link.onEveryPacket((d, off, len) -> video.handle(d, d.length));
             link.onSessionEnd(video::sessionEnded);
             addStateFiller(video::fill); // after the gimbal's filler: it sets OR clears FLAG_CAMERA
-        } else {
-            video = null;
         }
         // other PCs' observer tiles (OBSERVE from outside the session: watchers, never a pilot) - with a camera only
         de.droiddrone.rover.pi.video.ObserverTiles tiles = null;
@@ -404,9 +418,30 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      */
     public RoverPi add(PiPart part) {
         if (part == null || !open) return this;
+        // a virtual rover's options (until ParkJoin takes them itself): no router part, no part that runs system commands
+        if (!options.router && part instanceof de.droiddrone.rover.pi.health.RouterWatch) return this;
+        if (!options.systemCommands && (part instanceof de.droiddrone.rover.pi.health.PiHealth
+                || part instanceof de.droiddrone.rover.pi.park.ParkPart)) {
+            return this;
+        }
         parts.add(part);
         partCall(part, "start", () -> part.start(this));
         return this;
+    }
+
+    /** The parts joined, in order (tests, the virtual rover). */
+    public List<PiPart> parts() {
+        return Collections.unmodifiableList(parts);
+    }
+
+    /** The camera's aim and zoom through the Pixhawk (the virtual rover's gimbal). */
+    public de.droiddrone.rover.pi.cam.GimbalControl gimbal() {
+        return gimbal;
+    }
+
+    /** The video part (the real camera's or the external one), null: none. */
+    public de.droiddrone.rover.pi.video.PiVideo video() {
+        return video;
     }
 
     /** How often a part threw since start (each is skipped for that call). */
