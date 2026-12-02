@@ -218,9 +218,31 @@ final class RoverSetupPages {
 
     // ------------------------------------------------------------------ 5. PIXHAWK (USB) and its firmware
 
+    /**
+     * A firmware write asked for: the board (its port, the port's name, its system id), ArduPilot's board id (-1: read
+     * from its bootloader), a file (null: the newest stable ArduRover for the board), and whether it is the deliberate
+     * MAKE THIS BOARD A ROVER of a board that runs other firmware.
+     */
+    record FlashRequest(String port, String portName, int sysId, int boardId, Path file, boolean makeRover) {
+    }
+
     /** Step 5: the Pixhawk on USB, ArduRover on it - the newest stable for the board, or a file, on a click only. */
     static final class PixhawkPage extends WizardDialog.Page {
+        /** Writes the firmware (the tests: a made-up one); null, or why not. On the wizard's worker. */
+        interface Flasher {
+            String flash(FlashRequest r, State state, MavSession fc, java.util.function.Consumer<String> say) throws Exception;
+        }
+
+        static final Flasher REAL_FLASHER = PixhawkPage::realFlash;
+        static volatile Flasher flasher = REAL_FLASHER;
+
         private final State state;
+        /** A new rover's board that runs other firmware (a factory Pixhawk): the deliberate way, apart from the refusal. */
+        private final JPanel makePanel = new JPanel(new java.awt.GridLayout(0, 1, 0, 6));
+        private final JLabel makeWhich = Theme.label(" ", Theme.font(Font.PLAIN, 14f), Theme.TEXT);
+        private final javax.swing.JCheckBox sure = new javax.swing.JCheckBox("This is the new rover's Pixhawk, not a drone's");
+        private final JButton make = Theme.secondaryButton("MAKE THIS BOARD A ROVER");
+        private volatile de.droiddrone.pc.rover.setup.BoardInfo info;
         private final JLabel result = Theme.label(" ", Theme.font(Font.BOLD, 15f), Theme.MUTED);
         private final JButton again = Theme.secondaryButton("SEARCH AGAIN");
         private final JButton newest = Theme.secondaryButton("NEWEST ARDUROVER");
@@ -249,9 +271,18 @@ final class RoverSetupPages {
             again.addActionListener(e -> search());
             newest.addActionListener(e -> flash(true));
             file.addActionListener(e -> flash(false));
+            sure.setOpaque(false);
+            sure.addActionListener(e -> buttons());
+            make.addActionListener(e -> make());
+            Theme.transparent(makePanel);
+            makePanel.add(Theme.label("A NEW ROVER'S PIXHAWK WITH OTHER FIRMWARE", Theme.headingFont(13f), Theme.MUTED));
+            makePanel.add(makeWhich);
+            makePanel.add(sure);
+            makePanel.add(row(make));
             buttons();
             p.add(result, BorderLayout.NORTH);
             p.add(row(again, newest, file), BorderLayout.CENTER);
+            p.add(makePanel, BorderLayout.SOUTH);
             return p;
         }
 
@@ -261,6 +292,40 @@ final class RoverSetupPages {
             again.setEnabled(idle);
             newest.setEnabled(idle && state.isRover());
             file.setEnabled(idle && state.isRover());
+            boolean other = state.found != null && !state.isRover();
+            makePanel.setVisible(other);
+            sure.setEnabled(idle && other);
+            make.setEnabled(idle && other && sure.isSelected());
+        }
+
+        /** "COM5 - its name, system id 1, now ArduPilot 4.6.3, quad" */
+        private String boardName(ArduUsb.Found b, MavSession fc) {
+            de.droiddrone.pc.rover.setup.BoardInfo i = info;
+            return b.port().systemName() + " - " + b.port().description() + ", system id " + fc.fcSysId() + (i == null ? "" : ", now " + i.describe());
+        }
+
+        /**
+         * MAKE THIS BOARD A ROVER: a board that runs other firmware (often a flying one, as a factory Pixhawk) - only with
+         * the tick, never when armed, asked once more with the board's name; then the newest ArduRover for it.
+         */
+        void make() {
+            MavSession fc = state.fc();
+            ArduUsb.Found b = state.found;
+            if (flashing || fc == null || b == null || state.isRover()) return;
+            if (!sure.isSelected()) {
+                result.setText("Tick \"This is the new rover's Pixhawk\" first.");
+                return;
+            }
+            if (fc.armed()) {
+                result.setText("Armed, or not known: nothing done. Firmware only disarmed.");
+                return;
+            }
+            String name = boardName(b, fc);
+            if (Dialogs.confirm(result, "Make this board a rover?\n" + name + "\nIts firmware is replaced by the newest ArduRover, its settings are lost."
+                    + "\nOnly the new rover's own Pixhawk - never a drone's.", "Make this board a rover",
+                    javax.swing.JOptionPane.OK_CANCEL_OPTION, javax.swing.JOptionPane.WARNING_MESSAGE) != javax.swing.JOptionPane.OK_OPTION) return;
+            de.droiddrone.pc.rover.setup.BoardInfo i = info;
+            run(new FlashRequest(b.port().systemName(), b.port().description(), fc.fcSysId(), i == null ? -1 : i.boardId(), null, true), fc);
         }
 
         /** What the page says of a board that is no rover's: a drone's (anything that flies), or another kind. */
@@ -275,9 +340,15 @@ final class RoverSetupPages {
             if (state.found == null) search();
         }
 
+        /** No board spoke: one with no firmware, or sitting in its bootloader, says nothing - how to go on. */
+        static final String NOTHING_HEARD = "No ArduPilot heard on USB. A board with no firmware, or in its bootloader: flash "
+                + "ArduRover onto it with Mission Planner (Setup > Install Firmware) first, then SEARCH AGAIN.";
+
         void search() {
             if (searching || flashing) return;
             searching = true;
+            sure.setSelected(false); // the tick is for one board, once
+            info = null;
             state.close();
             buttons();
             result.setText("Listening on USB ...");
@@ -285,9 +356,10 @@ final class RoverSetupPages {
             background(() -> {
                 try {
                     ArduUsb.Found f = ArduUsb.find();
-                    if (f == null) return "No Pixhawk heard on USB.";
+                    if (f == null) return NOTHING_HEARD;
                     state.use(f);
                     state.id = de.droiddrone.pc.rover.setup.BoardId.read(f.session()); // in memory only
+                    info = de.droiddrone.pc.rover.setup.BoardInfo.read(f.session());
                     return null;
                 } catch (Exception e) {
                     return e.getMessage();
@@ -306,6 +378,7 @@ final class RoverSetupPages {
                 } else {
                     result.setText(notARover(f.session().mavType()));
                     result.setForeground(Theme.WARN);
+                    makeWhich.setText(boardName(f, f.session()));
                 }
             });
         }
@@ -334,38 +407,18 @@ final class RoverSetupPages {
             String what = picked == null ? "the newest ArduRover" : "ArduRover from " + picked.getFileName();
             if (Dialogs.confirm(result, "Write " + what + " onto this board?\n" + which + "\nDon't unplug it until it says Done.", "Firmware",
                     javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
+            run(new FlashRequest(board.port().systemName(), board.port().description(), fc.fcSysId(), -1, picked, false), fc);
+        }
+
+        /** The write, on the wizard's worker, through {@link #flasher}. */
+        private void run(FlashRequest r, MavSession fc) {
             flashing = true;
             buttons();
-            Path f = picked;
             background(() -> {
                 try {
-                    int id = ArduFirmwareFlow.boardId(fc);
-                    byte[] bytes;
-                    if (f != null) {
-                        bytes = java.nio.file.Files.readAllBytes(f);
-                    } else {
-                        if (id < 0) return "The board doesn't say its id.";
-                        java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder()
-                                .followRedirects(java.net.http.HttpClient.Redirect.NORMAL).build();
-                        say("Looking up ArduRover for board " + id + " ...");
-                        String url = ArduFirmwareFlow.latest(id, ArduFirmwareFlow.VEHICLE_ROVER, http);
-                        if (url == null) return "No ArduRover for board " + id + ".";
-                        say("Downloading ...");
-                        bytes = ArduFirmwareFlow.download(url, http);
-                    }
-                    ArduFirmware.Apj fw = ArduFirmware.parseApj(bytes);
-                    if (id >= 0 && id != fw.boardId()) return "This firmware is for board " + fw.boardId() + ", this one is " + id + ".";
-                    if (state.fc() != fc || !RoverRules.isGround(fc.mavType())) return "The board changed: nothing written.";
-                    say("Restarting into the bootloader ...");
-                    String own = state.found.port().systemName();
-                    java.util.Set<String> before = ArduFirmwareFlow.portsNow();
-                    ArduFirmwareFlow.rebootToBootloader(fc);
-                    state.close();
-                    try (ArduFirmwareFlow.SerialWire w = ArduFirmwareFlow.findBootloader(15_000, own, before)) {
-                        ArduFirmware.upload(w, fw, this::say);
-                    }
-                    log("Rover setup: firmware written, " + fw.summary());
-                    return null;
+                    String failure = flasher.flash(r, state, fc, this::say);
+                    if (failure == null) log("Rover setup: firmware written on " + r.port());
+                    return failure;
                 } catch (Exception e) {
                     return "Firmware: " + e.getMessage();
                 }
@@ -379,6 +432,45 @@ final class RoverSetupPages {
 
         private void say(String s) {
             javax.swing.SwingUtilities.invokeLater(() -> result.setText(s));
+        }
+
+        /**
+         * The real write: the firmware (a file, or the newest stable ArduRover for ArduPilot's board id), the board
+         * checked again (the same session; disarmed; an ArduRover - or, MAKE THIS BOARD A ROVER, any), restarted into its
+         * bootloader, written (ArduFirmware.upload refuses firmware for another board id, as its bootloader says it). A
+         * board whose firmware gives no ArduPilot board id (PX4) is asked in its bootloader before the download.
+         */
+        static String realFlash(FlashRequest r, State state, MavSession fc, java.util.function.Consumer<String> say) throws Exception {
+            int id = r.boardId() >= 0 ? r.boardId() : ArduFirmwareFlow.boardId(fc);
+            if (state.fc() != fc || fc.armed()) return "The board changed, or armed: nothing written.";
+            if (!r.makeRover() && !RoverRules.isGround(fc.mavType())) return "The board changed: nothing written.";
+            byte[] fromFile = r.file() == null ? null : java.nio.file.Files.readAllBytes(r.file());
+            ArduFirmware.Apj fw = fromFile == null ? null : ArduFirmware.parseApj(fromFile);
+            java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder().followRedirects(java.net.http.HttpClient.Redirect.NORMAL).build();
+            if (fw == null && id >= 0) fw = newest(id, http, say);
+            if (fw == null && id >= 0) return "No ArduRover for board " + id + ".";
+            if (fw != null && id >= 0 && id != fw.boardId()) return "This firmware is for board " + fw.boardId() + ", this one is " + id + ".";
+            say.accept("Restarting into the bootloader ...");
+            java.util.Set<String> before = ArduFirmwareFlow.portsNow();
+            ArduFirmwareFlow.rebootToBootloader(fc);
+            state.close();
+            try (ArduFirmwareFlow.SerialWire w = ArduFirmwareFlow.findBootloader(15_000, r.port(), before)) {
+                if (fw == null) { // its id from the bootloader itself, then the newest for it
+                    int bl = ArduFirmwareFlow.bootloaderBoardId(w);
+                    fw = newest(bl, http, say);
+                    if (fw == null) return "No ArduRover for board " + bl + ": flash it with Mission Planner.";
+                }
+                ArduFirmware.upload(w, fw, say);
+            }
+            return null;
+        }
+
+        private static ArduFirmware.Apj newest(int id, java.net.http.HttpClient http, java.util.function.Consumer<String> say) throws Exception {
+            say.accept("Looking up ArduRover for board " + id + " ...");
+            String url = ArduFirmwareFlow.latest(id, ArduFirmwareFlow.VEHICLE_ROVER, http);
+            if (url == null) return null;
+            say.accept("Downloading ...");
+            return ArduFirmware.parseApj(ArduFirmwareFlow.download(url, http));
         }
 
         @Override

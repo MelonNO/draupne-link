@@ -167,6 +167,11 @@ public final class ArduFirmwareFlow {
         throw new IOException("no ArduPilot bootloader came up on USB");
     }
 
+    /** Rover work: the board id its bootloader says (ArduPilot's numbering), for a board whose firmware gave none. */
+    public static int bootloaderBoardId(SerialWire w) throws IOException {
+        return ArduFirmware.device(w, ArduFirmware.INFO_BOARD_ID);
+    }
+
     /** The bootloader's serial port (jSerialComm). */
     public static final class SerialWire implements ArduFirmware.Wire, AutoCloseable {
         private final SerialPort port;
