@@ -915,6 +915,7 @@ public class MainWindow extends JFrame {
     private final RoverPanel roverPanel = new RoverPanel();
     /** Rover round 2: self-driving (GO HERE, HOME, routes, earlier drives, STOP) beside the video, for a rover flown here. */
     final RoverAutoUi roverAuto = new RoverAutoUi(this, this::flownLink, () -> this.flownName, () -> this.roverDriving, this::logLine);
+    RoverMenu roverMenu; // round 6 (I): ROVER in the menu bar
     private volatile de.droiddrone.pc.rover.RoverDriving roverDriving;
     static final String AUDIO_MUTED_KEY = "audio.muted";
     private boolean audioMuted;
@@ -2111,11 +2112,15 @@ public class MainWindow extends JFrame {
         developerButton.setToolTipText("Demos, labs and tests (TOOLS > Developer menu)"); // round 4
         dropdown(developerButton, this::developerMenu);
         developerButton.setVisible(developerShown(developer, demo != null, false));
+        roverMenu = new RoverMenu(() -> roverDriving, roverAuto, config::getString, this::save, () -> config.getString(Names.PHONE_NAME_KEY), // round 6 (I)
+                () -> RoverMenu.calibrate(this, roverCalibration, () -> connection != null, roverDriving, service,
+                        new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)), () -> { headerMenu.revalidate(); headerMenu.repaint(); });
+        dropdown(roverMenu.button(), roverMenu::menu);
         updateButton.setVisible(false);
         updateButton.addActionListener(e -> startUpdate());
         popOutButton.addActionListener(e -> togglePopOut());
         // the first added sits nearest MENU: TOOLS, then the rest, SETUP at the far left
-        for (JButton b : new JButton[]{developerButton, toolsButton, linkButton, videoButton, setupButton}) headerMenu.addItem(b);
+        for (JButton b : new JButton[]{developerButton, roverMenu.button(), toolsButton, linkButton, videoButton, setupButton}) headerMenu.addItem(b);
         headerMenu.finishNow();
         right.add(headerMenu);
         // UPDATE next to MENU, outside the slide-out: an update must stay in sight with the menu folded

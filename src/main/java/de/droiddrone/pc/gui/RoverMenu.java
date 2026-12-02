@@ -398,6 +398,25 @@ final class RoverMenu {
         return m;
     }
 
+    /**
+     * CALIBRATION...: the controller calibration's rover form at once (CALIBRATE under the video still asks DRONE or
+     * ROVER first) - with the rover's link through its session, else the radio or pad on this PC.
+     */
+    static RoverControlsDialog calibrate(java.awt.Window owner, RoverCalibration calibration, java.util.function.BooleanSupplier connected,
+                                         RoverDriving rover, de.droiddrone.pc.JoystickService service, RoverSettings settings) {
+        if (connected.getAsBoolean() && rover == null) {
+            Dialogs.message(owner, RoverCalibration.DRONE_NOT_ROVER, "Calibrate", javax.swing.JOptionPane.WARNING_MESSAGE);
+            return null;
+        }
+        RoverControlsDialog d = calibration.dialogFor(owner, rover,
+                () -> RoverCalibration.standalone(settings, service == null ? () -> null : service::getSnapshot, connected));
+        if (d != null) {
+            d.setVisible(true);
+            d.toFront();
+        }
+        return d;
+    }
+
     /** Tests: stop the look. */
     void stop() {
         timer.stop();

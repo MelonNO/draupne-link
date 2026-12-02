@@ -38,6 +38,7 @@ class RoverMenuTest {
     RoverDriving d;
     String chosen;
     RoverMenu menu;
+    int calibrations, relayouts;
 
     RoverDriving rover() {
         RoverLinkPort link = new RoverLinkPort() {
@@ -96,7 +97,7 @@ class RoverMenuTest {
 
     RoverMenu menu(RoverAutoUi auto) throws Exception {
         RoverMenu[] m = {null};
-        SwingUtilities.invokeAndWait(() -> m[0] = new RoverMenu(() -> d, auto, saved::get, saved::putAll, () -> chosen, () -> { }, () -> { }));
+        SwingUtilities.invokeAndWait(() -> m[0] = new RoverMenu(() -> d, auto, saved::get, saved::putAll, () -> chosen, () -> calibrations++, () -> relayouts++));
         menu = m[0];
         return m[0];
     }
@@ -132,6 +133,25 @@ class RoverMenuTest {
         assertFalse(RoverMenu.shown("MobileWhiskey", false), "a drone chosen: no ROVER");
         assertTrue(RoverMenu.shown("RoverAlpha", false), "a rover chosen (kept from the last run too)");
         assertTrue(RoverMenu.shown("MobileWhiskey", true), "a rover connected");
+    }
+
+    @Test
+    void theButtonFollowsTheDeviceChosenAndCalibrationOpens() throws Exception {
+        menu(null);
+        SwingUtilities.invokeAndWait(() -> {
+            menu.tick();
+            assertFalse(menu.button().isVisible(), "nothing chosen: no ROVER");
+            chosen = "RoverAlpha";
+            menu.tick();
+            assertTrue(menu.button().isVisible());
+            assertEquals(1, relayouts, "the menu bar laid out again");
+            chosen = "MobileWhiskey";
+            menu.tick();
+            assertFalse(menu.button().isVisible(), "a drone chosen, no rover connected: gone");
+            assertEquals("ROVER", menu.button().getText().toUpperCase());
+            find(menu.menu(), "CALIBRATION...").doClick();
+            assertEquals(1, calibrations, "CALIBRATION... opens the controller calibration");
+        });
     }
 
     @Test
