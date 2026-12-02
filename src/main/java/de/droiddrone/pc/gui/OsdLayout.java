@@ -68,12 +68,31 @@ final class OsdLayout {
         return new Placement(e.defaultOn, e.defaultX, e.defaultY);
     }
 
-    /** Any item's default: a drone element's as above, a rover element's as its part declared it. */
+    /**
+     * Any item's default: a drone element's as above, a rover element's as its part declared it - round 6: or where the
+     * pilot has placed it on his screen ({@link #PILOT_ROVER_DEFAULTS}).
+     */
     static Placement defaultPlacement(OsdItem i) {
         if (i instanceof OsdElement e) return defaultPlacement(e);
         RoverOsdItems.Item r = (RoverOsdItems.Item) i;
+        double[] pilot = PILOT_ROVER_DEFAULTS.get(r.key());
+        if (pilot != null) return new Placement(r.e().defaultOn(), pilot[0], pilot[1]);
         return new Placement(r.e().defaultOn(), r.e().x(), r.e().y());
     }
+
+    /**
+     * Round 6 (the pilot: "use the current OSD layout as the standard"): his screen's layout of 2 Dec 22:32
+     * (round6\pilot-osd-layout.properties) as the rover elements' defaults - every drone element's default already
+     * equals his line; the elements round 6 replaced take his nearest placing (the warnings box his NOT ARMED hint's
+     * place: RoverDriveElements.WARNINGS_X / _Y; the ring his roverLock's). {x, y} as the settings line stores them.
+     */
+    static final Map<String, double[]> PILOT_ROVER_DEFAULTS = Map.of(
+            "roverLock", new double[]{0.55938, 0.14444},
+            "roverWords", new double[]{0.98750, 0.28889},
+            "roverAutoStatus", new double[]{0.50000, 0.76111},
+            "roverYaw", new double[]{0.50000, 0.77778},
+            "roverPitch", new double[]{0.34375, 0.77778},
+            "roverRoll", new double[]{0.73438, 0.77778});
 
     private static Map<OsdElement, Placement> defaultPlacements() {
         Map<OsdElement, Placement> map = new EnumMap<>(OsdElement.class);

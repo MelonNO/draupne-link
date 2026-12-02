@@ -2203,9 +2203,9 @@ public class MainWindow extends JFrame {
             else if (connection == null && alertingChosen() != null) overwatchConnect(alertingChosen()); // as the alert's CONNECT (1.0.56)
             else if (connection == null && asleepChosen() != null) wakeAsleep(); // back at its next check
             else if (connection == null) connect();
-            // rover work: a rover has no phone's standby - DISCONNECT ends the link, nothing more
+            // round 5 (the pilot): a rover - no pop-up; an armed one is disarmed first (up to 3 s), then standby, then the end
             else if (connection.getLink().isGroundVehicle()) {
-                if (confirmEndWhileArmed("Disconnect")) disconnect();
+                roverDisconnect();
             } else if (confirmEndWhileArmed("Standby mode")) disconnectToStandby();
             refreshConnectText();
         });
@@ -3293,6 +3293,57 @@ public class MainWindow extends JFrame {
         cameraView.setVirtual(on); // 1.0.70: the virtual camera's angle for MARK, the pins on the video and the map's view
         miniMap.setVirtualDrone(on);
         if (mapWindow != null) mapWindow.map().setVirtualDrone(on);
+    }
+
+    /** Round 5: DISCONNECT on a rover on its way (RoverDisconnect's steps, a timer's ticks); null: none. */
+    private javax.swing.Timer roverEnding;
+
+    /**
+     * Round 5 (the pilot: "no pop up is needed just dissarm the rover and put it into standby"): DISCONNECT on a rover -
+     * an armed one is asked to DISARM and given up to 3 s to say so (if not: said in the log and beside the button, and
+     * the link ends all the same - its own link-loss rule holds and disarms it), then STANDBY, then the link ends. A
+     * drone keeps its question.
+     */
+    private void roverDisconnect() {
+        if (roverEnding != null) return; // on its way already
+        Connection c = connection;
+        de.droiddrone.pc.rover.RoverDriving rd = roverDriving;
+        if (c == null || rd == null) {
+            disconnect();
+            return;
+        }
+        de.droiddrone.pc.rover.RoverDisconnect steps = new de.droiddrone.pc.rover.RoverDisconnect(
+                new de.droiddrone.pc.rover.RoverDisconnect.Port() {
+                    public boolean armed() {
+                        return de.droiddrone.pc.rover.RoverDisconnect.armed(rd);
+                    }
+
+                    public void disarm() {
+                        rd.drive().disarm("Disconnect");
+                    }
+
+                    public void standby() {
+                        if (connection == c && c.getLink().getState() == ControlLink.State.READY)
+                            for (int i = 0; i < 3; i++) c.getLink().sendPowerMode(ControlLink.POWER_STANDBY, power.checkIntervalMin);
+                    }
+
+                    public void disconnect() {
+                        if (connection == c) MainWindow.this.disconnect();
+                        refreshConnectText();
+                    }
+                }, MonoClock::ms, this::logLine, w -> {
+                    logLine(w);
+                    new LockedNotice(connectButton, videoView, "NOT DISARMED", w).pop();
+                });
+        if (steps.start()) return;
+        roverEnding = new javax.swing.Timer(100, null);
+        roverEnding.addActionListener(e -> {
+            if (connection != c || steps.tick()) {
+                roverEnding.stop();
+                roverEnding = null;
+            }
+        });
+        roverEnding.start();
     }
 
     private void disconnect() {
