@@ -105,11 +105,52 @@ public final class PiVideo implements AutoCloseable {
     }
 
     public void start() {
-        source.start();
+        cameraOn(true);
+    }
+
+    // ------------------------------------------------------------------ standby: the camera's stream closed
+
+    /** Opening and closing the camera's stream, in order, off the callers' threads (closing waits for ffmpeg to go). */
+    private final java.util.concurrent.ExecutorService cameraSwitch = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "piVideoCamera");
+        t.setDaemon(true);
+        return t;
+    });
+    private volatile boolean cameraWanted;
+    private volatile long cameraOnAskedNs;
+
+    /**
+     * The camera's stream open (true) or closed (standby: nobody watches - no ffmpeg, no picture, nothing on the Pi's
+     * CPU). Never blocks: done in order on a thread of the video's own. A StartVideo from any session opens it at once.
+     */
+    public void cameraOn(boolean on) {
+        if (on == cameraWanted) return;
+        cameraWanted = on;
+        if (on) cameraOnAskedNs = System.nanoTime();
+        log.accept(on ? "camera: stream opened" : "camera: stream closed (standby: nobody watches)");
+        try {
+            cameraSwitch.execute(() -> {
+                if (cameraWanted) source.start();
+                else source.close();
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // closed
+        }
+    }
+
+    /** The camera's stream is meant to be open (false: standby). */
+    public boolean cameraWanted() {
+        return cameraWanted;
+    }
+
+    /** The pilot's session is streaming (it sent StartVideo and has not ended). */
+    public boolean pilotWatching() {
+        return sender.streaming();
     }
 
     /** A packet from the PC, whole (with its number if numbered); true if it was a video one. */
     public boolean handle(byte[] d, int len) {
+        if (d != null && len > 0 && d[0] == de.droiddrone.common.UdpCommon.StartVideo) cameraOn(true); // back from standby at once
         boolean changed;
         synchronized (route) {
             changed = ask.packet(d, len);
@@ -343,6 +384,8 @@ public final class PiVideo implements AutoCloseable {
 
     @Override
     public void close() {
+        cameraWanted = false;
+        cameraSwitch.shutdownNow();
         source.close();
         synchronized (route) {
             stopTranscoders();
