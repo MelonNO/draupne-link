@@ -50,6 +50,7 @@ public final class CameraView {
         tiltDeg = number(config.getString(TILT_KEY), DEFAULT_TILT, -90, 90);
         invertPitch = "true".equalsIgnoreCase(config.getString("osdInvertPitch"));
         RoverCamView.settings(RoverCamView.Settings.of(config::getString)); // rover: the mast's height, the camera's angle
+        RoverCamView.tilt(RoverCamView.Tilt.of(config::getString)); // rover: the tilt instruments' colours
     }
 
     public static double number(String s, double fallback, double min, double max) {
