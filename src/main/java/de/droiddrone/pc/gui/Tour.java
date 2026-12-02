@@ -208,6 +208,8 @@ final class Tour {
     private final MainWindow main;
     /** The spectator steps' virtual pilot PC (1.0.56). */
     private final TourSpectator spectatorPart;
+    /** Rover work (K): the rover steps' virtual rover. */
+    private final TourRover roverPart;
     private final List<Step> steps = new ArrayList<>();
     private int index = -1;
     private int tries;
@@ -318,6 +320,7 @@ final class Tour {
         this.main = main;
         finale = new TourFinale(main);
         spectatorPart = new TourSpectator(main, finale::fleet);
+        roverPart = new TourRover(main, finale::fleet); // rover work (K)
         retry.setRepeats(false);
         buildSteps();
         if (only != null) steps.removeIf(s -> s.feature == null || !only.contains(s.feature));
@@ -405,6 +408,7 @@ final class Tour {
         steps.add(new Step("STOP OBSERVING", "Press it.", main::tourConnectButton).skip(noShowcase)
                 .waitFor(() -> !main.tourObserving(), "Press it", true).of(FEATURE_OBSERVATION));
         addSpectatorSteps(noShowcase);
+        steps.addAll(roverPart.steps()); // rover work (K): a virtual rover, driven with the window's own controls
         steps.add(new Step("POP OUT MAP", "The map in its own window. Press it.", main::tourPopMapButton)
                 .before(main::tourHideMapWindow).press());
 
@@ -1011,6 +1015,7 @@ final class Tour {
         powerDemoOff();
         closeArdu(); // fleet TO-2: the virtual ArduPilot drones go first
         spectatorPart.close(); // first: its pilot PC and drones stop answering before the clean-up
+        roverPart.close(); // rover work (K): its rover too
         finale.close();
         main.tourUnmarkDrones();
         if (observeSetBefore != null) main.tourRestoreObserveSet(observeSetBefore);
