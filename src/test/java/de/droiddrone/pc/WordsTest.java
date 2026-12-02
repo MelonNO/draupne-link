@@ -13,6 +13,18 @@ class WordsTest {
     }
 
     @Test
+    void aRoverIsARoverInEveryRole() {
+        assertEquals("rover", Words.far(true, true));
+        assertEquals("rover", Words.far(false, true));
+        assertEquals("device", Words.far(true, false));
+        assertEquals("drone", Words.far(false, false));
+        assertEquals("flight", Words.trip(false));
+        assertEquals("drive", Words.trip(true));
+        assertEquals("Drive", Words.capital(Words.trip(true)));
+        assertEquals("Device", Words.capital(Words.far(true, false)));
+    }
+
+    @Test
     void aDroneKeepsEveryPilotWord() {
         assertEquals("PILOT MODE", Words.modeTitle(false));
         assertEquals("Pilot - fly the drone", Words.roleItem(false));

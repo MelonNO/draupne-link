@@ -57,6 +57,27 @@ public final class Words {
         return pilotRole ? DEVICE : DRONE;
     }
 
+    /** A rover is a rover wherever it is named (the coordinator, from the pilot's rover session of 2 Dec). */
+    public static final String ROVER = "rover";
+
+    /**
+     * The far end's word from the role and the vehicle's kind: a rover known to be one is "rover"; a drone (or a far
+     * end whose kind isn't known yet) is "device" on the pilot role's screens and "drone" elsewhere.
+     */
+    public static String far(boolean pilotRole, boolean rover) {
+        return rover ? ROVER : far(pilotRole);
+    }
+
+    /** What one connection's armed time is called: a drone's flight, a rover's drive. */
+    public static String trip(boolean rover) {
+        return rover ? "drive" : "flight";
+    }
+
+    /** The word with a capital first letter ("drone" -> "Drone"). */
+    public static String capital(String word) {
+        return word == null || word.isEmpty() ? word : Character.toUpperCase(word.charAt(0)) + word.substring(1);
+    }
+
     /** The PILOT MODE card's title for the vehicle chosen or connected. */
     public static String modeTitle(boolean rover) {
         return rover ? "CONTROL MODE" : "PILOT MODE";

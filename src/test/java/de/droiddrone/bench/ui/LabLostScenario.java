@@ -295,8 +295,8 @@ class LabLostScenario {
                 rig.check(homeAfter >= ArduLinkLossRule.HOME_AFTER_MS - 500 && homeAfter <= ArduLinkLossRule.HOME_AFTER_MS + 3000,
                         String.format(Locale.ROOT, "home %.1f s after the cut: the phone's %d s (HOME_AFTER_MS), one heartbeat", homeAfter / 1000.0,
                                 ArduLinkLossRule.HOME_AFTER_MS / 1000));
-                if (rig.logged("Disconnected. Its phone holds it")) {
-                    rig.film.remark("PROBABLE FINDING: End's log says \"" + lastLine(rig, "Disconnected. Its phone holds it") + "\" - with the"
+                if (rig.logged("Disconnected. The drone holds")) {
+                    rig.film.remark("PROBABLE FINDING: End's log says \"" + lastLine(rig, "Disconnected. The drone holds") + "\" - with the"
                             + " link lost the Disconnect never reached the phone, which went home by its link-loss rule (" + LabLinkScenario.modeName(how) + ").");
                 }
                 ui.shot("End link - lost: its phone's Smart RTL, 20 s after the cut");

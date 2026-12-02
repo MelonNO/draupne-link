@@ -3253,6 +3253,7 @@ public class MainWindow extends JFrame {
                 connection == null ? null : fleetOps.reportsDown(leaving), connection == null ? null : phoneSaysArmed(leaving));
         // 2026-12-01 (F-246): STOP WATCHING said "No more sticks: Betaflight fails safe." - a spectator sends none
         boolean watching = connection != null && (connection.getLink().isSpectator() || connection.getLink().isWatchOnly());
+        boolean ground = connection != null && connection.getLink().isGroundVehicle(); // round 3: a rover's words
         if (connection != null) {
             if (fleets != null) fleets.pilotLeft(); // before connection goes: which phone, and that it was the pilot's link
             PossiblyFlying.pc().detach(connection.getLink()); // armed at the end: the flag stays for the lost-drone window
@@ -3275,7 +3276,7 @@ public class MainWindow extends JFrame {
         closeVideo(ended);
         videoView.setStatsSource(null);
         videoView.clear();
-        logLine(disconnectWords(watching, wasArdu, heard, disarmed));
+        logLine(disconnectWords(watching, ground, wasArdu, heard, disarmed));
         endFlightRecord();
         if (backToGrid) {
             backToGrid = false;
@@ -3328,7 +3329,7 @@ public class MainWindow extends JFrame {
         record.end(how, endedAt);
         de.droiddrone.pc.flights.FlightRecord.live(null);
         if (record.wasArmed()) {
-            logLine(keptLine(endedAt - record.startMs(), how)); // I-006: every kept flight, one line
+            logLine(keptLine(endedAt - record.startMs(), how, isRoverName(config.getString(Names.PHONE_NAME_KEY)))); // I-006: every kept flight, one line
             return;
         }
         FlightTrack flown = liveTrack;
@@ -3355,7 +3356,12 @@ public class MainWindow extends JFrame {
      * ended when not as usual, and where to find it. Up to 1.0.71 a flight ended as usual was kept without a word.
      */
     static String keptLine(long lengthMs, String how) {
-        return "Flight kept, " + de.droiddrone.pc.flights.FlightLibrary.durationText(lengthMs)
+        return keptLine(lengthMs, how, false);
+    }
+
+    /** Round 3: as above, a rover's a "Drive kept" (its drives are in the same PREVIOUS FLIGHTS list). */
+    static String keptLine(long lengthMs, String how, boolean rover) {
+        return de.droiddrone.pc.Words.capital(de.droiddrone.pc.Words.trip(rover)) + " kept, " + de.droiddrone.pc.flights.FlightLibrary.durationText(lengthMs)
                 + (de.droiddrone.pc.flights.FlightRecord.DISCONNECT.equals(how) ? "" : ", ended by " + how)
                 + " - MAP TOOLS > DATA > PREVIOUS FLIGHTS";
     }
@@ -3658,8 +3664,8 @@ public class MainWindow extends JFrame {
     static String disconnectWords(boolean wasArdu, boolean heard, boolean disarmed) {
         if (disarmed) return "Disconnected."; // its last word DISARMED: nothing flies (2026-11-26, the pilot's session)
         if (!wasArdu) return "Disconnected. No more sticks: Betaflight fails safe.";
-        return heard ? "Disconnected. Its phone holds it: LOITER where it is (a route in AUTO flies on)."
-                : "Disconnected, link down: its phone's link-loss rule flies it - LOITER, home "
+        return heard ? "Disconnected. The drone holds: LOITER where it is (a route in AUTO flies on)."
+                : "Disconnected, link down: the drone's link-loss rule flies it - LOITER, home "
                 + de.droiddrone.common.ArduLinkLossRule.HOME_AFTER_MS / 1000 + " s after the loss.";
     }
 
@@ -3669,6 +3675,17 @@ public class MainWindow extends JFrame {
      */
     static String disconnectWords(boolean watching, boolean wasArdu, boolean heard, boolean disarmed) {
         return watching ? "Stopped watching." : disconnectWords(wasArdu, heard, disarmed);
+    }
+
+    /**
+     * Round 3 (the pilot's rover session of 2 Dec: "Its phone holds it: LOITER" was said of a rover): as above, and for a
+     * ground vehicle (its link's FC drives) what its Pi does - HOLD at once when it hears the disconnect, HOLD after 1 s
+     * of silence when the link is down; a route ticked "Continue without link" (and DRIVE BACK, when on) drives on.
+     */
+    static String disconnectWords(boolean watching, boolean ground, boolean wasArdu, boolean heard, boolean disarmed) {
+        if (watching || !ground || disarmed) return disconnectWords(watching, wasArdu, heard, disarmed);
+        return heard ? "Disconnected. The rover holds: stopped in HOLD (a route ticked 'continue without link' drives on)."
+                : "Disconnected, link down: the rover stops in HOLD after 1 s (a route ticked 'continue without link', or DRIVE BACK if on, drives on).";
     }
 
     /** LOST DRONE: FIND DRONE opens and the last known position's MGRS is on the clipboard, ready to send to a phone. */

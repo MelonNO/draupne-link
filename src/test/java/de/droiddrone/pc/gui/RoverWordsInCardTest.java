@@ -40,4 +40,26 @@ class RoverWordsInCardTest {
         assertEquals("DEVICE APP", MainWindow.PHONE_ROWS[2]);
         assertEquals("WAITING FOR DEVICE", MainWindow.waitingPill(de.droiddrone.pc.ControlLink.State.CONFIGURING, false, false));
     }
+
+    /** The coordinator, from the pilot's rover session: "Its phone holds it: LOITER" was said of a rover. */
+    @Test
+    void aRoverDisconnectedStandsInHold() {
+        assertEquals("Disconnected. The rover holds: stopped in HOLD (a route ticked 'continue without link' drives on).",
+                MainWindow.disconnectWords(false, true, true, true, false));
+        String down = MainWindow.disconnectWords(false, true, true, false, false);
+        assertTrue(down.startsWith("Disconnected, link down: the rover stops in HOLD after 1 s"), down);
+        assertFalse(down.contains("LOITER") || down.contains("flies"), down);
+        assertEquals("Disconnected.", MainWindow.disconnectWords(false, true, true, true, true), "disarmed: nothing moves");
+        assertEquals("Stopped watching.", MainWindow.disconnectWords(true, true, true, true, false));
+        assertEquals(MainWindow.disconnectWords(false, true, true, false), MainWindow.disconnectWords(false, false, true, true, false),
+                "a drone's words as before");
+    }
+
+    @Test
+    void aRoversDriveIsKept() {
+        assertEquals("Drive kept, 0:10 - MAP TOOLS > DATA > PREVIOUS FLIGHTS",
+                MainWindow.keptLine(10_400, de.droiddrone.pc.flights.FlightRecord.DISCONNECT, true));
+        assertEquals("Flight kept, 0:10 - MAP TOOLS > DATA > PREVIOUS FLIGHTS",
+                MainWindow.keptLine(10_400, de.droiddrone.pc.flights.FlightRecord.DISCONNECT, false));
+    }
 }

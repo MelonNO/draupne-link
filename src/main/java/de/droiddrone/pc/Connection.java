@@ -115,6 +115,7 @@ public class Connection {
             case CONNECTING -> link.isWatchOnly() ? "Waiting for the pilot PC... (connected? Allow spectators on?)"
                     // F-074: the questions until this connection's first link; a link that was up is lost
                     : link.wasEverReady() ? "Link lost - reconnecting."
+                    : link.roverFarEnd() ? "Waiting for the rover... (powered? On Tailscale? Same key?)"
                     : "Waiting for the device... (DRAUPNE Flight open? On Tailscale? Same key?)";
             case CONFIGURING -> "Connected. Sending settings...";
             case READY -> "Settings accepted - link ready.";

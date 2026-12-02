@@ -106,6 +106,8 @@ final class VideoRecording {
     private volatile String label = "";
     /** Nanoseconds: when a write failed, and the waits for room. */
     private final LongSupplier clock;
+    /** Round 3: the far end is a rover (no sound from it) - the log's line leaves "with the drone's sound" out. */
+    private volatile java.util.function.BooleanSupplier groundVehicle = () -> false;
 
     VideoRecording(Supplier<VideoPipeline.Config> currentConfig, Runnable requestKeyFrame, Supplier<AudioConfig> defaultAudio) {
         this(currentConfig, requestKeyFrame, defaultAudio, System::nanoTime);
@@ -118,6 +120,11 @@ final class VideoRecording {
         this.requestKeyFrame = requestKeyFrame;
         this.defaultAudio = defaultAudio;
         this.clock = clock;
+    }
+
+    /** Round 3: whether the far end is a rover now (its recording's log line says no sound). */
+    void setGroundVehicle(java.util.function.BooleanSupplier ground) {
+        groundVehicle = ground == null ? () -> false : ground;
     }
 
     void setFileListener(Consumer<Path> listener) {
@@ -548,7 +555,7 @@ final class VideoRecording {
             throw e;
         }
         file = path;
-        log("Recording to " + path + (sound == null ? "" : " (with phone sound if sent)"));
+        log("Recording to " + path + (sound == null || groundVehicle.getAsBoolean() ? "" : " (with the drone's sound if sent)"));
         r.tapOpen = true;
         tap(t -> t.fileStarted(path, c.hevc(), c.width(), c.height(), c.codecConfig()));
         if (sound != null) tap(t -> t.audioTrack(sound));
