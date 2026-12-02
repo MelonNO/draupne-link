@@ -222,8 +222,18 @@ public final class FakeRoverBoard implements MavSession.Wire {
         }
     }
 
+    /** Its identity as AUTOPILOT_VERSION says it: the chip's id (made up) and the board id (53, a Pixhawk 6X). */
+    public volatile long uid = 0x0123456789ABCDEFL;
+    public volatile int boardId = 53;
+
     /** An accepted command's effect. */
     void command(msg_command_long c) {
+        if (c.command == 512 && Math.round(c.param1) == com.MAVLink.common.msg_autopilot_version.MAVLINK_MSG_ID_AUTOPILOT_VERSION) {
+            short[] uid2 = new short[18];
+            for (int i = 0; i < 8; i++) uid2[i] = (short) (uid >>> (8 * i) & 0xff);
+            emit(new com.MAVLink.common.msg_autopilot_version(0, uid, 0x04070300L, 0, 0, (long) boardId << 16, 0, 0, new short[8], new short[8],
+                    new short[8], uid2, sysId, 1, true).pack());
+        }
         if (c.command == RoverTools.MAV_CMD_DO_MOTOR_TEST) {
             motorTests.add(new float[]{c.param1, c.param2, c.param3, c.param4});
             int fn = Math.round(c.param1) == RoverTools.TEST_THROTTLE ? 70 : 26;

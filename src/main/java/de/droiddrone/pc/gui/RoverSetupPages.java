@@ -233,11 +233,19 @@ final class RoverSetupPages {
             return p;
         }
 
+        /** Firmware only onto a board that already runs ArduRover: never a drone's (R4, 2 Dec - one may be on this USB). */
         private void buttons() {
             boolean idle = !searching && !flashing;
             again.setEnabled(idle);
-            newest.setEnabled(idle && state.found != null);
-            file.setEnabled(idle && state.found != null);
+            newest.setEnabled(idle && state.isRover());
+            file.setEnabled(idle && state.isRover());
+        }
+
+        /** What the page says of a board that is no rover's: a drone's (anything that flies), or another kind. */
+        static String notARover(int mavType) {
+            if (RoverRules.isGround(mavType)) return null;
+            if (mavType == 12) return "A submarine's board (type 12): nothing is done to it here.";
+            return "This is a drone's board. Use ArduPilot drone setup.";
         }
 
         @Override
@@ -273,16 +281,20 @@ final class RoverSetupPages {
                     result.setForeground(Theme.OK);
                     log("Rover setup: Pixhawk on " + f.port().systemName());
                 } else {
-                    result.setText("Not ArduRover (type " + f.session().mavType() + "): NEWEST ARDUROVER.");
+                    result.setText(notARover(f.session().mavType()));
                     result.setForeground(Theme.WARN);
                 }
             });
         }
 
         /** The firmware read (newest from the list, or a file), confirmed, the board to its bootloader, written. */
-        private void flash(boolean fromList) {
+        void flash(boolean fromList) {
             MavSession fc = state.fc();
             if (flashing || fc == null) return;
+            if (!state.isRover()) { // never a drone's board, not even asked
+                result.setText(notARover(fc.mavType()));
+                return;
+            }
             if (fc.armed()) {
                 result.setText("Armed, or not known: firmware only disarmed.");
                 return;
@@ -294,7 +306,10 @@ final class RoverSetupPages {
                 if (c.showOpenDialog(result) != javax.swing.JFileChooser.APPROVE_OPTION) return;
                 picked = c.getSelectedFile().toPath();
             }
-            if (Dialogs.confirm(result, "Write ArduRover onto this Pixhawk?\nDon't unplug it until it says Done.", "Firmware",
+            ArduUsb.Found board = state.found;
+            String which = board.port().systemName() + " - " + board.port().description() + ", system id " + fc.fcSysId();
+            String what = picked == null ? "the newest ArduRover" : "ArduRover from " + picked.getFileName();
+            if (Dialogs.confirm(result, "Write " + what + " onto this board?\n" + which + "\nDon't unplug it until it says Done.", "Firmware",
                     javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
             flashing = true;
             buttons();
@@ -317,6 +332,7 @@ final class RoverSetupPages {
                     }
                     ArduFirmware.Apj fw = ArduFirmware.parseApj(bytes);
                     if (id >= 0 && id != fw.boardId()) return "This firmware is for board " + fw.boardId() + ", this one is " + id + ".";
+                    if (state.fc() != fc || !RoverRules.isGround(fc.mavType())) return "The board changed: nothing written.";
                     say("Restarting into the bootloader ...");
                     String own = state.found.port().systemName();
                     java.util.Set<String> before = ArduFirmwareFlow.portsNow();
@@ -350,7 +366,8 @@ final class RoverSetupPages {
         @Override
         String status() {
             if (state.found == null) return "A Pixhawk on USB first.";
-            return state.isRover() ? null : "ArduRover first: NEWEST ARDUROVER.";
+            MavSession fc = state.fc();
+            return state.isRover() || fc == null ? null : notARover(fc.mavType());
         }
     }
 }

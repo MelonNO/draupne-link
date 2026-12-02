@@ -377,9 +377,9 @@ class RoverWizardWalkTest {
         open();
         for (int i = 0; i < 4; i++) next();
         RoverSetupPages.PixhawkPage px = page(RoverSetupPages.PixhawkPage.class);
-        waitForOnSwing(() -> state.found != null && text(px).contains("Not ArduRover"), 10_000, text(px));
+        waitForOnSwing(() -> state.found != null && text(px).contains("This is a drone's board. Use ArduPilot drone setup."), 10_000, text(px));
         assertFalse(nextOn(), "no NEXT past a copter");
-        assertEquals("ArduRover first: NEWEST ARDUROVER.", px.status());
+        assertEquals("This is a drone's board. Use ArduPilot drone setup.", px.status());
         int sets = board.sets;
         Thread.sleep(300);
         assertEquals(sets, board.sets, "nothing written");
