@@ -293,7 +293,7 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
             osd.setPictureFlip(mirror != upsideDown, upsideDown); // the motion boxes turn with the picture
             boolean ground = roverGround.getAsBoolean();
             osd.paint(g, (w - ow) / 2, (h - oh) / 2, ow, oh, data, ground ? groundLayout(osdLayout) : osdLayout);
-            if (ground) paintRoverLine(g, pictureRect, roverState.get());
+            if (ground) RoverOsd.paintThrottleBlocked(g, pictureRect, roverState.get()); // the interlock's word (the old line's lights and dial are round 3's lights and instruments)
             if (ground) RoverOsd.paintBanner(g, pictureRect, roverState.get()); // link lost: the rover's phase and countdown, large
             if (ground) RoverOsd.paintHealth(g, pictureRect, roverState.get()); // the rover's health, small, lower left
             if (ground) RoverInstruments.paint(g, pictureRect, roverState.get(), data.telemetry(), data.fcLost()); // rover: yaw, pitch, roll (round 3)

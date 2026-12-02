@@ -271,4 +271,26 @@ final class RoverOsd extends JComponent {
         g.drawString(w, x + 7, base);
         return width + 6;
     }
+    /**
+     * THROTTLE BLOCKED alone, low in the picture's middle, while the rover's interlock holds the throttle (a diff or the
+     * gear not at an end, or just moved): what is left of the old line now that the lights and the instruments show the rest.
+     * @return true if drawn
+     */
+    static boolean paintThrottleBlocked(Graphics2D g, java.awt.Rectangle picture, RoverWire.State s) {
+        if (s == null || picture == null || picture.width <= 0 || !s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) return false;
+        if (!s.has(RoverWire.FLAG_ARMED)) return false; // disarmed: nothing to drive, no word
+        Graphics2D r = Theme.smooth((Graphics2D) g.create());
+        try {
+            int h = Math.max(22, Math.min(40, picture.height / 22));
+            r.setFont(Theme.headingFont(h * 0.6f));
+            FontMetrics fm = r.getFontMetrics();
+            String w = "THROTTLE BLOCKED";
+            int width = fm.stringWidth(w) + 10;
+            int x = picture.x + (picture.width - width) / 2, y = picture.y + (int) (picture.height * 0.80);
+            flag(r, w, x - 2, y, h, y + (h + fm.getAscent()) / 2 - 2, Theme.BAD);
+            return true;
+        } finally {
+            r.dispose();
+        }
+    }
 }
