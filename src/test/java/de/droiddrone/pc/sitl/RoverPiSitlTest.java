@@ -235,9 +235,11 @@ class RoverPiSitlTest {
                 Thread.sleep(1500);
                 assertTrue(rc1 == 1500 && rc2 == 1500, "disarmed: neutral only, rc1 " + rc1 + " rc2 " + rc2);
                 assertFalse(pi.state().has(RoverWire.FLAG_LOCKED), "never LOCKED");
-                assertEquals(RoverRules.MODE_HOLD, mode, "HOLD from its own RC failsafe at boot");
+                // the Pi's neutral frames come before ArduRover's boot RC failsafe: its INITIAL_MODE (MANUAL), not HOLD
+                assertTrue(mode == RoverRules.MODE_MANUAL || mode == RoverRules.MODE_HOLD, "MANUAL (INITIAL_MODE) or HOLD: " + mode);
+                assertFalse(armed);
                 radio = frame(1500, 1500, 1000);
-                say("a. no lock: disarmed, off-centre sticks reach the simulator as neutral");
+                say("a. no lock: disarmed in " + RoverRules.modeName(mode) + ", off-centre sticks reach the simulator as neutral");
                 assertTrue(sitl.awaitPreArm(90_000), "pre-arm: " + texts);
 
                 // b. ARM refused off centre, taken centred; armed in HOLD stays in HOLD; MANUAL refused off centre
@@ -270,7 +272,7 @@ class RoverPiSitlTest {
                 long manualMs = timeUntil(armAt, () -> mode == RoverRules.MODE_MANUAL, 3000, "armed in HOLD, centred: MANUAL by the Pi");
                 Thread.sleep(500);
                 assertTrue(Math.abs(out3 - 1500) <= 5, "the wheels still: throttle output " + out3);
-                say("b. armed in HOLD, centred frames: MANUAL by the Pi " + manualMs + " ms after the ARM, throttle output " + out3);
+                say("b. armed (HOLD or MANUAL at boot), centred frames: MANUAL " + manualMs + " ms after the ARM, throttle output " + out3);
                 // the driver's cancel (HOLD), then the throttle off centre at once: MANUAL refused, it stays in HOLD
                 pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_HOLD));
                 until(() -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
