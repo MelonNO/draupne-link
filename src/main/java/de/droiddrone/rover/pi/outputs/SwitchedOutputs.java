@@ -38,7 +38,11 @@ import java.util.List;
  *       for an output replaces one not pressed yet (which then reports nothing); a request repeating the one being
  *       worked on returns WORKING; the opposite of one already pressed is queued behind it and re-judged from the
  *       read-back when its turn comes (so it may end DONE without a press);</li>
- *   <li>when its turn comes everything is checked again; then the channel is released at least
+ *   <li>when its turn comes everything is checked again; it waits for the throttle: no press before the frame builder's
+ *       gate has said "blocked" since the job exists (and said it last), the throttle sent has been neutral for
+ *       {@link OutputsConfig#pressLeadMs} (1000 ms with no throttle read-back), and the throttle outputs read within
+ *       15 us of trim for 150 ms; a throttle output still driven {@link OutputsConfig#throttleReturnMs} after its turn
+ *       came ends it REFUSED_SPEED. Then the channel is released at least
  *       {@link OutputsConfig#releaseGapMs} / {@link OutputsConfig#releaseFrames} frames (the script's re-arm), held at
  *       {@link OutputsConfig#pressUs} for at least {@link OutputsConfig#pressMs} AND {@link OutputsConfig#pressFrames}
  *       frames (never beyond {@link OutputsConfig#pressMaxMs}), and released;</li>
@@ -65,6 +69,8 @@ import java.util.List;
  *   <li>{@link #onServoOutput} on every SERVO_OUTPUT_RAW (port 0), outputs 1..n in us;</li>
  *   <li>{@link #onConditions} whenever lock, Pixhawk link, armed or ground speed change (or simply before each frame);</li>
  *   <li>{@link #channelUs} for every override frame, for every RC channel except steering and throttle;</li>
+ *   <li>{@link ThrottleInterlock#throttleAllowed} (or throttleUs) once per frame, before or after the aux channels -
+ *       either order is safe - and {@link #onThrottleSent} with the throttle the frame really carries, once per frame;</li>
  *   <li>{@link #request} once per new ROVER_SET of items 0-3 (a repeated packet of a seq already answered must be
  *       answered from the stored result, not passed in again: a new call is a new request);</li>
  *   <li>{@link #result} of the latest SET's item for ROVER_STATE.lastSetResult, {@link #position} for State.aux;</li>
@@ -96,6 +102,8 @@ public final class SwitchedOutputs {
         int oldPos;
         /** Every reading since the first press read the old end (or the wanted one), with no gap. */
         boolean clean = true;
+        /** The frame builder's gate answered "blocked" while this job existed: no frame of the pilot's throttle can mix in. */
+        boolean gateSawBlocked;
 
         Job(int item, int want) {
             this.item = item;
@@ -137,6 +145,17 @@ public final class SwitchedOutputs {
     private boolean lightsBusy;
     private long lightsDeadline;
 
+    // ---- the throttle, for the press lead (no diff or gear change under drive)
+    private static final long NONE = Long.MIN_VALUE;
+    private boolean throttleReported;
+    /** First frame of the current run of neutral throttle sent (onThrottleSent); NONE after a non-neutral one. */
+    private long neutralSinceMs = NONE;
+    private boolean lastGateBlocked;
+    private long gateBlockedSinceMs = NONE;
+    /** Read-back: the throttle outputs' largest distance from trim, -1 = unknown; reading time a rest run began. */
+    private int throttleDevUs = -1;
+    private long throttleRestSinceMs = NONE;
+
     // ---- listener calls collected under the lock, made after it
     private final List<Runnable> events = new ArrayList<>();
 
@@ -174,6 +193,18 @@ public final class SwitchedOutputs {
             }
             anyReading = true;
             lastReadingMs = nowMs;
+            int dev = -1;
+            for (int o : cfg.throttleOutputs) {
+                int v = us != null && o - 1 < us.length ? us[o - 1] : 0;
+                if (v <= 0) {
+                    dev = -1;
+                    break;
+                }
+                dev = Math.max(dev, Math.abs(v - cfg.throttleTrimUs));
+            }
+            throttleDevUs = dev;
+            if (dev < 0 || dev > cfg.throttleRestBandUs) throttleRestSinceMs = NONE;
+            else if (throttleRestSinceMs == NONE) throttleRestSinceMs = nowMs;
             for (int i = 0; i < AUX_COUNT; i++) {
                 int now = position(i, nowMs);
                 if (i != LIGHTS && now != before[i]) markChange(nowMs);
@@ -202,6 +233,32 @@ public final class SwitchedOutputs {
             ev = drain();
         }
         fire(ev);
+    }
+
+    /**
+     * The throttle the frame being sent carries (after the gate), once per frame: no press starts before it has been
+     * neutral for {@link OutputsConfig#pressLeadMs}.
+     */
+    public synchronized void onThrottleSent(int us, long nowMs) {
+        throttleReported = true;
+        if (Math.abs(us - RoverRules.NEUTRAL_US) <= cfg.throttleNeutralBandUs) {
+            if (neutralSinceMs == NONE) neutralSinceMs = nowMs;
+        } else {
+            neutralSinceMs = NONE;
+        }
+    }
+
+    /** ThrottleInterlock's answer to the frame builder (throttleAllowed / throttleUs only, never check()). */
+    synchronized void gateAnswer(boolean allowed, long nowMs) {
+        if (allowed) {
+            lastGateBlocked = false;
+            gateBlockedSinceMs = NONE;
+            return;
+        }
+        if (!lastGateBlocked) gateBlockedSinceMs = nowMs;
+        lastGateBlocked = true;
+        if (active != null) active.gateSawBlocked = true;
+        for (Job q : queue) q.gateSawBlocked = true;
     }
 
     /** Moves timeouts on when no frame is being built (frames call this themselves). */
@@ -474,8 +531,12 @@ public final class SwitchedOutputs {
                 } else if (pos != j.oldPos || !j.clean) {
                     return finish(j, pos == POS_UNKNOWN ? RESULT_NO_FC : RESULT_DID_NOT_MOVE);
                 }
-                if (nowMs - j.turnMs >= cfg.startTimeoutMs) return finish(j, RESULT_NO_FC);
-                return false; // the press itself starts in frameValue, once the channel's release gap is met
+                boolean driving = throttleKnown(nowMs) && throttleDevUs > cfg.throttleRestBandUs;
+                if (driving && throttleDevUs > cfg.throttleDriveBandUs && nowMs - j.turnMs >= cfg.throttleReturnMs) {
+                    return finish(j, RESULT_REFUSED_SPEED); // still driven with throttle neutral: the Pixhawk drives (or the read-back is wrong)
+                }
+                if (nowMs - j.turnMs >= cfg.startTimeoutMs) return finish(j, driving ? RESULT_REFUSED_SPEED : RESULT_NO_FC);
+                return false; // the press itself starts in frameValue, once the release gap and the lead are met
             }
             case PRESS: {
                 if (locked || !fcLinked) {
@@ -543,7 +604,8 @@ public final class SwitchedOutputs {
         if (item < 0) return 0;
         Job j = active;
         if (j != null && j.item == item) {
-            if (j.phase == Phase.WAIT && zeroFrames[item] >= cfg.releaseFrames && nowMs - firstZeroMs[item] >= cfg.releaseGapMs) {
+            if (j.phase == Phase.WAIT && zeroFrames[item] >= cfg.releaseFrames && nowMs - firstZeroMs[item] >= cfg.releaseGapMs
+                    && leadOk(j, nowMs)) {
                 startPress(j, nowMs);
             }
             if (j.phase == Phase.PRESS) {
@@ -575,6 +637,24 @@ public final class SwitchedOutputs {
             lastZeroMs[item] = nowMs;
         }
         return cfg.idleUs;
+    }
+
+    private boolean throttleKnown(long nowMs) {
+        return throttleDevUs >= 0 && fresh(nowMs);
+    }
+
+    /**
+     * May a press start in the frame being built? Only when the gate has answered "blocked" since this job exists and
+     * gave that as its latest answer (so this frame's throttle is neutral whichever order the builder asks in), the
+     * throttle sent has been neutral for the lead time, and the throttle outputs read at trim for throttleRestMs.
+     */
+    private boolean leadOk(Job j, long nowMs) {
+        if (!lastGateBlocked || !j.gateSawBlocked) return false;
+        boolean known = throttleKnown(nowMs);
+        long lead = known ? cfg.pressLeadMs : cfg.pressLeadUnknownMs;
+        long since = throttleReported ? neutralSinceMs : gateBlockedSinceMs;
+        if (since == NONE || nowMs - since < lead) return false;
+        return !known || (throttleRestSinceMs != NONE && lastReadingMs - throttleRestSinceMs >= cfg.throttleRestMs);
     }
 
     private int lightsUs() {

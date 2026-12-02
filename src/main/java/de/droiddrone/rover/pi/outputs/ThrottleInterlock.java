@@ -63,11 +63,19 @@ public final class ThrottleInterlock {
         this.outputs = outputs;
     }
 
+    /**
+     * The frame builder's question, once per frame (it also tells the outputs: a press only starts after a "blocked"
+     * answer). Everything else - the screen, the log, ROVER_STATE - uses {@link #check}.
+     */
     public boolean throttleAllowed(long nowMs) {
-        return check(nowMs).allowed();
+        synchronized (outputs) {
+            boolean allowed = check(nowMs).allowed();
+            outputs.gateAnswer(allowed, nowMs);
+            return allowed;
+        }
     }
 
-    /** The throttle to send: the stick's value when allowed, else neutral. */
+    /** The throttle to send: the stick's value when allowed, else neutral. The frame builder's question, like throttleAllowed. */
     public int throttleUs(int stickUs, long nowMs) {
         return throttleAllowed(nowMs) ? stickUs : RoverRules.NEUTRAL_US;
     }

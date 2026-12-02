@@ -51,6 +51,34 @@ public final class OutputsConfig {
     public int pressFrames = 4;
     /** A press ends at this age whatever the frame count, so a stalled sender never holds a channel up. */
     public int pressMaxMs = 500;
+    /**
+     * No press before the throttle SENT has been neutral this long (the gate holds it neutral from the request on), so
+     * a diff or the gear never engages under drive torque. ArduRover slews its throttle output down (MOT_SLEWRATE;
+     * measured on the rover: at rest 290-420 ms after the stick was let go).
+     */
+    public int pressLeadMs = 600;
+    /** The same when the throttle output's read-back is unknown (no {@link #throttleOutputs} or no fresh reading). */
+    public int pressLeadUnknownMs = 1000;
+    /**
+     * The Pixhawk outputs that drive (SERVOn_FUNCTION throttle, or throttle left/right), 1-based, read back from
+     * SERVO_OUTPUT_RAW. Empty = unknown: the time rule alone, with {@link #pressLeadUnknownMs}.
+     */
+    public int[] throttleOutputs = {};
+    /** Their rest value (SERVOn_TRIM). */
+    public int throttleTrimUs = 1500;
+    /** A press also waits for every throttle output within this of trim... */
+    public int throttleRestBandUs = 15;
+    /** ...for this long, between two readings. */
+    public int throttleRestMs = 150;
+    /**
+     * A throttle output still read beyond this of trim {@link #throttleReturnMs} after the job's turn came (the gate
+     * closed then or earlier): REFUSED_SPEED - the Pixhawk drives by itself, e.g. stuck with the wheels spinning while
+     * GPS reads 0. The time is the lead (600) plus the read-back's own lag (4 Hz and its delay: up to about 400 ms).
+     */
+    public int throttleDriveBandUs = 60;
+    public int throttleReturnMs = 1000;
+    /** A sent throttle within this of 1500 counts as neutral: 0 = exactly 1500 (the stick sender sends exactly 1500 at rest). */
+    public int throttleNeutralBandUs = 0;
     /** A channel is released this long (and {@link #releaseFrames} frames) before it is pressed again: the re-arm. */
     public int releaseGapMs = 300;
     public int releaseFrames = 4;
@@ -106,6 +134,15 @@ public final class OutputsConfig {
         c.startTimeoutMs = startTimeoutMs;
         c.lightsVerifyMs = lightsVerifyMs;
         c.lightsStartOff = lightsStartOff;
+        c.pressLeadMs = pressLeadMs;
+        c.pressLeadUnknownMs = pressLeadUnknownMs;
+        c.throttleOutputs = throttleOutputs == null ? null : throttleOutputs.clone();
+        c.throttleTrimUs = throttleTrimUs;
+        c.throttleRestBandUs = throttleRestBandUs;
+        c.throttleRestMs = throttleRestMs;
+        c.throttleDriveBandUs = throttleDriveBandUs;
+        c.throttleReturnMs = throttleReturnMs;
+        c.throttleNeutralBandUs = throttleNeutralBandUs;
         c.endBandUs = endBandUs;
         return c;
     }
@@ -140,6 +177,16 @@ public final class OutputsConfig {
         if (startTimeoutMs < releaseGapMs + 500) throw new IllegalArgumentException("startTimeoutMs " + startTimeoutMs);
         if (lightsVerifyMs < 600) throw new IllegalArgumentException("lightsVerifyMs " + lightsVerifyMs);
         if (endBandUs < 1 || endBandUs > 100) throw new IllegalArgumentException("endBandUs " + endBandUs);
+        if (pressLeadMs < 300 || pressLeadUnknownMs < pressLeadMs) throw new IllegalArgumentException("press lead " + pressLeadMs + "/" + pressLeadUnknownMs);
+        if (throttleOutputs == null) throw new IllegalArgumentException("throttleOutputs null (empty = unknown)");
+        for (int o : throttleOutputs) {
+            if (o < 1 || o > 16) throw new IllegalArgumentException("throttle output " + o);
+            for (Output x : outputs) if (x.servoOutput == o) throw new IllegalArgumentException("throttle output " + o + " is a switched output");
+        }
+        if (throttleTrimUs < 800 || throttleTrimUs > 2200) throw new IllegalArgumentException("throttleTrimUs " + throttleTrimUs);
+        if (throttleRestBandUs < 1 || throttleDriveBandUs < throttleRestBandUs || throttleRestMs < 0 || throttleReturnMs < pressLeadMs)
+            throw new IllegalArgumentException("throttle rest " + throttleRestBandUs + "/" + throttleRestMs + "/" + throttleDriveBandUs + "/" + throttleReturnMs);
+        if (throttleNeutralBandUs < 0 || throttleNeutralBandUs > 50) throw new IllegalArgumentException("throttleNeutralBandUs " + throttleNeutralBandUs);
         return this;
     }
 }
