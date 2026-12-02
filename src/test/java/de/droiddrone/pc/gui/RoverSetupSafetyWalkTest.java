@@ -75,6 +75,7 @@ class RoverSetupSafetyWalkTest {
         for (FakeRoverBoard b : boards) b.close();
         RoverSetupPages.restartWaitMs = 6000;
         RoverSetupBenchPages.OutputsPage.NEUTRAL_LEAD_MS = 700;
+        RoverSetupPages.PixhawkPage.flasher = RoverSetupPages.PixhawkPage.REAL_FLASHER;
         System.setProperty("user.home", oldHome);
     }
 
@@ -306,5 +307,96 @@ class RoverSetupSafetyWalkTest {
         Thread.sleep(300);
         assertEquals(restarts, onUsb.restarts, "CANCEL: no restart");
         assertEquals(4, asked.stream().filter("Diffs and gear"::equals).count(), "CONFIRM, RESTART, CONFIRM, SETTINGS' RESTART: each asked");
+    }
+
+    // ------------------------------------------------------------------ 1b. a new rover's board that runs other firmware
+
+    /** The flashes asked for (a made-up flasher: nothing is written anywhere). */
+    private final List<RoverSetupPages.FlashRequest> flashes = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    private RoverSetupPages.PixhawkPage dronesBoardFound() throws Exception {
+        RoverSetupPages.PixhawkPage.flasher = (r, st, fc, say) -> {
+            flashes.add(r);
+            return null;
+        };
+        onUsb = board();
+        onUsb.mavType = 2; // what a factory board may say: a quad's firmware
+        RoverSetupPages.PixhawkPage px = toPixhawk();
+        waitForOnSwing(() -> text(px).contains("This is a drone's board. Use ArduPilot drone setup.") && text(px).contains("now ArduPilot 4.7.3, quad"),
+                5000, text(px));
+        return px;
+    }
+
+    @Test
+    void aDronesBoardWithoutTheTickCanDoNothing() throws Exception {
+        RoverSetupPages.PixhawkPage px = dronesBoardFound();
+        assertFalse(button(px.view(), "NEWEST ARDUROVER").isEnabled(), "no one-click offer");
+        AbstractButton make = button(px.view(), "MAKE THIS BOARD A ROVER");
+        assertTrue(make.isShowing() || make.isVisible(), "the deliberate way is there");
+        assertFalse(make.isEnabled(), "not without the tick");
+        SwingUtilities.invokeAndWait(px::make); // even asked directly
+        assertFalse(asked.contains("Make this board a rover"), asked.toString());
+        assertEquals(List.of(), flashes, "nothing flashed");
+    }
+
+    @Test
+    void withTheTickAndBothConfirmsTheRoverFirmwareIsAskedFor() throws Exception {
+        RoverSetupPages.PixhawkPage px = dronesBoardFound();
+        AbstractButton make = button(px.view(), "MAKE THIS BOARD A ROVER");
+        click(button(px.view(), "This is the new rover's Pixhawk, not a drone's"));
+        waitForOnSwing(make::isEnabled, 3000, "enabled once ticked");
+        assertNotSame(make, wizard.getRootPane().getDefaultButton(), "never the default button");
+        answer = javax.swing.JOptionPane.CANCEL_OPTION;
+        click(make);
+        assertEquals(List.of(), flashes, "CANCEL: nothing");
+        answer = javax.swing.JOptionPane.OK_OPTION;
+        click(make);
+        waitForOnSwing(() -> flashes.size() == 1, 5000, "asked for");
+        String q = messages.get(asked.lastIndexOf("Make this board a rover"));
+        assertTrue(q.contains("COMFAKE1") && q.contains("ArduPilot (made up)") && q.contains("system id 1") && q.contains("ArduPilot 4.7.3, quad"), q);
+        RoverSetupPages.FlashRequest r = flashes.get(0);
+        assertTrue(r.makeRover(), "the deliberate way");
+        assertEquals("COMFAKE1", r.port());
+        assertEquals(53, r.boardId(), "the rover firmware of that board");
+        assertNull(r.file(), "the newest ArduRover for it");
+        assertEquals(2, asked.stream().filter("Make this board a rover"::equals).count());
+    }
+
+    @Test
+    void anArmedDronesBoardIsRefused() throws Exception {
+        RoverSetupPages.PixhawkPage px = dronesBoardFound();
+        click(button(px.view(), "This is the new rover's Pixhawk, not a drone's"));
+        onUsb.armed = true;
+        waitForOnSwing(() -> state.fc().armedFlag(), 3000, "armed said");
+        SwingUtilities.invokeAndWait(px::make);
+        waitForOnSwing(() -> text(px).contains("Armed"), 3000, text(px));
+        assertFalse(asked.contains("Make this board a rover"), "not even asked");
+        assertEquals(List.of(), flashes);
+    }
+
+    @Test
+    void noArduPilotHeardSaysHowToGoOn() throws Exception {
+        onUsb = board();
+        ArduUsb.use(p -> new de.droiddrone.pc.setup.ardu.MavSession.Wire() { // a port that says nothing (no firmware, a bootloader)
+            public void write(byte[] data) {
+            }
+
+            public int read(byte[] buf, int timeoutMs) throws java.io.IOException {
+                try {
+                    Thread.sleep(Math.min(timeoutMs, 50));
+                } catch (InterruptedException e) {
+                    return 0;
+                }
+                return 0;
+            }
+
+            public void close() {
+            }
+        });
+        open();
+        for (int i = 0; i < 4; i++) next();
+        RoverSetupPages.PixhawkPage px = page(RoverSetupPages.PixhawkPage.class);
+        waitForOnSwing(() -> text(px).contains("Mission Planner"), 15_000, text(px));
+        assertTrue(text(px).contains("first, then SEARCH AGAIN"), text(px));
     }
 }
