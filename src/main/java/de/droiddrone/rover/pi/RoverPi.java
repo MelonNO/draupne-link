@@ -98,7 +98,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
          * once). Null: none.
          */
         public java.util.function.Function<de.droiddrone.rover.pi.video.PiVideoSender.PacketOut, de.droiddrone.rover.pi.video.PiVideo> externalVideo;
-        /** Parts that run system commands (the Pi's health: vcgencmd; the park part: the deep sleep's halt helper). False: a virtual rover. */
+        /** System commands (the Pi's health: vcgencmd; the park part: the deep sleep's halt helper). False: a virtual rover (CommandRunner.NONE). */
         public boolean systemCommands = true;
         /** The router's 4G part (RouterWatch). False: a virtual rover never asks a router. */
         public boolean router = true;
@@ -318,11 +318,14 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             link.observe(tiles::onPacket);
         }
         // builder N's parts: the Pi's health, the router's 4G, and with a camera the video extra, standby, overwatch, sleep
-        de.droiddrone.rover.pi.park.ParkJoin.join(this, video, gimbal, tiles);
+        // (a virtual rover: no system command - no halt, no vcgencmd - and no router: Options.systemCommands / router)
+        parkPart = de.droiddrone.rover.pi.park.ParkJoin.join(this, video, gimbal, tiles,
+                o.systemCommands ? de.droiddrone.rover.pi.health.CommandRunner.SYSTEM : de.droiddrone.rover.pi.health.CommandRunner.NONE, o.router);
+        if (parkPart != null) link.park(parkPart.wired()::onPacket); // overwatch COMMAND and SLEEP_ANSWER, from outside the session
     }
 
-    /** The parked part's entry of the last ROVER_STATE (RoverParkWire.EXTRA_PARK), null: none yet. */
-    private volatile byte[] parkEntry;
+    /** Builder N's park part (standby, overwatch, deep sleep), null: no camera. */
+    private volatile de.droiddrone.rover.pi.park.ParkPart parkPart;
 
     /** What the observer tiles are given: the link's key and port, the pilot's session, the Pixhawk's word, the park state. */
     private de.droiddrone.rover.pi.video.ObserverTiles.Link observeLink() {
@@ -359,13 +362,14 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
 
             @Override
             public boolean normalPower() {
-                int p = parkPower();
-                return p == de.droiddrone.rover.RoverParkWire.Park.NORMAL || p == de.droiddrone.rover.RoverParkWire.Park.STANDBY;
+                de.droiddrone.rover.pi.park.ParkPart p = parkPart;
+                return p == null || p.normalPower();
             }
 
             @Override
             public boolean overwatching() {
-                return parkPower() == de.droiddrone.rover.RoverParkWire.Park.OVERWATCH;
+                de.droiddrone.rover.pi.park.ParkPart p = parkPart;
+                return p != null && p.overwatching();
             }
 
             @Override
@@ -389,12 +393,6 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                         Double.isNaN(h) ? Double.NaN : h, Double.NaN, -1, -1, 0);
             }
         };
-    }
-
-    /** The parked rover's power state from the last ROVER_STATE (RoverParkWire.Park.*); NORMAL when none came yet. */
-    private int parkPower() {
-        de.droiddrone.rover.RoverParkWire.Park p = de.droiddrone.rover.RoverParkWire.Park.decode(parkEntry);
-        return p == null ? de.droiddrone.rover.RoverParkWire.Park.NORMAL : p.power();
     }
 
     /** A line for the Pi's log (the service's journal): what was refused and why, never per frame. */
@@ -430,12 +428,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      */
     public RoverPi add(PiPart part) {
         if (part == null || !open) return this;
-        // a virtual rover's options (until ParkJoin takes them itself): no router part, no part that runs system commands
+        // a virtual rover never asks a router, whoever adds the part (ParkJoin leaves it out by Options.router already)
         if (!options.router && part instanceof de.droiddrone.rover.pi.health.RouterWatch) return this;
-        if (!options.systemCommands && (part instanceof de.droiddrone.rover.pi.health.PiHealth
-                || part instanceof de.droiddrone.rover.pi.park.ParkPart)) {
-            return this;
-        }
         parts.add(part);
         partCall(part, "start", () -> part.start(this));
         return this;
@@ -1007,10 +1001,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         return drive;
     }
 
-    /** The state thread: ROVER_STATE filled and sent; the parked part's entry kept for the observer tiles. */
+    /** The state thread: ROVER_STATE filled and sent. */
     private void sendStateNow() {
         RoverWire.State st = state();
-        parkEntry = st.extra(de.droiddrone.rover.RoverParkWire.EXTRA_PARK);
         link.sendToPilot(RoverWire.ROVER_STATE, st.encode());
     }
 

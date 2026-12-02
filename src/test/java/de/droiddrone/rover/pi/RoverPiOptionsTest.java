@@ -62,8 +62,7 @@ class RoverPiOptionsTest {
         assertNotNull(pi.gimbal());
         assertEquals(1, count(VideoPart.class), "the video joined once");
         assertEquals(0, count(de.droiddrone.rover.pi.health.RouterWatch.class), "no router part");
-        assertEquals(0, count(de.droiddrone.rover.pi.health.PiHealth.class), "no system commands: no health part");
-        assertEquals(0, count(de.droiddrone.rover.pi.park.ParkPart.class), "no system commands: no park part (the sleep's halt)");
+        assertEquals(1, count(de.droiddrone.rover.pi.park.ParkPart.class), "the park part once, its system commands NONE (N's ParkJoin)");
     }
 
     @Test
