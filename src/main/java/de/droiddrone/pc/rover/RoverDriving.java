@@ -111,6 +111,7 @@ public final class RoverDriving {
             drive.tick(null);
             drive.service();
             radioMapper.lost();
+            drive.radioReset(); // R4-1: after the learning every control must be seen safe first (a switch left on is no flip)
             return NO_FRAME;
         }
         Pick p = pick.get();
@@ -139,6 +140,11 @@ public final class RoverDriving {
             return now < gapUntil ? NO_FRAME : new Out(frame);
         }
         RadioControls controls = st.radio();
+        if (!controls.equals(radioControlsUsed)) { // R4-1: SAVE (another assignment): every control seen safe first
+            radioControlsUsed = controls;
+            radioMapper.lost();
+            drive.radioReset();
+        }
         if (want == Use.RADIO && controls.complete() && !selectedIsPad && (radioPresent ? controls.matches(selected) : hadInput && radioMapped)) {
             // the radio by the pilot's assignment (CONTROLS): the rover's own reading, through DriveInput's rules
             boolean radioWas = hadInput;
@@ -192,6 +198,8 @@ public final class RoverDriving {
     private volatile boolean learning;
     /** The radio drove by the pilot's assignment at the last poll (its loss is then this path's: centred once, then none). */
     private boolean radioMapped;
+    /** The assignment the radio was last read by (R4-1: another one starts over: every control seen safe first). */
+    private RadioControls radioControlsUsed;
     /** A5: the link is being closed: one centred frame, then none (finish). */
     private volatile boolean finishing, finished;
 

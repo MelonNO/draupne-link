@@ -659,6 +659,18 @@ public final class DriveInput {
     private boolean radioArmSeenOff, radioArmWas;
     private int radioSpeedWas = -2;
 
+    /**
+     * Review R4-1: every radio control must be seen in its SAFE state again before it can do anything - after a learning
+     * in CONTROLS, a SAVE (another assignment), the radio's (re)appearance, a connect: the ARM switch must read off before
+     * a flip on arms (a switch found on is no flip), the MANUAL / SPEED switch's position is only noted (never an edge).
+     * The throttle's "seen at the centre" is RadioMapper's (lost()).
+     */
+    public void radioReset() {
+        radioArmSeenOff = false;
+        radioArmWas = false;
+        radioSpeedWas = -2;
+    }
+
     /** The words for "not trusted yet": the pad's triggers, the radio's throttle. */
     private String firstWords() {
         return "Radio".equals(source) ? RADIO_THROTTLE_FIRST : TRIGGERS_FIRST;
