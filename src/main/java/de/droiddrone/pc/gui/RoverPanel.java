@@ -80,6 +80,14 @@ final class RoverPanel extends JPanel {
     /** CONTROLS: the radio's assignment, the pad's feel, the tilt (only on a disarmed rover). */
     private final JButton controlsButton = small("CONTROLS");
     private RoverControlsDialog controls;
+    /** Builder N's parked row (overwatch HOLD / SWEEP, views): only while the rover is disarmed. */
+    private final RoverParkBar parkBar = new RoverParkBar((item, value) -> {
+        RoverDriving d = driving;
+        if (d != null) d.drive().sets().request(item, value, d.drive().now());
+    });
+    /** Builder N's health line (Pi, 4G, video), small; PI UNDER-VOLTAGE and a missing 4G in the warning colour. */
+    private final JLabel health = Theme.label(" ", Theme.font(Font.PLAIN, 11f), Theme.MUTED);
+    private final JPanel healthRow = row();
     /** Every key event of the app passes here first: while KEYS is on, the driving keys of this window are the rover's. */
     private final java.awt.KeyEventDispatcher keyDispatcher = this::dispatchKey;
     private final java.awt.event.WindowFocusListener focusLost = new java.awt.event.WindowAdapter() {
@@ -116,6 +124,13 @@ final class RoverPanel extends JPanel {
         add(top);
         add(bottom);
         add(third);
+        healthRow.setAlignmentX(LEFT_ALIGNMENT);
+        healthRow.add(health);
+        health.setToolTipText("The rover's Pi, its 4G and its video (warnings only)");
+        add(healthRow);
+        parkBar.setAlignmentX(LEFT_ALIGNMENT);
+        parkBar.setVisible(false);
+        add(parkBar);
         third.add(handText);
         third.add(hand);
         third.add(Box.createHorizontalStrut(6));
@@ -533,6 +548,13 @@ final class RoverPanel extends JPanel {
         if (text == null) text = who(d);
         refreshSettings(in, s, now);
         refreshWarnings(d, now);
+        parkBar.show(s);
+        boolean parked = s != null && !armed;
+        if (parkBar.isVisible() != parked) parkBar.setVisible(parked);
+        String h = de.droiddrone.pc.rover.park.RoverHealth.line(s);
+        String html = healthHtml(h);
+        if (!html.equals(health.getText())) health.setText(html);
+        if (healthRow.isVisible() == h.isEmpty()) healthRow.setVisible(!h.isEmpty());
         KeyDrive k = d.keys();
         keysButton.setText(keysWords(k.on(), d.using() == RoverDriving.Use.KEYS, d.padPresent(), d.radioPresent()));
         keysButton.setForeground(k.on() && d.using() != RoverDriving.Use.KEYS ? Theme.WARN : k.on() ? Theme.OK : Theme.TEXT);
@@ -593,6 +615,30 @@ final class RoverPanel extends JPanel {
             banner.setForeground(b.level() == DriveSettings.Level.ALARM ? Theme.TEXT : Theme.BG);
             banner.setVisible(true);
         }
+    }
+
+    /**
+     * A segment of the health line said in the warning colour: PI UNDER-VOLTAGE, the 4G down or refused, and RoverHealth's
+     * other capitals (what is wrong); not "4G ?" (not read yet).
+     */
+    static boolean healthWarns(String segment) {
+        return segment.contains("UNDER-VOLTAGE") || segment.startsWith("4G DOWN") || segment.startsWith("4G LOGIN")
+                || !segment.contains("?") && segment.chars().anyMatch(Character::isLetter)
+                && segment.equals(segment.toUpperCase(java.util.Locale.ROOT));
+    }
+
+    /** The health line as html, its warning segments in the warning colour ("" for none). */
+    static String healthHtml(String line) {
+        if (line == null || line.isEmpty()) return "";
+        StringBuilder b = new StringBuilder("<html>");
+        String[] parts = line.split(" · ");
+        String warn = String.format("#%06x", Theme.WARN.getRGB() & 0xFFFFFF);
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) b.append(" &middot; ");
+            String t = parts[i].replace("&", "&amp;").replace("<", "&lt;");
+            b.append(healthWarns(parts[i]) ? "<font color='" + warn + "'><b>" + t + "</b></font>" : t);
+        }
+        return b.append("</html>").toString();
     }
 
     /** The warnings in a few words, the worst one's colour (red: CRITICAL; yellow: the rest), and the pack. */
@@ -726,6 +772,14 @@ final class RoverPanel extends JPanel {
 
     void pressKeys() {
         keysButton.doClick(0);
+    }
+
+    boolean parkShown() {
+        return parkBar.isVisible();
+    }
+
+    String healthText() {
+        return healthRow.isVisible() ? health.getText() : null;
     }
 
     String warningsText() {
