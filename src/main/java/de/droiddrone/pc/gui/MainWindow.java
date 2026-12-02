@@ -4918,6 +4918,16 @@ public class MainWindow extends JFrame {
     private void refreshJoystickCombo(JoystickService.Snapshot snap) {
         // rover work (e): the pad drives - its name in the field (it said "No controller", the frame pulsing red)
         de.droiddrone.pc.rover.RoverDriving pd = roverDriving;
+        if (pd != null && pd.using() == de.droiddrone.pc.rover.RoverDriving.Use.KEYS) { // Rover: the keys drive, not "No controller"
+            joystickCards.show(joystickSlot, "field");
+            if (!"Keyboard (KEYS)".equals(joystickField.getText())) joystickField.setText("Keyboard (KEYS)");
+            joystickField.setForeground(Theme.TEXT);
+            joystickFrame = Theme.LINE;
+            joystickField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.LINE, 1),
+                    BorderFactory.createEmptyBorder(0, 10, 0, 10)));
+            joystickField.setToolTipText("The keys drive the rover");
+            return;
+        }
         if (pd != null && pd.using() == de.droiddrone.pc.rover.RoverDriving.Use.PAD && pd.padPresent() && pd.padName() != null) {
             joystickCards.show(joystickSlot, "field");
             String text = pd.padName() + " (pad)";
@@ -5001,6 +5011,9 @@ public class MainWindow extends JFrame {
             if (!padDrives.padPresent()) setLabel(rcStateLabel, "PAD LOST - PLUG IT IN", Theme.alpha(Theme.BAD, Math.round(110 + 145 * pulse())));
             else if (session.isRcEnabled()) setLabel(rcStateLabel, "RC OUTPUT: LIVE (PAD)", Theme.OK);
             else setLabel(rcStateLabel, "PAD: CENTRE THE STICKS", Theme.WARN);
+        } else if (session != null && padDrives != null && padDrives.using() == de.droiddrone.pc.rover.RoverDriving.Use.KEYS) {
+            // Rover: the keys drive (KEYS) - not NO CONTROLLER in red
+            setLabel(rcStateLabel, session.isRcEnabled() ? "RC OUTPUT: LIVE (KEYS)" : "KEYS: LET GO OF THE KEYS", session.isRcEnabled() ? Theme.OK : Theme.WARN);
         } else if (snap.selected() == null && session != null && session.isRcEnabled() && demoKeySticks() != null) {
             // 2026-11-27 Q-99 demo (the DEMO bench scene): DEMO's keys fly the drone - it blinked NO CONTROLLER - PLUG IN THE
             // RADIO (USB) in red the whole time the keys flew it
