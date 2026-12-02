@@ -33,10 +33,48 @@ public final class RoverCamUi implements RoverUiPart {
 
     // ------------------------------------------------------------------ the movable OSD elements (round 3)
 
-    /** The pilot's three dials (yaw, pitch, roll), movable, sized and hidden in SETTINGS > OSD. */
+    /**
+     * The pilot's three dials (yaw, pitch, roll) and the camera's lights (REC, PHOTO, zoom and the newest bad answer, one
+     * element), each movable, sized and hidden in SETTINGS > OSD.
+     */
     @Override
     public List<de.droiddrone.pc.rover.RoverOsdElement> osdElements() {
-        return RoverInstruments.elements();
+        List<de.droiddrone.pc.rover.RoverOsdElement> l = new java.util.ArrayList<>(RoverInstruments.elements());
+        l.add(LIGHTS);
+        return l;
+    }
+
+    /** The lights' row: a tile's height is 0.8 of the rover lights' unit; room for REC, PHOTO and the zoom across. */
+    static final double LIGHTS_ASPECT = 9.0;
+    static final String LIGHTS_KEY = "roverCamLights";
+
+    /** Today's place exactly: from the upper left, the rover lights' row height (unit() px, 18..56). */
+    static java.awt.geom.Rectangle2D lightsStandardBox(Rectangle picture) {
+        float u = unit(picture), h = u * 0.8f;
+        return new java.awt.geom.Rectangle2D.Double(picture.x + picture.width * 0.03, picture.y + picture.height * 0.06 + u * 0.1, h * LIGHTS_ASPECT, h);
+    }
+
+    static final de.droiddrone.pc.rover.RoverOsdElement LIGHTS = new de.droiddrone.pc.rover.RoverOsdElement(LIGHTS_KEY,
+            "Rover: camera lights", "REC with its time, a PHOTO flash with the count, the zoom while zoomed in, and the camera's newest bad answer.",
+            true, 0.03, 0.06 + 0.1 / 13 * 1.0, 0.8 / 13, LIGHTS_ASPECT, true, RoverCamUi::lightsStandardBox, RoverCamUi::paintLightsElement);
+
+    /** The lights' element: from the connection's camera (live) or a sample (the OSD editor). */
+    static void paintLightsElement(Graphics2D g, java.awt.geom.Rectangle2D box, de.droiddrone.pc.rover.RoverOsdElement.Context c) {
+        if (c.preview()) {
+            RoverCamWire.State rec = new RoverCamWire.State();
+            rec.flags = RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORDING;
+            rec.recordS = 83;
+            paintLightsAt(g, box, rec, new RoverCamControl.Flash(true, 12), null, 25);
+            return;
+        }
+        RoverDriving d = c.driving();
+        if (d == null) return;
+        long now = d.drive().now();
+        RoverWire.State fresh = d.drive().freshState(now);
+        RoverCamWire.State cam = RoverCamControl.cam(fresh);
+        RoverCamControl control = d.cam();
+        control.onState(cam, now); // the answers and the PHOTO flash follow the rover's state
+        paintLightsAt(g, box, cam, control.photoFlash(now), control.answer(now), fresh == null ? 0 : fresh.zoomX10);
     }
 
     // ------------------------------------------------------------------ the pad menu
@@ -208,13 +246,7 @@ public final class RoverCamUi implements RoverUiPart {
 
     @Override
     public void paintOsd(Graphics2D g, Rectangle picture, RoverDriving d, RoverWire.State s) {
-        if (d == null || picture == null || picture.width < 100) return;
-        long now = d.drive().now();
-        RoverCamWire.State c = RoverCamControl.cam(d.drive().freshState(now));
-        RoverCamControl control = d.cam();
-        control.onState(c, now); // the answers and the PHOTO flash follow the rover's state
-        RoverWire.State fresh = d.drive().freshState(now);
-        paintLights(g, picture, c, control.photoFlash(now), control.answer(now), fresh == null ? 0 : fresh.zoomX10);
+        // round 3: the lights are a movable OSD element now (LIGHTS): the layout system draws them where the driver put them
     }
 
     /** One light's size on this picture: the size of the rover's other lights (the gear's tile is 0.8 of it). */
@@ -233,11 +265,18 @@ public final class RoverCamUi implements RoverUiPart {
     /** As above, with the zoom as the rover reads it (zoomX10; shown while zoomed in, 1.0x and unknown not). */
     static List<String> paintLights(Graphics2D g0, Rectangle picture, RoverCamWire.State c, RoverCamControl.Flash flash, String answer,
                                     int zoomX10) {
+        return paintLightsAt(g0, lightsStandardBox(picture), c, flash, answer, zoomX10);
+    }
+
+    /** The lights from the box's upper left, a tile as high as the box; the bad answer under them. */
+    static List<String> paintLightsAt(Graphics2D g0, java.awt.geom.Rectangle2D box, RoverCamWire.State c, RoverCamControl.Flash flash,
+                                      String answer, int zoomX10) {
         List<String> drawn = new java.util.ArrayList<>();
         Graphics2D g = Theme.smooth((Graphics2D) g0.create());
         try {
-            float u = unit(picture), h = u * 0.8f;
-            float x = picture.x + picture.width * 0.03f, y = picture.y + picture.height * 0.06f + u * 0.1f;
+            float h = (float) box.getHeight(), u = h / 0.8f;
+            float x = (float) box.getX(), y = (float) box.getY();
+            float left = x;
             boolean dead = c != null && c.has(RoverCamWire.FLAG_GIMBAL_FROZEN);
             if (RoverCamControl.recording(c)) {
                 String t = c.recordS == RoverCamWire.UNKNOWN ? "REC" : String.format(Locale.ROOT, "REC %02d:%02d", c.recordS / 60, c.recordS % 60);
@@ -260,7 +299,9 @@ public final class RoverCamUi implements RoverUiPart {
             if (answer != null && RoverCamControl.bad(answer)) {
                 g.setFont(Theme.headingFont(Math.max(11f, h * 0.42f)));
                 FontMetrics fm = g.getFontMetrics();
-                float ax = picture.x + picture.width * 0.03f, ay = y + h + u * 0.2f;
+                float ax = left, ay = y + h + u * 0.2f;
+                java.awt.Rectangle clip = g.getClipBounds();
+                if (clip != null && ay + fm.getHeight() + 2 > clip.getMaxY()) ay = y - u * 0.2f - fm.getHeight() - 2; // at the bottom: over the tiles
                 g.setColor(new Color(0, 0, 0, 150));
                 g.fill(new RoundRectangle2D.Float(ax, ay, fm.stringWidth(answer) + h * 0.4f, fm.getHeight() + 2, 6, 6));
                 g.setColor(Theme.BAD);
