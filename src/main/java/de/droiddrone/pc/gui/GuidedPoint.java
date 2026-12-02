@@ -105,7 +105,7 @@ final class GuidedPoint {
      */
     static String send(MavSession.Wire wire, double lat, double lon, double heightM) {
         try (MavSession s = new MavSession(wire, false)) {
-            if (!s.openTunnel(3000)) return "no heartbeat through the phone";
+            if (!s.openTunnel(3000)) return "no heartbeat through the drone app";
             int r = s.commandInt(MAV_CMD_DO_REPOSITION, -1, CHANGE_TO_GUIDED, (int) Math.round(lat * 1e7), (int) Math.round(lon * 1e7),
                     (float) heightM, FRAME_RELATIVE_ALT, 3000);
             return r == 0 ? null : r < 0 ? "ArduPilot didn't answer" : "ArduPilot refused (" + r + ")";
@@ -148,7 +148,7 @@ final class GuidedPoint {
                          java.util.function.BooleanSupplier takeGuided) {
         if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180) || Double.isNaN(altAmsl)) return "no place"; // NaN too
         try (MavSession s = new MavSession(wire, false)) {
-            if (!s.openTunnel(3000)) return "no heartbeat through the phone";
+            if (!s.openTunnel(3000)) return "no heartbeat through the drone app";
             int r = s.commandInt(MAV_CMD_DO_REPOSITION, -1, takeGuided.getAsBoolean() ? CHANGE_TO_GUIDED : 0, (int) Math.round(lat * 1e7), (int) Math.round(lon * 1e7),
                     (float) altAmsl, FRAME_AMSL, 3000);
             if (r != 0) return r < 0 ? "ArduPilot didn't answer" : r == 2 ? "not in GUIDED" : "ArduPilot refused (" + r + ")";

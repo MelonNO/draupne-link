@@ -98,7 +98,7 @@ class FleetOpsMarkFcLoopbackTest {
     }
 
     private boolean took() {
-        return log.stream().anyMatch(l -> l.contains("SAFE TO AUTOLAUNCH: R1's phone took it."));
+        return log.stream().anyMatch(l -> l.contains("SAFE TO AUTOLAUNCH: R1 took it."));
     }
 
     private boolean saidRefused() {
@@ -130,7 +130,7 @@ class FleetOpsMarkFcLoopbackTest {
         assertTrue(marked(), "marked: " + log);
         assertFalse(saidRefused(), "no refusal said: " + log);
         assertEquals(2, phone.marksHeard.get(), "refused once, sent again once: " + log);
-        assertTrue(log.stream().anyMatch(l -> l.contains("R1's phone hasn't read its FC yet - sending again.")), log.toString());
+        assertTrue(log.stream().anyMatch(l -> l.contains("R1 hasn't read its FC yet - sending again.")), log.toString());
     }
 
     /** Right after the Config, no FC data on this PC's link yet: the mark waits for it, then goes and is taken. */

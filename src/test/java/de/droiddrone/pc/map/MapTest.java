@@ -227,9 +227,9 @@ class MapTest {
         track.sample(null, p, true, true);
         assertEquals(7, track.last().accuracyM());
         assertEquals(now - 2000, track.last().timeMs(), "the fix was taken 2 s before it arrived");
-        assertEquals("\u00b1 7 m (phone GPS)", FlightTrack.accuracyText(track.last()));
+        assertEquals("\u00b1 7 m (device GPS)", FlightTrack.accuracyText(track.last()));
         track.flush();
-        assertTrue(Files.readString(dir.resolve("last-position.txt")).contains("\u00b1 7 m (phone GPS)"));
+        assertTrue(Files.readString(dir.resolve("last-position.txt")).contains("\u00b1 7 m (device GPS)"));
         // the phone repeats the same fix, older each time (its GPS lost): no new point, the map says LAST KNOWN
         track.sample(null, new FcTelemetry.PhonePosition(OSLO_LAT, OSLO_LON, 50, 7, 3.0, 90, 12, now + 10_000), true, true);
         assertEquals(1, track.points().size());

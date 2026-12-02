@@ -113,7 +113,7 @@ class FleetOnlyTest {
         assertTrue(calls.isEmpty(), "nothing asked of a drone with no phone app: " + calls);
         assertEquals(4, refused.size(), "each press said: " + refused);
         assertTrue(refused.stream().allMatch(r -> r.endsWith(FleetCards.FLEET_ONLY)), refused.toString());
-        assertEquals("Fleet-only: no phone app to fly", FleetCards.FLEET_ONLY, "short, as the pilot asked");
+        assertEquals("Fleet-only: no drone app to fly", FleetCards.FLEET_ONLY, "short, as the pilot asked");
         // a drone with its phone app: as before - red, and PILOTED asks to connect
         SwingUtilities.invokeAndWait(() -> p.setCards(List.of(card(null))));
         AbstractButton piloted = find(p, "PILOTED");

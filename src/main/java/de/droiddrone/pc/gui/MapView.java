@@ -3361,7 +3361,7 @@ class MapView extends JComponent {
         if (last.phone()) { // the phone's GPS, not the drone's
             g.setFont(Theme.headingFont(10.5f));
             g.setColor(Color.WHITE);
-            g.drawString("PHONE" + (last.accuracyM() > 0 ? "  ± " + last.accuracyM() + " M" : ""), (float) c.getX() + 13, (float) c.getY() + 4);
+            g.drawString("DEVICE" + (last.accuracyM() > 0 ? "  ± " + last.accuracyM() + " M" : ""), (float) c.getX() + 13, (float) c.getY() + 4);
         }
         if (virtualDrone) { // the virtual fleet's: never to be taken for a real drone
             g.setFont(Theme.headingFont(11f));

@@ -173,8 +173,8 @@ class RolesBackLoopbackTest {
         assertFalse(ops.isMarked("R1"));
         until(() -> ops.isMarked("R1") && ops.isMarked("G1") && "HOLDING".equals(state("H1"))
                 && "WAITING".equals(roleInGroupFlight("W1")) && "ON GROUND".equals(roleInGroupFlight("G1")), 20_000, "the roles back");
-        assertTrue(log.stream().anyMatch(l -> l.equals("SAFE TO AUTOLAUNCH: R1 - its phone's mark, taken back.")), log.toString());
-        assertTrue(log.stream().anyMatch(l -> l.equals("H1: HOLDING (AUTOLAUNCH) - its role taken back from its phone.")), log.toString());
+        assertTrue(log.stream().anyMatch(l -> l.equals("SAFE TO AUTOLAUNCH: R1 - its own mark, taken back.")), log.toString());
+        assertTrue(log.stream().anyMatch(l -> l.equals("H1: HOLDING (AUTOLAUNCH) - its role taken back from it.")), log.toString());
         assertEquals("RESERVE", state("R1"));
         assertTrue(r1.arms.isEmpty());
     }

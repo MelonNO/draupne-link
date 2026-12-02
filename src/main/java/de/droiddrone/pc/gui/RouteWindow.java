@@ -650,7 +650,7 @@ final class RouteWindow extends JDialog {
     static String rtlThroughTunnel(ControlLink l, int cm) {
         de.droiddrone.pc.setup.ardu.TunnelWire wire = new de.droiddrone.pc.setup.ardu.TunnelWire(l);
         try (de.droiddrone.pc.setup.ardu.MavSession s = new de.droiddrone.pc.setup.ardu.MavSession(wire, false)) {
-            if (!s.openTunnel(3000)) return "RTL_ALT: no heartbeat through the phone.";
+            if (!s.openTunnel(3000)) return "RTL_ALT: no heartbeat through the drone app.";
             float m;
             try { // Copter 4.7 moved RTL_ALT (cm) to RTL_ALT_M (m); 4.6 answers only RTL_ALT
                 m = s.setParam("RTL_ALT_M", cm / 100f, 2000);

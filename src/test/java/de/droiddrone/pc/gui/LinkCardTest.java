@@ -59,7 +59,7 @@ class LinkCardTest {
         assertEquals("STOP", MainWindow.endLinkButton(false, false));
         assertEquals("STANDBY MODE", MainWindow.endLinkButton(false, true));
         assertEquals("STOP WATCHING", MainWindow.endLinkButton(true, false));
-        assertEquals("Stops trying to reach the phone", PowerController.STOP_TIP);
+        assertEquals("Stops trying to reach the device", PowerController.STOP_TIP);
     }
 
     @Test

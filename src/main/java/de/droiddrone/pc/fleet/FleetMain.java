@@ -31,7 +31,7 @@ public final class FleetMain {
         }
         fleet.startHeartbeat();
         watchForStop(VirtualFleet.stopFile());
-        System.out.println("Virtual fleet: " + fleet.drones().size() + " drones up. In DRAUPNE Link they show in the PHONE list as VIRTUAL.");
+        System.out.println("Virtual fleet: " + fleet.drones().size() + " drones up. In DRAUPNE Link they show in the DEVICE list as VIRTUAL.");
         SwingUtilities.invokeLater(() -> de.droiddrone.pc.gui.FleetPanel.open(fleet, configFile));
     }
 

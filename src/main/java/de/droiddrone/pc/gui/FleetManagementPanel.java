@@ -172,7 +172,7 @@ final class FleetManagementPanel extends JPanel {
         super(new BorderLayout());
         this.actions = actions;
         setOpaque(false);
-        tab.setToolTipText("Every phone: battery, mode, check-ins. Change modes without connecting");
+        tab.setToolTipText("Every drone: battery, mode, check-ins. Change modes without connecting");
         tab.addActionListener(e -> setOpen(!open, true));
         add(tab, BorderLayout.EAST);
         list.setBackground(Theme.PANEL_2);
@@ -199,7 +199,7 @@ final class FleetManagementPanel extends JPanel {
                     g.setColor(Theme.ACCENT);
                     FontMetrics fm = g.getFontMetrics();
                     g.drawString("FLEET MANAGEMENT", 2, fm.getAscent());
-                    String n = count + (count == 1 ? " PHONE" : " PHONES");
+                    String n = count + (count == 1 ? " DRONE" : " DRONES");
                     g.setFont(Theme.headingFont(11f));
                     g.setColor(Theme.MUTED);
                     g.drawString(n, getWidth() - 2 - g.getFontMetrics().stringWidth(n), fm.getAscent());
@@ -220,7 +220,7 @@ final class FleetManagementPanel extends JPanel {
                 }
             }
         }, BorderLayout.CENTER);
-        empty = Theme.label("No phones yet.", Theme.font(java.awt.Font.PLAIN, 12f), Theme.MUTED);
+        empty = Theme.label("No drones yet.", Theme.font(java.awt.Font.PLAIN, 12f), Theme.MUTED);
         empty.setBorder(BorderFactory.createEmptyBorder(6, 2, 6, 2));
         // 2026-11-10 (the pilot): four modes at the top - PILOTED, STANDBY, OVERWATCH, DEEP SLEEP - then CLIPS and the
         // check-in list
@@ -236,7 +236,7 @@ final class FleetManagementPanel extends JPanel {
         TacticalCombo.install(every);
         for (int i : INTERVALS) every.addItem(everyText(i));
         every.setFont(Theme.headingFont(10f));
-        every.setToolTipText("How often it checks in. Changes a sleeping phone at its next check-in");
+        every.setToolTipText("How often it checks in. Changes a sleeping drone at its next check-in");
         every.setFocusable(false);
         more.add(every);
         JPanel buttons = new JPanel(new GridLayout(2, 1, 0, 3));
@@ -560,7 +560,7 @@ final class FleetManagementPanel extends JPanel {
         String word = mode < 0 ? "PILOTED" : PowerController.modeWord(mode);
         if (c.note() != null) {
             // 2026-11-26 (F-218): a drone with no phone app is never "not now": it can't
-            NotPossible.say(b, FleetCards.FLEET_ONLY.equals(c.note()) ? "NO PHONE APP" : "NOT NOW", c.note());
+            NotPossible.say(b, FleetCards.FLEET_ONLY.equals(c.note()) ? "NO DRONE APP" : "NOT NOW", c.note());
             actions.refused(selected, word, c.note()); // F-176: and in the log
             return;
         }
@@ -636,7 +636,7 @@ final class FleetManagementPanel extends JPanel {
         }
         every.setEnabled(!outOfAction && c != null && c.note() == null);
         every.setToolTipText(outOfAction ? "OUT OF ACTION: checks in every " + de.droiddrone.common.FleetProtocol.OUT_OF_ACTION_CHECK_MIN + " min"
-                : "How often it checks in. Changes a sleeping phone at its next check-in");
+                : "How often it checks in. Changes a sleeping drone at its next check-in");
         mark(fly, c, -1);
         mark(standby, c, ControlLink.POWER_STANDBY);
         mark(watch, c, ControlLink.POWER_OVERWATCH);
@@ -1082,7 +1082,7 @@ final class FleetManagementPanel extends JPanel {
         if (c == null) {
             g.setFont(Theme.font(java.awt.Font.PLAIN, 11f));
             g.setColor(Theme.MUTED);
-            g.drawString("Click a phone.", 0, 14);
+            g.drawString("Click a drone.", 0, 14);
             return;
         }
         g.setFont(Theme.headingFont(12f));

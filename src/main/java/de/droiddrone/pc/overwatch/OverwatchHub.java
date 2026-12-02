@@ -908,7 +908,7 @@ public final class OverwatchHub implements AutoCloseable {
                     m.setProperty(CHECKED_SHA + sfx, hex(t.info.sha256)); // the phone may announce it again: no second hashing
                 });
                 log(s.drone() + ": full-quality clip" + (t.info.part > 1 ? " (part " + t.info.part + ")" : "") + " is here ("
-                        + ClipIndex.sizeText(t.info.size) + ", checked); phone deletes its copy.");
+                        + ClipIndex.sizeText(t.info.size) + ", checked); the drone deletes its copy.");
                 Listener l = listener;
                 if (l != null) l.onClips(s.drone());
             }
@@ -963,7 +963,7 @@ public final class OverwatchHub implements AutoCloseable {
         // phone app pc.49: its camera gave no pictures and it opens it again by itself; then pictures again - once each
         if (st[0] == OverwatchProtocol.STATE_BLIND && !s.blindSaid) {
             s.blindSaid = true;
-            log(s.drone() + ": overwatch camera stopped (" + OverwatchProtocol.describeBlind(st[1]) + "). Phone restarts it.");
+            log(s.drone() + ": overwatch camera stopped (" + OverwatchProtocol.describeBlind(st[1]) + "). The drone restarts it.");
         } else if (st[0] == OverwatchProtocol.STATE_WATCHING && s.blindSaid) {
             s.blindSaid = false;
             log(s.drone() + ": overwatch camera back.");

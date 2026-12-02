@@ -403,7 +403,7 @@ public final class FlightTrack {
 
     /** "± 7 m (phone GPS)" for a phone point with a known accuracy; "" otherwise. */
     public static String accuracyText(Point p) {
-        return p != null && p.phone() && p.accuracyM() > 0 ? "± " + p.accuracyM() + " m (phone GPS)" : "";
+        return p != null && p.phone() && p.accuracyM() > 0 ? "± " + p.accuracyM() + " m (device GPS)" : "";
     }
 
     /** last-position.txt: the drone's last known position, for finding it. Written whole, then moved into place. */
@@ -411,7 +411,7 @@ public final class FlightTrack {
         StringBuilder sb = new StringBuilder();
         sb.append("DRAUPNE Link - the drone's last known position\n\n");
         sb.append("Time:      ").append(LocalDateTime.ofInstant(Instant.ofEpochMilli(p.timeMs()), ZoneId.systemDefault())
-                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))).append("  (").append(p.phone() ? "the phone's GPS" : "the drone's GPS").append(")\n");
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))).append("  (").append(p.phone() ? "the device's GPS" : "the drone's GPS").append(")\n");
         sb.append(String.format(Locale.ROOT, "Position:  %.6f, %.6f%n", p.lat(), p.lon()));
         sb.append("MGRS:      ").append(Coordinates.mgrs(p.lat(), p.lon(), 5)).append('\n');
         if (p.phone() && p.accuracyM() > 0) sb.append("Accuracy:  ").append(accuracyText(p)).append('\n');

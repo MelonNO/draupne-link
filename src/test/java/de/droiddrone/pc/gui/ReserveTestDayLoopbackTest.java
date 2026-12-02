@@ -608,7 +608,7 @@ class ReserveTestDayLoopbackTest {
         assertFalse(said("NOT LAUNCHED"), log.toString());
         assertEquals(0, r.baroCals.get(), "an older app has no BARO_CAL");
         assertFalse(said("barometer calibrated"), log.toString());
-        assertEquals(1, count("R1: barometer not calibrated (older phone app)."), log.toString());
+        assertEquals(1, count("R1: barometer not calibrated (older drone app)."), log.toString());
     }
 
     /**
