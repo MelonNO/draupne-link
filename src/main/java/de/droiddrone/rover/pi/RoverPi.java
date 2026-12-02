@@ -238,7 +238,10 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             @Override
             public void frame(short[] channels, int count, long nowMs) {
                 sticks.frame(channels, count, nowMs);
-                if (link.roverAware()) pilotFrameAt = nowMs; // kept across sessions: the left-in-HOLD clock
+                if (link.roverAware()) {
+                    pilotFrameAt = nowMs; // kept across sessions: the left-in-HOLD clock
+                    throttleEndsSelfDriving(nowMs);
+                }
             }
 
             @Override
@@ -830,6 +833,30 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             default -> {
             }
         }
+    }
+
+    /**
+     * Round 6, the pilot's order ("when in a automode, and the user presses either the brake or accelerator make the
+     * automode end"): while the rover drives itself (GUIDED, AUTO, RTL, SMART_RTL) a fresh frame of the rover-aware
+     * driver whose throttle is not at rest (RoverSticks.throttleAtRest) puts it in HOLD at once, as the driver's own
+     * cancel; the round-4 rules then keep HOLD while the trigger is held and hand it back once at rest. Steering alone
+     * does not. On the frame's own thread, as it comes: no wait added to the stick path (a few comparisons a frame; on a
+     * press one MAVLink write), asked again every {@link #THROTTLE_CANCEL_RETRY_MS} while the mode still shows.
+     */
+    static final long THROTTLE_CANCEL_RETRY_MS = 300;
+    private volatile long throttleCancelAt;
+
+    private void throttleEndsSelfDriving(long now) {
+        int m = fc.mode();
+        if (!fc.armed() || !RoverRules.isSelfDriving(m) || sticks.throttleAtRestNow()) return;
+        long last = throttleCancelAt;
+        if (last != 0 && now - last < THROTTLE_CANCEL_RETRY_MS) return;
+        throttleCancelAt = now;
+        logLine("the driver's throttle: self-driving ended (" + RoverRules.modeName(m) + ", HOLD)");
+        linkLoss.pilotPresent();
+        heldByPilot(now);
+        if (!linkLoss.active()) linkLoss.pilotPickedMode();
+        fc.setMode(RoverRules.MODE_HOLD);
     }
 
     /** The link-loss drive back may start: armed, a position, both diffs at an end (no move under way), the speed limit on the Pixhawk. */

@@ -464,6 +464,11 @@ public final class RoverSticks {
         return Math.max(1000, Math.min(2000, v));
     }
 
+    /** The newest frame's throttle at rest ({@link #throttleAtRest}): round 6, a press while the rover drives itself ends it. */
+    public synchronized boolean throttleAtRestNow() {
+        return throttleAtRest(throttleUs);
+    }
+
     /** The Pixhawk's throttle dead zone when it has not said it (RCn_DZ of this boot unknown): tight. */
     static final int REST_DZ_UNKNOWN_US = 5;
 
