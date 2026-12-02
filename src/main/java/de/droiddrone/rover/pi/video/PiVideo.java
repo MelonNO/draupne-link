@@ -148,14 +148,21 @@ public final class PiVideo implements AutoCloseable {
         return cameraWanted;
     }
 
-    /** The pilot's session is streaming (it sent StartVideo and has not ended). */
+    /** The pilot's session is streaming (it sent StartVideo and has not ended - or a reconnect of its PC is awaited). */
     public boolean pilotWatching() {
+        sessionCheck();
         return sender.streaming();
     }
 
     /** A packet from the PC, whole (with its number if numbered); true if it was a video one. */
     public boolean handle(byte[] d, int len) {
-        if (d != null && len > 0 && d[0] == de.droiddrone.common.UdpCommon.StartVideo) cameraOn(true, "a StartVideo"); // back from standby at once
+        sessionCheck(); // a packet of a session: a pending end meets it
+        if (d != null && len > 0 && d[0] == de.droiddrone.common.UdpCommon.StartVideo) {
+            cameraOn(true, "a StartVideo"); // back from standby at once
+            java.net.InetSocketAddress pc = sessionPc.get();
+            streamingPc = pc == null ? null : pc.getAddress();
+        }
+        if (d != null && len > 0 && d[0] == de.droiddrone.common.UdpCommon.Disconnect) stopAfterSession(); // the PC leaves: no carrying on
         boolean changed;
         synchronized (route) {
             changed = ask.packet(d, len);
@@ -164,8 +171,67 @@ public final class PiVideo implements AutoCloseable {
         return sender.handle(d, len) || changed;
     }
 
-    /** The pilot's session ended (link lost, another PC): no more pictures until the next StartVideo. */
+    // ------------------------------------------------------------------ a session's end and the same PC's next one
+
+    /**
+     * The same PC back within this long of its session's end: the stream carries on into the new session, as a phone's
+     * does (the PC takes it to go on across a reconnect and asks again only after its own checks - 1.5 s and more).
+     */
+    public static final long CARRY_ON_MS = 30_000;
+    private volatile java.util.function.Supplier<java.net.InetSocketAddress> sessionPc = () -> null;
+    /** The PC whose StartVideo the stream follows (null: not known - a session's end then stops it, as before). */
+    private volatile java.net.InetAddress streamingPc;
+    /** A session ended with the stream going, its PC not back yet: since when (0: none). */
+    private volatile long endedAtMs;
+    private volatile java.net.InetAddress endedPc;
+
+    /**
+     * The live session's PC (PiLink.pilot; null: no session): with it a reconnect of the same PC keeps the stream going.
+     * Without it a session's end stops the stream until the next StartVideo.
+     */
+    public void sessionPc(java.util.function.Supplier<java.net.InetSocketAddress> pc) {
+        sessionPc = pc == null ? () -> null : pc;
+    }
+
+    /**
+     * The pilot's session ended (link lost, another PC). The stream carries on when the same PC's next session comes
+     * within {@link #CARRY_ON_MS} (a reconnect after a stall); another PC's session, an explicit Disconnect, or nobody
+     * within that time stops it (no more pictures until the next StartVideo).
+     */
     public void sessionEnded() {
+        java.net.InetAddress pc = streamingPc;
+        if (pc == null || !sender.streaming()) {
+            stopAfterSession();
+            return;
+        }
+        endedPc = pc;
+        endedAtMs = now();
+        sessionCheck(); // the next session may be up already (a Connect with a new id replaced the old one)
+    }
+
+    /** Whether a pending end has met its next session (the same PC: carry on; another: stop) or run out of time. */
+    private void sessionCheck() {
+        long at = endedAtMs;
+        if (at == 0) return;
+        java.net.InetSocketAddress now = sessionPc.get();
+        if (now != null) {
+            endedAtMs = 0;
+            if (now.getAddress().equals(endedPc)) {
+                log.accept("video: carried on into the same PC's new session");
+                sender.resendConfig(); // ahead of the next picture, as at a stream's start (the PC keeps a config it has)
+            } else {
+                log.accept("video: another PC's session: the stream waits for its StartVideo");
+                stopAfterSession();
+            }
+        } else if (now() - at > CARRY_ON_MS) {
+            endedAtMs = 0;
+            stopAfterSession();
+        }
+    }
+
+    private void stopAfterSession() {
+        endedAtMs = 0;
+        streamingPc = null;
         sender.stop();
         synchronized (route) {
             ask.reset();
@@ -257,6 +323,7 @@ public final class PiVideo implements AutoCloseable {
     /** A camera picture (the camera's reader thread). */
     private void fromCamera(AnnexB.AccessUnit au) {
         sent.tick();
+        if (endedAtMs != 0) sessionCheck(); // a volatile read a picture: no delay
         if (au.keyFrame && au.hasParameterSets) cameraSize(au);
         synchronized (route) {
             long now = now();
