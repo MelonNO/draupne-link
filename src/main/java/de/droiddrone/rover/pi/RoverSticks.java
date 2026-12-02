@@ -24,7 +24,7 @@ import de.droiddrone.rover.RoverRules;
  * come, or the newest is {@link RoverRules#LINK_LOST_MS} old ({@link RoverLinkLoss}). The Pi sends a frame at least
  * every {@link #REPEAT_MS} while it runs (the tick), so ArduPilot's override never times out under a live Pi
  * (RC_OVERRIDE_TIME 1 s on the rover) and the switched outputs stay where they are; at most one every
- * {@link #MIN_GAP_MS}. The lock refuses them all in FcLink.
+ * {@link #MIN_GAP_MS}.
  * <p>
  * ARM: the PC's ARM switch travels in the frame (index {@code armIndex}, 4 = AUX1 as the PC counts) and never reaches
  * the Pixhawk as a channel: the Pi arms and disarms it with MAV_CMD_COMPONENT_ARM_DISARM on the switch's edges, as
@@ -204,10 +204,6 @@ public final class RoverSticks {
         int[] f;
         synchronized (this) {
             if (sentAt != 0 && now - sentAt < (onlyIfDue ? REPEAT_MS : MIN_GAP_MS)) return;
-            if (fc.lock().locked() && !stopped) { // nothing would go out: no frame built (the outputs count real frames)
-                sentOkAt = 0;
-                return;
-            }
             f = fields(now);
             if (f == null) {
                 sentOkAt = 0; // nothing may go out (map unknown): no gap to count from here
@@ -217,7 +213,7 @@ public final class RoverSticks {
             lastSent = f;
             boolean ok = fc.sendOverride(f);
             if (!ok) {
-                sentOkAt = 0; // locked or no wire: the stream stopped on purpose, not late
+                sentOkAt = 0; // no wire: the stream stopped on purpose, not late
                 return;
             }
             overridesSent++;

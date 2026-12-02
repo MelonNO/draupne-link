@@ -42,7 +42,7 @@ import java.util.function.Consumer;
  *   <li>{@code --name <name>} - the name the PCs show until the master PC names it; property {@code name}</li>
  *   <li>{@code --arm-index <n>} - the ARM switch's index in the PC's stick frame (4 = AUX1, the default); property
  *       {@code armIndex}</li>
- *   <li>{@code --state <dir>} - the state folder (the lock, the name, the throttle limit, rover.properties); default
+ *   <li>{@code --state <dir>} - the state folder (the name, the throttle limit, rover.properties); default
  *       {@code ./rover-state}</li>
  *   <li>{@code --camera <rtsp url>} - the camera's stream (property {@code camera}; empty or absent: no video part) and
  *       {@code --ffmpeg <path>} (property {@code ffmpeg}, default "ffmpeg")</li>
@@ -153,7 +153,6 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     }
 
     private final Options options;
-    private final RoverLock lock;
     private final FcLink fc;
     private final PiLink link;
     private final RoverLinkLoss linkLoss = new RoverLinkLoss();
@@ -214,13 +213,12 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     /** With a wire of the caller's (tests: a made-up Pixhawk). */
     public RoverPi(Options o, MavSession.Wire wire) throws IOException {
         this.options = o;
-        lock = new RoverLock(o.stateDir);
         name = readName(o);
-        fc = new FcLink(wire, lock);
+        fc = new FcLink(wire);
         sticks = new RoverSticks(fc, linkLoss, o.armIndex);
         telemetry = new PiTelemetry(fc, VERSION);
         drive = new RoverDrive(o.stateDir);
-        missions = new PiMissions(fc, telemetry, lock::locked, drive::autoCruiseMs);
+        missions = new PiMissions(fc, telemetry, drive::autoCruiseMs);
         missions.onNewRoute(drive::endContinue); // "continue without link" ends with its route (review 3, 7)
         InetAddress bind = o.bind;
         boolean tailscaleOnly = false;
@@ -268,7 +266,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             sticks.gate(this::throttleAllowed);
             sticks.frameHooks(now -> {
                 de.droiddrone.rover.pi.outputs.SwitchedOutputs so = outputs;
-                if (so != null) so.onConditions(fc.groundSpeedMs(), fc.armed(), lock.locked(), fc.alive(), now);
+                if (so != null) so.onConditions(fc.groundSpeedMs(), fc.armed(), false, fc.alive(), now); // no lock (round 6)
             }, (us, now) -> {
                 de.droiddrone.rover.pi.outputs.SwitchedOutputs so = outputs;
                 if (so != null) so.onThrottleSent(us, now);
@@ -276,7 +274,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             for (int i = 1; i <= 8; i++) fc.requestParam("SERVO" + i + "_FUNCTION");
             auxPort = this::auxSet;
         }
-        // the camera's aim and zoom (agent D): through FcLink's choke point (the lock), only with a mount on the Pixhawk
+        // the camera's aim and zoom (agent D): through FcLink's choke point, only with a mount on the Pixhawk
         mavPort = new FcMavPort(fc);
         gimbalOptions.yawMinDeg = -80;
         gimbalOptions.yawMaxDeg = 80;
@@ -466,11 +464,6 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     }
 
     @Override
-    public boolean locked() {
-        return lock.locked();
-    }
-
-    @Override
     public boolean pilotFresh() {
         return pilotFresh(FcLink.now());
     }
@@ -613,7 +606,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
 
     private int auxSet(int item, int value, long now) {
         if (!outputsRunning()) return RoverWire.RESULT_UNKNOWN_ITEM;
-        return outputs.request(item, value != 0 ? 1 : 0, fc.groundSpeedMs(), fc.armed(), lock.locked(), fc.alive(), now);
+        return outputs.request(item, value != 0 ? 1 : 0, fc.groundSpeedMs(), fc.armed(), false, fc.alive(), now);
     }
 
     private void servoOutput(com.MAVLink.MAVLinkPacket p) {
@@ -683,10 +676,6 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
 
     public RoverLinkLoss linkLoss() {
         return linkLoss;
-    }
-
-    public RoverLock lock() {
-        return lock;
     }
 
     public PiTelemetry telemetry() {
@@ -769,7 +758,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     }
 
     /**
-     * The pilot's rule (round 4, "Dont use stop"): an armed rover in HOLD - not driving back, not locked, the stick map
+     * The pilot's rule (round 4, "Dont use stop"): an armed rover in HOLD - not driving back, the stick map
      * good - goes back to the driver's stick mode by itself once the rover-aware driver's frames have been fresh AND
      * centred for {@link #RETURN_CENTRED_MS} (MANUAL, or SPEED if that was the driver's mode and its own conditions
      * hold). A held trigger or an off-centre stick keeps it in HOLD: it never starts moving by this. Never within 1 s
@@ -802,7 +791,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             if (holdShownAt != 0 || holdLeftAt == 0) holdLeftAt = now;
             holdShownAt = 0;
         }
-        if (!fc.armed() || m != RoverRules.MODE_HOLD || lock.locked() || !link.roverAware() || linkLoss.active()
+        if (!fc.armed() || m != RoverRules.MODE_HOLD || !link.roverAware() || linkLoss.active()
                 || linkLoss.driveBackPending() || sticks.mapChanged()) {
             if (m != RoverRules.MODE_HOLD) returnLogged = false;
             return;
@@ -843,10 +832,10 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
     }
 
-    /** The link-loss drive back may start: unlocked, a position, both diffs at an end (no move under way), the speed limit on the Pixhawk. */
+    /** The link-loss drive back may start: armed, a position, both diffs at an end (no move under way), the speed limit on the Pixhawk. */
     boolean canDriveBack(long now) {
-        boolean ok = fc.armed() && !lock.locked() && positionOk() && outputsAtEnds(now) && speedOnPixhawk();
-        if (!ok) logLine("link lost: NOT driving back (" + (!fc.armed() ? "not ARMED" : lock.locked() ? "LOCKED" : !positionOk() ? "no GPS position"
+        boolean ok = fc.armed() && positionOk() && outputsAtEnds(now) && speedOnPixhawk();
+        if (!ok) logLine("link lost: NOT driving back (" + (!fc.armed() ? "not ARMED" : !positionOk() ? "no GPS position"
                 : !outputsAtEnds(now) ? "a diff not at an end" : "the speed limit not on the Pixhawk") + "): it stays in HOLD");
         return ok;
     }
@@ -938,31 +927,28 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
 
     private void tickLoop() {
         long stateAt = 0, telemetryAt = 0, phoneStateAt = 0, partsAt = 0;
-        boolean wasAlive = false, wasLocked = lock.locked(), mountUp = false;
+        boolean wasAlive = false, mountUp = false;
         while (open) {
             long now = FcLink.now();
             try {
                 ownDisarms(now);
                 if (now - partsAt >= 100) {
                     partsAt = now;
-                    boolean alive = fc.alive(), locked = lock.locked();
+                    boolean alive = fc.alive();
                     checkOutputs();
-                    if (outputsRunning()) outputs.onConditions(fc.groundSpeedMs(), fc.armed(), locked, alive, now);
-                    // the camera part: limits as read, and the look-forward (MAVLink targeting) at every link up - and
-                    // when the lock goes off (locked, the lock refused it); the look-forward moves the camera
+                    if (outputsRunning()) outputs.onConditions(fc.groundSpeedMs(), fc.armed(), false, alive, now);
+                    // the camera part: limits as read, and the look-forward (MAVLink targeting) at every link up
                     if (mountThere()) {
                         Float y0 = fc.param(MNT_YAW_MIN), y1 = fc.param(MNT_YAW_MAX), p0 = fc.param(MNT_PITCH_MIN), p1 = fc.param(MNT_PITCH_MAX);
                         gimbal.setLimits(y0 == null ? -80 : y0, y1 == null ? 80 : y1, p0 == null ? -90 : p0, p1 == null ? 25 : p1);
                         gimbalOptions.targetSystem = Math.max(1, fc.fcSysId());
-                        if (alive && (!mountUp || wasLocked && !locked)) {
+                        if (alive && !mountUp) {
                             mountUp = true;
                             gimbal.fcLinkUp();
                         }
                     }
                     if (!alive && wasAlive) mountUp = false;
-                    if (locked && !wasLocked) gimbal.stopNow();
                     wasAlive = alive;
-                    wasLocked = locked;
                 }
                 if (now - phoneStateAt >= 100) { // ten a second, as the phone (pc.26 on): the PC adds the record's own age
                     phoneStateAt = now;
@@ -1015,7 +1001,6 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     public RoverWire.State state() {
         long now = FcLink.now();
         RoverWire.State s = new RoverWire.State();
-        if (lock.locked()) s.flags |= RoverWire.FLAG_LOCKED;
         if (fc.alive()) s.flags |= RoverWire.FLAG_FC_LINK;
         if (fc.armed()) s.flags |= RoverWire.FLAG_ARMED;
         if (sticks.throttleBlocked()) s.flags |= RoverWire.FLAG_THROTTLE_BLOCKED;
@@ -1133,7 +1118,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     }
 
     /**
-     * SET_DISARM: the plain disarm (COMPONENT_ARM_DISARM 0, never forced; the lock lets it pass), answered WORKING, then
+     * SET_DISARM: the plain disarm (COMPONENT_ARM_DISARM 0, never forced), answered WORKING, then
      * DONE when the Pixhawk acknowledges it or its heartbeat says disarmed within 2 s, DID_NOT_MOVE if it stays armed.
      */
     private int disarm(int seq) {
@@ -1174,15 +1159,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 });
                 return RoverWire.RESULT_DONE;
             }
-            case RoverWire.SET_LOCK -> {
-                if (fc.armed()) return RoverWire.RESULT_REFUSED_ARMED;
-                // unlock only with the rover KNOWN disarmed: a stale heartbeat (armed for all the Pi knows) is no unlock
-                if (value == 0 && !fc.disarmedKnown()) return RoverWire.RESULT_REFUSED_ARMED;
-                boolean ok = lock.set(value != 0);
-                return ok || value != 0 ? RoverWire.RESULT_DONE : RoverWire.RESULT_REFUSED_LOCKED;
-            }
             default -> {
-                if (item == RoverWire.GEAR) return RoverWire.RESULT_UNKNOWN_ITEM; // the gear servo is removed (round 4)
+                // the gear servo is removed (round 4); the rover lock (SET_LOCK 32) is removed (round 6)
+                if (item == RoverWire.GEAR || item == RoverWire.SET_LOCK) return RoverWire.RESULT_UNKNOWN_ITEM;
                 if (item >= 0 && item < RoverWire.AUX_COUNT) {
                     // the pilot's rule: a diff never changes while the Pixhawk drives itself (it makes its
                     // own throttle, the interlock cannot hold it); the lights may
@@ -1290,7 +1269,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      *       MANUAL with the throttle off centre moves the rover within 89 ms), not within 1 s of the session's HOLD (a
      *       late copy of an earlier GO must not undo a STOP). SPEED also needs the GPS (ArduRover's ACRO holds a speed:
      *       it needs a velocity, and refuses without one on a rover that steers).</li>
-     *   <li>GUIDED, AUTO, RTL, SMART_RTL (the Pixhawk drives itself and makes its own throttle): ARMED, unlocked, the
+     *   <li>GUIDED, AUTO, RTL, SMART_RTL (the Pixhawk drives itself and makes its own throttle): ARMED, the
      *       rover-aware pilot's frames fresh, not within 1 s of a HOLD, a position, both diffs at an end
      *       with no switch move under way or settling (no outputs part: no such rule).</li>
      *   <li>Nothing else (LOITER, FOLLOW, STEERING, ...).</li>
@@ -1314,7 +1293,6 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
 
     /** The rule for anything that makes the Pixhawk drive itself (a mode, a route's start, a guided target). Null: allowed. */
     String selfDrivingRefused(long now, int mode) {
-        if (lock.locked()) return "the rover is LOCKED";
         // ArduRover 4.7.3 refuses RTL disarmed AND raises "Internal Errors 0x100000": no ARM until it restarts (K, SITL)
         if (!fc.armed()) return "arm first (the rover is not known ARMED)";
         if (!link.roverAware()) return "not from the rover-aware pilot";
@@ -1362,7 +1340,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 && fc.paramAgeMs(WP_SPEED) <= SPEED_FRESH_MS && fc.paramAgeMs(RTL_SPEED) <= SPEED_FRESH_MS;
     }
 
-    /** The state round: WP_SPEED / RTL_SPEED kept (unlocked, every 2 s at most), the speed sent on a change into self-driving. */
+    /** The state round: WP_SPEED / RTL_SPEED kept (every 2 s at most), the speed sent on a change into self-driving. */
     private void keepSelfDrivingSpeed(long now) {
         if (!fc.alive()) {
             selfModeSeen = -1;
@@ -1377,7 +1355,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
         float want = (float) drive.autoCruiseMs();
         Float wp = fc.param(WP_SPEED), rtl = fc.param(RTL_SPEED);
-        if (!lock.locked() && now - speedWrittenAt >= 2000 && wp != null && rtl != null) {
+        if (now - speedWrittenAt >= 2000 && wp != null && rtl != null) {
             boolean wrote = false;
             if (Math.abs(wp - want) > 0.005f) {
                 logLine("WP_SPEED " + wp + " -> " + want + " m/s (" + Math.round(RoverDrive.CRUISE_SHARE * 100) + " % of the self-driving limit "
@@ -1394,7 +1372,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         fc.requestParam(DRV_WAIT);
         Float dw = fc.param(DRV_WAIT);
         int waitWant = drive.waitS() == de.droiddrone.rover.RoverDriveWire.WAIT_NEVER ? 0 : drive.waitS();
-        if (dw != null && Math.round(dw) != waitWant && !lock.locked() && now - driveWaitWrittenAt >= 2000) {
+        if (dw != null && Math.round(dw) != waitWant && now - driveWaitWrittenAt >= 2000) {
             logLine("DRV_WAIT " + Math.round(dw) + " -> " + waitWant + " s (the Pixhawk's own drive back when the Pi is gone)");
             if (fc.setParam(DRV_WAIT, waitWant)) driveWaitWrittenAt = now;
         }
@@ -1418,10 +1396,10 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      * <ul>
      *   <li>A mode (COMMAND_LONG / COMMAND_INT DO_SET_MODE, SET_MODE): the same rule as the mode command.</li>
      *   <li>A guided target (SET_POSITION_TARGET_GLOBAL_INT, a position only, never a velocity) and DO_REPOSITION: the
-     *       rule for GUIDED (unlocked, the pilot's fresh frames, a position, diffs and gear at an end, not just after a
+     *       rule for GUIDED (armed, the pilot's fresh frames, a position, diffs and gear at an end, not just after a
      *       STOP). DO_REPOSITION's speed and DO_CHANGE_SPEED's are capped at the self-driving limit
      *       ({@link #tunnelCapped}); a DO_CHANGE_SPEED below 0 is refused.</li>
-     *   <li>The mission protocol passes (the lock keeps it out while locked); a route item only from the allow list
+     *   <li>The mission protocol passes; a route item only from the allow list
      *       (PiMissions.itemRefused: waypoints, home, a wait, a jump, reverse, a speed up to the self-driving limit), no
      *       fence, rally points only in the rally list. The old MISSION_ITEM (39) never: MavTunnel's filter drops it.</li>
      *   <li>MISSION_START and DO_PAUSE_CONTINUE never: a route starts by the mode bar's START (FcCommand) and its rule.</li>
@@ -1501,7 +1479,6 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 return why == null ? null : "DO_REPOSITION: " + why;
             }
             case 178: { // DO_CHANGE_SPEED
-                if (lock.locked()) return "DO_CHANGE_SPEED: the rover is LOCKED";
                 if (!Float.isFinite(p2) || p2 < 0) return "DO_CHANGE_SPEED of " + p2 + ": not a speed (reverse only by DO_SET_REVERSE)";
                 return null;
             }
@@ -1659,7 +1636,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         return false;
     }
 
-    /** A command the lock (or a gone wire) kept from the Pixhawk: DENIED, as the PC shows a refused command. */
+    /** A command the choke point (or a gone wire) kept from the Pixhawk: DENIED, as the PC shows a refused command. */
     private int refusedResult() {
         return fc.alive() ? FcPort.RESULT_DENIED : FcCommand.NO_FC;
     }
@@ -1674,7 +1651,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         if (awaitingAck.remove(a.command)) answer(a.command, a.result);
     }
 
-    /** The PC's MAVLink frames for the Pixhawk: MavTunnel's filter, then FcLink's lock. */
+    /** The PC's MAVLink frames for the Pixhawk: MavTunnel's filter, then FcLink's choke point. */
     private void tunnelFromPc(byte[] d, int off, int len) {
         if (!link.roverAware()) return;
         linkLoss.pilotPresent(); // during a loss: the pilot is there - no drive back
@@ -1855,8 +1832,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
         RoverPi pi = new RoverPi(o).start();
         Runtime.getRuntime().addShutdownHook(new Thread(pi::close, "roverPiShutdown"));
-        System.out.println("RoverPi " + VERSION + " on " + pi.link().localAddress() + ", flight controller " + o.fc
-                + (pi.lock().locked() ? ", LOCKED" : ", unlocked"));
+        System.out.println("RoverPi " + VERSION + " on " + pi.link().localAddress() + ", flight controller " + o.fc);
         long saidAt = 0;
         while (true) { // a line a minute: what the service log shows
             Thread.sleep(1000);
@@ -1865,8 +1841,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 saidAt = now;
                 FcLink f = pi.fcLink();
                 System.out.println("RoverPi: fc " + (f.alive() ? "up, mode " + RoverRules.modeName(f.mode()) + (f.armed() ? ", ARMED" : "") : "DOWN")
-                        + ", pilot " + (pi.link().inSession() ? "connected" : "none") + (pi.lock().locked() ? ", LOCKED" : "")
-                        + ", refused by lock " + f.refusedByLock() + ", worst override gap " + pi.sticks().takeWorstGapMs()
+                        + ", pilot " + (pi.link().inSession() ? "connected" : "none")
+                        + ", refused at the choke point " + f.refusedOut() + ", worst override gap " + pi.sticks().takeWorstGapMs()
                         + " ms, late frames " + pi.sticks().lateFrames() + ", stick frames dropped as late " + pi.link().lateFrames()
                         + " (lag now " + pi.link().stickLagMs() + " ms)" + (pi.sticks().mapChanged() ? ", STICK MAP CHANGED" : ""));
             }

@@ -177,12 +177,6 @@ class RoverAutoSitlTest {
                 until(() -> pc.getState() == ControlLink.State.READY && pc.isGroundVehicle() && pc.roverHelloAnswered(), 20_000,
                         "the PC's link READY, a rover, the hello answered");
                 until(() -> pi.sticks().mapKnown(), 10_000, "the stick map read");
-                // unlock from the PC (the Pi starts LOCKED)
-                for (int i = 0; i < 30 && pi.lock().locked(); i++) {
-                    pc.sendRover(RoverWire.ROVER_SET, new RoverWire.Set(pc.nextRoverSeq(), RoverWire.SET_LOCK, 0).encode());
-                    Thread.sleep(150);
-                }
-                assertFalse(pi.lock().locked());
                 radioOn = true;
                 radio = new short[]{1500, 1500, 1500, 1500, 1000, 1500, 1500, 1500};
                 ControlLink link = pc;

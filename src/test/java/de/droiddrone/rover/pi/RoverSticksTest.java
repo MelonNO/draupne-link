@@ -29,9 +29,7 @@ class RoverSticksTest {
 
     private void up(boolean unlocked) throws Exception {
         rover = new FakeArduRover();
-        RoverLock lock = new RoverLock(state);
-        if (unlocked) lock.set(false);
-        fc = new FcLink(rover, lock).start();
+        fc = new FcLink(rover).start();
         loss = new RoverLinkLoss();
         sticks = new RoverSticks(fc, loss, 4);
         Waits.waitFor(() -> fc.alive() && sticks.mapKnown(), 5000, "the Pixhawk and its stick map");
@@ -114,9 +112,7 @@ class RoverSticksTest {
     void nothingIsSentUntilBothStickChannelsAreKnown() throws Exception {
         rover = new FakeArduRover();
         rover.answerParams = false;
-        RoverLock lock = new RoverLock(state);
-        lock.set(false);
-        fc = new FcLink(rover, lock).start();
+        fc = new FcLink(rover).start();
         sticks = new RoverSticks(fc, new RoverLinkLoss(), 4);
         Waits.waitFor(fc::alive, 3000, "the Pixhawk");
         for (int i = 0; i < 10; i++) {
@@ -226,19 +222,6 @@ class RoverSticksTest {
         sticks.frame(frame(1500, 1500, 1500, 1500, 1000), 5, now);
         sticks.frame(frame(1500, 1500, 1500, 1500, 2000), 5, now);
         Waits.waitFor(() -> arms(1).size() == 1, 3000, "ARM after the switch was seen off");
-    }
-
-    @Test
-    void lockedNoArmAndNoOverrideGoesOut() throws Exception {
-        up(false);
-        long now = FcLink.now();
-        sticks.frame(frame(1500, 1500, 1500, 1500, 1000), 5, now);
-        sticks.frame(frame(1500, 1500, 1500, 1500, 1900), 5, now);
-        for (int i = 0; i < 5; i++) sticks.tick(FcLink.now() + 200L * (i + 1));
-        Thread.sleep(300);
-        assertEquals(0, arms(1).size());
-        assertTrue(rover.overrides().isEmpty());
-        assertTrue(fc.refusedByLock() >= 1, "the ARM refused (no frame is even built while locked)");
     }
 
     @Test

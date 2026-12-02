@@ -1,7 +1,6 @@
 package de.droiddrone.rover.pi.virt;
 
 import de.droiddrone.rover.RoverWire;
-import de.droiddrone.rover.pi.RoverLock;
 import de.droiddrone.rover.pi.RoverPi;
 import de.droiddrone.rover.pi.outputs.OutputsConfig;
 
@@ -25,7 +24,7 @@ import java.util.function.Consumer;
  *     ...
  * }
  * </pre>
- * It starts LOCKED, as a real rover does ({@link Options#unlocked} for a test that drives at once), disarmed in HOLD
+ * It starts disarmed in HOLD
  * (the Pixhawk's own radio failsafe at boot), on its own state folder (a temporary one, deleted at close, unless given).
  *
  * <p>Safety: it binds a loopback address only (127.x.x.x; anything else is refused here), so it can never reach or be
@@ -41,9 +40,10 @@ public final class VirtualRover implements AutoCloseable {
         /** The PCs' link key (required). */
         public String key;
         public String name = "RoverZulu";
-        /** Its state folder (lock, name, throttle limit); null: a temporary one, deleted at close. */
+        /** Its state folder (name, throttle limit); null: a temporary one, deleted at close. */
         public Path stateDir;
-        /** Unlocked at the start (tests that drive at once); a real rover starts LOCKED. */
+        /** Ignored since round 6 (the rover lock is gone); kept until the tests that set it drop it. */
+        @Deprecated
         public boolean unlocked;
         /** The throttle limit at the start, %; 0: the Pi's own default (40). */
         public int throttleLimitPct;
@@ -74,7 +74,7 @@ public final class VirtualRover implements AutoCloseable {
         this.tempState = tempState;
     }
 
-    /** One on 127.0.0.1 with this link key and name: LOCKED, no camera. */
+    /** One on 127.0.0.1 with this link key and name, no camera. */
     public static VirtualRover onLoopback(String key, String name) throws IOException {
         Options o = new Options();
         o.key = key;
@@ -100,7 +100,6 @@ public final class VirtualRover implements AutoCloseable {
             deleteTree(temp);
             throw new IllegalArgumentException("a virtual rover's state folder holds a router login: refused (it would reach a real router)");
         }
-        if (o.unlocked) Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         if (o.throttleLimitPct > 0) Files.writeString(state.resolve("rover-throttle-limit"), String.valueOf(o.throttleLimitPct));
         VirtualArduRover fc = new VirtualArduRover(o.fc);
         RoverPi pi = null;

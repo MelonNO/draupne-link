@@ -33,7 +33,6 @@ class RoverHandBackTimingTest {
     private Thread radio;
 
     private void up() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         Files.writeString(state.resolve(RoverPi.LIMIT_FILE), "100");
         rover = new FakeArduRover();
         rover.groundspeed = 0;

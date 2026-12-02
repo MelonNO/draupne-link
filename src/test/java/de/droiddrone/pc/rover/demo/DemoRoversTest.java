@@ -39,7 +39,7 @@ class DemoRoversTest {
             pc.start();
             ControlLink link = pc;
             Waits.waitFor(() -> link.getState() == ControlLink.State.READY && link.isGroundVehicle(), 10_000, "a rover to the PC's link");
-            assertTrue(r.state().has(RoverWire.FLAG_LOCKED), "LOCKED, as a real rover starts");
+            assertFalse(r.state().has(RoverWire.FLAG_LOCKED), "never LOCKED (the lock is gone: round 6)");
             double[] at = {r.fc().snapshot().lat(), r.fc().snapshot().lon()};
             assertEquals(59.9 - DemoRovers.SOUTH_M / 111_320.0, at[0], 1e-6);
         } finally {

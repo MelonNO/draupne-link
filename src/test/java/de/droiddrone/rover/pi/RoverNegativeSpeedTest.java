@@ -39,7 +39,6 @@ class RoverNegativeSpeedTest {
 
     @BeforeEach
     void up() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         rover = new FakeArduRover();
         rover.mode = RoverRules.MODE_GUIDED;
         rover.armed = true;

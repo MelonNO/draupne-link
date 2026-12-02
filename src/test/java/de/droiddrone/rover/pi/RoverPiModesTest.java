@@ -42,7 +42,6 @@ class RoverPiModesTest {
     private RawPc pc;
 
     private void up(boolean unlocked, OutputsConfig outputs) throws Exception {
-        if (unlocked) Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         Files.writeString(state.resolve(RoverPi.LIMIT_FILE), "100");
         RoverPi.Options o = new RoverPi.Options();
         o.bind = LOOP;
@@ -158,21 +157,9 @@ class RoverPiModesTest {
         drive(1700, 1800, 400);
         assertEquals(1500, rover.lastOverride().chan1_raw, "neutral steering while it drives itself");
         assertEquals(1500, rover.lastOverride().chan2_raw, "neutral throttle while it drives itself");
-        // locked: refused by the rule (the lock would refuse it anyway)
         pc.raw(FcCommand.mode(RoverRules.MODE_HOLD));
         drive(1500, 1500, 300);
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 2000, "HOLD");
-        rover.armed = false;
-        rover.heartbeat();
-        Waits.waitFor(() -> pi.fcLink().disarmedKnown(), 2000, "disarmed");
-        assertTrue(pi.lock().set(true));
-        armedIn(RoverRules.MODE_HOLD);
-        long before = modeAsks(RoverRules.MODE_RTL);
-        drive(1500, 1500, 1000);
-        assertNotNull(pi.modeRefused(RoverRules.MODE_RTL));
-        assertTrue(pi.modeRefused(RoverRules.MODE_RTL).contains("LOCKED"));
-        ask(RoverRules.MODE_RTL);
-        assertEquals(before, modeAsks(RoverRules.MODE_RTL));
     }
 
     @Test
@@ -242,23 +229,6 @@ class RoverPiModesTest {
         Thread.sleep(800);
         assertEquals(before, wire.route.size());
         assertEquals(178, wire.route.get(1).command, "the old route stays");
-    }
-
-    @Test
-    void aRouteNeverWhileLockedAndStartRefusedWithoutItsRule() throws Exception {
-        rover = new FakeArduRover();
-        up(false, null);
-        armedIn(RoverRules.MODE_HOLD);
-        gps();
-        List<MissionItem> items = List.of(MissionItem.at(0, MissionItem.NAV_WAYPOINT, 60.0, 10.0, 0),
-                MissionItem.at(1, MissionItem.NAV_WAYPOINT, 60.0001, 10.0001, 0));
-        for (byte[] part : MissionBlock.packets(3, 0, items)) pc.raw(part);
-        drive(1500, 1500, 800);
-        assertTrue(wire.route.isEmpty(), "locked: no route goes");
-        assertTrue(rover.sent(44).isEmpty(), "not even its count");
-        pc.raw(FcCommand.simple(FcCommand.MISSION_START));
-        drive(1500, 1500, 300);
-        assertEquals(0, modeAsks(RoverRules.MODE_AUTO));
     }
 
     @Test

@@ -227,20 +227,17 @@ class RoverPiSitlTest {
                 until(() -> pi.sticks().mapKnown(), 10_000, "RCMAP and RCn_REVERSED read from ArduRover");
                 say("map read: RCMAP_ROLL " + pi.fcLink().param("RCMAP_ROLL") + ", RCMAP_THROTTLE " + pi.fcLink().param("RCMAP_THROTTLE"));
 
-                // a. locked (no lock file): nothing reaches the simulator; the PC's frames come and go nowhere
+                // a. no lock (round 6): disarmed, the PC's off-centre sticks reach the simulator only as neutral
                 radio = frame(1700, 1650, 1000);
                 Thread t = radio(pc);
                 until(() -> rc2Seen.size() > 5, 5000, "RC_CHANNELS from the simulator");
-                Thread.sleep(2000);
-                assertTrue(pi.lock().locked());
-                assertTrue(pi.state().has(RoverWire.FLAG_LOCKED));
-                assertEquals(0, pi.sticks().overridesSent(), "no override sent while locked");
-                assertTrue(rc1 == 0 && rc2 == 0, "the simulator saw no override: rc1 " + rc1 + " rc2 " + rc2);
+                until(() -> rc1 == 1500 && rc2 == 1500, 3000, "neutral overrides while disarmed");
+                Thread.sleep(1500);
+                assertTrue(rc1 == 1500 && rc2 == 1500, "disarmed: neutral only, rc1 " + rc1 + " rc2 " + rc2);
+                assertFalse(pi.state().has(RoverWire.FLAG_LOCKED), "never LOCKED");
                 assertEquals(RoverRules.MODE_HOLD, mode, "HOLD from its own RC failsafe at boot");
-                set(pc, pi, RoverWire.SET_LOCK, 0, () -> !pi.lock().locked());
                 radio = frame(1500, 1500, 1000);
-                until(() -> rc1 == 1500 && rc2 == 1500, 3000, "neutral overrides once unlocked");
-                say("a. locked: 0 overrides; unlocked: neutral at the simulator");
+                say("a. no lock: disarmed, off-centre sticks reach the simulator as neutral");
                 assertTrue(sitl.awaitPreArm(90_000), "pre-arm: " + texts);
 
                 // b. ARM refused off centre, taken centred; armed in HOLD stays in HOLD; MANUAL refused off centre
@@ -408,8 +405,7 @@ class RoverPiSitlTest {
             watch(sitl);
             sitl.fc.stream(33, 5);
             de.droiddrone.rover.pi.RoverPi.Options o = options(config, sitl);
-            Files.writeString(state.resolve("rover-lock"), "unlocked");
-            de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o, FcWires.open(o.fc)).start();
+                        de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o, FcWires.open(o.fc)).start();
             ControlLink pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
             try {
                 pc.start();
@@ -502,8 +498,7 @@ class RoverPiSitlTest {
             // no gear since round 4: the script's output 11 (RC6) stays where it is, the Pi never drives RC6
             c.outputs[RoverWire.LIGHTS] = new OutputsConfig.Output(5, 12, 1100, 1900);
             o.outputs = c;
-            Files.writeString(state.resolve("rover-lock"), "unlocked");
-            de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o).start();
+                        de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o).start();
             ControlLink pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
             try {
                 pc.start();

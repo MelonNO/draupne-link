@@ -44,7 +44,6 @@ class RoverReviewTest {
     }
 
     private RoverPi.Options options() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         Files.writeString(state.resolve(RoverPi.LIMIT_FILE), "100");
         RoverPi.Options o = new RoverPi.Options();
         o.bind = LOOP;
@@ -321,40 +320,22 @@ class RoverReviewTest {
         assertFalse(pi.fcLink().armed(), "its ARMED word is not ours");
     }
 
-    // ------------------------------------------------------------------ 9. unlock only known disarmed; disarm always tried
+    // ------------------------------------------------------------------ 9. disarm always tried (the unlock is gone: round 6)
 
     @Test
-    void item9_unlockOnlyKnownDisarmed() throws Exception {
+    void item9_disarmTriedWithTheLinkStale() throws Exception {
         rover = new FakeArduRover();
         RoverPi.Options o = options();
-        Files.writeString(state.resolve(RoverLock.FILE), "locked");
         up(o);
         pc = pilot(LOOP);
         rover.armed = true;
         rover.silent = true; // armed, then nothing heard: not known disarmed
         Waits.waitFor(() -> !pi.fcLink().alive(), 5000, "stale");
-        pc.set(20, RoverWire.SET_LOCK, 0);
-        Thread.sleep(400);
-        assertTrue(pi.lock().locked(), "never unlocked unless known disarmed");
         pc.set(21, RoverWire.SET_DISARM, 1);
         Thread.sleep(300);
         rover.silent = false;
         assertFalse(rover.sent(76).stream().map(msg_command_long::new).noneMatch(c -> c.command == 400 && c.param1 == 0f),
                 "the disarm was sent even with the link stale");
-    }
-
-    // ------------------------------------------------------------------ 11. the gimbal's stop passes the lock
-
-    @Test
-    void item11_aGimbalStopPassesTheLockAMoveDoesNot() {
-        msg_gimbal_manager_set_pitchyaw stop = new msg_gimbal_manager_set_pitchyaw(0, Float.NaN, Float.NaN, 0f, 0f, (short) 1, (short) 1, (short) 0);
-        stop.isMavlink2 = true;
-        msg_gimbal_manager_set_pitchyaw move = new msg_gimbal_manager_set_pitchyaw(0, Float.NaN, Float.NaN, 0f, 0.3f, (short) 1, (short) 1, (short) 0);
-        move.isMavlink2 = true;
-        assertTrue(LockRule.allowedWhileLocked(stop.pack()));
-        assertFalse(LockRule.allowedWhileLocked(move.pack()));
-        assertTrue(LockRule.allowedWhileLocked(new msg_command_long(1, 0, 0, 0, 0, 0, 0, 531, (short) 1, (short) 1, (short) 0, 255, 1, true).pack()));
-        assertFalse(LockRule.allowedWhileLocked(new msg_command_long(1, 1, 0, 0, 0, 0, 0, 531, (short) 1, (short) 1, (short) 0, 255, 1, true).pack()));
     }
 
     // ------------------------------------------------------------------ 12. outputs, the network, a new session

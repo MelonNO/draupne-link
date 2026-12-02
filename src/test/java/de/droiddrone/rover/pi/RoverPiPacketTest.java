@@ -60,7 +60,7 @@ class RoverPiPacketTest {
         int n = pc.states().size() - n0;
         assertTrue(n >= 4 && n <= 7, "5 a second: " + n);
         RoverWire.State s = pc.last();
-        assertTrue(s.has(RoverWire.FLAG_LOCKED), "a fresh Pi is locked");
+        assertFalse(s.has(RoverWire.FLAG_LOCKED), "never LOCKED (the lock is gone: round 6)");
         assertTrue(s.has(RoverWire.FLAG_FC_LINK));
         assertFalse(s.has(RoverWire.FLAG_ARMED));
         assertFalse(s.has(RoverWire.FLAG_THROTTLE_BLOCKED));
@@ -92,11 +92,12 @@ class RoverPiPacketTest {
         assertEquals(60, pi.sticks().limitPct());
         Waits.waitFor(() -> RoverPi.readLimit(state) == 60, 2000, "kept in the state folder");
 
+        // round 6: the rover lock is gone - ROVER_SET 32 is an unknown item, no lock file, never FLAG_LOCKED
         pc.set(2, RoverWire.SET_LOCK, 0);
         Waits.waitFor(() -> pc.last().lastSetSeq == 2, 2000, "seq 2 answered");
-        assertEquals(RoverWire.RESULT_DONE, pc.last().lastSetResult);
+        assertEquals(RoverWire.RESULT_UNKNOWN_ITEM, pc.last().lastSetResult);
         assertFalse(pc.last().has(RoverWire.FLAG_LOCKED));
-        assertEquals("unlocked", Files.readString(state.resolve(RoverLock.FILE)).trim());
+        assertFalse(Files.exists(state.resolve("rover-lock")), "no lock file written");
 
         pc.set(3, RoverWire.LIGHTS, 1);
         pc.set(3, RoverWire.LIGHTS, 1);
@@ -114,8 +115,8 @@ class RoverPiPacketTest {
         Waits.waitFor(() -> pi.fcLink().armed(), 3000, "armed");
         pc.set(5, RoverWire.SET_LOCK, 1);
         Waits.waitFor(() -> pc.last().lastSetSeq == 5, 2000, "seq 5 answered");
-        assertEquals(RoverWire.RESULT_REFUSED_ARMED, pc.last().lastSetResult);
-        assertFalse(pi.lock().locked(), "the lock is changed only while disarmed");
+        assertEquals(RoverWire.RESULT_UNKNOWN_ITEM, pc.last().lastSetResult);
+        assertFalse(pc.last().has(RoverWire.FLAG_LOCKED));
         assertTrue(pc.last().has(RoverWire.FLAG_ARMED));
     }
 

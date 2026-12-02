@@ -31,7 +31,6 @@ class RoverOwnDisarmTest {
     }
 
     private void up(long startMs, long leftMs) throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         RoverPi.Options o = new RoverPi.Options();
         o.bind = InetAddress.getLoopbackAddress();
         o.allowAnyNetwork = true; // loopback: tests and the bench only

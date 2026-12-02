@@ -72,7 +72,7 @@ class RoverAutoVirtualRoverTest {
                     de.droiddrone.rover.pi.RoverSticks st = rover.pi().sticks();
                     assertTrue(rover.fc().snapshot().armed(), "armed by the ARM switch: asked " + st.armAsked() + ", refused for the mode "
                             + st.armRefusedMode() + ", off centre " + st.armRefusedOffCentre() + ", mode " + rover.pi().fcLink().mode()
-                            + ", locked " + rover.pi().lock().locked() + ", texts " + rover.fc().texts());
+                            + ", texts " + rover.fc().texts());
                     Waits.waitFor(() -> pc.getTelemetry().isArmedNow(MonoClock.ms(), 3000), 8000, "ARMED at the PC");
                     assertTrue(PossiblyFlying.now(), "an armed rover holds road fetching");
                     assertTrue(PossiblyFlying.reasonNow() != null && PossiblyFlying.reasonNow().contains("RoverZulu"), PossiblyFlying.reasonNow());

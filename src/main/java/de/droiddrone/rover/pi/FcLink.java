@@ -40,8 +40,9 @@ import java.util.function.Consumer;
  *   <li>The telemetry asked for with SET_MESSAGE_INTERVAL, as the phone asks (asked again while a message stays away),
  *       AUTOPILOT_VERSION with REQUEST_MESSAGE until it comes, parameters read one by one until each answers.</li>
  * </ul>
- * THE CHOKE POINT: every byte written to the Pixhawk goes through {@link #out}, which asks {@link LockRule} while the
- * Pi's lock is on - our own messages, the other parts' ({@link #send}) and the PC's tunnel frames ({@link #sendFrame}).
+ * THE CHOKE POINT: every byte written to the Pixhawk goes through {@link #out}, which asks {@link FcOutRule} - our own
+ * messages, the other parts' ({@link #send}) and the PC's tunnel frames ({@link #sendFrame}). (The rover lock is gone,
+ * round 6: the pilot's order.)
  * <p>
  * Threads: one reader (the wire, the parser, the listeners), one housekeeper (heartbeat, requests). Writes from any
  * thread, one at a time.
@@ -75,7 +76,6 @@ public final class FcLink implements FcPort, AutoCloseable {
     };
 
     private final MavSession.Wire wire;
-    private final RoverLock lock;
     private final Parser parser = new Parser();
     private final Object writeLock = new Object();
     private int seq;
@@ -112,9 +112,8 @@ public final class FcLink implements FcPort, AutoCloseable {
         return boots.get();
     }
 
-    public FcLink(MavSession.Wire wire, RoverLock lock) {
+    public FcLink(MavSession.Wire wire) {
         this.wire = wire;
-        this.lock = lock;
     }
 
     public synchronized FcLink start() {
@@ -205,12 +204,12 @@ public final class FcLink implements FcPort, AutoCloseable {
         return new FcInfo(variant, Math.max(0, swMajor), Math.max(0, swMinor), Math.max(0, swPatch), 0, 2, mavlinkVersion, mavType);
     }
 
-    /** Messages refused by the lock since start, all and of one message id. */
-    public int refusedByLock() {
+    /** Messages refused at the choke point (FcOutRule) since start, all and of one message id. */
+    public int refusedOut() {
         return refused.get();
     }
 
-    public int refusedByLock(int msgId) {
+    public int refusedOut(int msgId) {
         AtomicInteger n = refusedById.get(msgId);
         return n == null ? 0 : n.get();
     }
@@ -218,10 +217,6 @@ public final class FcLink implements FcPort, AutoCloseable {
     /** Messages written to the Pixhawk since start. */
     public int written() {
         return written.get();
-    }
-
-    public RoverLock lock() {
-        return lock;
     }
 
     // ------------------------------------------------------------------ listeners
@@ -259,7 +254,7 @@ public final class FcLink implements FcPort, AutoCloseable {
 
     /**
      * A whole MAVLink frame as it came from the PC's tunnel (MavTunnel's filter already passed): written as it is, its
-     * source the PC's - unless the lock refuses it. False: not a frame this side can read, refused, or not written.
+     * source the PC's - unless the choke point refuses it. False: not a frame this side can read, refused, or not written.
      */
     public boolean sendFrame(byte[] d, int off, int len) {
         Parser one = new Parser();
@@ -270,13 +265,12 @@ public final class FcLink implements FcPort, AutoCloseable {
     }
 
     /**
-     * The one way out to the Pixhawk. While the lock is on, {@link LockRule} decides; a refused message is counted
-     * and never written.
+     * The one way out to the Pixhawk. {@link FcOutRule} decides; a refused message is counted and never written.
      * @param raw the frame's own bytes (the tunnel's), or null to encode p with this side's sequence
      */
     private boolean out(MAVLinkPacket p, byte[] raw) {
         synchronized (writeLock) {
-            if (LockRule.neverAllowed(p) || lock.locked() && !LockRule.allowedWhileLocked(p)) {
+            if (FcOutRule.neverAllowed(p)) {
                 refused.incrementAndGet();
                 refusedById.computeIfAbsent(p.msgid, k -> new AtomicInteger()).incrementAndGet();
                 return false;
@@ -341,7 +335,7 @@ public final class FcLink implements FcPort, AutoCloseable {
         };
         onMessage(msg_command_ack.MAVLINK_MSG_ID_COMMAND_ACK, l);
         try {
-            if (!commandNoWait(command, p1, p2, p3, p4, p5, p6, p7)) return lock.locked() ? RESULT_LOCKED : RESULT_NO_FC;
+            if (!commandNoWait(command, p1, p2, p3, p4, p5, p6, p7)) return RESULT_NO_FC;
             long end = now() + timeoutMs;
             synchronized (result) {
                 while (result[0] == Integer.MIN_VALUE) {
@@ -370,8 +364,8 @@ public final class FcLink implements FcPort, AutoCloseable {
     }
 
     /**
-     * PARAM_SET of a float parameter (MAV_PARAM_TYPE_REAL32) through the lock; the Pixhawk's PARAM_VALUE answer updates
-     * {@link #param}. False: refused by the lock, or not written.
+     * PARAM_SET of a float parameter (MAV_PARAM_TYPE_REAL32) through the choke point; the Pixhawk's PARAM_VALUE answer updates
+     * {@link #param}. False: refused at the choke point, or not written.
      */
     public boolean setParam(String name, float value) {
         if (name == null || name.isEmpty() || name.length() > 16) return false;

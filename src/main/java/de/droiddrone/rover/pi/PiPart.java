@@ -40,11 +40,14 @@ public interface PiPart {
 
     /** What the core gives a part. */
     interface Host {
-        /** The Pixhawk: reads, and writes through the lock. */
+        /** The Pixhawk: reads, and writes through the choke point. */
         FcPort fc();
 
-        /** The Pi's lock is on: nothing that could move the rover is sent. */
-        boolean locked();
+        /** Always false since round 6 (the rover lock is gone); kept until the parts drop their checks. */
+        @Deprecated
+        default boolean locked() {
+            return false;
+        }
 
         /** A rover-aware pilot's session is there and its frames are fresh. */
         boolean pilotFresh();
