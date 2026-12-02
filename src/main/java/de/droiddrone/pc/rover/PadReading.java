@@ -26,6 +26,12 @@ public record PadReading(int steeringUs, int throttleUs, boolean triggersRelease
                          boolean gear, boolean menuPressed, boolean menuDown, long menuHeldMs, boolean viewPressed,
                          boolean viewDown, long viewHeldMs, boolean triggersUsable, boolean speedToggle) {
 
+    /** The same poll without the face buttons and the D-pad's acts (the pad menu has them: round 3). */
+    public PadReading withoutMenuButtons() {
+        return new PadReading(steeringUs, throttleUs, triggersReleased, yawRate, pitchRate, zoomRate, lookForward, false, false,
+                false, false, menuPressed, menuDown, menuHeldMs, viewPressed, viewDown, viewHeldMs, triggersUsable, false);
+    }
+
     /** The camera is asked to move (any rate not zero). */
     public boolean aiming() {
         return yawRate != 0 || pitchRate != 0 || zoomRate != 0;

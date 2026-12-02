@@ -15,8 +15,9 @@ import java.util.List;
 
 /**
  * A rover's road path on the map, for the pilot to look at before approving it: the path in green, its marked
- * stretches over it (public road orange, private violet, unknown surface dashed yellow, off-way dotted white), a sign
- * at each gate, barrier and ford (G, B, F), the start and the end. Draws only; MapView's overlay calls it
+ * stretches over it (public road orange, private violet, unknown surface dashed yellow, off-way dotted white; round 3:
+ * motorway and motor road red, no access and against one-way dashed pink, under construction dashed yellow, hard trail
+ * brown), a sign at each gate, locked gate, barrier and ford (G, L, B, F), the start and the end. Draws only; MapView's overlay calls it
  * ({@link RoverRoadsBox}).
  */
 final class RoverRoadsLayer {
@@ -26,6 +27,12 @@ final class RoverRoadsLayer {
     static final Color UNKNOWN = Theme.WARN;
     static final Color OFF_WAY = new Color(0xf2f2f2);
     static final Color POINT = Theme.ACCENT;
+    // round 3: the ways the pilot decides on
+    static final Color MOTORWAY = new Color(0xff3030);
+    static final Color NO_ACCESS = new Color(0xff2d95);
+    static final Color AGAINST = new Color(0xff4fd8);
+    static final Color CONSTRUCTION = new Color(0xffd000);
+    static final Color HARD = new Color(0xc9824a);
 
     private RoverRoadsLayer() {
     }
@@ -38,6 +45,11 @@ final class RoverRoadsLayer {
             case UNKNOWN_SURFACE -> UNKNOWN;
             case OFF_WAY -> OFF_WAY;
             case FORD -> new Color(0x3aa0ff);
+            case MOTORWAY, MOTOR_ROAD -> MOTORWAY;
+            case NO_ACCESS -> NO_ACCESS;
+            case AGAINST_ONEWAY -> AGAINST;
+            case CONSTRUCTION -> CONSTRUCTION;
+            case HARD_TRAIL -> HARD;
             default -> null;
         };
     }
@@ -48,6 +60,7 @@ final class RoverRoadsLayer {
             case GATE -> "G";
             case BARRIER -> "B";
             case FORD -> "F";
+            case LOCKED_GATE -> "L";
             default -> "";
         };
     }
@@ -92,6 +105,7 @@ final class RoverRoadsLayer {
         return switch (m) {
             case UNKNOWN_SURFACE -> new BasicStroke(4f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, new float[]{8f, 6f}, 0f);
             case OFF_WAY -> new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[]{1f, 6f}, 0f);
+            case CONSTRUCTION, NO_ACCESS, AGAINST_ONEWAY -> new BasicStroke(4f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, new float[]{10f, 5f}, 0f);
             default -> new BasicStroke(4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
         };
     }
