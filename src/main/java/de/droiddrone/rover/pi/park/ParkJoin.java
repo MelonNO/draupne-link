@@ -63,9 +63,9 @@ public final class ParkJoin {
     }
 
     /**
-     * The overwatch's views through GimbalControl: where it looks is read; an absolute aim GimbalControl does not have
-     * yet (builder L: a lookAt(yawDeg, pitchDeg) through its own MAV_CMD 1000 path) - until then SWEEP saves views but
-     * cannot turn to them (aim says false; HOLD works).
+     * The overwatch's views through GimbalControl: where it looks is read; SWEEP turns to a view with
+     * GimbalControl.lookAt (its MAV_CMD 1000 path, inside the mount's limits): false while the pilot's stick moves the
+     * camera or moved it within 30 s, or when the lock keeps the command back.
      */
     static ViewAim views(GimbalControl g) {
         if (g == null) return ViewAim.NONE;
@@ -77,7 +77,7 @@ public final class ParkJoin {
 
             @Override
             public boolean aim(double yawDeg, double pitchDeg) {
-                return false;
+                return g.lookAt(yawDeg, pitchDeg); // builder L: one look command inside the mount's limits; a pilot's move wins
             }
         };
     }
