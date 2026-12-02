@@ -229,6 +229,14 @@ final class FleetOps {
         }
 
         /**
+         * The vehicle controlled or chosen here is a ground vehicle (a rover; its Xbox pad drives it): no drone fleet
+         * switch fires then (the pilot on the real rover, 3 Dec 00:40: DISCARD LEAD / CALL RESERVE on the pad's presses).
+         */
+        default boolean groundVehicle() {
+            return false;
+        }
+
+        /**
          * 2026-11-26 (Q-99 flyable demo, safety): only virtual (loopback) drones may be reached now - DEMO's wedge runs, and
          * this fleet logic's ground (terrain, elevation) is its made-up level ground. Nothing goes to any other drone
          * meanwhile: GroupLink drops it, and a drone without a virtual address is never chosen or planned for.
@@ -2486,7 +2494,7 @@ final class FleetOps {
      * and nothing was said. CALL RESERVE as ever (it joins the group in the air, or says why not); DISCARD LEAD says why not.
      */
     void onSwitchNoDrone(int event) {
-        if (host.watchOnly() || closed) return; // GU-8; nothing after close
+        if (host.watchOnly() || closed || host.groundVehicle()) return; // GU-8; nothing after close; never on a rover
         if (FleetSwitches.kind(event) == FleetSwitches.DISCARD_LEAD) {
             SwingUtilities.invokeLater(() -> problem(DISCARD_NO_DRONE));
             return;
@@ -2496,7 +2504,8 @@ final class FleetOps {
 
     /** The radio's switch: DISCARD LEAD (FL-6) here; CALL RESERVE is the reserves'. Called off the stick thread's back. */
     void onSwitch(int event) {
-        if (host.watchOnly() || closed) return; // GU-8; nothing after close
+        // GU-8; nothing after close; a rover controlled or chosen: its pad's buttons are no drone fleet switches (3 Dec)
+        if (host.watchOnly() || closed || host.groundVehicle()) return;
         if (FleetSwitches.kind(event) == FleetSwitches.CALL_RESERVE) {
             int n = FleetSwitches.calls(event); // pressed n times: the n soonest (2026-11-24, the pilot)
             SwingUtilities.invokeLater(() -> callReserves(n));
