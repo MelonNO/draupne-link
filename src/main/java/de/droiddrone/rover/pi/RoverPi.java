@@ -296,6 +296,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         } else {
             video = null;
         }
+        // builder N's parts: the Pi's health, the router's 4G, and with a camera the video extra, standby, overwatch, sleep
+        de.droiddrone.rover.pi.park.ParkJoin.join(this, video, gimbal, null);
     }
 
     /** A line for the Pi's log (the service's journal): what was refused and why, never per frame. */
