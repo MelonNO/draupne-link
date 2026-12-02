@@ -789,6 +789,29 @@ public class MainWindow extends JFrame {
         return watch ? kind == Names.Kind.PC : kind == Names.Kind.PHONE || kind == Names.Kind.ROVER;
     }
 
+    /** Rover work: the big button while connected - a phone's STANDBY MODE is a rover's DISCONNECT (no phone power there). */
+    static final String STANDBY_MODE_TEXT = "STANDBY MODE", ROVER_DISCONNECT_TEXT = "DISCONNECT";
+
+    /** Rover work: the LINK card's row names, a phone's and a rover's (b). */
+    static final String[] PHONE_ROWS = {"PHONE BATTERY", "PHONE ON TAILSCALE", "PHONE APP"},
+            ROVER_ROWS = {"PI", "ROVER ON TAILSCALE", "ROVER PROGRAM"};
+    private final JLabel[] linkRowNames = new JLabel[3];
+
+    /** Rover work (c): the video's word while no picture has come - and "No camera stream" once the rover says 5 s none. */
+    static final String ROVER_CAMERA_STARTING = "Starting the camera...", ROVER_NO_CAMERA = "No camera stream";
+    static final long ROVER_NO_CAMERA_MS = 5000;
+    private long roverNoCameraSince;
+
+    /** Rover work (c): the idle text for a rover's video from its state now (the camera flag), at now. */
+    String roverCameraText(de.droiddrone.rover.RoverWire.State s, long now) {
+        if (s == null || s.has(de.droiddrone.rover.RoverWire.FLAG_CAMERA)) {
+            roverNoCameraSince = 0;
+            return ROVER_CAMERA_STARTING;
+        }
+        if (roverNoCameraSince == 0) roverNoCameraSince = now;
+        return now - roverNoCameraSince > ROVER_NO_CAMERA_MS ? ROVER_NO_CAMERA : ROVER_CAMERA_STARTING;
+    }
+
     /** Rover: this mode command is MANUAL for a ground vehicle (the mode bar's MAN), which goes as GO. */
     static boolean isRoverManual(byte[] command, boolean ground) {
         de.droiddrone.common.FcCommand k = command == null ? null : de.droiddrone.common.FcCommand.read(command, command.length);
@@ -1993,7 +2016,10 @@ public class MainWindow extends JFrame {
             else if (connection == null && alertingChosen() != null) overwatchConnect(alertingChosen()); // as the alert's CONNECT (1.0.56)
             else if (connection == null && asleepChosen() != null) wakeAsleep(); // back at its next check
             else if (connection == null) connect();
-            else if (confirmEndWhileArmed("Standby mode")) disconnectToStandby();
+            // rover work: a rover has no phone's standby - DISCONNECT ends the link, nothing more
+            else if (connection.getLink().isGroundVehicle()) {
+                if (confirmEndWhileArmed("Disconnect")) disconnect();
+            } else if (confirmEndWhileArmed("Standby mode")) disconnectToStandby();
             refreshConnectText();
         });
         connectButton.setFocusable(false); // SPACE on a focused DISCONNECT must never end a flight
@@ -2017,15 +2043,15 @@ public class MainWindow extends JFrame {
         // 1.0.51 (the pilot): no ping, telemetry packets or RC frames here - the link log keeps them
         JPanel stats = new JPanel(new GridLayout(2, 2, 8, 6));
         stats.setOpaque(false);
-        addStat(stats, "PHONE BATTERY", phoneBatteryValue);
+        linkRowNames[0] = addStatNamed(stats, PHONE_ROWS[0], phoneBatteryValue);
         addStat(stats, "FLIGHT CONTROLLER", fcValue);
         c.insets = new Insets(14, 0, 0, 0);
         rows.add(stats, c);
         JPanel details = new JPanel(new GridLayout(2, 2, 8, 6));
         details.setOpaque(false);
         details.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
-        addStat(details, "PHONE ON TAILSCALE", phoneValue);
-        addStat(details, "PHONE APP", phoneAppValue);
+        linkRowNames[1] = addStatNamed(details, PHONE_ROWS[1], phoneValue);
+        linkRowNames[2] = addStatNamed(details, PHONE_ROWS[2], phoneAppValue);
         c.insets = new Insets(0, 0, 0, 0);
         rows.add(details, c);
         // the minimap and the way to the map window, always: connected or not, nothing folds away for it
@@ -2218,6 +2244,14 @@ public class MainWindow extends JFrame {
 
     private void bindKey(int key, Runnable action) {
         videoView.registerKeyboardAction(e -> action.run(), KeyStroke.getKeyStroke(key, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
+    }
+
+    /** As addStat; the name's label kept (rover work: a rover's rows are named for it). */
+    private static JLabel addStatNamed(JPanel panel, String name, JLabel value) {
+        JLabel label = Theme.label(name, Theme.headingFont(11f), Theme.MUTED);
+        panel.add(label);
+        panel.add(value);
+        return label;
     }
 
     private static void addStat(JPanel panel, String name, JLabel value) {
@@ -4824,6 +4858,21 @@ public class MainWindow extends JFrame {
     }
 
     private void refreshJoystickCombo(JoystickService.Snapshot snap) {
+        // rover work (e): the pad drives - its name in the field (it said "No controller", the frame pulsing red)
+        de.droiddrone.pc.rover.RoverDriving pd = roverDriving;
+        if (pd != null && pd.using() == de.droiddrone.pc.rover.RoverDriving.Use.PAD && pd.padPresent() && pd.padName() != null) {
+            joystickCards.show(joystickSlot, "field");
+            String text = pd.padName() + " (pad)";
+            if (!text.equals(joystickField.getText())) joystickField.setText(text);
+            joystickField.setForeground(Theme.TEXT);
+            if (!Theme.LINE.equals(joystickFrame)) {
+                joystickFrame = Theme.LINE;
+                joystickField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.LINE, 1),
+                        BorderFactory.createEmptyBorder(0, 10, 0, 10)));
+            }
+            joystickField.setToolTipText("The pad drives the rover");
+            return;
+        }
         List<Joystick.Info> list = snap.joysticks();
         // nothing to choose between: a plain field with the controller's name (or that there is none)
         boolean choice = list.size() > 1;
@@ -5961,6 +6010,7 @@ public class MainWindow extends JFrame {
         }
         String text = PowerController.connectText(c != null, c != null && c.getLink().isSpectator(), observation != null, observerRole(),
                 ROLE_SPECTATOR.equals(roleCombo.getSelectedItem()), waiting, wakeInMs(), missed > 0, c == null || c.getLink().wasEverReady());
+        if (c != null && STANDBY_MODE_TEXT.equals(text) && c.getLink().isGroundVehicle()) text = ROVER_DISCONNECT_TEXT; // rover work
         if (!text.equals(connectButton.getText())) {
             connectButton.setText(text);
             // what a press does while it waits (it read like a status, and a press let the phone sleep on)
@@ -8028,7 +8078,7 @@ public class MainWindow extends JFrame {
         } else if (power.wanted == ControlLink.POWER_STANDBY) {
             videoView.setIdleText("STANDBY - camera off");
         } else if (!video.hasStream()) {
-            videoView.setIdleText("Starting the phone's camera...");
+            videoView.setIdleText(link.isGroundVehicle() ? roverCameraText(link.getRoverState(), MonoClock.ms()) : "Starting the phone's camera...");
         } else {
             videoView.setIdleText("Waiting for the first key frame...");
         }
@@ -8178,6 +8228,18 @@ public class MainWindow extends JFrame {
             updatePhoneButton.getParent().revalidate();
         }
         if (t != null && pilot) refreshRemoteUpdate(t, version);
+        // rover work (b): a rover's rows - PI (its temperature), ROVER ON TAILSCALE, ROVER PROGRAM
+        Connection rk = connection;
+        boolean rover = rk != null && rk.getLink().isGroundVehicle();
+        String[] rows = rover ? ROVER_ROWS : PHONE_ROWS;
+        for (int i = 0; i < linkRowNames.length; i++) {
+            if (linkRowNames[i] != null && !rows[i].equals(linkRowNames[i].getText())) linkRowNames[i].setText(rows[i]);
+        }
+        if (rover) {
+            de.droiddrone.rover.RoverWire.State rs = rk.getLink().getRoverState();
+            setLabel(phoneBatteryValue, rs == null ? "-" : rs.piTempC + " C", rs == null ? Theme.MUTED
+                    : rs.piTempC >= 80 ? Theme.BAD : rs.piTempC >= 70 ? Theme.WARN : Theme.OK);
+        }
     }
 
     // ------------------------------------------------------------------ remote update of the phone app (1.0.41)

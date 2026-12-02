@@ -126,7 +126,12 @@ class RoverWalkScenario {
 
                 // 2. PILOT UAV on it
                 ui.choose(phones, item(phones, ROVER));
-                new Pilot(rig).connect();
+                // as Pilot.connect, but a rover's link button says DISCONNECT once up (no phone's STANDBY MODE)
+                Pilot pilot = new Pilot(rig);
+                ui.click("PILOT UAV");
+                pilot.connecting(20_000);
+                ui.until("LINK READY in the header", 20_000, pilot::linkUp);
+                ui.waitForControl("DISCONNECT", 10_000);
                 step(rig, "PILOT UAV: link READY");
                 until(ui, "the rover's panel", 15_000, () -> Ui.edt(() -> RoverWalkAccess.panelShown(main)));
                 until(ui, "LOCKED on the rover's panel", 10_000, () -> "LOCKED".equals(Ui.edt(() -> RoverWalkAccess.state(main))));
@@ -136,8 +141,17 @@ class RoverWalkScenario {
                 rig.check(!ui.has("GUIDED POINT") && !ui.has("AUTOLAUNCH"), "no GUIDED POINT or AUTOLAUNCH offered");
                 until(ui, "the LINK card without DEEP SLEEP and OVERWATCH", 3000, () -> !shownIn(ui, main, "DEEP SLEEP") && !shownIn(ui, main, "OVERWATCH"));
                 rig.check(!shownIn(ui, main, "DEEP SLEEP") && !shownIn(ui, main, "OVERWATCH"), "no phone sleep modes on the LINK card for a rover");
+                // round 5: what a rover pilot sees on the LINK card, the OSD, the video and the controller card
+                until(ui, "the rover's LINK card rows", 5000, () -> ui.sees("ROVER PROGRAM") && ui.sees("ROVER ON TAILSCALE"));
+                rig.check(!shownIn(ui, main, "PHONE APP") && !shownIn(ui, main, "PHONE BATTERY"), "no phone rows on a rover's LINK card");
+                rig.check(shownIn(ui, main, "DISCONNECT") && !shownIn(ui, main, "STANDBY MODE"), "DISCONNECT, not STANDBY MODE, for a rover");
+                rig.check("DRIVE".equals(Ui.edt(() -> RoverWalkAccess.timerWord(main))), "the OSD's timer says DRIVE");
+                until(ui, "No camera stream (the made-up rover has none)", 12_000,
+                        () -> "No camera stream".equals(Ui.edt(() -> RoverWalkAccess.videoIdleText(main))));
+                rig.check(ui.sees("Xbox Controller (pad)"), "the controller card names the pad");
                 ui.shot("connected: LOCKED");
-                step(rig, "rover panel shown, LOCKED; mode bar " + bar + "; OSD without horizon");
+                step(rig, "rover panel shown, LOCKED; mode bar " + bar + "; OSD without horizon; DRIVE timer; rows PI / ROVER ON TAILSCALE / ROVER PROGRAM; "
+                        + "DISCONNECT; video \"No camera stream\"; controller \"Xbox Controller (pad)\"");
 
                 // 3. UNLOCK
                 ui.click("UNLOCK");
@@ -249,7 +263,9 @@ class RoverWalkScenario {
                 until(ui, "LOCKED", 8000, () -> "LOCKED".equals(Ui.edt(() -> RoverWalkAccess.state(main))));
                 ui.shot("locked again");
                 step(rig, "LOCK -> LOCKED");
-                Pilot.endLink(ui);
+                ui.click("DISCONNECT");
+                until(ui, "PILOT UAV again", 10_000, () -> ui.has("PILOT UAV"));
+                step(rig, "DISCONNECT -> link ended");
             });
         } finally {
             if (announce[0] != null) announce[0].interrupt();

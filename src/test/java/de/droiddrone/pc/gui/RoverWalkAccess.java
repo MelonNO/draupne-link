@@ -77,6 +77,18 @@ public final class RoverWalkAccess {
         return v.shownLayout().isOn(OsdElement.HORIZON);
     }
 
+    /** The video's word while no picture has come (Starting the camera..., No camera stream ...). */
+    public static String videoIdleText(Window main) {
+        VideoView v = field(MainWindow.class, "videoView", main);
+        return field(VideoView.class, "idleText", v);
+    }
+
+    /** The OSD's armed timer word now: DRIVE for a ground vehicle, FLY otherwise. */
+    public static String timerWord(Window main) {
+        VideoView v = field(MainWindow.class, "videoView", main);
+        return OsdRenderer.timerWord(v.shownLayout());
+    }
+
     /** The FLEET row of this name is a ground vehicle's (wheels under its sign); null: no such row. */
     public static Boolean fleetRowGround(Window mapWindow, String name) {
         if (!(mapWindow instanceof MapWindow w)) return null;

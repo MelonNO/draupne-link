@@ -54,6 +54,16 @@ class RoverScreenTest {
         assertTrue(all.isOn(OsdElement.HORIZON), "the pilot's own layout untouched");
     }
 
+    /** Round 5: a rover's OSD timer says DRIVE, a drone's FLY; the LINK card's rows and button words for a rover. */
+    @Test
+    void aRoverDrivesAndHasNoPhoneRows() {
+        assertEquals("DRIVE", OsdRenderer.timerWord(OsdLayout.forGround(OsdLayout.defaults())));
+        assertEquals("FLY", OsdRenderer.timerWord(OsdLayout.defaults()));
+        assertEquals("FLY", OsdRenderer.timerWord(null));
+        assertEquals(java.util.List.of("PI", "ROVER ON TAILSCALE", "ROVER PROGRAM"), java.util.List.of(MainWindow.ROVER_ROWS));
+        assertEquals("DISCONNECT", MainWindow.ROVER_DISCONNECT_TEXT);
+    }
+
     @Test
     void theRoverLineIsDrawnOnThePicture() {
         BufferedImage img = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB);
