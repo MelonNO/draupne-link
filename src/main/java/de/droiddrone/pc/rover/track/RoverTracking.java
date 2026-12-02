@@ -247,16 +247,18 @@ public final class RoverTracking {
     };
 
     /**
-     * The window, at each connection: this video's pictures from now on (null: none), and whether they are shown
-     * mirrored or upside down (the square turns with them). Lets go of what was tracked.
+     * The window, before A's press is passed on: this video's pictures from now on (null: none), and whether they are
+     * shown mirrored or upside down (the square turns with them). Another video than the one in hand (a new connection)
+     * lets go of what was tracked; the same one changes nothing. A drone's video never gets the tap.
      */
     public void attach(VideoPipeline video, BooleanSupplier flipX, BooleanSupplier flipY) {
-        release("new connection");
-        VideoPipeline old = pipeline;
-        if (old != null && old != video) old.setPictureTap(null);
-        pipeline = video;
         this.flipX = flipX == null ? () -> false : flipX;
         this.flipY = flipY == null ? () -> false : flipY;
+        VideoPipeline old = pipeline;
+        if (old == video) return; // the same video: nothing changes (A's every press attaches first)
+        release("new connection");
+        if (old != null) old.setPictureTap(null);
+        pipeline = video;
         if (video != null) {
             video.setPictureTap(tap);
             startThread();
