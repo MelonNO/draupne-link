@@ -908,6 +908,25 @@ public final class DriveInput {
         return true;
     }
 
+    /**
+     * A switched output to this end (on: the on end), as a radio's switch asks it (round 3) - nothing without a rover state
+     * or while its position is not known (a diff or the gear; the lights may). @return true if asked
+     */
+    public boolean askAux(int item, boolean on) {
+        if (item < 0 || item >= RoverWire.AUX_COUNT) return false;
+        long now = clock.getAsLong();
+        RoverWire.State s = freshState(now);
+        String name = RoverSets.itemName(item);
+        if (s == null) {
+            note(name + ": no rover state");
+            return false;
+        }
+        int want = on ? RoverWire.POS_ON : RoverWire.POS_OFF;
+        if (s.aux[item] == want && !sets.pending(item)) return false; // there already
+        sets.request(item, on ? 1 : 0, now);
+        return true;
+    }
+
     /** The throttle limit, percent (5..100). */
     public void setThrottleLimit(int pct) {
         sets.request(RoverWire.SET_THROTTLE_LIMIT, Math.max(MIN_LIMIT_PCT, Math.min(MAX_LIMIT_PCT, pct)), clock.getAsLong());

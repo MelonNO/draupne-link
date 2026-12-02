@@ -145,6 +145,7 @@ public final class RoverDriving {
             radioMapper.lost();
             drive.radioReset(); // R4-1: after the learning every control must be seen safe first (a switch left on is no flip)
             guardArmWas = guardStopWas = -1;
+            java.util.Arrays.fill(guardAuxWas, -1);
             return first != null ? new Out(first) : NO_FRAME;
         }
         Pick p = pick.get();
@@ -171,6 +172,7 @@ public final class RoverDriving {
             radioMapper.lost();
             drive.radioReset();
             guardArmWas = guardStopWas = -1;
+            java.util.Arrays.fill(guardAuxWas, -1);
         }
         boolean radioMappedNow = radioPresent && controls.complete() && controls.matches(selected);
         // R4-10: the radio's STOP, and its ARM switch turned OFF, work whoever drives (the pad, the keys, the radio itself)
@@ -282,6 +284,7 @@ public final class RoverDriving {
     private void radioGuard(RadioControls c, Joystick.State s, boolean radioDrives) {
         if (s == null || !c.complete()) {
             guardArmWas = guardStopWas = -1;
+            java.util.Arrays.fill(guardAuxWas, -1);
             return;
         }
         if (c.stop() != null) {
@@ -292,7 +295,22 @@ public final class RoverDriving {
         int arm = c.arm().on(s) ? 1 : 0;
         if (guardArmWas == 1 && arm == 0 && !radioDrives) drive.disarm("Radio ARM off");
         guardArmWas = arm;
+        // round 3: the radio's four switches (front diff, rear diff, gear, lights) ask their position on a change, as
+        // the pad's X / B / Y / A ask theirs - a first look (after a learning, a SAVE, the radio's return) only notes
+        for (int i = 0; i < guardAuxWas.length; i++) {
+            RadioControls.Binding b = c.aux(i);
+            if (b == null) {
+                guardAuxWas[i] = -1;
+                continue;
+            }
+            int on = b.on(s) ? 1 : 0;
+            if (guardAuxWas[i] >= 0 && on != guardAuxWas[i]) drive.askAux(i, on == 1);
+            guardAuxWas[i] = on;
+        }
     }
+
+    /** Round 3: the radio's four switches at the last poll (1 on, 0 off, -1 not seen yet: a first look only notes). */
+    private final int[] guardAuxWas = {-1, -1, -1, -1};
 
     /** The radio drove by the pilot's assignment at the last poll (its loss is then this path's: centred once, then none). */
     private boolean radioMapped;

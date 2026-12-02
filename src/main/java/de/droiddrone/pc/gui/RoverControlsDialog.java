@@ -102,6 +102,18 @@ final class RoverControlsDialog extends JDialog {
     static final ControlsLearner.Step STOP_STEP = new ControlsLearner.Step("stop", "STOP", "Press your STOP control and hold it", true);
     static final int STOP = 100;
     private final JButton learnStop = Theme.secondaryButton("LEARN STOP");
+    /**
+     * Round 3: the radio's four switches (optional, learnt on their own as STOP is), each the way it is held at NEXT:
+     * the "on" end is LOCKED, HIGH, ON.
+     */
+    static final ControlsLearner.Step[] SWITCH_STEPS = {
+            new ControlsLearner.Step("fdiff", "FRONT DIFF", "Flip your FRONT DIFF switch to LOCKED and leave it", true),
+            new ControlsLearner.Step("rdiff", "REAR DIFF", "Flip your REAR DIFF switch to LOCKED and leave it", true),
+            new ControlsLearner.Step("gear", "GEAR", "Flip your GEAR switch to HIGH and leave it", true),
+            new ControlsLearner.Step("lights", "LIGHTS", "Flip your LIGHTS switch to ON and leave it", true)};
+    static final int SWITCHES = 101;
+    private final JButton learnSwitches = Theme.secondaryButton("LEARN SWITCHES");
+    private final JLabel switchesRow = Theme.label("SWITCHES: -", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
     private final JLabel stopRow = Theme.label("STOP: -", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
     private final JButton learn = Theme.secondaryButton("LEARN"), next = Theme.secondaryButton("NEXT"),
             skip = Theme.secondaryButton("SKIP"), save = Theme.primaryButton("SAVE"), cancel = Theme.secondaryButton("CANCEL");
@@ -160,6 +172,10 @@ final class RoverControlsDialog extends JDialog {
         learnStop.setToolTipText("Optional: a switch or button of the radio that STOPs the rover (HOLD), whoever drives");
         learnStop.addActionListener(e -> startStopLearning());
         body.add(left(stopRow));
+        radioButtons.add(learnSwitches);
+        learnSwitches.setToolTipText("Optional: the radio's switches for the front diff, rear diff, gear and lights (as the pad's X, B, Y, A)");
+        learnSwitches.addActionListener(e -> startSwitchLearning());
+        body.add(left(switchesRow));
         body.add(left(radioButtons));
         body.add(heading("PAD"));
         body.add(left(row(Theme.label("Throttle curve", Theme.font(Font.PLAIN, 12f), Theme.TEXT), triggerCurve, triggerText)));
@@ -306,7 +322,23 @@ final class RoverControlsDialog extends JDialog {
         stepShown();
     }
 
+    /** LEARN SWITCHES: front diff, rear diff, gear, lights, each optional; on a rover known disarmed, as LEARN. */
+    void startSwitchLearning() {
+        String why = source.learnRefused();
+        if (why != null) {
+            prompt.setText("LEARN: " + why + ".");
+            return;
+        }
+        source.learning(true);
+        step = SWITCHES;
+        learner.begin(source.radioState());
+        found = null;
+        refreshRows();
+        stepShown();
+    }
+
     private ControlsLearner.Step current() {
+        if (step >= SWITCHES) return SWITCH_STEPS[step - SWITCHES];
         return step == STOP ? STOP_STEP : ControlsLearner.STEPS[step];
     }
 
@@ -316,9 +348,10 @@ final class RoverControlsDialog extends JDialog {
         ControlsLearner.Step st = current();
         if (take && (found == null || !learner.held(source.radioState())) || !take && !st.optional()) return; // R4-4: held
         working = working.with(st.name(), take ? found : null);
-        step = step == STOP ? ControlsLearner.STEPS.length : step + 1;
+        step = step == STOP || step == SWITCHES + SWITCH_STEPS.length - 1 ? ControlsLearner.STEPS.length
+                : step >= SWITCHES ? step + 1 : step + 1;
         found = null;
-        if (step >= ControlsLearner.STEPS.length) {
+        if (step >= ControlsLearner.STEPS.length && step < STOP) {
             step = -1;
             source.learning(false);
         } else {
@@ -340,7 +373,11 @@ final class RoverControlsDialog extends JDialog {
         next.setEnabled(step >= 0 && found != null && learner.held(source.radioState()));
         skip.setEnabled(step >= 0 && current().optional());
         learnStop.setEnabled(step < 0);
+        learnSwitches.setEnabled(step < 0);
         stopRow.setText("STOP: " + ControlsLearner.words(working.stop()));
+        StringBuilder sw = new StringBuilder("SWITCHES:");
+        for (ControlsLearner.Step st : SWITCH_STEPS) sw.append("  ").append(st.label()).append(' ').append(ControlsLearner.words(working.get(st.name())));
+        switchesRow.setText(sw.toString());
         String unsafe = unsafeToSave();
         save.setEnabled(step < 0 && unsafe == null);
         if (step < 0 && unsafe != null) foundText.setText(unsafe);
@@ -433,6 +470,10 @@ final class RoverControlsDialog extends JDialog {
     void setCurves(int trigger, int steer) {
         triggerCurve.setValue(trigger);
         steerExpo.setValue(steer);
+    }
+
+    String switchesText() {
+        return switchesRow.getText();
     }
 
     void tickForTests() {
