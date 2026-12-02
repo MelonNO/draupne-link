@@ -50,12 +50,25 @@ public final class FakeRoverBoard implements MavSession.Wire {
     private final BlockingQueue<byte[]> out = new LinkedBlockingQueue<>();
     private final Parser parser = new Parser();
     private volatile boolean closed;
-    private final Thread beat;
+    private Thread beat;
     private final Map<String, Float> hidden = RoverBoards.hidden();
 
     public FakeRoverBoard() {
         for (Map.Entry<String, Float> e : RoverBoards.fresh().entrySet()) put(e.getKey(), e.getValue());
         folders.add("/APM");
+        startBeat();
+    }
+
+    /** The same board on USB again (after its session closed it: a restart, a new search). */
+    public synchronized FakeRoverBoard reopen() {
+        if (!closed) return this;
+        closed = false;
+        out.clear();
+        startBeat();
+        return this;
+    }
+
+    private void startBeat() {
         beat = new Thread(() -> {
             while (!closed) {
                 emit(new msg_heartbeat(4, (short) mavType, (short) 3, (short) (armed ? 128 | 1 : 1), (short) 3, (short) 3, sysId, 1, true).pack());

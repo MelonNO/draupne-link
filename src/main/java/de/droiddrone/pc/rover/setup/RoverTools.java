@@ -137,9 +137,11 @@ public final class RoverTools {
     public void press(int rc) throws IOException, InterruptedException {
         bench();
         if (rc != RoverPlan.RC_FRONT_DIFF && rc != RoverPlan.RC_REAR_DIFF && rc != RoverPlan.RC_GEAR) throw new IOException("channel " + rc + " is no switch");
-        for (int f = 0; f < 10; f++) {
-            overrides(f < 4 ? rc : 0, lightsUs);
-            Thread.sleep(50);
+        synchronized (sendLock) { // the neutral frames wait: one of theirs in the middle would cut the press short
+            for (int f = 0; f < 10; f++) {
+                overrides(f < 4 ? rc : 0, lightsUs);
+                Thread.sleep(50);
+            }
         }
     }
 
@@ -150,15 +152,72 @@ public final class RoverTools {
     public void lights(boolean on) throws IOException, InterruptedException {
         bench();
         lightsUs = on ? RoverPlan.SWITCH_ON_US : RoverPlan.SWITCH_OFF_US;
-        for (int f = 0; f < 5; f++) {
-            overrides(0, lightsUs);
-            Thread.sleep(50);
+        synchronized (sendLock) {
+            for (int f = 0; f < 5; f++) {
+                overrides(0, lightsUs);
+                Thread.sleep(50);
+            }
         }
     }
 
-    /** One override frame: steering and throttle ignored (never 0), the switch channels at rest or pressed. */
+    // ------------------------------------------------------------------ neutral sticks while the page moves things
+
+    private final Object sendLock = new Object();
+    private volatile boolean neutral;
+    private Thread keeper;
+
+    /**
+     * Neutral sticks (steering and throttle 1500), the switch channels at rest and the lights as set, ten frames a
+     * second until {@link #stopNeutral()}. With no RC receiver ArduRover's radio failsafe is on and refuses any arming -
+     * the motor test arms - until a ground station's sticks come (docs/rover/SITL-FINDINGS.md, a.); the Pi does the
+     * same. Nothing moves by it: neutral is stopped and straight. Only on a board set up (steering on channel 1,
+     * throttle on 2): a switch channel's rest value on a throttle channel would be a stick at its end.
+     */
+    public synchronized void holdNeutral(Map<String, Float> params) throws IOException {
+        bench();
+        Float roll = params == null ? null : params.get("RCMAP_ROLL"), thr = params == null ? null : params.get("RCMAP_THROTTLE");
+        if (roll == null || thr == null || Math.round(roll) != RoverPlan.RC_STEERING || Math.round(thr) != RoverPlan.RC_THROTTLE) {
+            throw new IOException("SETTINGS first: steering on channel 1, throttle on 2 (and RESTART PIXHAWK)");
+        }
+        if (neutral) return;
+        neutral = true;
+        Thread t = new Thread(() -> {
+            while (neutral) {
+                try {
+                    synchronized (sendLock) {
+                        if (neutral) overrides(0, lightsUs);
+                    }
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    return;
+                } catch (IOException e) {
+                    neutral = false; // the session is gone
+                }
+            }
+        }, "roverSetupNeutral");
+        t.setDaemon(true);
+        keeper = t;
+        t.start();
+    }
+
+    /** The neutral frames end (the page closes or another board is found); the rover's own failsafe takes over. */
+    public synchronized void stopNeutral() {
+        neutral = false;
+        if (keeper != null) keeper.interrupt();
+        keeper = null;
+    }
+
+    public boolean holdingNeutral() {
+        return neutral;
+    }
+
+    /**
+     * One override frame: the switch channels at rest or pressed, the lights; steering and throttle at 1500 while
+     * neutral is held, else not sent (IGNORE) - never 0, never off centre.
+     */
     private void overrides(int pressed, int lights) throws IOException {
-        int[] ch = {IGNORE, IGNORE, REST_US, REST_US, lights, REST_US, IGNORE, IGNORE};
+        int stick = neutral ? RoverRules.NEUTRAL_US : IGNORE;
+        int[] ch = {stick, stick, REST_US, REST_US, lights, REST_US, IGNORE, IGNORE};
         if (pressed > 0) ch[pressed - 1] = PRESS_US;
         int target = Math.max(1, fc.fcSysId());
         fc.send(new msg_rc_channels_override(ch[0], ch[1], ch[2], ch[3], ch[4], ch[5], ch[6], ch[7], (short) target, (short) 1,
