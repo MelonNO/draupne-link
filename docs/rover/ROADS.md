@@ -20,7 +20,7 @@ what a rover cannot use), so "changed" is said in the About text: "Road data joi
 | Licence | Open Database License (ODbL) 1.0. The Overpass answer itself says so: "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL." **READ** |
 | Attribution | "© OpenStreetMap contributors", with a link to openstreetmap.org/copyright. |
 | Service | `https://overpass-api.de/api/interpreter`, POST `data=<query>`. A public server for people using tools by hand; when at capacity it answers **HTTP 502** with a text body ("All query workers are busy ... retry using exponential backoff") **TRIED**. It also uses 429 (too many requests) and 504. |
-| Query | `[out:json][timeout:25];way["highway"~"^(...)$"](s,w,n,e);(._;>;);out body qt;` - the ways a rover may use and their points with tags (gates, fords). |
+| Query | `[out:json][timeout:25];way["highway"~"^(...)$"](s,w,n,e);(._;>;);out body qt;` - the ways a rover may use (motorways and ways under construction included, steps not) and their points with tags (gates, fords). |
 | Format | JSON: `elements` with `node` (id, lat, lon, tags) and `way` (id, nodes, tags). A server out of time sends what it has plus a `remark` "runtime error: ..." - such an answer is never kept. |
 | Kept | `%APPDATA%\DraupneLink\roads\osm_<row>_<col>.json.gz`, tiles of 0.03 x 0.06 degrees (about 3.3 x 3.3 km in southern Norway). |
 
@@ -41,8 +41,9 @@ and stays under ODbL (its copyright line is inside the file).
 
 How a segment becomes a way: E/R/F roads as trunk/primary/secondary, K as unclassified (all marked public road);
 P car roads as private service roads; S as forest tracks (gravel); Traktorveg as a rough track; Sti as a path;
-walking and cycling links as footway/cycleway; Trapp never (steps); ferries never; only `fase` V. One-way from the
-lane list. NVDB's barriers (gates are road objects of their own, not in the road network) are not read: OpenStreetMap's
+walking and cycling links as footway/cycleway; Trapp never (steps); ferries never; `fase` V, and A (being built:
+marked under construction); P (planned) and F never. One-way from the lane list (the pilot may drive against it:
+marked). NVDB's barriers (gates are road objects of their own, not in the road network) are not read: OpenStreetMap's
 are.
 
 ## 3. Kartverket's hiking and outdoor routes (Turrutebasen)
@@ -55,9 +56,33 @@ are.
 | Format | GML 3.2: each route's `senterlinje` is a `gml:LineString` with `gml:posList` "lat lon lat lon ..." in 4326; `ruteFølger` (ST trail, TR tractor road, SB forest road, US faint trail, TV built footpath, LT improved trail, GS walking/cycling road, SV cycle path, SF cycle lane, FO pavement, BV motor road, VV water, IT no visible track), `underlagstype` (1 asphalt, 2 gravel, 3 natural ground, 4 other), `sesong` (S summer, V winter, H all year). Also `Skiløype` and `RuteInfoPunkt`, not used. **READ** (DescribeFeatureType), **TRIED** |
 | Kept | `tur_<row>_<col>.xml.gz`, the same tiles. |
 
-How a route becomes a way: ST/LT/TV as paths, US as a mountain path (costs more), TR/SB as tracks, GS/SV as
-cycleways, FO as footway, BV as a minor road; **never** VV (water: a ski track on ice or a paddling route), IT (no
-track on the ground), SF (a lane on a road the other sources have), ski trails, and winter-only routes.
+How a route becomes a way: ST/LT/TV as paths, US as a mountain path (costs more), IT (no track on the ground) as a
+hard trail, TR/SB as tracks, GS/SV as cycleways, FO as footway, BV as a minor road; **never** VV (water: a ski track
+on ice or a paddling route), SF (a lane on a road the other sources have), ski trails, and winter-only routes.
+
+## What is used, and what is marked (round 3, the pilot's rule)
+
+The pilot, 2 Dec: "all routes are okay even highways, the user should decide whats smart and legal not the program".
+So nothing is left out for legal or "is it wise" reasons. Each such way is used and MARKED on the path and in the
+short list, and costs more, so an ordinary way about as short is taken first:
+
+| Mark (short list word) | What | Cost |
+|---|---|---|
+| motorway | `highway=motorway` / `motorway_link` (also counted as public road) | 5 x its length |
+| motor road | `motorroad=yes` (motortrafikkvei) | 1.5 x its road class |
+| no access | `access=no` with no exception for foot, bicycle, horse or vehicles; bus-only roads, race tracks | 3 x |
+| against one-way | a one-way (for every vehicle) driven the other way | 4 x |
+| under construction | `highway=construction` (as the class it will be); NVDB `fase` A | 3 x |
+| hard trail | `sac_scale` demanding mountain hiking and harder; a Kartverket route with no track on the ground (IT) | 3 to 6 x |
+| private | private, customers, agricultural, forestry access | 1.3 x |
+| public road | roads with car traffic | 1.6 to 5 x by class |
+| locked gate (counted) | `locked=yes` on a barrier: the pilot may have the key | 1000 m |
+| gate (counted) | a gate; one closed to everyone says "no access" in its note | 200 m (+200 m) |
+
+Left out only what wheels cannot pass or what is not on the ground: steps; stiles, kissing gates, turnstiles,
+blocks, fences and walls; bollards and cycle barriers with a stated width under 1 m (with no width they are passed
+and marked "barrier"); `smoothness=impassable`; ways only planned or gone (`proposed`, `razed`, `abandoned`,
+`disused`); indoor ways and area outlines; via ferratas; water routes, ski-only and winter-only routes; ferries.
 
 ## Joining the three
 
