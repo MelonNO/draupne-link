@@ -119,13 +119,14 @@ public final class DriveInput {
             aim(0, 0, 0, false, now);
             sets.poll(now);
             checkGo(now);
+            checkDriveMode(now);
             repeats(now);
             if (!padWasPresent) return null;
             padWasPresent = false;
-            port.event("Pad lost: sticks centred, then stopped.");
+            port.event(source + " lost: sticks centred, then stopped.");
             return frame(RoverRules.NEUTRAL_US, RoverRules.NEUTRAL_US); // once: centred at once, then no frames
         }
-        if (!padWasPresent) port.event("Pad in use.");
+        if (!padWasPresent) port.event(source + " in use.");
         padWasPresent = true;
         steeringUs = r.steeringUs();
         throttleUs = r.throttleUs();
@@ -138,6 +139,8 @@ public final class DriveInput {
         autoGo(r, now);
         checkGo(now);
         repeats(now);
+        if (r.speedToggle()) toggleDriveMode(source);
+        checkDriveMode(now);
         if (r.lights()) toggle(RoverWire.LIGHTS);
         if (r.frontDiff()) toggle(RoverWire.FRONT_DIFF);
         if (r.rearDiff()) toggle(RoverWire.REAR_DIFF);
@@ -154,6 +157,7 @@ public final class DriveInput {
         if (!padActive) aim(0, 0, 0, false, now);
         checkArmTaken(now);
         checkGo(now);
+        checkDriveMode(now);
         repeats(now);
     }
 
@@ -187,7 +191,7 @@ public final class DriveInput {
         if (r.menuHeldMs() < ARM_HOLD_MS) return;
         holdActed = true;
         if (go) {
-            sendGo(now, "Pad");
+            sendGo(now, source);
             return;
         }
         armOn = true;
@@ -195,7 +199,7 @@ public final class DriveInput {
         armedSeen = s.has(RoverWire.FLAG_ARMED);
         goAfterArm = true;
         note("ARM");
-        port.event("Pad: ARM.");
+        port.event(source + ": ARM.");
     }
 
     /**
@@ -215,7 +219,7 @@ public final class DriveInput {
             if (!goAfterArm) return;
             goAfterArm = false;
             String why = goWhy(s, !r.viewDown() && r.triggersUsable() && r.triggersReleased() && RoverRules.centred(r.steeringUs()));
-            if (why == null) sendGo(now, "Pad");
+            if (why == null) sendGo(now, source);
             else if (!why.equals(ALREADY_DRIVING)) note("No GO: " + why);
         }
     }
@@ -223,11 +227,11 @@ public final class DriveInput {
     private void stopRule(PadReading r, long now) {
         if (r.viewPressed()) {
             disarmDone = false;
-            stop("Pad");
+            stop(source);
         }
         if (r.viewDown() && !disarmDone && r.viewHeldMs() >= DISARM_HOLD_MS) {
             disarmDone = true;
-            disarm("Pad");
+            disarm(source);
         }
     }
 
@@ -261,6 +265,7 @@ public final class DriveInput {
         synchronized (goLock) {
             goAfterArm = false;
             goJudged = true;
+            modeAsked = -1; // a MANUAL / SPEED on its way is no answer to wait for after a STOP
             stopWanted = true;
             stopAt = now;
             stopSentAt = now;
@@ -474,6 +479,151 @@ public final class DriveInput {
         }
     }
 
+    // ------------------------------------------------------------------ MANUAL / SPEED
+
+    /** A MANUAL or SPEED asked and neither reached nor answered after this long: "no answer". */
+    public static final long MODE_ANSWER_MS = 2000;
+    /** MAVLink's MAV_RESULT words a mode command is answered with (FcCommand.NO_FC: the Pi has no Pixhawk). */
+    static final int MAV_ACCEPTED = 0, MAV_BUSY = 1, MAV_DENIED = 2, MAV_UNSUPPORTED = 3, MAV_FAILED = 4, MAV_IN_PROGRESS = 5,
+            NO_FC = 255;
+    /** Who the frames come from now, for the log's words ("Pad", "Keys", "Radio"). */
+    private volatile String source = "Pad";
+    /** The stick mode asked and not judged yet (-1: none), and when. */
+    private volatile int modeAsked = -1;
+    private volatile long modeAskedAt;
+    private volatile String modeRefusal;
+    private volatile long modeRefusalAt;
+
+    /**
+     * MANUAL or SPEED (ArduRover's ACRO), from the pad's D-pad up, the screen or a radio's switch: asked only while the
+     * rover drives in one of them (armed, unlocked, MANUAL or SPEED - GO first from a STOP), with the sticks in use at
+     * rest - the Pi refuses it otherwise, and so does the PC first. The screen shows the mode the rover then REPORTS;
+     * a refusal (the PC's, the Pi's, the Pixhawk's, or none in {@link #MODE_ANSWER_MS}) in plain words
+     * ({@link #modeRefusal}).
+     * @return true if asked
+     */
+    public boolean askDriveMode(int mode, String who) {
+        if (!RoverRules.isStickMode(mode)) return false;
+        long now = clock.getAsLong();
+        String name = RoverRules.modeName(mode);
+        synchronized (goLock) { // never across a STOP (it cancels what is asked)
+            String why = driveModeWhy(mode, now);
+            if (ALREADY.equals(why)) {
+                note(name);
+                return false;
+            }
+            if (why != null) {
+                refuseMode(name + ": " + why, now);
+                port.event(who + ": " + name + " not asked - " + why + ".");
+                return false;
+            }
+            if (!port.stickMode(mode)) {
+                refuseMode(name + ": not sent - no link", now);
+                return false;
+            }
+            modeAsked = mode;
+            modeAskedAt = now;
+            modeRefusal = null;
+        }
+        note(name + " ...");
+        port.event(who + ": " + name + ".");
+        return true;
+    }
+
+    /** The other of MANUAL and SPEED than the rover reports (the pad's button, the screen's). @return true if asked */
+    public boolean toggleDriveMode(String who) {
+        int m = port.mode();
+        return askDriveMode(m == RoverRules.MODE_ACRO ? RoverRules.MODE_MANUAL : RoverRules.MODE_ACRO, who);
+    }
+
+    static final String ALREADY = "already";
+
+    /** Why this stick mode may not be asked now; null: it may; ALREADY: the rover is in it. */
+    private String driveModeWhy(int mode, long now) {
+        RoverWire.State s = freshState(now);
+        if (s == null) return "no rover state";
+        if (s.has(RoverWire.FLAG_LOCKED)) return "locked";
+        if (!s.has(RoverWire.FLAG_ARMED)) return "not armed";
+        int m = port.mode();
+        if (m < 0) return "mode unknown";
+        if (m == mode) return ALREADY;
+        if (!RoverRules.isStickMode(m)) return "GO first";
+        if (padActive && !triggersUsable) return TRIGGERS_FIRST;
+        if (!sticksCentred()) return "centre sticks";
+        return null;
+    }
+
+    /** The mode asked: reached (said), refused by its answer (in words), or no answer in time. Each tick and state. */
+    private void checkDriveMode(long now) {
+        int asked = modeAsked;
+        if (asked < 0) return;
+        String name = RoverRules.modeName(asked);
+        if (port.mode() == asked) {
+            modeAsked = -1;
+            note(name);
+            return;
+        }
+        RoverLinkPort.ModeAnswer a = port.modeAnswer();
+        if (a != null && a.at() >= modeAskedAt && a.result() != MAV_ACCEPTED && a.result() != MAV_IN_PROGRESS) {
+            modeAsked = -1;
+            refuseMode(name + " refused: " + answerWords(asked, a.result(), freshState(now)), now);
+            port.event("The rover refused " + name + " (" + answerWords(asked, a.result(), freshState(now)) + ").");
+            return;
+        }
+        if (now - modeAskedAt >= MODE_ANSWER_MS) {
+            modeAsked = -1;
+            refuseMode(name + ": no answer", now);
+            port.event(name + ": the rover did not answer.");
+        }
+    }
+
+    /**
+     * A refused mode in plain words. DENIED is the Pi's own refusal (the sticks it gets not at rest, or its lock); FAILED
+     * the Pixhawk's (SPEED needs a GPS speed). A Pi without the driving part (no RoverDriveWire entry) knows no SPEED.
+     */
+    static String answerWords(int mode, int result, RoverWire.State s) {
+        boolean speed = mode == RoverRules.MODE_ACRO;
+        return switch (result) {
+            case MAV_DENIED -> s != null && s.has(RoverWire.FLAG_LOCKED) ? "locked"
+                    : speed && s != null && de.droiddrone.rover.RoverDriveWire.State.of(s) == null ? "not on this rover (update it)"
+                    : "sticks not at rest";
+            case MAV_FAILED -> speed ? "needs GPS" : "the Pixhawk said no";
+            case MAV_UNSUPPORTED -> "not on this rover";
+            case MAV_BUSY -> "busy, try again";
+            case NO_FC -> "no Pixhawk";
+            default -> "refused";
+        };
+    }
+
+    private void refuseMode(String text, long now) {
+        modeRefusal = text;
+        modeRefusalAt = now;
+    }
+
+    /** The newest MANUAL / SPEED refusal in short words while it shows (NOTE_MS), else null. */
+    public String modeRefusal(long now) {
+        String r = modeRefusal;
+        return r != null && now - modeRefusalAt <= NOTE_MS ? r : null;
+    }
+
+    /** The stick mode asked and not judged yet, -1: none. */
+    public int modeAsked() {
+        return modeAsked;
+    }
+
+    /** Whose frames these are, for the log ("Pad", "Keys", "Radio"). */
+    public void source(String who) {
+        if (who != null) source = who;
+    }
+
+    /** MANUAL or SPEED may be asked now (the screen offers its switch only then): armed, unlocked, in one of them. */
+    public boolean driveModeOffered() {
+        long now = clock.getAsLong();
+        RoverWire.State s = freshState(now);
+        int m = port.mode();
+        return s != null && s.has(RoverWire.FLAG_ARMED) && !s.has(RoverWire.FLAG_LOCKED) && RoverRules.isStickMode(m);
+    }
+
     // ------------------------------------------------------------------ the link's thread
 
     /** A ROVER_STATE from the rover (the link's receiver calls this). */
@@ -490,6 +640,7 @@ public final class DriveInput {
         }
         sets.onState(s, now);
         checkGo(now);
+        checkDriveMode(now);
         if (!startLimitDone) {
             startLimitDone = true;
             if (!s.has(RoverWire.FLAG_ARMED) && s.throttleLimitPct > START_LIMIT_PCT)

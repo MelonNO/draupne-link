@@ -10,7 +10,9 @@ import de.droiddrone.rover.RoverRules;
  * <li>right stick aims the camera (dead zone, slight expo), LB / RB zoom out / in while held, right-stick click looks
  * forward;</li>
  * <li>A lights, X front diff, B rear diff, Y gear: one press each;</li>
- * <li>Menu and View: pressed, and how long held (DriveInput judges ARM, STOP and disarm).</li>
+ * <li>Menu and View: pressed, and how long held (DriveInput judges ARM, STOP and disarm);</li>
+ * <li>D-pad up: MANUAL / SPEED (the left thumb has to leave the steering stick for it: never pressed by a steering
+ * move; DriveInput asks only with the sticks at rest).</li>
  * </ul>
  * Not thread-safe: the joystick thread only.
  */
@@ -54,7 +56,7 @@ public final class PadMapper {
         PadReading r = new PadReading(steeringUs, throttleUs, released, yaw, pitch, zoom,
                 pressed(s, PadState.RIGHT_THUMB), pressed(s, PadState.A), pressed(s, PadState.B), pressed(s, PadState.X),
                 pressed(s, PadState.Y), menuPressed, menu, menuDownAt < 0 ? 0 : Math.max(0, now - menuDownAt),
-                viewPressed, view, viewDownAt < 0 ? 0 : Math.max(0, now - viewDownAt), usable);
+                viewPressed, view, viewDownAt < 0 ? 0 : Math.max(0, now - viewDownAt), usable, pressed(s, PadState.DPAD_UP));
         boolean[] b = new boolean[PadState.BUTTONS];
         for (int i = 0; i < b.length; i++) b[i] = s.button(i);
         last = b;

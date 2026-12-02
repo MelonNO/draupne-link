@@ -50,6 +50,8 @@ final class RoverPanel extends JPanel {
     private final JButton stopButton = small("STOP");
     private final JButton disarmButton = small("DISARM");
     private final JButton goButton = small("GO");
+    /** MANUAL and SPEED: the one the rover reports is lit; the other asks for it (D-pad up on the pad). */
+    private final ModeButton manualButton = new ModeButton(RoverRules.MODE_MANUAL), speedButton = new ModeButton(RoverRules.MODE_ACRO);
     private boolean settingLimit;
 
     RoverPanel() {
@@ -84,6 +86,14 @@ final class RoverPanel extends JPanel {
         top.add(stopButton);
         top.add(disarmButton);
         top.add(goButton);
+        for (ModeButton m : new ModeButton[]{manualButton, speedButton}) {
+            m.addActionListener(e -> {
+                RoverDriving d = driving;
+                if (d != null) d.drive().askDriveMode(m.mode, "Screen");
+                refresh();
+            });
+            top.add(m);
+        }
         top.add(status);
         for (int i = 0; i < aux.length; i++) {
             int item = i;
@@ -207,9 +217,18 @@ final class RoverPanel extends JPanel {
         stateWords.setForeground(locked ? Theme.ACCENT : armed ? (words.endsWith("HOLD") ? Theme.WARN : Theme.OK) : Theme.MUTED);
         noPad.setVisible(!d.padPresent());
         goButton.setEnabled(in.goOffered()); // armed, stopped, the sticks in use at rest
+        int modeNow = armed ? in.modeNow() : -1;
+        boolean modeOffered = in.driveModeOffered();
+        for (ModeButton m : new ModeButton[]{manualButton, speedButton}) {
+            m.lit = modeNow == m.mode; // what the rover REPORTS, never what was asked
+            m.asking = in.modeAsked() == m.mode;
+            m.setEnabled(modeOffered && !m.lit);
+            m.repaint();
+        }
         // red first: STOP NOT CONFIRMED (A4), a refused request; then the pad's untrusted triggers (A2), a note, who drives
         String alarm = in.alarm();
-        String refused = in.refusal(now);
+        String refused = in.modeRefusal(now);
+        if (refused == null) refused = in.refusal(now);
         String text = alarm != null ? alarm : refused;
         if (text == null && !in.triggersUsable()) text = PAD_TRIGGERS_FIRST;
         if (text == null) text = in.note(now);
@@ -294,6 +313,66 @@ final class RoverPanel extends JPanel {
 
     int limitShown() {
         return limit.getValue();
+    }
+
+    /** MANUAL (0) or SPEED (1): lit (the rover reports it), asking, enabled. */
+    boolean modeLit(int which) {
+        return (which == 0 ? manualButton : speedButton).lit;
+    }
+
+    boolean modeAsking(int which) {
+        return (which == 0 ? manualButton : speedButton).asking;
+    }
+
+    boolean modeEnabled(int which) {
+        return (which == 0 ? manualButton : speedButton).isEnabled();
+    }
+
+    void pressMode(int which) {
+        (which == 0 ? manualButton : speedButton).doClick(0);
+    }
+
+    /**
+     * MANUAL or SPEED: filled when the rover reports it (never because it was asked), outlined in yellow while asked. Only
+     * while the rover drives in one of them (armed, unlocked); a press asks for it, with the sticks at rest.
+     */
+    private static final class ModeButton extends JButton {
+        final int mode;
+        boolean lit, asking;
+
+        ModeButton(int mode) {
+            super(RoverRules.modeName(mode));
+            this.mode = mode;
+            Dimension d = new Dimension(70, 26);
+            setPreferredSize(d);
+            setMinimumSize(d);
+            setFocusable(false);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setOpaque(false);
+            setToolTipText(mode == RoverRules.MODE_ACRO ? "SPEED: the rover holds the speed the stick asks (needs GPS). Sticks at rest (pad: D-pad up)"
+                    : "MANUAL: the stick is the throttle. Sticks at rest (pad: D-pad up)");
+        }
+
+        @Override
+        protected void paintComponent(Graphics graphics) {
+            Graphics2D g = Theme.smooth((Graphics2D) graphics.create());
+            try {
+                if (lit) {
+                    g.setColor(Theme.OK);
+                    g.fillRect(0, 0, getWidth() - 1, getHeight() - 1);
+                }
+                g.setColor(asking ? Theme.WARN : lit ? Theme.OK : isEnabled() ? Theme.ACCENT : Theme.LINE);
+                g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
+                g.setColor(lit ? Theme.BG : isEnabled() ? Theme.TEXT : Theme.MUTED);
+                g.setFont(Theme.headingFont(11.5f));
+                String w = getText() + (asking ? " ..." : "");
+                java.awt.FontMetrics fm = g.getFontMetrics();
+                g.drawString(w, (getWidth() - fm.stringWidth(w)) / 2, (getHeight() + fm.getAscent()) / 2 - 2);
+            } finally {
+                g.dispose();
+            }
+        }
     }
 
     /** A switched output's button: its name, and where the rover says it is. */

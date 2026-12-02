@@ -974,6 +974,22 @@ public class MainWindow extends JFrame {
             }
 
             @Override
+            public boolean stickMode(int mode) { // Rover: MANUAL / SPEED
+                return link.sendRoverStickMode(mode);
+            }
+
+            @Override
+            public ModeAnswer modeAnswer() { // Rover: DO_SET_MODE's answer for MANUAL / SPEED's refusal
+                FcTelemetry.CommandAck a = link.getTelemetry().getLastCommandAck();
+                return a == null || a.command() != 176 ? null : new ModeAnswer(a.result(), a.receivedAt());
+            }
+
+            @Override
+            public FcTelemetry telemetry() { // Rover: the warnings (battery, tilt, GPS)
+                return link.getTelemetry();
+            }
+
+            @Override
             public void event(String line) {
                 SwingUtilities.invokeLater(() -> logLine(line));
             }
