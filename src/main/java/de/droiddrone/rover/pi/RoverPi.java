@@ -86,6 +86,10 @@ public final class RoverPi implements AutoCloseable {
          * long after the Pixhawk was first heard: a plain disarm (it is in HOLD, stopped). Tests shorten it.
          */
         public long startDisarmMs = 10_000;
+        /** Tests and the bench: --bind may be an address off the tailnet (loopback). */
+        public boolean allowAnyNetwork;
+        /** The Pi's own cap on a stick frame's lateness over the session's best transit, ms (--max-stick-lag). */
+        public int maxStickLagMs = 400;
         /** The pilot's standing decision: HOLD by link loss, still no pilot frames this long after the HOLD, stopped: disarm. */
         public long leftDisarmMs = 30_000;
         /** The switched outputs (diff locks, gear, lights); null: no outputs part ({@code --outputs off}). */
@@ -113,7 +117,8 @@ public final class RoverPi implements AutoCloseable {
                 if (!a.containsKey(k) && p.getProperty(prop) != null) a.put(k, p.getProperty(prop).trim());
             }
             for (String k : a.keySet()) {
-                if (!Set.of("fc", "bind", "port", "key", "name", "arm-index", "state", "camera", "ffmpeg", "outputs").contains(k)) {
+                if (!Set.of("fc", "bind", "port", "key", "name", "arm-index", "state", "camera", "ffmpeg", "outputs", "max-stick-lag",
+                        "allow-any-network").contains(k)) {
                     throw new IllegalArgumentException("unknown option --" + k);
                 }
             }
@@ -126,6 +131,8 @@ public final class RoverPi implements AutoCloseable {
             String cam = a.get("camera");
             if (cam != null && !cam.isBlank()) o.camera = cam.trim();
             if (a.containsKey("ffmpeg")) o.ffmpeg = a.get("ffmpeg");
+            if (a.containsKey("max-stick-lag")) o.maxStickLagMs = Integer.parseInt(a.get("max-stick-lag"));
+            if (a.containsKey("allow-any-network")) o.allowAnyNetwork = Boolean.parseBoolean(a.get("allow-any-network"));
             String out = a.get("outputs");
             if (out != null) {
                 if (out.equals("off")) o.outputs = null;
@@ -151,6 +158,15 @@ public final class RoverPi implements AutoCloseable {
     private Thread ticker, stickThread;
     // ROVER_SET: the last one's sequence and answer (under this)
     private int lastSetSeq = -1, lastSetResult = RoverWire.RESULT_NONE, lastSetItem = -1;
+    /** The session's hello, kept apart from the SETs; the session it was for; a SET taken since. */
+    private int helloSeq = -1, helloResult = RoverWire.RESULT_NONE, helloSessionNo = -1;
+    private boolean setSinceHello;
+
+    /** seq is newer than last in 16-bit serial-number arithmetic. */
+    static boolean newer(int seq, int last) {
+        int d = (seq - last) & 0xFFFF;
+        return d != 0 && d < 0x8000;
+    }
     /** The throttle limit kept in the state folder (percent; 40 when no file). */
     static final String LIMIT_FILE = "rover-throttle-limit";
     static final int DEFAULT_LIMIT_PCT = 40;
@@ -193,8 +209,14 @@ public final class RoverPi implements AutoCloseable {
             bind = tailscaleAddress();
             if (bind == null) throw new IOException("no Tailscale address on this Pi (is tailscale up?)");
             tailscaleOnly = true;
+        } else if (TailscaleOnly.inRange(bind)) {
+            tailscaleOnly = true; // a tailnet address given by hand: the same filter
+        } else if (!o.allowAnyNetwork) {
+            // off the tailnet the Tailscale-only filter is off: any device on that network could drive the rover
+            throw new IllegalArgumentException("--bind " + bind.getHostAddress() + " is not a Tailscale address (tests and the bench: --allow-any-network)");
         }
         link = new PiLink(bind, o.port, o.key, tailscaleOnly);
+        link.maxStickLagMs(o.maxStickLagMs);
         link.fcInfo(fc::fcInfo).disarmed(fc::disarmedKnown).sticks(new PiLink.Sticks() {
             @Override
             public void frame(short[] channels, int count, long nowMs) {
@@ -275,11 +297,25 @@ public final class RoverPi implements AutoCloseable {
      * 1000), and 1500 is below the script's 1600 re-arm all the same.
      */
     private void checkOutputs() {
-        if (outputsConfig == null || outputs != null || outputsRefused != null || !sticks.mapKnown()) return;
-        Float s = fc.param(RoverSticks.RCMAP_ROLL), t = fc.param(RoverSticks.RCMAP_THROTTLE), y = fc.param(RCMAP_YAW),
-                p = fc.param(RCMAP_PITCH);
-        if (s == null || t == null || y == null || p == null) return;
-        int sc = Math.round(s), tc = Math.round(t), yc = Math.round(y), pc = Math.round(p);
+        if (outputsConfig == null || outputs != null || outputsRefused != null) return;
+        int[] stick = sticks.stickChannels(); // the frozen map's
+        Float y = fc.param(RCMAP_YAW), p = fc.param(RCMAP_PITCH);
+        if (stick[0] < 1 || y == null || p == null) return;
+        int sc = stick[0], tc = stick[1], yc = Math.round(y), pc = Math.round(p);
+        // every channel the outputs drive must have no RC option on the Pixhawk (RCn_OPTION 0): a press on a channel
+        // with an option would switch that option (an arm switch, a mode, a relay) as well
+        for (de.droiddrone.rover.pi.outputs.OutputsConfig.Output out : outputsConfig.outputs) {
+            if (out == null) continue;
+            String name = "RC" + out.rcChannel + "_OPTION";
+            fc.requestParam(name);
+            Float opt = fc.param(name);
+            if (opt == null) return; // read first
+            if (Math.round(opt) != 0) {
+                outputsRefused = name + " is " + Math.round(opt) + " (an output's channel must have no RC option)";
+                log("outputs part NOT started: " + outputsRefused + " - aux unknown, throttle blocked");
+                return;
+            }
+        }
         de.droiddrone.rover.pi.outputs.OutputsConfig c = outputsConfig.copy();
         boolean onYawOrPitch = false;
         for (de.droiddrone.rover.pi.outputs.OutputsConfig.Output out : c.outputs) {
@@ -307,15 +343,23 @@ public final class RoverPi implements AutoCloseable {
         }
     }
 
+    /** An output's channel is the (frozen) steering's or throttle's: checked on every frame, not once. */
+    private boolean outputsOverlap() {
+        de.droiddrone.rover.pi.outputs.SwitchedOutputs so = outputs;
+        if (so == null) return false;
+        int[] stick = sticks.stickChannels();
+        return so.owns(stick[0]) || so.owns(stick[1]);
+    }
+
     private int auxChannel(int rcChannel) {
-        if (!outputsRunning() || rcChannel > 8) return AuxChannels.LEAVE;
+        if (!outputsRunning() || rcChannel > 8 || outputsOverlap()) return AuxChannels.LEAVE;
         return outputs.channelUs(rcChannel, FcLink.now());
     }
 
     private boolean throttleAllowed(long now) {
         if (outputsConfig == null) return true;
         de.droiddrone.rover.pi.outputs.SwitchedOutputs so = outputs;
-        if (so == null || outputsRefused != null) return false; // configured but not running: blocked
+        if (so == null || outputsRefused != null || outputsOverlap()) return false; // configured but not running: blocked
         so.onConditions(fc.groundSpeedMs(), fc.armed(), lock.locked(), fc.alive(), now);
         return interlock.throttleAllowed(now);
     }
@@ -444,14 +488,24 @@ public final class RoverPi implements AutoCloseable {
      * frame has come since: a Pi started anew under an armed rover (it restarted on the way) stops it too - the Pi's
      * override frames hold the rover's sticks from the start, so no radio of its own drives it meanwhile.
      */
+    private long mapHoldAt;
+    private volatile long holdCmdAt;
+    private volatile int holdCmdSession = -1;
+
     private void stickLoop() {
         final long startedAt = FcLink.now();
         while (open) {
             long now = FcLink.now();
             try {
-                long lastFrame = sticks.lastFrameAt();
+                long lastFrame = sticks.lastFrameAt(), session = sticks.sessionAt();
+                long base = lastFrame != 0 ? lastFrame : session != 0 ? session : startedAt;
                 boolean wasActive = linkLoss.active();
-                if (linkLoss.tick(now, lastFrame == 0 ? startedAt : lastFrame, fc.armed(), fc.mode())) fc.setMode(RoverRules.MODE_HOLD);
+                if (linkLoss.tick(now, base, fc.armed(), fc.mode())) fc.setMode(RoverRules.MODE_HOLD);
+                // the stick map changed on the Pixhawk: HOLD, asked again every 1.5 s until shown
+                if (sticks.mapChanged() && fc.armed() && fc.mode() != RoverRules.MODE_HOLD && now - mapHoldAt >= RoverLinkLoss.RETRY_MS) {
+                    mapHoldAt = now;
+                    fc.setMode(RoverRules.MODE_HOLD);
+                }
                 if (linkLoss.active() && !wasActive) sticks.sendNow(now); // neutral with the HOLD, not up to a repeat later
                 else sticks.tick(now);
             } catch (RuntimeException e) {
@@ -575,14 +629,15 @@ public final class RoverPi implements AutoCloseable {
         s.throttleLimitPct = sticks.limitPct();
         for (int i = 0; i < 6; i++) s.servoUs[i] = fc.servoUs(i + 1);
         synchronized (this) {
-            s.lastSetSeq = Math.max(0, lastSetSeq);
-            s.lastSetResult = lastSetResult;
+            boolean hello = !setSinceHello && helloSeq >= 0;
+            s.lastSetSeq = Math.max(0, hello ? helloSeq : lastSetSeq);
+            s.lastSetResult = hello ? helloResult : lastSetResult;
             // a switched output's request goes on after its first answer: its result as it is now
-            if (lastSetResult == RoverWire.RESULT_WORKING && lastSetItem >= 0 && lastSetItem < RoverWire.AUX_COUNT && outputsRunning()) {
+            if (!hello && lastSetResult == RoverWire.RESULT_WORKING && lastSetItem >= 0 && lastSetItem < RoverWire.AUX_COUNT && outputsRunning()) {
                 s.lastSetResult = outputs.result(lastSetItem);
             }
         }
-        if (outputsConfig != null) for (int i = 0; i < RoverWire.AUX_COUNT; i++) s.aux[i] = outputsRunning() ? outputs.position(i, now) : RoverWire.POS_UNKNOWN;
+        if (outputsConfig != null) for (int i = 0; i < RoverWire.AUX_COUNT; i++) s.aux[i] = outputsRunning() && !outputsOverlap() ? outputs.position(i, now) : RoverWire.POS_UNKNOWN;
         s.piTempC = piTempC();
         long at = sticks.lastFrameAt();
         s.stickAgeMs = at == 0 ? 0xFFFF : (int) Math.min(0xFFFE, Math.max(0, now - at));
@@ -618,21 +673,31 @@ public final class RoverPi implements AutoCloseable {
         RoverWire.Set s = RoverWire.Set.decode(d, off, len);
         if (s == null) return;
         if (s.item == RoverWire.SET_HELLO) {
-            // the session's PC knows rovers (value: its RoverWire.VERSION); 0 is no such PC
+            // the session's PC knows rovers (value: its RoverWire.VERSION); 0 is no such PC. Answered on its own path:
+            // ROVER_STATE names the hello's seq until the session's first other SET (ControlLink matches it there)
             if (s.value >= 1) link.hello();
             synchronized (this) {
-                lastSetSeq = s.seq;
-                lastSetResult = s.value >= 1 ? RoverWire.RESULT_DONE : RoverWire.RESULT_UNKNOWN_ITEM;
+                int session = link.sessions();
+                if (session != helloSessionNo) { // a new session's hello: its SETs are ordered from here (a repeat changes nothing)
+                    helloSessionNo = session;
+                    setSinceHello = false;
+                    lastSetSeq = -1;
+                }
+                helloSeq = s.seq;
+                helloResult = s.value >= 1 ? RoverWire.RESULT_DONE : RoverWire.RESULT_UNKNOWN_ITEM;
             }
             sendState();
             return;
         }
         if (!link.roverAware()) return; // a watcher sets nothing
         synchronized (this) {
-            if (s.seq == lastSetSeq) { // a repeat: answered from the result, never done again (a new request is a new seq)
+            // unnumbered and sent again until answered: only a NEWER seq runs (16-bit serial numbers); an older or the
+            // same one is answered from the stored result - a late copy of SET 9 never runs after SET 10
+            if (lastSetSeq >= 0 && !newer(s.seq, lastSetSeq)) {
                 sendState();
                 return;
             }
+            setSinceHello = true;
             lastSetSeq = s.seq;
             lastSetItem = s.item;
             lastSetResult = RoverWire.RESULT_WORKING;
@@ -650,6 +715,7 @@ public final class RoverPi implements AutoCloseable {
      * DONE when the Pixhawk acknowledges it or its heartbeat says disarmed within 2 s, DID_NOT_MOVE if it stays armed.
      */
     private int disarm(int seq) {
+        fc.armDisarm(false); // always tried first: the link may be back by the time it arrives
         if (!fc.alive()) return RoverWire.RESULT_NO_FC;
         slow.execute(() -> {
             int r;
@@ -688,6 +754,8 @@ public final class RoverPi implements AutoCloseable {
             }
             case RoverWire.SET_LOCK -> {
                 if (fc.armed()) return RoverWire.RESULT_REFUSED_ARMED;
+                // unlock only with the rover KNOWN disarmed: a stale heartbeat (armed for all the Pi knows) is no unlock
+                if (value == 0 && !fc.disarmedKnown()) return RoverWire.RESULT_REFUSED_ARMED;
                 boolean ok = lock.set(value != 0);
                 return ok || value != 0 ? RoverWire.RESULT_DONE : RoverWire.RESULT_REFUSED_LOCKED;
             }
@@ -717,6 +785,17 @@ public final class RoverPi implements AutoCloseable {
                     log("mode " + RoverRules.modeName(k.mode) + " from the PC refused: " + why);
                     return;
                 }
+                long t = FcLink.now();
+                if (k.mode == RoverRules.MODE_MANUAL && holdCmdSession == link.sessions() && t - holdCmdAt < 1000) {
+                    // a late copy of an earlier GO (every command is sent twice, unnumbered) must not undo a STOP
+                    answer(FcLink.CMD_DO_SET_MODE, FcPort.RESULT_DENIED);
+                    log("MANUAL from the PC refused: " + (t - holdCmdAt) + " ms after its HOLD");
+                    return;
+                }
+                if (k.mode == RoverRules.MODE_HOLD) {
+                    holdCmdAt = t;
+                    holdCmdSession = link.sessions();
+                }
                 if (!linkLoss.active()) linkLoss.pilotPickedMode(); // frames away: the rule's HOLD stays the rule's
                 mode(k.mode, FcLink.CMD_DO_SET_MODE);
             }
@@ -724,7 +803,11 @@ public final class RoverPi implements AutoCloseable {
                 answer(FcLink.CMD_DO_SET_MODE, FcPort.RESULT_DENIED);
                 log("AUTO (route) from the PC refused: no self-driving in this build");
             }
-            case FcCommand.PAUSE -> mode(RoverRules.MODE_HOLD, FcLink.CMD_DO_SET_MODE);
+            case FcCommand.PAUSE -> {
+                holdCmdAt = FcLink.now();
+                holdCmdSession = link.sessions();
+                mode(RoverRules.MODE_HOLD, FcLink.CMD_DO_SET_MODE);
+            }
             case FcCommand.GO_LOOK -> answer(CMD_DO_REPOSITION, FcPort.RESULT_UNSUPPORTED);
             case FcCommand.BARO_CAL -> answer(CMD_PREFLIGHT_CALIBRATION, FcPort.RESULT_UNSUPPORTED);
             default -> {
@@ -752,12 +835,25 @@ public final class RoverPi implements AutoCloseable {
     String tunnelRefused(byte[] f, int off, int len) {
         int id = MavTunnel.msgId(f, off, len);
         if (id == 86) return "a guided target";
-        if (id != 75 && id != 76) return null;
+        if (id != 75 && id != 76 && id != 23 && id != 323 && id != 11) return null;
         com.MAVLink.Parser parser = new com.MAVLink.Parser();
         com.MAVLink.MAVLinkPacket p = null;
         for (int i = off; i < off + len && p == null; i++) p = parser.mavlink_parse_char(f[i] & 0xff);
         if (p == null) return "unreadable";
         p = FcLink.padded(p);
+        if (id == 23 || id == 323) { // PARAM_SET, PARAM_EXT_SET
+            String name = id == 23 ? new com.MAVLink.common.msg_param_set(p).getParam_Id()
+                    : new String(new com.MAVLink.common.msg_param_ext_set(p).param_id, java.nio.charset.StandardCharsets.US_ASCII);
+            name = name == null ? "" : name.replace("\0", "").trim();
+            if (ParamGuard.denied(name)) return "parameter " + name + ": never through the tunnel (stick map, failsafes, modes, outputs)";
+            if (!fc.disarmedKnown()) return "parameter " + name + ": only while the rover is known DISARMED";
+            return null;
+        }
+        if (id == 11) { // SET_MODE: the custom-mode bit and a mode this build takes
+            com.MAVLink.common.msg_set_mode m = new com.MAVLink.common.msg_set_mode(p);
+            if ((m.base_mode & 1) == 0) return "SET_MODE without the custom-mode bit";
+            return modeRefused((int) m.custom_mode);
+        }
         int command;
         float p1, p2;
         if (id == 76) {
@@ -772,8 +868,12 @@ public final class RoverPi implements AutoCloseable {
             p2 = c.param2;
         }
         switch (command) {
-            case 176:
-                return modeRefused(Math.round(p2));
+            case 176: // ArduPilot truncates: 3.7 would pass as HOLD and become STEERING - whole numbers, the custom-mode bit
+                if (((int) p1 & 1) == 0 || p1 != Math.rint(p1)) return "DO_SET_MODE without the custom-mode bit";
+                if (p2 != Math.rint(p2) || p2 < 0 || p2 > 255) return "DO_SET_MODE with mode " + p2;
+                return modeRefused((int) p2);
+            case 180:
+                return "DO_SET_PARAMETER (a parameter by its index): never through the tunnel";
             case 300:
             case 193:
             case 192:
@@ -846,8 +946,11 @@ public final class RoverPi implements AutoCloseable {
         } catch (IOException | RuntimeException ignored) {
             // the option's
         }
-        return o.name == null ? "" : o.name;
+        // a rover with no name still shows in the PCs' lists, as "RoverNew": the pilot renames it (NAME_ASSIGN keeps it)
+        return o.name == null || o.name.isBlank() ? DEFAULT_NAME : o.name;
     }
+
+    static final String DEFAULT_NAME = "RoverNew";
 
     private final class Names implements PiLink.NameSource {
         @Override
@@ -986,7 +1089,8 @@ public final class RoverPi implements AutoCloseable {
                 System.out.println("RoverPi: fc " + (f.alive() ? "up, mode " + RoverRules.modeName(f.mode()) + (f.armed() ? ", ARMED" : "") : "DOWN")
                         + ", pilot " + (pi.link().inSession() ? "connected" : "none") + (pi.lock().locked() ? ", LOCKED" : "")
                         + ", refused by lock " + f.refusedByLock() + ", worst override gap " + pi.sticks().takeWorstGapMs()
-                        + " ms, late frames " + pi.sticks().lateFrames());
+                        + " ms, late frames " + pi.sticks().lateFrames() + ", stick frames dropped as late " + pi.link().lateFrames()
+                        + " (lag now " + pi.link().stickLagMs() + " ms)" + (pi.sticks().mapChanged() ? ", STICK MAP CHANGED" : ""));
             }
         }
     }

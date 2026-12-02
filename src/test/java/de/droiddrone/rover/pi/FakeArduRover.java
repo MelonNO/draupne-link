@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit;
 final class FakeArduRover implements MavSession.Wire {
     static final int SYSID = 1;
     final Map<String, Float> params = new ConcurrentHashMap<>(Map.of("RCMAP_ROLL", 1f, "RCMAP_THROTTLE", 2f, "RCMAP_PITCH", 7f, "RCMAP_YAW", 4f,
-            "RC1_REVERSED", 0f, "RC2_REVERSED", 0f));
+            "RC1_REVERSED", 0f, "RC2_REVERSED", 0f, "RC3_OPTION", 0f, "RC4_OPTION", 0f, "RC5_OPTION", 0f, "RC6_OPTION", 0f));
     final List<MAVLinkPacket> fromPi = new CopyOnWriteArrayList<>();
     /** Each message from the Pi with the time it came (monotonic ms), same order as fromPi. */
     final List<long[]> fromPiAt = new CopyOnWriteArrayList<>();

@@ -40,6 +40,7 @@ class RoverStandSitlTest {
         try (RoverSitl sitl = RoverSitl.start(RoverPiSitlTest.freeInstance(), params, 1.0, List.of(), Map.of("toggles.lua", RoverPiSitlTest.TOGGLES_LUA))) {
             de.droiddrone.rover.pi.RoverPi.Options o = new de.droiddrone.rover.pi.RoverPi.Options();
             o.bind = LOOP;
+            o.allowAnyNetwork = true; // loopback: tests and the bench only
             o.port = 0;
             o.key = "stand-test-key";
             o.stateDir = state;

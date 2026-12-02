@@ -225,6 +225,7 @@ public final class GimbalControl implements AutoCloseable {
     }
 
     public synchronized void tick(long nowMs) {
+        repeatStop(nowMs);
         if ((ratesActive || zoomDir != 0) && nowMs - lastAimMs > o.watchdogMs) {
             watchdogStops++;
             stopLocked(nowMs);
@@ -246,8 +247,31 @@ public final class GimbalControl implements AutoCloseable {
     private void stopLocked(long nowMs) {
         wantPitch = wantYaw = 0;
         pendingRate = false;
-        if (ratesActive) sendRate(0, 0, nowMs);
-        if (zoomDir != 0) sendZoom(0, nowMs);
+        boolean rates = ratesActive, zoom = zoomDir != 0;
+        if (rates) sendRate(0, 0, nowMs);
+        if (zoom) sendZoom(0, nowMs);
+        if (rates || zoom) { // a stop lost or refused (the lock going on) is sent again: 3 times in all, 100 ms apart
+            stopRepeats = 2;
+            stopRepeatAtMs = nowMs + 100;
+            stopRates = rates;
+            stopZoom = zoom;
+        }
+    }
+
+    private int stopRepeats;
+    private long stopRepeatAtMs;
+    private boolean stopRates, stopZoom;
+
+    private void repeatStop(long nowMs) {
+        if (ratesActive || zoomDir != 0) {
+            stopRepeats = 0; // moving again: no stop to repeat
+            return;
+        }
+        if (stopRepeats <= 0 || nowMs < stopRepeatAtMs) return;
+        stopRepeats--;
+        stopRepeatAtMs = nowMs + 100;
+        if (stopRates) sendRate(0, 0, nowMs);
+        if (stopZoom) sendZoom(0, nowMs);
     }
 
     /** Ticks on a daemon thread of its own every {@link Options#tickMs}. */

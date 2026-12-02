@@ -106,7 +106,18 @@ public final class RoverSticks {
     public synchronized void newSession() {
         armWas = -1;
         armHeld = false;
+        frameAt = 0; // the old session's sticks are nobody's now
+        steerUs = RoverRules.NEUTRAL_US;
+        throttleUs = RoverRules.NEUTRAL_US;
+        sessionAt = FcLink.now();
     }
+
+    /** When the current session started (0: none yet): the link-loss rule counts from here until its first frame. */
+    public synchronized long sessionAt() {
+        return sessionAt;
+    }
+
+    private long sessionAt;
 
     /** A stick frame of the pilot's session (PC order: 0 roll, 1 pitch, 2 yaw, 3 throttle, 4.. AUX), taken now. */
     public void frame(short[] ch, int count, long now) {
@@ -124,7 +135,11 @@ public final class RoverSticks {
                 armHeld = false;
                 armWas = 0;
             } else if (sw == 1) {
-                if (armWas == 0 && fc.disarmedKnown()) {
+                int mode = fc.mode();
+                if (armWas == 0 && fc.disarmedKnown() && mode != RoverRules.MODE_MANUAL && mode != RoverRules.MODE_HOLD) {
+                    armHeld = true; // ARM only in MANUAL or HOLD: never into a mode that drives itself
+                    armRefusedMode++;
+                } else if (armWas == 0 && fc.disarmedKnown()) {
                     if (RoverRules.safeToArm(steerUs, throttleUs)) {
                         arm = true;
                     } else {
@@ -153,6 +168,7 @@ public final class RoverSticks {
         send(now, true);
     }
 
+    /** Built and written under one lock: no frame built before stop() is ever written after its neutral. */
     private void send(long now, boolean onlyIfDue) {
         int[] f;
         synchronized (this) {
@@ -168,9 +184,7 @@ public final class RoverSticks {
             }
             sentAt = now;
             lastSent = f;
-        }
-        boolean ok = fc.sendOverride(f);
-        synchronized (this) {
+            boolean ok = fc.sendOverride(f);
             if (!ok) {
                 sentOkAt = 0; // locked or no wire: the stream stopped on purpose, not late
                 return;
@@ -222,15 +236,30 @@ public final class RoverSticks {
 
     /** The 18 override fields now, or null while RCMAP_ROLL / RCMAP_THROTTLE are not known. Under this. */
     int[] fields(long now) {
-        int steerCh = channel(RCMAP_ROLL), throttleCh = channel(RCMAP_THROTTLE);
-        if (steerCh < 1 || throttleCh < 1 || steerCh == throttleCh) return null;
-        Boolean steerReversed = reversed(steerCh), throttleReversed = reversed(throttleCh);
-        if (steerReversed == null || throttleReversed == null) return null;
+        if (!mapFrozen()) return null;
+        int steerCh = map[0], throttleCh = map[1];
+        boolean steerReversed = map[2] != 0, throttleReversed = map[3] != 0;
         boolean fresh = frameAt != 0 && now - frameAt < RoverRules.LINK_LOST_MS && !linkLoss.active();
-        boolean drive = fresh && fc.armed();
+        // the sticks only in MANUAL (tonight's one driving mode); after any change into it, neutral until a centred frame
+        int mode = fc.mode();
+        if (mode == RoverRules.MODE_MANUAL && modeSeen != RoverRules.MODE_MANUAL && modeSeen != MODE_NONE) centreOwed = true;
+        if (mode >= 0) modeSeen = mode;
+        if (centreOwed && fresh && RoverRules.safeToArm(steerUs, throttleUs)) centreOwed = false;
+        boolean drive = fresh && fc.armed() && mode == RoverRules.MODE_MANUAL && !centreOwed && !mapChanged;
         if (stopped) drive = false;
         int steer = drive ? stick(steerUs) : RoverRules.NEUTRAL_US;
         int throttle = drive ? RoverRules.limitThrottle(stick(throttleUs), limitPct) : RoverRules.NEUTRAL_US;
+        // the other channels first (a press the outputs start in this frame), then the interlock judges this frame
+        int[] auxUs = new int[19];
+        AuxChannels a = aux;
+        for (int c = 1; c <= 18; c++) {
+            if (c == steerCh || c == throttleCh) continue;
+            try {
+                auxUs[c] = a.us(c);
+            } catch (RuntimeException e) {
+                auxUs[c] = AuxChannels.LEAVE;
+            }
+        }
         boolean blocked;
         try {
             blocked = !gate.throttleAllowed(now);
@@ -240,12 +269,11 @@ public final class RoverSticks {
         throttleBlocked = blocked;
         if (blocked) throttle = RoverRules.NEUTRAL_US;
         // the channels' dead zones (RCn_DZ, 30 on the rover): travel starts at the zone's edge, exactly centred stays 1500
-        steer = deadZone(steer, deadZoneOf(steerCh), 500);
-        throttle = deadZone(throttle, deadZoneOf(throttleCh), limitPct * 5);
+        steer = deadZone(steer, map[4], 500);
+        throttle = deadZone(throttle, map[5], limitPct * 5);
         if (steerReversed) steer = 3000 - steer; // the channel's own sense: ArduPilot reverses override values too
         if (throttleReversed) throttle = 3000 - throttle;
         int[] f = new int[18];
-        AuxChannels a = aux;
         for (int c = 1; c <= 18; c++) {
             int v;
             if (c == steerCh) {
@@ -253,17 +281,70 @@ public final class RoverSticks {
             } else if (c == throttleCh) {
                 v = throttle;
             } else {
-                int u;
-                try {
-                    u = a.us(c);
-                } catch (RuntimeException e) {
-                    u = AuxChannels.LEAVE;
-                }
+                int u = auxUs[c];
                 v = u <= 0 || u >= IGNORE ? IGNORE : Math.max(800, Math.min(2200, u));
             }
             f[c - 1] = v;
         }
         return f;
+    }
+
+    static final int MODE_NONE = Integer.MIN_VALUE;
+    /** The mode last seen by a frame (MODE_NONE: none yet - the first is no change); a centred frame owed. */
+    private int modeSeen = MODE_NONE;
+    private boolean centreOwed;
+    /** The stick map frozen at its first complete read per Pixhawk boot: steer ch, throttle ch, steer rev, throttle rev, steer dz, throttle dz. */
+    private int[] map;
+    private int mapBoot = -1;
+
+    /**
+     * The stick map as frozen at its first complete read after the Pixhawk was (re)heard: RCMAP_ROLL / RCMAP_THROTTLE, the
+     * two channels' RCn_REVERSED (needed) and RCn_DZ (0 until read; a first read is taken). A later PARAM_VALUE that
+     * differs (a PARAM_SET from anywhere - ArduPilot itself keeps the old map until it reboots) changes nothing the Pi
+     * sends: {@link #mapChanged} - neutral, HOLD, no sticks - until the Pixhawk is heard anew (its boot) and read again.
+     * Under this.
+     */
+    private boolean mapFrozen() {
+        int boot = fc.boots();
+        if (boot != mapBoot) { // the Pixhawk heard anew: its map read anew
+            map = null;
+            mapBoot = boot;
+            if (mapChanged) RoverPi.log("the Pixhawk restarted: its stick map is read again");
+            mapChanged = false;
+        }
+        int sc = channel(RCMAP_ROLL), tc = channel(RCMAP_THROTTLE);
+        Boolean sr = sc < 1 ? null : reversed(sc), tr = tc < 1 ? null : reversed(tc);
+        if (map == null) {
+            if (sc < 1 || tc < 1 || sc == tc || sr == null || tr == null) return false;
+            map = new int[]{sc, tc, sr ? 1 : 0, tr ? 1 : 0, deadZoneOf(sc), deadZoneOf(tc)};
+            return true;
+        }
+        if (!mapChanged && (sc != map[0] || tc != map[1] || sr == null || tr == null || (sr ? 1 : 0) != map[2] || (tr ? 1 : 0) != map[3]
+                || dzChanged(map[0], 4) || dzChanged(map[1], 5))) {
+            mapChanged = true;
+            RoverPi.log("STICK MAP CHANGED ON THE PIXHAWK (RCMAP / RCn_REVERSED / RCn_DZ): neutral, HOLD, no sticks - restart the Pixhawk");
+        }
+        return true;
+    }
+
+    /** A dead zone read after the freeze: its first read is taken (0 was assumed), a later different one is a change. */
+    private boolean dzChanged(int ch, int at) {
+        Float v = fc.param("RC" + ch + "_DZ");
+        if (v == null) return false;
+        int dz = Math.min(200, Math.max(0, Math.round(v)));
+        if (!dzRead[at - 4]) {
+            dzRead[at - 4] = true;
+            map[at] = dz;
+            return false;
+        }
+        return dz != map[at];
+    }
+
+    private final boolean[] dzRead = new boolean[2];
+
+    /** The frozen steering and throttle channels, -1 before the map is read. */
+    public synchronized int[] stickChannels() {
+        return map == null ? new int[]{-1, -1} : new int[]{map[0], map[1]};
     }
 
     /**
@@ -353,6 +434,19 @@ public final class RoverSticks {
 
     public synchronized int disarmAsked() {
         return disarmAsked;
+    }
+
+    private int armRefusedMode;
+    private boolean mapChanged;
+
+    /** ARM refused because the mode was neither MANUAL nor HOLD. */
+    public synchronized int armRefusedMode() {
+        return armRefusedMode;
+    }
+
+    /** The Pixhawk's stick map changed after it was frozen: neutral, HOLD, no sticks until the Pixhawk restarts. */
+    public synchronized boolean mapChanged() {
+        return mapChanged;
     }
 
     public synchronized int armRefusedOffCentre() {

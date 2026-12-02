@@ -180,6 +180,7 @@ class RoverPiSitlTest {
     private de.droiddrone.rover.pi.RoverPi.Options options(PcConfig config, RoverSitl sitl) {
         de.droiddrone.rover.pi.RoverPi.Options o = new de.droiddrone.rover.pi.RoverPi.Options();
         o.bind = LOOP;
+        o.allowAnyNetwork = true; // loopback: tests and the bench only
         o.port = 0;
         o.key = config.getKey();
         o.stateDir = state;

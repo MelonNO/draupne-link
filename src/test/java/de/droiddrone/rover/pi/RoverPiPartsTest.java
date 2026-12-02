@@ -30,6 +30,7 @@ class RoverPiPartsTest {
         Files.writeString(state.resolve(RoverPi.LIMIT_FILE), "100");
         RoverPi.Options o = new RoverPi.Options();
         o.bind = LOOP;
+        o.allowAnyNetwork = true; // loopback: tests and the bench only
         o.port = 0;
         o.key = "k";
         o.stateDir = state;

@@ -228,7 +228,40 @@ public final class PiLink implements AutoCloseable {
     /** The session's PC said hello (ROVER_SET SET_HELLO, value 1 or more): its sticks and commands count from now. */
     public void hello() {
         ReceiverBuffer b = handling;
-        if (b != null && b == session && b.isConnected()) helloSession = b;
+        if (b != null && b == session && b.isConnected()) {
+            helloSession = b;
+            InetAddress ip = sender.getIp();
+            if (ip != null) awareHeard(ip, sender.getPort(), now());
+        }
+    }
+
+    /** The last rover-aware pilot (address, port, when last heard): kept apart from the live session. */
+    private volatile InetAddress awareIp;
+    private volatile int awarePort;
+    private volatile long awareHeardAt;
+    private volatile int maxStickLagMs = 400;
+
+    private void awareHeard(InetAddress ip, int port, long now) {
+        awareIp = ip;
+        awarePort = port;
+        awareHeardAt = now;
+    }
+
+    /**
+     * Whether a keyed Connect from here may start a session while the live one is a watcher's or none: the phone's
+     * Takeover rule against the last rover-aware pilot - its own address and port at once; its address on another port
+     * when the rover is known DISARMED or it has been silent 2 s; another address only DISARMED and 10 s silent.
+     */
+    private boolean awareAllows(InetAddress from, int port, long now) {
+        InetAddress a = awareIp;
+        if (a == null) return true;
+        if (from.equals(a) && port == awarePort) return true;
+        return de.droiddrone.common.Takeover.allowed(from.equals(a), disarmed.getAsBoolean(), now - awareHeardAt);
+    }
+
+    /** The Pi's own cap on a stick frame's lateness over the session's best transit, ms (0: none). */
+    public void maxStickLagMs(int ms) {
+        maxStickLagMs = Math.max(0, ms);
     }
 
     /** A session is up and its PC has said hello: a rover-aware pilot. */
@@ -260,6 +293,13 @@ public final class PiLink implements AutoCloseable {
     /** When the pilot's PC was last heard (monotonic ms), 0: never. */
     public long pilotHeardAt() {
         return pilotHeardAt;
+    }
+
+    private final java.util.concurrent.atomic.AtomicInteger lateFrames = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** Stick frames dropped as too late (the Pi's own cap), since start. */
+    public int lateFrames() {
+        return lateFrames.get();
     }
 
     /** The sequence of the last stick frame taken, -1: none or one without. */
@@ -343,13 +383,19 @@ public final class PiLink implements AutoCloseable {
                     lastPcIp = from;
                     lastPcPort = port;
                     pilotHeardAt = now;
+                    if (helloSaid()) awareHeard(from, port, now);
                     SessionGate.Verdict v = gate.fromPilot(d, len, now, id);
                     if (v == SessionGate.Verdict.SAME_SESSION) return;
                     if (v == SessionGate.Verdict.NEW_SESSION) b = newSession(b, from, port, true, now);
                 } else {
                     boolean keyedConnect = d[0] == UdpCommon.Connect && gate.keyMatches(d, len, 4);
                     if (keyedConnect && !helloSaid()) {
-                        gate.leadSession(now, id); // a watcher's session gives way to any PC
+                        // a watcher's session gives way - but only to whom the last ROVER-AWARE pilot's Takeover rule lets in
+                        if (!awareAllows(from, port, now)) {
+                            answerSpectator(d, len, from, port, true);
+                            return;
+                        }
+                        gate.leadSession(now, id);
                     } else if (keyedConnect && gate.silentMs(now) < de.droiddrone.common.Takeover.SAME_IP_SILENT_MS) {
                         answerSpectator(d, len, from, port, true); // a rover-aware pilot heard just now: never displaced
                         return;
@@ -363,9 +409,14 @@ public final class PiLink implements AutoCloseable {
                     b = newSession(b, from, port, false, now);
                 }
             } else {
-                // the last pilot holds the Takeover rule only if it was rover-aware: a watcher's past session blocks nobody
-                boolean pilotKnown = lastPcIp != null && helloSaid(), sameAddress = from.equals(lastPcIp), samePc = sameAddress && port == lastPcPort;
-                SessionGate.Verdict v = gate.noSession(d, len, pilotKnown, samePc, sameAddress, disarmed, now, id);
+                // the Takeover rule against the last ROVER-AWARE pilot (its address, port and silence), whoever held the dead
+                // session: a watcher's past session blocks nobody, and opens no door either
+                boolean sameAddress = from.equals(lastPcIp), samePc = sameAddress && port == lastPcPort;
+                if (d[0] == UdpCommon.Connect && gate.keyMatches(d, len, 4) && !awareAllows(from, port, now)) {
+                    answerSpectator(d, len, from, port, gate.pilotAlive(disarmed.getAsBoolean(), now));
+                    return;
+                }
+                SessionGate.Verdict v = gate.noSession(d, len, false, samePc, sameAddress, disarmed, now, id);
                 if (v != SessionGate.Verdict.NEW_SESSION) {
                     if (v == SessionGate.Verdict.SPECTATOR) answerSpectator(d, len, from, port, gate.pilotAlive(disarmed.getAsBoolean(), now));
                     return;
@@ -381,6 +432,13 @@ public final class PiLink implements AutoCloseable {
                 int count = rcPath.take(d, len, now);
                 if (count < 0) return;
                 rcPath.taken(now);
+                // the Pi's own cap, whatever the PC set: later than the session's best transit by more than this, the
+                // frame is dropped and refreshes nothing - a queue growing behind the pilot ends in the link-loss HOLD
+                int cap = maxStickLagMs;
+                if (cap > 0 && rcPath.lagFromPc() && rcPath.lagMs() > cap) {
+                    lateFrames.incrementAndGet();
+                    return;
+                }
                 Sticks s = sticks;
                 if (s != null) s.frame(rcPath.frame(), count, now);
                 return;

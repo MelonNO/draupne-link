@@ -110,6 +110,25 @@ final class RawPc implements AutoCloseable {
         raw(d);
     }
 
+    /** A stick frame as today's PC sends it: [24][count][count x u16][seq u16][sentMs u16][maxLagCs u8 = 0, no limit]. */
+    void sticksTimed(int seq, int sentMs, int steer, int throttle) throws Exception {
+        int[] ch = {steer, 1500, 1500, throttle, 1000, 1500, 1500, 1500};
+        byte[] d = new byte[2 + 2 * ch.length + 5];
+        d[0] = UdpCommon.RcFrame;
+        d[1] = (byte) ch.length;
+        for (int i = 0; i < ch.length; i++) {
+            d[2 + 2 * i] = (byte) (ch[i] >> 8);
+            d[3 + 2 * i] = (byte) ch[i];
+        }
+        int at = 2 + 2 * ch.length;
+        d[at] = (byte) (seq >> 8);
+        d[at + 1] = (byte) seq;
+        d[at + 2] = (byte) (sentMs >> 8);
+        d[at + 3] = (byte) sentMs;
+        d[at + 4] = 0;
+        raw(d);
+    }
+
     List<RoverWire.State> states() {
         return session.stream().filter(d -> d[0] == RoverWire.ROVER_STATE).map(d -> RoverWire.State.decode(d, 1, d.length - 1)).toList();
     }

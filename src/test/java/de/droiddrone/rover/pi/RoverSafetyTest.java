@@ -35,6 +35,7 @@ class RoverSafetyTest {
         if (unlocked) Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         RoverPi.Options o = new RoverPi.Options();
         o.bind = LOOP;
+        o.allowAnyNetwork = true; // loopback: tests and the bench only
         o.port = 0;
         o.key = "k";
         o.stateDir = state;

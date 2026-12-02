@@ -36,6 +36,7 @@ public final class RoverForBench implements AutoCloseable {
         fc.groundspeed = 0; // standing: diffs and gear may move
         RoverPi.Options o = new RoverPi.Options();
         o.bind = bind;
+        o.allowAnyNetwork = true; // loopback: tests and the bench only
         o.port = 0;
         o.key = key;
         o.stateDir = stateDir;

@@ -101,6 +101,12 @@ public final class FcLink implements FcPort, AutoCloseable {
     private final AtomicInteger refused = new AtomicInteger(), written = new AtomicInteger();
     private final Map<Integer, AtomicInteger> refusedById = new ConcurrentHashMap<>();
     private final AtomicLong lastWriteAt = new AtomicLong();
+    private final AtomicInteger boots = new AtomicInteger();
+
+    /** How often the Pixhawk was first heard, or heard again after FRESH_MS of silence (its parameters read anew). */
+    public int boots() {
+        return boots.get();
+    }
 
     public FcLink(MavSession.Wire wire, RoverLock lock) {
         this.wire = wire;
@@ -444,11 +450,15 @@ public final class FcLink implements FcPort, AutoCloseable {
                 if (p.sysid == fcSysId) callListeners(p);
                 return;
             }
-            if (fcSysId > 0 && p.sysid != fcSysId && alive()) return; // another autopilot while ours speaks
+            // only a vehicle that drives (a rover or a boat), and the first one's system for the whole run: after a gap
+            // another autopilot's heartbeat (a copter on the same port, a bench board) never becomes "the Pixhawk"
+            if (!de.droiddrone.rover.RoverRules.isGround(h.type)) return;
+            if (fcSysId > 0 && p.sysid != fcSysId) return;
             // the Pixhawk new, or back after FRESH_MS of silence (rebooted, the USB out and in): every parameter is read
             // anew - its stick map or channel senses may have changed meanwhile, and nothing is sent on the old ones
             boolean first = fcSysId != p.sysid || !alive();
             if (first) {
+                boots.incrementAndGet();
                 params.clear();
                 streamAskedAt.clear(); // a rebooted Pixhawk forgot its message intervals: asked again at once
             }

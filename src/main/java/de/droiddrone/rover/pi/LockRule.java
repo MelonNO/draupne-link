@@ -29,7 +29,7 @@ public final class LockRule {
             520, // REQUEST_AUTOPILOT_CAPABILITIES
             410, // GET_HOME_POSITION
     };
-    static final int COMPONENT_ARM_DISARM = 400;
+    static final int COMPONENT_ARM_DISARM = 400, SET_CAMERA_ZOOM = 531, GIMBAL_MANAGER_SET_PITCHYAW = 287;
 
     /** Whether this message may go to the Pixhawk while the lock is on. */
     public static boolean allowedWhileLocked(MAVLinkPacket p) {
@@ -51,7 +51,13 @@ public final class LockRule {
                 return true;
             case COMMAND_LONG: {
                 com.MAVLink.common.msg_command_long c = new com.MAVLink.common.msg_command_long(FcLink.padded(p));
-                return readCommand(c.command) || c.command == COMPONENT_ARM_DISARM && c.param1 == 0f;
+                return readCommand(c.command) || c.command == COMPONENT_ARM_DISARM && c.param1 == 0f
+                        || c.command == SET_CAMERA_ZOOM && c.param1 == 1f && c.param2 == 0f; // the zoom's stop
+            }
+            case GIMBAL_MANAGER_SET_PITCHYAW: {
+                // the camera's stop: rates zero, no angle target - never held back (the lock going on mid-pan)
+                com.MAVLink.common.msg_gimbal_manager_set_pitchyaw g = new com.MAVLink.common.msg_gimbal_manager_set_pitchyaw(FcLink.padded(p));
+                return g.pitch_rate == 0f && g.yaw_rate == 0f && Float.isNaN(g.pitch) && Float.isNaN(g.yaw);
             }
             case COMMAND_INT: {
                 com.MAVLink.common.msg_command_int c = new com.MAVLink.common.msg_command_int(FcLink.padded(p));

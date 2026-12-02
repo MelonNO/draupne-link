@@ -43,6 +43,7 @@ class RoverPiLoopbackTest {
         rover = new FakeArduRover();
         RoverPi.Options o = new RoverPi.Options();
         o.bind = LOOP;
+        o.allowAnyNetwork = true; // loopback: tests and the bench only
         o.port = 0;
         o.key = config.getKey();
         o.stateDir = state;

@@ -73,6 +73,7 @@ class RoverDeadZoneTest {
         Files.writeString(state.resolve(RoverPi.LIMIT_FILE), String.valueOf(limit));
         RoverPi.Options o = new RoverPi.Options();
         o.bind = InetAddress.getLoopbackAddress();
+        o.allowAnyNetwork = true; // loopback: tests and the bench only
         o.port = 0;
         o.key = "k";
         o.stateDir = state;
