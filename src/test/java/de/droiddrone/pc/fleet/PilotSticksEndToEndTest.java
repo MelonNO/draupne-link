@@ -378,7 +378,7 @@ class PilotSticksEndToEndTest {
         armByTheSwitch();
         takeOff();
         drone.restartApp();
-        waitFor(() -> said("phone app back"), 6000, "the phone app back", log);
+        waitFor(() -> said("drone app back"), 6000, "the phone app back", log);
         long end = System.currentTimeMillis() + 2000;
         while (System.currentTimeMillis() < end) {
             assertTrue(session.isRcEnabled(), "the sticks go on through the restart\n" + String.join("\n", log));

@@ -115,7 +115,7 @@ final class TourRover implements AutoCloseable {
             if (name() != null) pick.text = pick.text.replace(ROVER, name());
         });
         return List.of(pick,
-                new Tour.Step("PILOT A ROVER", "Connects and drives it. Press it.", main::tourConnectButton).skip(none)
+                new Tour.Step(de.droiddrone.pc.Words.connectButton(true), "Connects and drives it. Press it.", main::tourConnectButton).skip(none)
                         .waitFor(() -> main.tourFlying(name()), "Press it", true).of(FEATURE),
                 new Tour.Step("UNLOCK", "A rover starts LOCKED: nothing can move it. Press UNLOCK.", lockButton()).skip(none)
                         .waitFor(this::unlocked, "Press UNLOCK", true).of(FEATURE),
