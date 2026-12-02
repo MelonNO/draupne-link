@@ -262,14 +262,15 @@ public final class RoverSticks {
         int steerCh = map[0], throttleCh = map[1];
         boolean steerReversed = map[2] != 0, throttleReversed = map[3] != 0;
         boolean fresh = frameAt != 0 && now - frameAt < RoverRules.LINK_LOST_MS && !linkLoss.active();
-        // the sticks only in MANUAL (tonight's one driving mode); after any change into it, neutral until a centred frame
+        // the sticks only in a stick mode (MANUAL, SPEED = ACRO); after any change into one, neutral until a centred
+        // frame; in every other mode (HOLD, and the modes the Pixhawk drives itself in) neutral
         int mode = fc.mode();
-        // a change into MANUAL the Pi itself asked for with the sticks centred (modeAllowed) owes nothing; any other does
-        if (mode == RoverRules.MODE_MANUAL && modeSeen != RoverRules.MODE_MANUAL && modeSeen != MODE_NONE
+        // a change into a stick mode the Pi itself asked for with the sticks centred (modeAllowed) owes nothing; any other does
+        if (RoverRules.isStickMode(mode) && modeSeen != mode && modeSeen != MODE_NONE
                 && !(manualGrantedAt != 0 && now - manualGrantedAt < MANUAL_GRANT_MS)) centreOwed = true;
         if (mode >= 0) modeSeen = mode;
         if (centreOwed && fresh && RoverRules.safeToArm(steerUs, throttleUs)) centreOwed = false;
-        boolean drive = fresh && fc.armed() && mode == RoverRules.MODE_MANUAL && !centreOwed && !mapChanged;
+        boolean drive = fresh && fc.armed() && RoverRules.isStickMode(mode) && !centreOwed && !mapChanged;
         if (stopped) drive = false;
         try {
             frameStart.accept(now); // the outputs' conditions, before their channels and the interlock are asked
@@ -329,7 +330,7 @@ public final class RoverSticks {
         return centreOwed;
     }
 
-    /** The Pi sends MANUAL now, its frames centred (modeAllowed): the change it brings owes no centred frame. */
+    /** The Pi sends a stick mode (MANUAL, SPEED) now, its frames centred (modeAllowed): the change it brings owes no centred frame. */
     public synchronized void manualGranted(long now) {
         manualGrantedAt = now;
     }
@@ -352,7 +353,7 @@ public final class RoverSticks {
         if (boot != mapBoot) { // the Pixhawk heard anew: its map read anew
             map = null;
             mapBoot = boot;
-            if (mapChanged) RoverPi.log("the Pixhawk restarted: its stick map is read again");
+            if (mapChanged) RoverPi.logLine("the Pixhawk restarted: its stick map is read again");
             mapChanged = false;
         }
         int sc = channel(RCMAP_ROLL), tc = channel(RCMAP_THROTTLE);
@@ -365,7 +366,7 @@ public final class RoverSticks {
         if (!mapChanged && (sc != map[0] || tc != map[1] || sr == null || tr == null || (sr ? 1 : 0) != map[2] || (tr ? 1 : 0) != map[3]
                 || dzChanged(map[0], 4) || dzChanged(map[1], 5))) {
             mapChanged = true;
-            RoverPi.log("STICK MAP CHANGED ON THE PIXHAWK (RCMAP / RCn_REVERSED / RCn_DZ): neutral, HOLD, no sticks - restart the Pixhawk");
+            RoverPi.logLine("STICK MAP CHANGED ON THE PIXHAWK (RCMAP / RCn_REVERSED / RCn_DZ): neutral, HOLD, no sticks - restart the Pixhawk");
         }
         return true;
     }

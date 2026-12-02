@@ -59,9 +59,19 @@ public final class RtspSource implements AutoCloseable {
         public Consumer<String> log = s -> {};
     }
 
+    /** Starts ffmpeg (tests: a made-up process). */
+    interface Starter {
+        Process start(List<String> command) throws IOException;
+    }
+
     private final Options opt;
     private final AnnexB.Sink sink;
     private final Runnable restarted;
+    private final Starter starter;
+    private final List<Consumer<AnnexB.AccessUnit>> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** System.nanoTime of the newest picture's bytes (0: none yet); the last read; the run's end is flushing its last picture. */
+    private volatile long lastPictureNs, lastReadNs;
+    private volatile boolean flushing;
     private volatile boolean running;
     private volatile State state = State.STOPPED;
     private volatile Process process;
@@ -84,10 +94,42 @@ public final class RtspSource implements AutoCloseable {
      * @param restarted told when ffmpeg starts again (a new stream: PiVideoSender.sourceRestarted)
      */
     public RtspSource(Options opt, AnnexB.Sink sink, Runnable restarted) {
+        this(opt, sink, restarted, cmd -> new ProcessBuilder(cmd).redirectInput(ProcessBuilder.Redirect.PIPE).start());
+    }
+
+    RtspSource(Options opt, AnnexB.Sink sink, Runnable restarted, Starter starter) {
         if (opt.url == null || opt.url.isBlank()) throw new IllegalArgumentException("no camera URL configured");
         this.opt = opt;
         this.sink = sink;
         this.restarted = restarted == null ? () -> {} : restarted;
+        this.starter = starter;
+    }
+
+    /**
+     * Every picture also goes here (on the reader thread, after the sink; must not block): the overwatch's and the
+     * re-encoder's taps. A listener that throws is skipped for that picture.
+     */
+    public void addPictureListener(Consumer<AnnexB.AccessUnit> l) {
+        if (l != null) listeners.add(l);
+    }
+
+    public void removePictureListener(Consumer<AnnexB.AccessUnit> l) {
+        listeners.remove(l);
+    }
+
+    /**
+     * How old the newest picture from the camera is, ms - counted from when its bytes came (a picture flushed when a
+     * run ends is as old as its bytes, not new); -1 before the first. ROVER_STATE's camera flag: under 2 s.
+     */
+    public long pictureAgeMs() {
+        long at = lastPictureNs;
+        return at == 0 ? -1 : Math.max(0, (System.nanoTime() - at) / 1_000_000L);
+    }
+
+    /** A picture came within ms. */
+    public boolean pictureWithin(long ms) {
+        long age = pictureAgeMs();
+        return age >= 0 && age < ms;
     }
 
     /**
@@ -220,7 +262,7 @@ public final class RtspSource implements AutoCloseable {
         ffmpegSaid = "";
         Process p;
         try {
-            p = new ProcessBuilder(command(opt)).redirectInput(ProcessBuilder.Redirect.PIPE).start();
+            p = starter.start(command(opt));
         } catch (IOException e) {
             lastError = "ffmpeg did not start: " + e.getMessage();
             return false;
@@ -234,8 +276,16 @@ public final class RtspSource implements AutoCloseable {
             pictures++;
             if (au.keyFrame) keyFrames++;
             countRate(au);
-            state = State.STREAMING;
+            lastPictureNs = flushing ? lastReadNs : au.closedNs;
+            if (!flushing) state = State.STREAMING; // a run's last picture, flushed at its end, is no stream
             sink.accessUnit(au);
+            for (Consumer<AnnexB.AccessUnit> l : listeners) {
+                try {
+                    l.accept(au);
+                } catch (RuntimeException ignored) {
+                    // its own problem
+                }
+            }
         });
         parser = parse;
         lastByteMs = System.currentTimeMillis();
@@ -250,6 +300,7 @@ public final class RtspSource implements AutoCloseable {
                     break;
                 }
                 lastByteMs = System.currentTimeMillis();
+                lastReadNs = System.nanoTime();
                 gotBytes = true;
                 bytes += n;
                 parse.feed(buf, 0, n);
@@ -262,7 +313,12 @@ public final class RtspSource implements AutoCloseable {
         } finally {
             watchdog.interrupt();
             kill();
-            parse.flush();
+            flushing = true;
+            try {
+                parse.flush();
+            } finally {
+                flushing = false;
+            }
         }
         return count[0] > 0;
     }
