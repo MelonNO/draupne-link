@@ -53,9 +53,9 @@ class RoverPiSitlTest {
     private final List<long[]> rc2Seen = new CopyOnWriteArrayList<>(); // {time, rc2}
     private int seq = 100;
 
-    static int freeInstance() {
-        for (int n = 44; n <= 47; n++) if (!RoverSitl.portTaken(RoverSitl.consolePort(n))) return n;
-        throw new IllegalStateException("instances 44 - 47 all busy");
+    /** Instance 40 or 41 (builder H's), waiting for one to come free. */
+    static int freeInstance() throws InterruptedException {
+        return RoverSpeedExperiments.instance();
     }
 
     private void watch(RoverSitl sitl) throws Exception {
@@ -248,10 +248,17 @@ class RoverPiSitlTest {
                 radio = frame(1500, 1500, 2000);
                 long armMs = timeUntil(armAt, () -> armed, 3000, "armed");
                 say("b. ARM refused off centre twice; centred: armed after " + armMs + " ms");
-                Thread.sleep(1500);
-                assertEquals(RoverRules.MODE_HOLD, mode, "armed in HOLD stays in HOLD");
+                // round 4 (the pilot's "Dont use stop"): armed in HOLD with fresh centred frames, the Pi gives it to the
+                // driver's stick mode by itself - the wheels still
+                long manualMs = timeUntil(armAt, () -> mode == RoverRules.MODE_MANUAL, 3000, "armed in HOLD, centred: MANUAL by the Pi");
+                Thread.sleep(500);
+                assertTrue(Math.abs(out3 - 1500) <= 5, "the wheels still: throttle output " + out3);
+                say("b. armed in HOLD, centred frames: MANUAL by the Pi " + manualMs + " ms after the ARM, throttle output " + out3);
+                // the driver's cancel (HOLD), then the throttle off centre at once: MANUAL refused, it stays in HOLD
+                pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_HOLD));
+                until(() -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
                 radio = frame(1500, 1620, 2000);
-                Thread.sleep(300);
+                Thread.sleep(1300); // past the 1 s guard after the cancel
                 pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL));
                 Thread.sleep(1000);
                 assertEquals(RoverRules.MODE_HOLD, mode, "MANUAL refused with the throttle off centre");
@@ -260,7 +267,7 @@ class RoverPiSitlTest {
                 pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL));
                 until(() -> mode == RoverRules.MODE_MANUAL, 3000, "MANUAL with the sticks centred");
                 Thread.sleep(300); // centred frames after the change into MANUAL: the Pi drives only after one (round 5)
-                say("b. armed in HOLD stayed HOLD; MANUAL refused off centre, taken centred");
+                say("b. MANUAL refused off centre (and no return while the trigger is off centre), taken centred");
 
                 // c. throttle 1650 at 40 % (the first limit): 1560 on RC2; the throttle output rises; steering follows
                 assertEquals(40, pi.sticks().limitPct());
@@ -286,7 +293,8 @@ class RoverPiSitlTest {
                 int want100 = dz <= 0 ? 1650 : 1500 + dz + (int) Math.round(150.0 * (500 - dz) / 500);
                 until(() -> rc2 == want100, 3000, "RC2 " + want100 + " at 100 %");
 
-                // d. the PC stops its frames: neutral + HOLD within 1.5 s; frames back: still HOLD
+                // d. the PC stops its frames: neutral + HOLD within 1.5 s; no frames: it stays in HOLD; frames back centred: the
+                // driver's stick mode by the Pi (round 4), the wheels still
                 radioOn = false;
                 t.join(1000);
                 long stop = now();
@@ -294,12 +302,15 @@ class RoverPiSitlTest {
                 long holdMs = timeUntil(stop, () -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
                 say("d. frames stopped: RC2 1500 after " + neutralMs + " ms, HOLD after " + holdMs + " ms");
                 assertTrue(neutralMs <= 1500 && holdMs <= 1500, "neutral " + neutralMs + " ms, HOLD " + holdMs + " ms");
+                Thread.sleep(2000);
+                assertEquals(RoverRules.MODE_HOLD, mode, "no frames: it stays in HOLD");
                 radio = frame(1500, 1500, 2000);
                 t = radio(pc);
-                Thread.sleep(2000);
-                assertEquals(RoverRules.MODE_HOLD, mode, "frames back: still HOLD");
-                pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL));
-                until(() -> mode == RoverRules.MODE_MANUAL, 3000, "MANUAL again");
+                long backAt = now();
+                long backMs = timeUntil(backAt, () -> mode == RoverRules.MODE_MANUAL, 3000, "frames back centred: MANUAL by the Pi");
+                Thread.sleep(500);
+                assertTrue(Math.abs(out3 - 1500) <= 5, "the wheels still: throttle output " + out3);
+                say("d. no frames: HOLD stayed; frames back centred: MANUAL after " + backMs + " ms, throttle output " + out3);
                 Thread.sleep(300);
 
                 // f. a released app (no hello) on this PC: throttle 1000 at 50 Hz, its own Connects - while the pilot is heard
@@ -382,7 +393,7 @@ class RoverPiSitlTest {
             OutputsConfig c = OutputsConfig.defaults();
             c.outputs[RoverWire.FRONT_DIFF] = new OutputsConfig.Output(3, 9, 1100, 1900);
             c.outputs[RoverWire.REAR_DIFF] = new OutputsConfig.Output(4, 10, 1100, 1900);
-            c.outputs[RoverWire.GEAR] = new OutputsConfig.Output(6, 11, 1100, 1900);
+            // no gear since round 4: the script's output 11 (RC6) stays where it is, the Pi never drives RC6
             c.outputs[RoverWire.LIGHTS] = new OutputsConfig.Output(5, 12, 1100, 1900);
             o.outputs = c;
             Files.writeString(state.resolve("rover-lock"), "unlocked");
@@ -412,8 +423,13 @@ class RoverPiSitlTest {
                         + texts.subList(Math.max(0, texts.size() - 6), texts.size())));
                 assertTrue(armed, "armed with the outputs' channels at rest (RC4, the yaw channel, at 1500): " + texts.subList(Math.max(0, texts.size() - 4), texts.size()));
                 assertEquals(1500, rc4, "the rear diff's idle on the yaw channel: its centre");
+                // round 4: armed with centred frames the Pi gave it the stick mode; the driver's cancel (HOLD) and the
+                // trigger pressed at once keep it standing in HOLD (no return while the trigger is off centre)
+                pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_HOLD));
+                until(() -> mode == RoverRules.MODE_HOLD, 3000, "HOLD, standing");
                 radio = frame(1500, 1650, 2000);
                 Thread.sleep(500);
+                assertEquals(RoverRules.MODE_HOLD, mode, "still HOLD: the trigger is pressed");
                 // the front diff on: throttle held while it switches and for the settle time after
                 set(pc, pi, RoverWire.FRONT_DIFF, 1, () -> pi.state().lastSetSeq == seq - 1);
                 long asked = now();
