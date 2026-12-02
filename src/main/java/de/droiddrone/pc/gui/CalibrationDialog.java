@@ -40,7 +40,10 @@ class CalibrationDialog extends JDialog {
 
     private final JoystickService service;
     private final int joystickId;
-    private final CalibrationWizard wizard;
+    private CalibrationWizard wizard;
+    /** Round 4: CALIBRATE on the "Check and save" page - the steps from the first. */
+    private final JButton calibrateButton = Theme.secondaryButton("CALIBRATE");
+    private final int axisCount, buttonCount;
     private final de.droiddrone.pc.setup.ModeSwitch.Purpose[] purposes;
     private Map<String, String> result;
     private int shownStep = -1;
@@ -65,7 +68,18 @@ class CalibrationDialog extends JDialog {
     /** @return settings to save, or null if the pilot cancelled */
     static Map<String, String> run(Window owner, JoystickService service, Joystick.Info joystick, Joystick.State state,
                                    de.droiddrone.pc.setup.ModeSwitch.Purpose[] purposes) {
+        return run(owner, service, joystick, state, purposes, null, null);
+    }
+
+    /**
+     * Round 4: with a calibration saved, the window opens on "Check and save" showing it live, with CALIBRATE to start
+     * the steps; FINISH without calibrating writes back what was saved. savedSpecs null: none saved - the first step.
+     */
+    static Map<String, String> run(Window owner, JoystickService service, Joystick.Info joystick, Joystick.State state,
+                                   de.droiddrone.pc.setup.ModeSwitch.Purpose[] purposes, String[] savedSpecs,
+                                   Map<Integer, de.droiddrone.pc.AxisCalibration> saved) {
         CalibrationDialog dialog = new CalibrationDialog(owner, service, joystick, state, purposes);
+        if (savedSpecs != null && dialog.usable(savedSpecs)) dialog.checkSaved(savedSpecs, saved);
         dialog.setVisible(true); // modal: returns when closed
         return dialog.result;
     }
@@ -75,7 +89,9 @@ class CalibrationDialog extends JDialog {
         super(owner, "Controller calibration", ModalityType.APPLICATION_MODAL);
         this.service = service;
         this.joystickId = joystick.id();
-        this.wizard = new CalibrationWizard(state.axes().length, state.buttons().length, purposes);
+        this.axisCount = state.axes().length;
+        this.buttonCount = state.buttons().length;
+        this.wizard = new CalibrationWizard(axisCount, buttonCount, purposes);
         this.purposes = purposes;
         summaryChannels = PcConfig.THROTTLE_INDEX + 1 + wizard.switchCount();
         invertBoxes = new JCheckBox[summaryChannels];
@@ -145,10 +161,13 @@ class CalibrationDialog extends JDialog {
         backButton.addActionListener(e -> wizard.back());
         skipButton.addActionListener(e -> wizard.skip());
         nextButton.addActionListener(e -> onNext());
+        calibrateButton.addActionListener(e -> startSteps());
+        calibrateButton.setVisible(false);
         JPanel footer = new JPanel(new BorderLayout(16, 0));
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         left.add(cancelButton);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
+        right.add(calibrateButton);
         right.add(backButton);
         right.add(skipButton);
         right.add(nextButton);
@@ -174,6 +193,51 @@ class CalibrationDialog extends JDialog {
         super.dispose();
     }
 
+    /** Tests: the window made, not shown (run() shows it). */
+    static CalibrationDialog forTests(JoystickService service, Joystick.Info joystick, Joystick.State state,
+                                      de.droiddrone.pc.setup.ModeSwitch.Purpose[] purposes, String[] savedSpecs,
+                                      Map<Integer, de.droiddrone.pc.AxisCalibration> saved) {
+        CalibrationDialog d = new CalibrationDialog(null, service, joystick, state, purposes);
+        if (savedSpecs != null && d.usable(savedSpecs)) d.checkSaved(savedSpecs, saved);
+        return d;
+    }
+
+    /** Tests: what FINISH hands back now. */
+    Map<String, String> resultForTests() {
+        return wizard.result();
+    }
+
+    /** The saved sticks are all there (a mapping that drives): only then is there anything to check. */
+    private boolean usable(String[] specs) {
+        for (int i = 0; i <= PcConfig.THROTTLE_INDEX; i++) if (i >= specs.length || specs[i] == null || specs[i].isBlank()) return false;
+        return true;
+    }
+
+    /** Round 4: open on "Check and save" with what this PC has saved. */
+    void checkSaved(String[] specs, Map<Integer, de.droiddrone.pc.AxisCalibration> saved) {
+        wizard = CalibrationWizard.checking(axisCount, buttonCount, purposes, specs, saved);
+        shownStep = -1;
+    }
+
+    /** CALIBRATE: the steps from the first, the saved calibration set aside (CANCEL keeps it). */
+    void startSteps() {
+        wizard = new CalibrationWizard(axisCount, buttonCount, purposes);
+        shownStep = -1;
+    }
+
+    /** Tests: the step shown now and whether CALIBRATE is offered. */
+    CalibrationWizard wizardForTests() {
+        return wizard;
+    }
+
+    boolean calibrateOffered() {
+        return calibrateButton.isVisible();
+    }
+
+    void tickForTests() {
+        tick();
+    }
+
     private void onNext() {
         if (wizard.getStep().kind() == StepKind.SUMMARY) {
             result = wizard.result();
@@ -197,7 +261,7 @@ class CalibrationDialog extends JDialog {
             updateStatus(step, now);
             updateVisuals(step, state, now);
         }
-        backButton.setEnabled(wizard.getStepIndex() > 0);
+        backButton.setEnabled(wizard.getStepIndex() > 0 && !wizard.isCheckingSaved());
         nextButton.setEnabled(wizard.canNext());
     }
 
@@ -229,6 +293,11 @@ class CalibrationDialog extends JDialog {
         skipButton.setVisible(wizard.canSkip());
         nextButton.setVisible(step.kind() == StepKind.RANGE || step.kind() == StepKind.CENTER || step.kind() == StepKind.SUMMARY);
         nextButton.setText(step.kind() == StepKind.SUMMARY ? "FINISH" : "NEXT");
+        calibrateButton.setVisible(step.kind() == StepKind.SUMMARY); // round 4: check first, calibrate when needed
+        if (step.kind() == StepKind.SUMMARY && wizard.isCheckingSaved()) {
+            hint.setText("<html>Your calibration now. Move every stick and switch: each channel must follow. "
+                    + "CALIBRATE if one does not, else FINISH.</html>");
+        }
 
         if (step.kind() == StepKind.SUMMARY) {
             for (int i = 0; i < summaryChannels; i++) {

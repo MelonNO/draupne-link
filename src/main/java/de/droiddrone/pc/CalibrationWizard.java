@@ -145,6 +145,43 @@ public class CalibrationWizard {
                 "Move every stick and switch; check each channel follows. Invert anything backwards, then Finish."));
     }
 
+    /**
+     * Round 4 (the pilot: "Make both controller calibration ... start with the last step ... 'Check and save' and add a
+     * button for the user to calibrate"): a wizard that opens on "Check and save" with the calibration this PC has -
+     * the saved channel sources and each axis's min / centre / max - so the pilot sees whether calibrating is needed.
+     * FINISH then writes back exactly what was saved (inverting a channel there is the only change); CALIBRATE starts a
+     * new wizard from the first step.
+     */
+    public static CalibrationWizard checking(int axisCount, int buttonCount, de.droiddrone.pc.setup.ModeSwitch.Purpose[] purposes,
+                                             String[] savedSpecs, Map<Integer, AxisCalibration> saved) {
+        CalibrationWizard w = new CalibrationWizard(axisCount, buttonCount, purposes);
+        int channels = PcConfig.THROTTLE_INDEX + 1 + w.switchSteps;
+        for (int i = 0; savedSpecs != null && i < Math.min(channels, savedSpecs.length); i++) {
+            String s = savedSpecs[i];
+            w.specs[i] = s == null || s.isBlank() ? null : s.trim();
+        }
+        w.center = new float[axisCount];
+        if (saved != null) {
+            for (Map.Entry<Integer, AxisCalibration> e : saved.entrySet()) {
+                int a = e.getKey();
+                if (a < 0 || a >= axisCount) continue;
+                w.min[a] = e.getValue().min();
+                w.max[a] = e.getValue().max();
+                w.center[a] = e.getValue().center();
+            }
+        }
+        w.index = w.steps.size() - 1; // "Check and save"
+        w.fromSaved = true;
+        return w;
+    }
+
+    /** Opened on "Check and save" with the saved calibration (no step done here). */
+    private boolean fromSaved;
+
+    public boolean isCheckingSaved() {
+        return fromSaved;
+    }
+
     /** How many AUX switches are asked for. */
     public int switchCount() {
         return switchSteps;
@@ -377,7 +414,7 @@ public class CalibrationWizard {
 
     /** Steps back one step and forgets what that step and every later step assigned. */
     public void back() {
-        if (index == 0) return;
+        if (index == 0 || fromSaved) return; // opened on the check: nothing before it was done here
         index--;
         resetStillness();
         sweptSince = -1;
