@@ -125,10 +125,13 @@ final class RoverInstruments {
         return Math.max(160, Math.min(360, picture.height * 0.25));
     }
 
-    /** Where each of the three boxes goes: in a row at the lower right, out of the picture's middle. {x, y, height} x 3. */
+    /**
+     * Where each of the three boxes goes: in a row at the lower right, out of the picture's middle, lifted 4 % off the
+     * bottom edge so the rover's health line (lower left, as long as it gets) runs under them. {x, y, height} x 3.
+     */
     static double[][] layout(Rectangle picture) {
         double h = boxHeight(picture), w = h * BOX_W / BOX_H, margin = Math.max(4, picture.height * 0.01);
-        double y = picture.y + picture.height - h - margin;
+        double y = picture.y + picture.height - h - Math.max(margin, picture.height * 0.04); // above the health line (lower left)
         double x = picture.x + picture.width - 3 * w - margin;
         return new double[][]{{x, y, h}, {x + w, y, h}, {x + 2 * w, y, h}};
     }

@@ -47,6 +47,26 @@ public final class RoverCamFiles {
     private String words;
     private boolean done, failed;
 
+    /** One per connection (round 3: the camera row went; the VIDEO menu's window and the link's sink share it). */
+    private static final java.util.Map<de.droiddrone.pc.rover.RoverDriving, RoverCamFiles> BY =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /** This connection's card files (made at the first ask). */
+    public static RoverCamFiles of(de.droiddrone.pc.rover.RoverDriving d) {
+        return d == null ? null : BY.computeIfAbsent(d, k -> new RoverCamFiles(k.port(), k.drive()::now));
+    }
+
+    /**
+     * For the link's ROVER_CAM sink (MainWindow): {@code link.setRoverCamSink(RoverCamFiles.sink(() -> roverDriving))} -
+     * each answer to the connection's files now.
+     */
+    public static java.util.function.Consumer<byte[]> sink(java.util.function.Supplier<de.droiddrone.pc.rover.RoverDriving> driving) {
+        return p -> {
+            RoverCamFiles f = of(driving.get());
+            if (f != null) f.onPacket(p);
+        };
+    }
+
     public RoverCamFiles(RoverLinkPort port, LongSupplier clock) {
         this.port = port;
         this.clock = clock;

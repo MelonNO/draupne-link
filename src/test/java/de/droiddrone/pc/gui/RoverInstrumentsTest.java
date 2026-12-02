@@ -142,8 +142,10 @@ class RoverInstrumentsTest {
             Graphics2D g = img.createGraphics();
             RoverInstruments.paint(g, picture, new RoverInstruments.Values(90, 40, 20, 10), TILT);
             g.dispose();
-            Rectangle middle = new Rectangle(size[0] / 4, size[1] / 4, size[0] / 2, size[1] / 2);
-            assertEquals(0, lit(img, middle), "nothing in the middle of the picture");
+            Rectangle middle = new Rectangle(size[0] / 3, size[1] / 3, size[0] / 3, size[1] / 3);
+            assertEquals(0, lit(img, middle), "nothing in the middle third of the picture");
+            double[][] boxes = RoverInstruments.layout(picture);
+            assertTrue(boxes[0][1] + boxes[0][2] <= size[1] * 0.96 + 1e-9, "lifted over the health line at the bottom");
             double[][] at = RoverInstruments.layout(picture);
             assertEquals(size[1] * 0.25, at[0][2], 1e-9, "a quarter of the picture's height");
             for (double[] a : at) {

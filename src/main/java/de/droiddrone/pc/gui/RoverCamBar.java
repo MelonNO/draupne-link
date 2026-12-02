@@ -126,7 +126,7 @@ final class RoverCamBar extends JPanel {
         if (d != controlFor) {
             controlFor = d;
             control = d.cam(); // the connection's one control, shared with the pad's camera buttons (RoverDriving)
-            files = new RoverCamFiles(d.port(), d.drive()::now);
+            files = RoverCamFiles.of(d); // the connection's, shared with the VIDEO menu's window
         }
         return control;
     }
@@ -195,7 +195,7 @@ final class RoverCamBar extends JPanel {
 
     /** A ROVER_CAM payload from the rover (the link's thread): to this connection's files. */
     void onRoverCam(byte[] payload) {
-        RoverCamFiles f = files;
+        RoverCamFiles f = RoverCamFiles.of(driving == null ? null : driving.get());
         if (f != null) f.onPacket(payload);
     }
 
