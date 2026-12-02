@@ -151,7 +151,10 @@ class RoverAutoGoHereTest {
             return true;
         }
 
+        final List<int[]> sets = new ArrayList<>();
+
         public boolean set(int item, int value) {
+            sets.add(new int[]{item, value});
             return true;
         }
 
@@ -255,12 +258,14 @@ class RoverAutoGoHereTest {
             s.openHome();
             assertTrue(s.box().texts().contains("59.89900, 10.70000"), s.box().texts().toString());
             s.box().clickGo();
+            s.tick(); // round 5: the diffs first (here already as asked), then the start
         });
         assertEquals(RoverRules.MODE_RTL, FcCommand.read(port.sent.get(0), port.sent.get(0).length).mode);
         onSwing(() -> {
             s.setHomeWay(RoverAutoUi.HomeWay.TRACK);
             s.openHome();
             s.box().clickGo();
+            s.tick();
         });
         assertEquals(RoverRules.MODE_SMART_RTL, FcCommand.read(port.sent.get(1), port.sent.get(1).length).mode);
         // a home point set from GO HERE's box, then HOME to it
@@ -275,6 +280,7 @@ class RoverAutoGoHereTest {
             s.openHome();
             assertTrue(s.box().texts().contains("59.90200, 10.70100"), s.box().texts().toString());
             s.box().clickGo();
+            s.tick();
         });
         assertEquals(2, port.sent.size());
         assertEquals(59.902, port.places.get(0)[0], 1e-9);
@@ -294,11 +300,16 @@ class RoverAutoGoHereTest {
         });
         RoverAutoUi s = strip[0];
         onSwing(() -> {
-            for (JMenuItem i : s.menuItems(59.901, 10.7)) { // round 3: the right-click's rover items, greyed
-                String t = i.getText();
-                boolean startsNothing = t.startsWith("SET HOME POINT") || t.startsWith("DRIVES");
-                assertEquals(startsNothing, i.isEnabled(), t);
-                if (!startsNothing) assertTrue(t.endsWith("(arm first)") || t.endsWith("none set"), t);
+            for (JMenuItem top : s.menuItems(59.901, 10.7)) { // round 3: the right-click's rover items, greyed (round 5: Home options)
+                List<JMenuItem> items = top instanceof javax.swing.JMenu m
+                        ? java.util.Arrays.stream(m.getMenuComponents()).filter(c -> c instanceof JMenuItem).map(c -> (JMenuItem) c).toList()
+                        : List.of(top);
+                for (JMenuItem i : items) {
+                    String t = i.getText();
+                    boolean startsNothing = t.startsWith("Set home point") || t.startsWith("DRIVES");
+                    assertEquals(startsNothing, i.isEnabled(), t);
+                    if (!startsNothing) assertTrue(t.endsWith("(arm first)"), t);
+                }
             }
             assertEquals("arm first", s.goHereWhyNot());
             assertTrue(s.goHere("RoverAlpha", 59.901, 10.7), "handled (a menu left open): nothing opened");

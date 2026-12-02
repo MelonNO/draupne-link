@@ -62,6 +62,11 @@ public interface AutoPort {
     /** One ROVER_SET (repeated until the rover answers). False: not sent. */
     boolean set(int item, int value);
 
+    /** The rover's newest answer to a ROVER_SET of this item that it refused, in words; null: none (or it took it). */
+    default String setRefused(int item) {
+        return null;
+    }
+
     /** The rover's answer to a command: MAVLink's command number, MAV_RESULT (0 accepted), when it came (clock ms). */
     record Ack(int command, int result, long at) {}
 

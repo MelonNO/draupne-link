@@ -94,6 +94,7 @@ final class RoverAutoBox extends JDialog {
             public void windowClosed(java.awt.event.WindowEvent e) {
                 closed = true;
                 look.stop();
+                if (onClose != null) onClose.run();
             }
         });
         look.start();
@@ -103,6 +104,33 @@ final class RoverAutoBox extends JDialog {
     void setGoText(String text) {
         goButton.setText(text);
         pack();
+    }
+
+    /**
+     * Round 5: a start that takes a while after GO (HOME's diffs first): while it works the box stays open and shows what
+     * it waits for; started - the box closes; not started - why, and GO again.
+     */
+    interface Progress {
+        boolean working();
+
+        boolean started();
+
+        String words();
+    }
+
+    private Progress progress;
+    /** The rover's self-driving limit, km/h (round 5: a slower speed asked is not called the limit); null: not known. */
+    private java.util.function.DoubleSupplier limit;
+
+    void setLimit(java.util.function.DoubleSupplier limit) {
+        this.limit = limit;
+    }
+    private boolean waiting;
+    private Runnable onClose;
+
+    void setProgress(Progress p, Runnable onClose) {
+        progress = p;
+        this.onClose = onClose;
     }
 
     /** A row of the caller's under the facts. */
@@ -121,6 +149,13 @@ final class RoverAutoBox extends JDialog {
     }
 
     void refresh() {
+        if (waiting && progress != null) {
+            if (progress.started()) {
+                close();
+                return;
+            }
+            if (!progress.working()) waiting = false; // not started: why, below, and GO again
+        }
         RoverAuto.Plan p = plans.get();
         shown = p;
         facts.removeAll();
@@ -133,11 +168,19 @@ final class RoverAutoBox extends JDialog {
             boolean route = p.kind() == RoverAuto.Kind.ROUTE; // round 3 (offscreen look): a route's words
             row(r++, route ? "FIRST POINT" : "TO", Double.isNaN(p.lat()) ? "not known here" : place(p.lat(), p.lon()), Theme.TEXT);
             row(r++, "DISTANCE", Double.isNaN(p.distanceM()) ? "?" : AutoCheck.distance(p.distanceM()) + (route ? " along the route" : " straight"), Theme.TEXT);
-            row(r++, "SPEED", "up to " + AutoCheck.kmh(p.speedKmh()) + " (self-driving limit)", Theme.TEXT);
+            boolean slower = limit != null && p.speedKmh() < limit.getAsDouble() - 1e-9; // round 5: HOME ROUTES' own speed
+            row(r++, "SPEED", "up to " + AutoCheck.kmh(p.speedKmh()) + (slower ? "" : " (self-driving limit)"), Theme.TEXT);
             row(r++, "DIFFS", p.outputs(), Theme.TEXT);
             for (String line : p.lines()) row(r++, "", line, Theme.MUTED);
             refusal.setText(p.refusal() == null ? " " : p.refusal());
             goButton.setEnabled(p.mayStart());
+            if (progress != null && (waiting || !progress.words().isEmpty()) && p.refusal() == null) {
+                refusal.setText(progress.words().isEmpty() ? " " : progress.words());
+                refusal.setForeground(waiting ? Theme.TEXT : Theme.BAD);
+                goButton.setEnabled(!waiting);
+            } else {
+                refusal.setForeground(Theme.BAD);
+            }
         }
         facts.revalidate();
         facts.repaint();
@@ -148,6 +191,11 @@ final class RoverAutoBox extends JDialog {
     private void pressGo() {
         RoverAuto.Plan p = plans.get();
         String why = go.apply(p);
+        if (why == null && progress != null && progress.working()) { // round 5: it works on; the box says on what
+            waiting = true;
+            refresh();
+            return;
+        }
         if (why == null) {
             close();
             return;
@@ -160,6 +208,7 @@ final class RoverAutoBox extends JDialog {
     void close() {
         closed = true;
         look.stop();
+        if (onClose != null) onClose.run();
         dispose();
     }
 
