@@ -67,14 +67,30 @@ public final class PiVideo implements AutoCloseable {
 
     /** Tests: ffmpeg made up (null: the real one). */
     PiVideo(RtspSource.Options options, PiVideoSender.PacketOut out, RtspSource.Starter starter) {
+        this(options, out, starter, false);
+    }
+
+    private PiVideo(RtspSource.Options options, PiVideoSender.PacketOut out, RtspSource.Starter starter, boolean external) {
         PiVideoSender.PacketOut counted = d -> {
             sent.add(d.length);
             out.send(d);
         };
         sender = new PiVideoSender(counted);
-        source = starter == null ? new RtspSource(options, this::fromCamera, sender::sourceRestarted)
+        source = external ? RtspSource.external(this::fromCamera)
+                : starter == null ? new RtspSource(options, this::fromCamera, sender::sourceRestarted)
                 : new RtspSource(options, this::fromCamera, sender::sourceRestarted, starter);
         smallOptions.ffmpeg = options.ffmpeg;
+    }
+
+    /**
+     * The video side for pictures made elsewhere (the virtual rover's drawn camera): they go in by
+     * {@code video.source().offer(au)}; the weak link's small stream and the observer tiles as for the real camera
+     * (ffmpeg: the re-encoder's; "ffmpeg" on the PATH, or the bundled one's path on the PC).
+     */
+    public static PiVideo external(PiVideoSender.PacketOut out, String ffmpeg) {
+        RtspSource.Options o = new RtspSource.Options();
+        if (ffmpeg != null && !ffmpeg.isBlank()) o.ffmpeg = ffmpeg;
+        return new PiVideo(o, out, null, true);
     }
 
     /** The small stream's ffmpeg and encoder (the Pi: its system ffmpeg, libx264 - the default). */
