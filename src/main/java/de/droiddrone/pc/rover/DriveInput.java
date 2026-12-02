@@ -154,6 +154,7 @@ public final class DriveInput {
         if (r.rearDiff()) toggle(RoverWire.REAR_DIFF);
         aim(r.yawRate(), r.pitchRate(), r.zoomRate(), r.lookForward(), now);
         armHint(!r.triggersReleased(), now);
+        throttleCancel(!r.triggersReleased());
         sets.poll(now);
         return frame(r.steeringUs(), r.throttleUs());
     }
@@ -732,7 +733,9 @@ public final class DriveInput {
         checkDriveMode(now);
         repeats(now);
         aim(r.yawRate(), r.pitchRate(), r.zoomRate(), false, now);
-        armHint(r.throttleUsable() && (!r.throttleCentred() || !RoverRules.throttleAtRest(r.throttleUs(), -1)), now);
+        boolean radioThrottle = r.throttleUsable() && (!r.throttleCentred() || !RoverRules.throttleAtRest(r.throttleUs(), -1));
+        armHint(radioThrottle, now);
+        throttleCancel(radioThrottle);
         sets.poll(now);
         return frame(r.steeringUs(), r.throttleUs());
     }
@@ -881,6 +884,23 @@ public final class DriveInput {
         limitAsked = to;
         showLimit(to, now);
         sets.request(RoverWire.SET_THROTTLE_LIMIT, to, now);
+    }
+
+    /** The vehicle's mode at the last poll (round 6: a self-driving action ended by the driver's throttle is said). */
+    private int modeWas = -1;
+
+    /**
+     * Round 6 (the pilot: "when in a automode, and the user presses either the brake or accelerator make the automode
+     * end" - the Pi's rule, builder H's): the rover was driving itself and is in HOLD now while the driver's throttle is
+     * not at rest - the OSD says CANCELLED (as for View's tap) and the log why.
+     */
+    private void throttleCancel(boolean throttleOut) {
+        int m = port.mode();
+        if (throttleOut && RoverRules.isSelfDriving(modeWas) && m == RoverRules.MODE_HOLD) {
+            note("CANCELLED");
+            port.event(source + ": the throttle ended the self-driving (HOLD).");
+        }
+        if (m >= 0) modeWas = m;
     }
 
     /** Round 4: the throttle limit's step on the pad's D-pad (left down, right up), percent. */
