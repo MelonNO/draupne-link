@@ -448,4 +448,67 @@ class RoverDriveSitlTest {
             return Float.NaN;
         }
     }
+    /**
+     * The pilot's rule (round 4): a link cut while driving puts the rover in HOLD; the link back with the sticks centred
+     * gives it back to the driver (MANUAL) within about a second, the wheels still; with the trigger held through the
+     * cut it stays in HOLD - no motion - until released, and moves only on a fresh press.
+     */
+    @Test
+    void theDriverGetsTheRoverBackAfterALinkCut() throws Exception {
+        Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
+        PcConfig config = PcConfig.defaults();
+        RoverSitl sitl = start(List.of());
+        de.droiddrone.rover.pi.RoverPi pi = null;
+        try (sitl) {
+            pi = new de.droiddrone.rover.pi.RoverPi(options(config, sitl), FcWires.open(options(config, sitl).fc)).start();
+            backToDriver(config, sitl, pi);
+        } finally {
+            if (pi != null) pi.close();
+            RoverSpeedExperiments.release(sitl.instance);
+        }
+    }
+
+    private void backToDriver(PcConfig config, RoverSitl sitl, de.droiddrone.rover.pi.RoverPi pi) throws Exception {
+        try (Pc pc = new Pc(config, pi)) {
+            armAndGps(sitl, pc);
+            until(() -> mode == RoverRules.MODE_MANUAL, 3000, "armed in HOLD, centred: MANUAL by the Pi itself");
+            // 1. driving, the link cut 2 s, back centred
+            pc.frame = frame(1500, 1700, 2000);
+            until(() -> speed > 1.5, 8000, "driving");
+            long cut = now();
+            pc.frame = null; // the frames stop (the PC's link stays: a cut of the stick frames)
+            until(() -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
+            say(String.format("cut while driving: HOLD after %d ms", now() - cut));
+            while (now() - cut < 2000) Thread.sleep(20);
+            until(() -> speed < 0.2, 20_000, "stopped in HOLD");
+            long back = now();
+            pc.frame = frame(1500, 1500, 2000);
+            until(() -> mode == RoverRules.MODE_MANUAL, 3000, "the driver's again");
+            long backMs = now() - back;
+            double still = maxSpeed(2000);
+            say(String.format("link back centred: MANUAL after %d ms, the wheels still (max %.2f m/s over 2 s)", backMs, still));
+            assertTrue(backMs < 1500, "within about a second: " + backMs);
+            assertTrue(still < 0.2, "still: " + still);
+            // 2. the trigger held through the cut: no motion until released and pressed again
+            pc.frame = frame(1500, 1700, 2000);
+            until(() -> speed > 1.5, 8000, "driving again");
+            pc.frame = null;
+            until(() -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
+            Thread.sleep(2000);
+            until(() -> speed < 0.2, 20_000, "stopped");
+            pc.frame = frame(1500, 1700, 2000); // back with the trigger still held
+            double held = maxSpeed(3000);
+            say(String.format("link back with the trigger held: mode %s, max %.2f m/s over 3 s", RoverRules.modeName(mode), held));
+            assertEquals(RoverRules.MODE_HOLD, mode, "stays in HOLD while the trigger is held");
+            assertTrue(held < 0.2, "no motion: " + held);
+            pc.frame = frame(1500, 1500, 2000); // released
+            until(() -> mode == RoverRules.MODE_MANUAL, 3000, "MANUAL once released");
+            double released = maxSpeed(1500);
+            assertTrue(released < 0.2, "still after the release: " + released);
+            pc.frame = frame(1500, 1700, 2000); // pressed again
+            until(() -> speed > 1.0, 8000, "a fresh press drives");
+            say(String.format("released: MANUAL, still (%.2f m/s); a fresh press drives", released));
+            pc.frame = frame(1500, 1500, 2000);
+        }
+    }
 }
