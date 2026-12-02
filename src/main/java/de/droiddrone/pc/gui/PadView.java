@@ -25,15 +25,17 @@ import java.awt.geom.RoundRectangle2D;
  */
 class PadView extends JComponent {
     /**
-     * What each control does on a rover - round 4's table (ROUND4 1: the coordinator's default until the pilot answers on
-     * the D-pad; this one table changes with it): no gear and no pad menu any more.
+     * What each control does on a rover - the pilot's final round-4 answers: the D-pad's left / right the throttle limit
+     * down / up, up / down the camera forward / backward; the left-stick click MANUAL / SPEED, the right-stick click REC;
+     * Y PHOTO; MENU held 1 s arms / disarms (locked: the first hold unlocks); VIEW tapped cancels self-driving, held 2 s
+     * while disarmed LOCKs; no STOP / GO for the driver, no gear, no pad menu.
      */
     static final String[][] WORDS = {
             {"RT", "forward"}, {"LT", "reverse"}, {"LS", "steer"}, {"RS", "camera"}, {"LB / RB", "zoom"},
             {"A", "lights"}, {"X", "front diff"}, {"B", "rear diff"}, {"Y", "PHOTO"},
-            {"MENU", "hold 1 s: unlock / arm / disarm; tap: GO"}, {"VIEW", "STOP; hold 2 s: disarm / lock"},
-            {"D-PAD UP", "throttle limit up"}, {"D-PAD DOWN", "throttle limit down"}, {"D-PAD LEFT", "LOOK FORWARD"},
-            {"D-PAD RIGHT", "LOOK BACK"}, {"LS CLICK", "MANUAL / SPEED"}};
+            {"MENU", "hold 1 s: arm / disarm (first: unlock)"}, {"VIEW", "tap: cancel self-driving; hold 2 s: LOCK"},
+            {"D-PAD UP", "camera forward"}, {"D-PAD DOWN", "camera backward"}, {"D-PAD LEFT", "throttle limit down"},
+            {"D-PAD RIGHT", "throttle limit up"}, {"LS CLICK", "MANUAL / SPEED"}, {"RS CLICK", "REC"}};
 
     private volatile PadState state;
     private volatile PadModel model;
