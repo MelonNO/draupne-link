@@ -35,18 +35,17 @@ class RefusalLogTest {
         }
     }
 
+    /** Round 3: no trigger step - an untrusted trigger gives no throttle, silently, and ARM goes. */
     @Test
-    void untrustedTriggersSayWhatToDoOnScreenAndInTheLogOncePerPress() {
+    void untrustedTriggersAskNothingAndGiveNoThrottle() {
         says(DriveModeTest.state(false, false, true));
         PadState untrusted = PadState.rest().with(LEFT_TRIGGER, 0f).with(RIGHT_TRIGGER, 0f); // a driver's 0 until used
         hold(untrusted, 100);
-        hold(untrusted.press(MENU, true), 1500);
-        assertEquals("ARM refused: press and release both triggers once", drive.note(now));
-        assertEquals(1, count("Pad: ARM refused - press and release both triggers once."), port.events.toString());
-        hold(untrusted, 100);
-        hold(untrusted.press(MENU, true), 500); // a second press: a second line
-        assertEquals(2, count("Pad: ARM refused - press and release both triggers once."));
-        hold(PadState.rest(), 200); // both released
+        assertEquals(1500, drive.tick(mapper.next(untrusted, now)).length > 3 ? drive.throttleUs() : -1, "no throttle from them");
+        hold(untrusted.press(MENU, true), 1100);
+        assertTrue(drive.armOn(), "ARM: no trigger step");
+        assertTrue(port.events.stream().noneMatch(e -> e.contains("refused")), port.events.toString());
+        hold(PadState.rest(), 200); // both released: logged once
         hold(PadState.rest(), 200);
         assertEquals(1, count("Pad: triggers seen released."));
     }
@@ -80,15 +79,15 @@ class RefusalLogTest {
     }
 
     @Test
-    void aPadBackSaysSo() {
+    void aPadBackAsksNothing() {
         says(DriveModeTest.state(false, false, true));
         hold(PadState.rest(), 100);
         drive.tick(null); // lost
         mapper.lost();
         PadState untrusted = PadState.rest().with(LEFT_TRIGGER, 0f).with(RIGHT_TRIGGER, 0f);
         hold(untrusted, 50);
-        assertEquals(DriveInput.PAD_BACK, drive.note(now));
-        assertEquals(1, count("Pad: pad is back: press and release both triggers once."));
+        assertNull(drive.note(now), "round 3: silent");
+        assertEquals(1500, drive.throttleUs());
     }
 
     @Test

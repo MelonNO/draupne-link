@@ -150,15 +150,15 @@ class RoverReviewTest {
     }
 
     @Test
-    void a2_noArmOrGoBeforeTheTriggersAreTrusted() {
+    void a2_untrustedTriggersGiveNoThrottleAndAskNoStep() {
+        // round 3 (the pilot: "not trigger button needed"): the A2 rule stays, silently - an untrusted trigger gives no
+        // throttle (a2_untrustedTriggersGiveACentredThrottle) - but asks no step: ARM goes with the sticks at rest
         drive.onRoverState(state(false));
         PadState zeros = PadState.rest().with(LEFT_TRIGGER, 0f).with(RIGHT_TRIGGER, 0f);
         short[] f = hold(zeros.press(MENU, true), 1500);
-        assertEquals(1500, f[3]);
-        assertFalse(drive.armOn(), "no ARM with the triggers not trusted");
-        assertEquals("ARM refused: " + DriveInput.TRIGGERS_FIRST, drive.note(now));
-        assertFalse(drive.triggersUsable());
-        assertFalse(drive.sticksCentred(), "no GO from the screen either");
+        assertEquals(1500, f[3], "no throttle from the untrusted triggers");
+        assertTrue(drive.armOn(), "no trigger step before arming");
+        assertTrue(drive.sticksCentred(), "at rest as far as the rover can tell");
     }
 
     /** A2: one physical pad - a second of the same kind is never read as it; the first gone, the next is taken afresh. */

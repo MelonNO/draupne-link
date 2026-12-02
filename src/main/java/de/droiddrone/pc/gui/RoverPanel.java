@@ -453,7 +453,7 @@ final class RoverPanel extends JPanel {
         watchFocus(w);
         java.awt.Component f = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
         boolean typing = f instanceof javax.swing.text.JTextComponent t && t.isEditable();
-        return handleKey(k, e.getID(), e.getKeyCode(), e.getModifiersEx(), e.getKeyChar(), typing, d.drive().now());
+        return handleKey(k, d.menu(), e.getID(), e.getKeyCode(), e.getModifiersEx(), e.getKeyChar(), typing, d.drive().now());
     }
 
     /**
@@ -462,6 +462,36 @@ final class RoverPanel extends JPanel {
      * @return true when the event is the rover's (nothing else gets it)
      */
     static boolean handleKey(KeyDrive k, int id, int code, int modifiersEx, char ch, boolean typing, long now) {
+        return handleKey(k, null, id, code, modifiersEx, ch, typing, now);
+    }
+
+    /**
+     * Round 3: with the pad menu - M opens or closes it (KEYS on), and while it is open the arrows move and turn and Enter
+     * acts in it (they neither aim the camera nor arm then).
+     */
+    static boolean handleKey(KeyDrive k, de.droiddrone.pc.rover.PadMenu menu, int id, int code, int modifiersEx, char ch,
+                             boolean typing, long now) {
+        if (menu != null && !typing && id == java.awt.event.KeyEvent.KEY_PRESSED && modifiersEx == 0) {
+            if (code == java.awt.event.KeyEvent.VK_M) {
+                menu.toggle(now);
+                return true;
+            }
+            if (menu.isOpen()) {
+                int dir = switch (code) {
+                    case java.awt.event.KeyEvent.VK_UP -> -2;
+                    case java.awt.event.KeyEvent.VK_DOWN -> 2;
+                    case java.awt.event.KeyEvent.VK_LEFT -> -1;
+                    case java.awt.event.KeyEvent.VK_RIGHT -> 1;
+                    case java.awt.event.KeyEvent.VK_ENTER -> 0;
+                    default -> 99;
+                };
+                if (dir != 99 && menu.key(dir, now)) return true;
+            }
+        }
+        if (menu != null && menu.isOpen() && (code == java.awt.event.KeyEvent.VK_M || code == java.awt.event.KeyEvent.VK_UP
+                || code == java.awt.event.KeyEvent.VK_DOWN || code == java.awt.event.KeyEvent.VK_LEFT
+                || code == java.awt.event.KeyEvent.VK_RIGHT || code == java.awt.event.KeyEvent.VK_ENTER)
+                && id != java.awt.event.KeyEvent.KEY_RELEASED) return !typing;
         boolean space = code == java.awt.event.KeyEvent.VK_SPACE || id == java.awt.event.KeyEvent.KEY_TYPED && ch == ' ';
         if (space) {
             // R4-9: Space is STOP whenever KEYS is on and this window has the focus - also in a text field, with Ctrl or Alt
@@ -596,7 +626,7 @@ final class RoverPanel extends JPanel {
         if (d.using() == RoverDriving.Use.KEYS && k.doubt() != null && alarm == null && refused == null && !k.anyDown()
                 && in.note(now) == null) text = "Keys released: " + k.doubt();
         status.setText(text);
-        status.setForeground(alarm != null || refused != null ? Theme.BAD : !in.triggersUsable() || DriveInput.PAD_BACK.equals(in.note(now)) ? Theme.WARN : Theme.MUTED);
+        status.setForeground(alarm != null || refused != null ? Theme.BAD : !in.triggersUsable() ? Theme.WARN : Theme.MUTED);
     }
 
     /**
