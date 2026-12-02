@@ -218,7 +218,7 @@ class DriveInputTest {
         s.aux[RoverWire.REAR_DIFF] = RoverWire.POS_BETWEEN;
         drive.onRoverState(s);
         port.sets.clear();
-        tick(PadState.rest().press(A, true));
+        tick(PadState.rest().press(Y, true));
         assertEquals(1, port.sets.size());
         assertEquals(RoverWire.LIGHTS, port.sets.get(0).item);
         assertEquals(0, port.sets.get(0).value, "lights on: asks for off");
@@ -241,8 +241,8 @@ class DriveInputTest {
         answered.lastSetSeq = rear.seq;
         drive.onRoverState(answered);
         int before = port.sets.size();
-        tick(PadState.rest().press(Y, true));
-        assertEquals(before, port.sets.size(), "round 4: Y is PHOTO (the camera's) - no output asked, no gear");
+        tick(PadState.rest().press(A, true));
+        assertEquals(before, port.sets.size(), "round 5: A is TRACK (the camera's) - no output asked, no gear");
         assertFalse(drive.toggle(RoverWire.GEAR), "the gear's output is no more");
     }
 
@@ -256,7 +256,7 @@ class DriveInputTest {
         for (int i = 0; i < RoverWire.AUX_COUNT; i++) s.aux[i] = RoverWire.POS_UNKNOWN;
         drive.onRoverState(s);
         port.sets.clear();
-        tick(PadState.rest().press(A, true));
+        tick(PadState.rest().press(Y, true));
         assertEquals(1, port.sets.size());
         assertEquals(RoverWire.LIGHTS, port.sets.get(0).item);
         assertEquals(1, port.sets.get(0).value, "unknown lights: ON");
@@ -268,25 +268,25 @@ class DriveInputTest {
         int before = port.sets.size();
         tick(PadState.rest().press(X, true));
         tick(PadState.rest().press(B, true));
-        tick(PadState.rest().press(Y, true));
+        tick(PadState.rest().press(A, true));
         assertEquals(before, port.sets.size(), "unknown diffs and gear: nothing asked");
         RoverWire.State between = state(false, false);
         between.aux[RoverWire.LIGHTS] = RoverWire.POS_BETWEEN;
         drive.onRoverState(between);
         tick(PadState.rest());
-        tick(PadState.rest().press(A, true));
+        tick(PadState.rest().press(Y, true));
         assertEquals(0, port.sets.get(port.sets.size() - 1).value, "between: still the off end");
     }
 
     @Test
     void outputButtonsDoNothingWithoutAFreshState() {
-        tick(PadState.rest().press(A, true));
+        tick(PadState.rest().press(Y, true));
         assertTrue(port.sets.isEmpty());
         drive.onRoverState(state(false, false));
         tick(PadState.rest());
         port.sets.clear();
         now += DriveInput.STATE_FRESH_MS + 1;
-        tick(PadState.rest().press(A, true));
+        tick(PadState.rest().press(Y, true));
         assertTrue(port.sets.isEmpty(), "an old state says nothing");
     }
 

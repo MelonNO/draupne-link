@@ -501,10 +501,10 @@ public final class RoverStandRun implements AutoCloseable {
             case "rear" -> RoverWire.REAR_DIFF;
             default -> RoverWire.LIGHTS;
         };
-        int button = switch (name) {
-            case "front" -> PadState.X;
-            case "rear" -> PadState.B;
-            default -> PadState.A;
+        int button = switch (name) { // the pad's one table (round 5: Y the lights)
+            case "front" -> de.droiddrone.pc.rover.PadButtons.button(de.droiddrone.pc.rover.PadButtons.Act.FRONT_DIFF);
+            case "rear" -> de.droiddrone.pc.rover.PadButtons.button(de.droiddrone.pc.rover.PadButtons.Act.REAR_DIFF);
+            default -> de.droiddrone.pc.rover.PadButtons.button(de.droiddrone.pc.rover.PadButtons.Act.LIGHTS);
         };
         int want = "on".equals(arg) ? RoverWire.POS_ON : RoverWire.POS_OFF;
         RoverWire.State s = state;
