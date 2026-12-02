@@ -217,7 +217,7 @@ class FlightSummaryTest {
         assertEquals("0:00", s.armedText(), "the track never says armed");
         assertTrue(Double.isNaN(s.furthestM), "no take-off seen");
         assertEquals(FlightSummary.AltitudeKind.PHONE_GPS, s.maxAltKind, "the phone's GPS made this track");
-        assertEquals("MAX PHONE GPS ALT", s.maxAltLabel());
+        assertEquals("MAX DEVICE GPS ALT", s.maxAltLabel());
         assertEquals("90 M", s.maxAltText());
     }
 
