@@ -68,7 +68,11 @@ public final class RoverWire {
 
     public static final int RESULT_NONE = 0, RESULT_DONE = 1, RESULT_REFUSED_SPEED = 2, RESULT_REFUSED_LOCKED = 3,
             RESULT_NO_FC = 4, RESULT_DID_NOT_MOVE = 5, RESULT_REFUSED_ARMED = 6, RESULT_UNKNOWN_ITEM = 7,
-            RESULT_WORKING = 8;
+            RESULT_WORKING = 8,
+            /** Not in this mode: a diff or the gear while the rover drives itself, a limit the mode forbids ... */
+            RESULT_REFUSED_MODE = 9,
+            /** The value is outside what the item takes. */
+            RESULT_BAD_VALUE = 10;
 
     // ------------------------------------------------------------------ ROVER_STATE flags
     /** The Pi's lock is on: no stick, arm, mode or output command goes to the Pixhawk. */
