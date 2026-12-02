@@ -10,9 +10,10 @@ import java.util.function.LongSupplier;
 
 /**
  * The rover camera's buttons, one per connection (the screen's row and the pad's buttons both call in): LOOK BACK as a
- * ROVER_AIM (the Pi's GimbalControl turns as far as the mount turns), the pilot's switches and PHOTO / REC as ROVER_SET
- * items of {@link RoverCamWire}, sent and repeated by the connection's {@link RoverSets}; and the words for what the
- * camera REPORTS (the Pi's camera entry in ROVER_STATE), never for what was asked. Thread-safe; nothing blocks.
+ * ROVER_AIM (the Pi's GimbalControl turns as far as the mount turns), the pilot's switches and FOCUS as ROVER_SET items
+ * of {@link RoverCamWire}, sent and repeated by the connection's {@link RoverSets}; and the words for what the camera
+ * REPORTS (the Pi's camera entry in ROVER_STATE), never for what was asked. Thread-safe; nothing blocks.
+ * Round 5 (the pilot): no PHOTO and no REC button any more - recording is only REC WHEN ARMED.
  */
 public final class RoverCamControl {
     /** A photo's or recording's answer is shown this long. */
@@ -21,16 +22,14 @@ public final class RoverCamControl {
     private final RoverLinkPort port;
     private final RoverSets sets;
     private final LongSupplier clock;
-    private int seenPhotoAnswers = -1, seenRecordAnswers = -1;
-    private String photoWords, recordWords;
-    private long photoWordsAt, recordWordsAt;
-    private boolean photoAsked, recordAsked;
+    private int seenPhotoAnswers = -1, seenRecordAnswers = -1, seenFocusAnswers = -1;
+    private String photoWords, recordWords, focusWords;
+    private long photoWordsAt, recordWordsAt, focusWordsAt;
+    private boolean photoAsked, recordAsked, focusAsked;
     /** The camera entry last seen (for REC by hand without one given). */
     private RoverCamWire.State lastCam;
-    /** The newest photo answer for the OSD's flash: when (clock ms; MIN: none), good or not, the count then. */
-    private long flashAt = Long.MIN_VALUE / 2;
-    private boolean flashGood;
-    private int flashCount = RoverCamWire.UNKNOWN;
+    /** The last FOCUS press (clock ms; MIN: none, or its refusal came). */
+    private long focusAt = Long.MIN_VALUE / 2;
 
     public RoverCamControl(RoverLinkPort port, RoverSets sets, LongSupplier clock) {
         this.port = port;
@@ -69,10 +68,34 @@ public final class RoverCamControl {
         return port.send(RoverWire.ROVER_AIM, a.encode());
     }
 
+    /** FOCUS is on the picture this long after the press (round 5: "a short FOCUS"). */
+    public static final long FOCUS_SHOWN_MS = 1500;
+
+    /**
+     * FOCUS (round 5, the pad's right-stick click): the camera focuses automatically at the picture's centre (the Pi's
+     * MAV_CMD_SET_CAMERA_FOCUS, FOCUS_TYPE_AUTO). It moves only the lens.
+     */
+    public void focus() {
+        long now = clock.getAsLong();
+        synchronized (this) {
+            focusAsked = true;
+            focusAt = now;
+        }
+        sets.request(RoverCamWire.SET_FOCUS, 1, now);
+    }
+
+    /** The short FOCUS on the picture: within {@link #FOCUS_SHOWN_MS} of the press, unless its refusal came. */
+    public synchronized boolean focusing(long now) {
+        return now - focusAt <= FOCUS_SHOWN_MS;
+    }
+
     /**
      * REC by hand (round 4: the pad's right-stick click): stops a recording the camera says it makes, else starts one.
      * @param cam the rover's camera entry now (null: the last one seen by {@link #onState})
+     * @deprecated round 5: no REC button (the right-stick click is FOCUS); goes once builder G's pad table no longer
+     * calls it
      */
+    @Deprecated
     public void toggleRecord(RoverCamWire.State cam) {
         RoverCamWire.State c = cam;
         if (c == null) {
@@ -83,7 +106,11 @@ public final class RoverCamControl {
         record(!recording(c));
     }
 
-    /** PHOTO: one photo on the camera's card. */
+    /**
+     * PHOTO: one photo on the camera's card.
+     * @deprecated round 5: PHOTO goes from the PC (Y is the lights); goes once builder G's pad table no longer calls it
+     */
+    @Deprecated
     public void photo() {
         synchronized (this) {
             photoAsked = true;
@@ -126,10 +153,13 @@ public final class RoverCamControl {
         if (seenPhotoAnswers >= 0 && c.photoAnswers != seenPhotoAnswers && photoAsked) {
             photoWords = photoWords(c.photoResult);
             photoWordsAt = now;
-            flashAt = now;
-            flashGood = c.photoResult == 0;
-            flashCount = c.images;
         }
+        if (seenFocusAnswers >= 0 && c.focusAnswers != seenFocusAnswers && focusAsked) {
+            focusWords = c.focusResult == 0 ? null : focusAnswerWords(c.focusResult); // accepted: FOCUS says enough
+            focusWordsAt = now;
+            if (focusWords != null) focusAt = Long.MIN_VALUE / 2;
+        }
+        seenFocusAnswers = c.focusAnswers;
         if (seenRecordAnswers >= 0 && c.recordAnswers != seenRecordAnswers && recordAsked) {
             recordWords = recordAnswerWords(c.recordResult);
             recordWordsAt = now;
@@ -138,22 +168,19 @@ public final class RoverCamControl {
         seenRecordAnswers = c.recordAnswers;
     }
 
-    /** The OSD's PHOTO flash this long after a photo's answer. */
-    public static final long PHOTO_FLASH_MS = 2000;
-
-    /** The PHOTO flash: the newest photo answer of this PC's within {@link #PHOTO_FLASH_MS}, else null. */
-    public record Flash(boolean good, int count) {}
-
-    public synchronized Flash photoFlash(long now) {
-        return now - flashAt <= PHOTO_FLASH_MS ? new Flash(flashGood, flashCount) : null;
-    }
-
-    /** The newest photo or recording answer in words while it is new, else null. */
+    /** The newest photo, recording or focus answer in words while it is new, else null. */
     public synchronized String answer(long now) {
-        String p = photoWords != null && now - photoWordsAt <= ANSWER_SHOWN_MS ? photoWords : null;
-        String r = recordWords != null && now - recordWordsAt <= ANSWER_SHOWN_MS ? recordWords : null;
-        if (p != null && r != null) return photoWordsAt >= recordWordsAt ? p : r;
-        return p != null ? p : r;
+        String best = null;
+        long bestAt = Long.MIN_VALUE;
+        String[] words = {photoWords, recordWords, focusWords};
+        long[] at = {photoWordsAt, recordWordsAt, focusWordsAt};
+        for (int i = 0; i < words.length; i++) {
+            if (words[i] != null && now - at[i] <= ANSWER_SHOWN_MS && at[i] >= bestAt) {
+                best = words[i];
+                bestAt = at[i];
+            }
+        }
+        return best;
     }
 
     /** The answer is bad news (shown red). */
@@ -173,6 +200,18 @@ public final class RoverCamControl {
             case RoverCamWire.RESULT_NOT_SENT -> "PHOTO NOT SENT (LOCKED OR NO PIXHAWK)";
             case RoverCamWire.RESULT_NO_ANSWER -> "PHOTO: NO ANSWER";
             default -> "PHOTO: " + result;
+        };
+    }
+
+    /** A focus command's answer when it is not "accepted" (ArduPilot's SetFocusResult is a MAV_RESULT). */
+    static String focusAnswerWords(int result) {
+        return switch (result) {
+            case 1 -> "FOCUS: CAMERA BUSY";
+            case 2, 3 -> "FOCUS: NOT SUPPORTED";
+            case 4 -> "FOCUS FAILED";
+            case RoverCamWire.RESULT_NOT_SENT -> "FOCUS NOT SENT";
+            case RoverCamWire.RESULT_NO_ANSWER -> "FOCUS: NO ANSWER";
+            default -> "FOCUS: " + result;
         };
     }
 

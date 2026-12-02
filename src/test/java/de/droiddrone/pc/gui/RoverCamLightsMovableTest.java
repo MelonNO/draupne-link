@@ -48,9 +48,9 @@ class RoverCamLightsMovableTest {
         assertTrue(new Rectangle2D.Double(0, 0, 1280, 720).contains(b));
         BufferedImage img = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = img.createGraphics();
-        List<String> drawn = RoverCamUi.paintLightsAt(g, b, recording(), new RoverCamControl.Flash(true, 4), null, 20);
+        List<String> drawn = RoverCamUi.paintLightsAt(g, b, recording(), true, null, 20);
         g.dispose();
-        assertEquals(List.of("REC 01:23", "PHOTO 4", "2.0 x"), drawn);
+        assertEquals(List.of("REC 01:23", "FOCUS", "2.0 x"), drawn);
         assertTrue(lit(img, b) > 2000, "drawn at its new place");
         assertEquals(0, lit(img, RoverCamUi.lightsStandardBox(picture)), "not at the old one");
     }
@@ -88,10 +88,10 @@ class RoverCamLightsMovableTest {
             g.fillRect(0, 0, size[0], size[1]);
             OsdLayout l = OsdLayout.defaults().with(lights(), new OsdLayout.Placement(true, 0.4, 0.85, OsdLayout.SIZE_LARGE));
             Rectangle2D large = RoverOsdItems.box(picture, lights(), l.get(lights()));
-            RoverCamUi.paintLightsAt(g, large, recording(), new RoverCamControl.Flash(false, 3), "PHOTO FAILED", 35);
+            RoverCamUi.paintLightsAt(g, large, recording(), false, "FOCUS FAILED", 35);
             l = OsdLayout.defaults().with(lights(), new OsdLayout.Placement(true, 0.03, 0.4, OsdLayout.SIZE_SMALL));
-            RoverCamUi.paintLightsAt(g, RoverOsdItems.box(picture, lights(), l.get(lights())), recording(), new RoverCamControl.Flash(true, 12), null, 0);
-            RoverCamUi.paintLightsAt(g, RoverCamUi.lightsStandardBox(picture), recording(), null, null, 25);
+            RoverCamUi.paintLightsAt(g, RoverOsdItems.box(picture, lights(), l.get(lights())), recording(), true, null, 0);
+            RoverCamUi.paintLightsAt(g, RoverCamUi.lightsStandardBox(picture), recording(), false, null, 25);
             g.dispose();
             ImageIO.write(img, "png", dir.resolve("L-lights-moved-sized-" + size[0] + "x" + size[1] + ".png").toFile());
         }

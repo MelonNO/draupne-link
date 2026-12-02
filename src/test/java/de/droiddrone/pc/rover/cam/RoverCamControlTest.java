@@ -1,6 +1,5 @@
 package de.droiddrone.pc.rover.cam;
 
-import de.droiddrone.pc.rover.PadState;
 import de.droiddrone.pc.rover.RoverLinkPort;
 import de.droiddrone.pc.rover.RoverSets;
 import de.droiddrone.rover.RoverCamWire;
@@ -158,22 +157,5 @@ class RoverCamControlTest {
         assertEquals(0, stop.value, "recording: stop");
         port.ground = false;
         assertFalse(c.lookForward(), "a drone: nothing");
-    }
-
-    @Test
-    void thePadsPhotoAndLookBackOnThePress() {
-        RoverCamPad pad = new RoverCamPad();
-        PadState rest = PadState.rest();
-        assertEquals(new RoverCamPad.Presses(false, false), pad.next(rest));
-        PadState up = rest.press(PadState.DPAD_RIGHT, true);
-        assertEquals(new RoverCamPad.Presses(true, false), pad.next(up));
-        assertEquals(new RoverCamPad.Presses(false, false), pad.next(up), "held: once");
-        pad.next(rest);
-        pad.apply(rest.press(PadState.DPAD_DOWN, true), c);
-        assertEquals(1, port.aims.size());
-        assertTrue(port.aims.get(0).lookBack);
-        pad.apply(rest.press(PadState.DPAD_RIGHT, true), c);
-        assertEquals(RoverCamWire.SET_PHOTO, port.sets.get(port.sets.size() - 1).item);
-        pad.apply(rest, null); // no rover: nothing
     }
 }
