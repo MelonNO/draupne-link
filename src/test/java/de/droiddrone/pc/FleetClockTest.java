@@ -18,7 +18,7 @@ class FleetClockTest {
     static final String[] FILES = {
             "gui/FleetOps.java", "air/GroupLink.java", "route/RouteSender.java", "setup/ardu/MavSession.java",
             "setup/ardu/ArduBenchCheck.java", "setup/ardu/ArduDfuFlow.java", "setup/ardu/ArduFirmwareFlow.java",
-            "setup/ardu/ArduUsb.java", "setup/ardu/ArduLogs.java"};
+            "setup/ardu/ArduUsb.java"};
 
     @Test
     void fleetTimingIsMonotonic() throws Exception {

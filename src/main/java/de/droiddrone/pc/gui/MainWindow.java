@@ -1751,7 +1751,6 @@ public class MainWindow extends JFrame {
             addMenuItem(menu, "Rover keys: " + (rd.keys().on() ? "ON" : "OFF"), "Drive with the keyboard (W/S, A/D, M the menu)",
                     () -> rd.keys().on(!rd.keys().on(), rd.drive().now()));
         }
-        addMenuItem(menu, "ArduPilot flight logs", "After landing: the drone's own log", () -> ArduLogsDialog.open(this)); // fleet AP-10
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));
             // fleet PRD TO-5: the tour's ArduPilot and fleet steps on their own
@@ -7564,11 +7563,6 @@ public class MainWindow extends JFrame {
     String flownArduName() {
         de.droiddrone.pc.ControlLink l = flownLink();
         return l == null || l.getFcInfo() == null || l.getFcInfo().getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT ? null : flownName;
-    }
-
-    /** Fleet: the name of the phone this PC flies (a real one), or null. */
-    String flownPhoneName() {
-        return fcPhone;
     }
 
     /** Fleet AP-12: GO LOOK - the ArduPilot drone this PC flies goes to the alert's ground point and looks at it. */

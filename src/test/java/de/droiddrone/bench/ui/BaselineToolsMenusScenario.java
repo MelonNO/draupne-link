@@ -236,15 +236,7 @@ class BaselineToolsMenusScenario {
             ui.click(in(ui, names, "CLOSE"));
             ui.until("NAME MAP closed", 5000, () -> !names.isShowing());
 
-            // SETUP: ARDUPILOT FLIGHT LOGS, MISSION PLANNER BRIDGE - no ArduPilot drone
-            ui.click(row(rig, "SETUP", "ARDUPILOT FLIGHT LOGS"));
-            ui.until("the ArduPilot flight logs window", 5000, () -> ui.window("ArduPilot flight logs") != null);
-            Window logs = ui.window("ArduPilot flight logs");
-            rig.check(within(15_000, () -> ui.sees("No landed ArduPilot drone on the link, and none on USB.")), "ARDUPILOT FLIGHT LOGS says it has no ArduPilot drone");
-            rig.check(!enabled(in(ui, logs, "DOWNLOAD")), "DOWNLOAD is greyed");
-            ui.shot("ARDUPILOT FLIGHT LOGS without a drone");
-            ui.closeWindow(logs);
-            ui.until("the logs window closed", 5000, () -> !logs.isShowing());
+            // SETUP: MISSION PLANNER BRIDGE - no ArduPilot drone (round 4: ARDUPILOT FLIGHT LOGS removed, the pilot's order)
             JMenuItem bridge = row(rig, "SETUP", "MISSION PLANNER BRIDGE");
             rig.check(Ui.textOf(bridge).contains("Off: tune ArduPilot over the link"), "MISSION PLANNER BRIDGE says it is off: " + Ui.edt(() -> Ui.textOf(bridge)));
             ui.click(bridge);
