@@ -650,8 +650,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
 
     /** The link-loss drive back may start: unlocked, a position, both diffs and the gear at an end (no move under way), the speed limit on the Pixhawk. */
     boolean canDriveBack(long now) {
-        boolean ok = !lock.locked() && positionOk() && outputsAtEnds(now) && speedOnPixhawk();
-        if (!ok) logLine("link lost: NOT driving back (" + (lock.locked() ? "LOCKED" : !positionOk() ? "no GPS position"
+        boolean ok = fc.armed() && !lock.locked() && positionOk() && outputsAtEnds(now) && speedOnPixhawk();
+        if (!ok) logLine("link lost: NOT driving back (" + (!fc.armed() ? "not ARMED" : lock.locked() ? "LOCKED" : !positionOk() ? "no GPS position"
                 : !outputsAtEnds(now) ? "a diff or the gear not at an end" : "the speed limit not on the Pixhawk") + "): it stays in HOLD");
         return ok;
     }
@@ -1051,7 +1051,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      *       MANUAL with the throttle off centre moves the rover within 89 ms), not within 1 s of the session's HOLD (a
      *       late copy of an earlier GO must not undo a STOP). SPEED also needs the GPS (ArduRover's ACRO holds a speed:
      *       it needs a velocity, and refuses without one on a rover that steers).</li>
-     *   <li>GUIDED, AUTO, RTL, SMART_RTL (the Pixhawk drives itself and makes its own throttle): unlocked, the
+     *   <li>GUIDED, AUTO, RTL, SMART_RTL (the Pixhawk drives itself and makes its own throttle): ARMED, unlocked, the
      *       rover-aware pilot's frames fresh, not within 1 s of a HOLD, a position, both diffs and the gear at an end
      *       with no switch move under way or settling (no outputs part: no such rule).</li>
      *   <li>Nothing else (LOITER, FOLLOW, STEERING, ...).</li>
@@ -1079,6 +1079,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     /** The rule for anything that makes the Pixhawk drive itself (a mode, a route's start, a guided target). Null: allowed. */
     String selfDrivingRefused(long now, int mode) {
         if (lock.locked()) return "the rover is LOCKED";
+        // ArduRover 4.7.3 refuses RTL disarmed AND raises "Internal Errors 0x100000": no ARM until it restarts (K, SITL)
+        if (!fc.armed()) return "arm first (the rover is not known ARMED)";
         if (!link.roverAware()) return "not from the rover-aware pilot";
         if (!pilotFresh(now) || linkLoss.active()) return "no fresh frame from the pilot";
         if (!positionOk()) return "no GPS position";
