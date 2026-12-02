@@ -14,7 +14,6 @@ import de.droiddrone.common.MissionUpload;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 
 /**
@@ -22,8 +21,7 @@ import java.util.function.DoubleSupplier;
  * (MissionBlock.Assembler), one upload at a time (MissionBlockQueue), MAVLink's mission protocol to the Pixhawk and a
  * read-back item by item (MissionUpload), the status to the PC as MissionBlock.STATUS_RECORD.
  * <p>
- * Only from the rover-aware pilot's session (the caller), never while the Pi's lock is on (answered FAILED "locked" -
- * the lock would refuse every MISSION_COUNT and MISSION_ITEM_INT anyway). A DO_CHANGE_SPEED item's speed is capped at
+ * Only from the rover-aware pilot's session (the caller). A DO_CHANGE_SPEED item's speed is capped at
  * the self-driving limit before it goes (the read-back compares with the capped item); a speed of -1 (no change) is
  * left alone. A route with any item not on {@link #ROUTE_ITEMS} (the allow list) is refused whole, its item's number
  * in the log and the status; a fence never, a rally list only rally points.
@@ -80,7 +78,6 @@ final class PiMissions {
 
     private final FcLink fc;
     private final PiTelemetry telemetry;
-    private final BooleanSupplier locked;
     private final DoubleSupplier cruiseMs;
     private final MissionBlock.Assembler parts = new MissionBlock.Assembler();
     private final MissionBlockQueue uploads = new MissionBlockQueue(this::make);
@@ -103,10 +100,9 @@ final class PiMissions {
     private volatile Runnable onNewRoute = () -> { };
     private long saidAt;
 
-    PiMissions(FcLink fc, PiTelemetry telemetry, BooleanSupplier locked, DoubleSupplier cruiseMs) {
+    PiMissions(FcLink fc, PiTelemetry telemetry, DoubleSupplier cruiseMs) {
         this.fc = fc;
         this.telemetry = telemetry;
-        this.locked = locked;
         this.cruiseMs = cruiseMs;
         for (int id : new int[]{msg_mission_request_int.MAVLINK_MSG_ID_MISSION_REQUEST_INT, msg_mission_request.MAVLINK_MSG_ID_MISSION_REQUEST,
                 msg_mission_ack.MAVLINK_MSG_ID_MISSION_ACK, msg_mission_count.MAVLINK_MSG_ID_MISSION_COUNT,
@@ -120,11 +116,6 @@ final class PiMissions {
     void part(byte[] d, int off, int len) {
         MissionBlock.Part p = MissionBlock.readPart(d, off, len);
         if (p == null) return;
-        if (locked.getAsBoolean()) {
-            telemetry.queueRecord(MissionBlock.STATUS_RECORD, MissionBlock.status(p.blockId, MissionUpload.FAILED, 0, "the rover is LOCKED"));
-            RoverPi.logLine("route " + p.blockId + " refused: the rover is LOCKED");
-            return;
-        }
         MissionBlock b = parts.offer(p);
         if (b != null) {
             for (MissionItem m : b.items) {

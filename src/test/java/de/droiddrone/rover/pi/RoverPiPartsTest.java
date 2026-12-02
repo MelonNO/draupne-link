@@ -26,7 +26,6 @@ class RoverPiPartsTest {
     private RawPc pc;
 
     private void up(boolean unlocked, OutputsConfig outputs) throws Exception {
-        if (unlocked) Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         Files.writeString(state.resolve(RoverPi.LIMIT_FILE), "100");
         RoverPi.Options o = new RoverPi.Options();
         o.bind = LOOP;
@@ -155,7 +154,7 @@ class RoverPiPartsTest {
     }
 
     @Test
-    void theGimbalOnlyWithAMountAndOnlyUnlocked() throws Exception {
+    void theGimbalWithAMountFromTheStart() throws Exception {
         rover = new FakeArduRover();
         rover.params.put("MNT1_TYPE", 8f);
         rover.params.put("MNT1_YAW_MIN", -80f);
@@ -163,17 +162,9 @@ class RoverPiPartsTest {
         rover.params.put("MNT1_PITCH_MIN", -90f);
         rover.params.put("MNT1_PITCH_MAX", 25f);
         up(false, null);
-        Thread.sleep(500);
-        assertTrue(rover.commands(1000).isEmpty(), "locked: no look-forward");
-        assertTrue(pi.fcLink().refusedByLock(76) > 0, "the look-forward refused by the lock");
         RoverWire.Aim aim = new RoverWire.Aim();
         aim.yawRate = 50;
-        sendAim(aim);
-        Thread.sleep(300);
-        assertTrue(rover.sent(287).isEmpty(), "locked: no aim");
-        pc.set(4, RoverWire.SET_LOCK, 0);
-        Waits.waitFor(() -> !pi.lock().locked(), 2000, "unlocked");
-        Waits.waitFor(() -> !rover.commands(1000).isEmpty(), 3000, "the look-forward once unlocked");
+        Waits.waitFor(() -> !rover.commands(1000).isEmpty(), 3000, "the look-forward at the link's start (no lock: round 6)");
         for (int i = 0; i < 5; i++) {
             sendAim(aim);
             Thread.sleep(60);

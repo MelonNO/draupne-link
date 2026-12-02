@@ -44,7 +44,6 @@ class RoverRouteItemsTest {
 
     @BeforeEach
     void up() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         rover = new FakeArduRover();
         RoverPi.Options o = new RoverPi.Options();
         o.bind = LOOP;

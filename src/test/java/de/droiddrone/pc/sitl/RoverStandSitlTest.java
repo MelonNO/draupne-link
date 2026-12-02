@@ -66,7 +66,6 @@ class RoverStandSitlTest {
                 assertTrue(sitl.awaitPreArm(120_000), "pre-arm");
                 System.out.println("SITL: the Pi read RC1_DZ " + pi.fcLink().param("RC1_DZ") + ", RC2_DZ " + pi.fcLink().param("RC2_DZ")
                         + ", RC2_TRIM " + pi.fcLink().param("RC2_TRIM"));
-                pi.lock().set(true);
                 StringWriter out = new StringWriter();
                 int failures;
                 try (PrintWriter w = new PrintWriter(out);

@@ -32,7 +32,6 @@ class RoverDriveBackPiTest {
     private Thread radio;
 
     private void up(int waitS) throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         if (waitS != RoverDriveWire.WAIT_NEVER) Files.writeString(state.resolve(RoverDrive.WAIT_FILE), String.valueOf(waitS));
         RoverPi.Options o = new RoverPi.Options();
         o.bind = LOOP;

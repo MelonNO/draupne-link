@@ -69,7 +69,6 @@ class RoverDeadZoneTest {
         if (!Float.isNaN(dzThrottle)) rover.params.put("RC2_DZ", dzThrottle);
         rover.params.put("RC1_REVERSED", steerReversed ? 1f : 0f);
         rover.params.put("RC2_REVERSED", throttleReversed ? 1f : 0f);
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         Files.writeString(state.resolve(RoverPi.LIMIT_FILE), String.valueOf(limit));
         RoverPi.Options o = new RoverPi.Options();
         o.bind = InetAddress.getLoopbackAddress();

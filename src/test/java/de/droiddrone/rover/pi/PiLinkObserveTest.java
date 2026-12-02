@@ -117,7 +117,6 @@ class PiLinkObserveTest {
 
     @Test
     void anObserverNeverCommands() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         rover = new FakeArduRover();
         rover.mode = RoverRules.MODE_HOLD;
         rover.armed = true;
@@ -138,7 +137,7 @@ class PiLinkObserveTest {
             send(new byte[]{24, 8, 0x05, (byte) 0xDC, 0x05, (byte) 0xDC, 0x05, (byte) 0xDC, 0x07, (byte) 0xD0, 0x07, (byte) 0xD0, 0x05,
                     (byte) 0xDC, 0x05, (byte) 0xDC, 0x05, (byte) 0xDC}, port); // a stick frame: throttle 2000, ARM on
             send(FcCommand.mode(RoverRules.MODE_MANUAL), port);
-            byte[] set = new RoverWire.Set(5, RoverWire.SET_LOCK, 1).encode();
+            byte[] set = new RoverWire.Set(5, RoverWire.SET_THROTTLE_LIMIT, 77).encode();
             byte[] d = new byte[set.length + 1];
             d[0] = RoverWire.ROVER_SET;
             System.arraycopy(set, 0, d, 1, set.length);
@@ -148,7 +147,7 @@ class PiLinkObserveTest {
         assertFalse(pi.link().inSession());
         assertEquals(0, pi.sticks().frames(), "no stick frame taken");
         assertTrue(rover.commands(176).isEmpty(), "no mode");
-        assertFalse(pi.lock().locked(), "no ROVER_SET taken");
+        assertNotEquals(77, pi.sticks().limitPct(), "no ROVER_SET taken");
         for (int[] f : rover.overrides().stream().map(FakeArduRover::fields).toList()) {
             assertEquals(1500, f[1], "neutral throttle only");
         }

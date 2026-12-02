@@ -64,9 +64,7 @@ class RoverAcroRangeTest {
     void fullStickAsksTheThrottleLimitsShareOfTheRealRange() throws Exception {
         for (int limit : new int[]{100, 40}) {
             rover = acroRover();
-            RoverLock lock = new RoverLock(state);
-            lock.set(false);
-            fc = new FcLink(rover, lock).start();
+            fc = new FcLink(rover).start();
             RoverSticks sticks = new RoverSticks(fc, new RoverLinkLoss(), 4);
             sticks.limitPct(limit);
             Waits.waitFor(() -> fc.alive() && sticks.mapKnown(), 5000, "the map");

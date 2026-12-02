@@ -38,7 +38,6 @@ class RoverPiLoopbackTest {
     private Thread sticks;
 
     private void up(boolean unlocked) throws Exception {
-        if (unlocked) Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         PcConfig config = PcConfig.defaults();
         rover = new FakeArduRover();
         RoverPi.Options o = new RoverPi.Options();
@@ -201,24 +200,5 @@ class RoverPiLoopbackTest {
         assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL)));
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_MANUAL, 3000, "the pilot's mode");
         assertFalse(pi.linkLoss().latched());
-    }
-
-    @Test
-    void lockedTheSticksNeverReachThePixhawk() throws Exception {
-        up(false);
-        rover.armed = true;
-        Waits.waitFor(() -> pi.fcLink().alive() && pi.sticks().mapKnown() && pc.getFcInfo() != null
-                && pc.getTelemetry().getPhonePcBuild() == RoverPi.PHONE_LEVEL, 8000, "the Pixhawk, known at the PC");
-        radio = new short[]{1700, 1500, 1500, 1600, 1000, 1000, 1000, 1000};
-        startSticks();
-        Waits.waitFor(() -> pi.sticks().frames() > 20, 5000, "the pilot's frames at the Pi");
-        assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_HOLD)));
-        Thread.sleep(500);
-        assertTrue(rover.overrides().isEmpty());
-        assertTrue(rover.commands(176).isEmpty());
-        assertEquals(0, rover.mode);
-        assertTrue(pi.fcLink().refusedByLock() > 0);
-        Waits.waitFor(() -> pc.getTelemetry().getLastCommandAck() != null && pc.getTelemetry().getLastCommandAck().result() == 2,
-                3000, "the mode command answered DENIED");
     }
 }

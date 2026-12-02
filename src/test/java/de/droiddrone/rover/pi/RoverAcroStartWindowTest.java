@@ -31,9 +31,7 @@ class RoverAcroStartWindowTest {
     void noThrottleInSpeedUntilTheDeadZoneIsReadToo() throws Exception {
         rover = RoverAcroRangeTest.acroRover();
         rover.params.remove("RC2_DZ"); // not answered yet
-        RoverLock lock = new RoverLock(state);
-        lock.set(false);
-        fc = new FcLink(rover, lock).start();
+        fc = new FcLink(rover).start();
         RoverSticks sticks = new RoverSticks(fc, new RoverLinkLoss(), 4);
         sticks.limitPct(100);
         Waits.waitFor(() -> fc.alive() && sticks.mapKnown(), 5000, "the map");

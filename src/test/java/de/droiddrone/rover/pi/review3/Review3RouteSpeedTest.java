@@ -9,7 +9,6 @@ import de.droiddrone.common.MissionBlock;
 import de.droiddrone.common.MissionItem;
 import de.droiddrone.rover.RoverDriveWire;
 import de.droiddrone.rover.RoverRules;
-import de.droiddrone.rover.pi.RoverLock;
 import de.droiddrone.rover.pi.RoverPi;
 import de.droiddrone.rover.pi.virt.VirtualArduRover;
 import de.droiddrone.testing.Waits;
@@ -59,7 +58,6 @@ class Review3RouteSpeedTest {
 
     /** The real Pi program on the made-up Pixhawk, unlocked, with this self-driving limit kept; the pilot armed in HOLD. */
     private void upAndArmed(int autoLimitX10) throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         Files.writeString(state.resolve("rover-auto-limit"), String.valueOf(autoLimitX10)); // RoverDrive.AUTO_FILE
         RoverPi.Options o = new RoverPi.Options();
         o.bind = InetAddress.getLoopbackAddress();

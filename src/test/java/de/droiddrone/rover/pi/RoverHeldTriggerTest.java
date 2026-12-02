@@ -35,7 +35,6 @@ class RoverHeldTriggerTest {
 
     /** dz: the Pixhawk's RC2_DZ (null: it never says). */
     private void up(int limit, Float dz, boolean armed, int mode) throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         Files.writeString(state.resolve(RoverPi.LIMIT_FILE), String.valueOf(limit));
         rover = new FakeArduRover();
         rover.groundspeed = 0;

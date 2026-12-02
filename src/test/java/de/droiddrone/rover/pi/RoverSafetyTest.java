@@ -32,7 +32,6 @@ class RoverSafetyTest {
     private RawPc pc;
 
     private void up(boolean unlocked) throws Exception {
-        if (unlocked) Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         RoverPi.Options o = new RoverPi.Options();
         o.bind = LOOP;
         o.allowAnyNetwork = true; // loopback: tests and the bench only
@@ -121,11 +120,8 @@ class RoverSafetyTest {
     @Test
     void neverZeroOnSteeringOrThrottleOnAnyPath() throws Exception {
         rover = new FakeArduRover();
-        up(false); // locked at the start: nothing
-        Thread.sleep(400);
-        assertTrue(rover.overrides().isEmpty());
-        pi.lock().set(false); // the lock going off: neutral at once, before any arm
-        Waits.waitFor(() -> rover.overrides().size() >= 3, 3000, "neutral frames once unlocked");
+        up(false); // no lock (round 6): neutral from the start, before any arm
+        Waits.waitFor(() -> rover.overrides().size() >= 3, 3000, "neutral frames from the start");
         msg_rc_channels_override first = rover.overrides().get(0);
         assertEquals(1500, first.chan1_raw);
         assertEquals(1500, first.chan2_raw);
@@ -147,8 +143,6 @@ class RoverSafetyTest {
         // link lost: neutral and HOLD, frames go on
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 3000, "HOLD");
         Waits.waitFor(() -> rover.lastOverride().chan2_raw == 1500, 200, "neutral with the HOLD");
-        pi.lock().set(true);
-        pi.lock().set(false);
         drive(1600, 1650, 1000, 300);
         // the end: one last neutral frame
         pi.close();

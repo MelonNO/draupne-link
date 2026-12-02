@@ -72,7 +72,6 @@ class RoverPiMoreTest {
 
     @Test
     void thePcsTunnelPassesMavTunnelsFilterThenTheLock() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         PcConfig config = PcConfig.defaults();
         rover = new FakeArduRover();
         pi = new RoverPi(options(config.getKey()), rover).start();
@@ -108,17 +107,10 @@ class RoverPiMoreTest {
         Thread.sleep(400);
         assertTrue(rover.commands(400).isEmpty());
         assertFalse(rover.armed);
-        // locked: the tunnel's mode stays in the Pi
-        pi.lock().set(true);
-        int refused = pi.fcLink().refusedByLock();
-        PcHello.raw(pc, pi, MavTunnel.PACKET, command(176, 1, RoverRules.MODE_HOLD));
-        Waits.waitFor(() -> pi.fcLink().refusedByLock() > refused, 3000, "refused by the lock");
-        assertEquals(RoverRules.MODE_HOLD, rover.mode);
     }
 
     @Test
     void aPiStartedUnderAnArmedRoverWithNoPilotStopsIt() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         rover = new FakeArduRover();
         rover.mode = RoverRules.MODE_AUTO;
         rover.armed = true;
@@ -150,7 +142,7 @@ class RoverPiMoreTest {
     void theTcpWireTalksToASimulatorsSerialAndComesBackAfterARestart() throws Exception {
         try (ServerSocket sim = new ServerSocket(0, 1, LOOP)) {
             MavSession.Wire wire = FcWires.open("tcp:" + LOOP.getHostAddress() + ":" + sim.getLocalPort());
-            FcLink fc = new FcLink(wire, new RoverLock(state)).start();
+            FcLink fc = new FcLink(wire).start();
             try {
                 for (int round = 0; round < 2; round++) {
                     try (Socket s = sim.accept()) {
@@ -182,7 +174,7 @@ class RoverPiMoreTest {
     void theUdpWireAnswersWhereTheSimulatorSends() throws Exception {
         int port = Ports.free();
         MavSession.Wire wire = FcWires.open("udp:" + port);
-        FcLink fc = new FcLink(wire, new RoverLock(state)).start();
+        FcLink fc = new FcLink(wire).start();
         try (DatagramSocket sim = new DatagramSocket(0, LOOP)) {
             sim.setSoTimeout(3000);
             byte[] hb = new msg_heartbeat(0, (short) 10, (short) 3, (short) 1, (short) 4, (short) 3, 1, 1, true).pack().encodePacket();

@@ -18,8 +18,11 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The Pi's LOCK at FcLink's one choke point, message by message. */
-class LockRuleTest {
+/**
+ * FcLink's one choke point after the rover lock is gone (round 6, the pilot's order): every message goes out but a
+ * forced ARM / DISARM ({@link FcOutRule}), from the Pi's own code and from the PC's tunnel alike.
+ */
+class FcOutRuleTest {
     /** Every byte FcLink writes, as frames. */
     static final class RecordingWire implements MavSession.Wire {
         final List<MAVLinkPacket> written = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -170,45 +173,16 @@ class LockRuleTest {
     }
 
     @Test
-    void everyMessageThatCouldMoveTheRoverIsRefusedWhileLockedAndCounted(@TempDir Path state) {
+    void everyMessageGoesOutNowNoLock() {
         RecordingWire wire = new RecordingWire();
-        RoverLock lock = new RoverLock(state);
-        assertTrue(lock.locked(), "no lock file: locked");
-        FcLink fc = new FcLink(wire, lock); // not started: only what the test sends goes out
-        List<String> leaked = new ArrayList<>();
-        int n = 0;
-        for (Map.Entry<String, MAVLinkPacket> e : moving().entrySet()) {
-            int before = wire.written.size();
-            boolean sent = fc.send(e.getValue());
-            if (sent || wire.written.size() != before) leaked.add(e.getKey());
-            n++;
-            assertEquals(n, fc.refusedByLock(), e.getKey() + " counted");
-        }
-        assertEquals(List.of(), leaked, "messages the lock let through");
-        assertEquals(0, wire.written.size());
-        // the Pi's own ways out: the same choke point
-        assertFalse(fc.sendOverride(new int[18]));
-        assertFalse(fc.setMode(4));
-        assertFalse(fc.armDisarm(true));
-        assertFalse(fc.commandNoWait(183, 5, 1900, 0, 0, 0, 0, 0));
-        assertEquals(0, wire.written.size());
-        assertTrue(fc.refusedByLock(msg_rc_channels_override.MAVLINK_MSG_ID_RC_CHANNELS_OVERRIDE) >= 2);
-    }
-
-    @Test
-    void theTunnelsFramesGoThroughTheSameChokePoint(@TempDir Path state) {
-        RecordingWire wire = new RecordingWire();
-        FcLink fc = new FcLink(wire, new RoverLock(state));
-        for (Map.Entry<String, MAVLinkPacket> e : moving().entrySet()) {
-            byte[] f = e.getValue().encodePacket();
-            assertFalse(fc.sendFrame(f, 0, f.length), e.getKey());
-        }
-        assertEquals(0, wire.written.size());
-        for (Map.Entry<String, MAVLinkPacket> e : reading().entrySet()) {
-            byte[] f = e.getValue().encodePacket();
-            assertTrue(fc.sendFrame(f, 0, f.length), e.getKey());
-        }
-        assertEquals(reading().size(), wire.written.size());
+        FcLink fc = new FcLink(wire); // not started: only what the test sends goes out
+        for (Map.Entry<String, MAVLinkPacket> e : moving().entrySet()) assertTrue(fc.send(e.getValue()), e.getKey());
+        for (Map.Entry<String, MAVLinkPacket> e : reading().entrySet()) assertTrue(fc.send(e.getValue()), e.getKey());
+        assertEquals(moving().size() + reading().size(), wire.written.size());
+        assertEquals(0, fc.refusedOut());
+        assertTrue(fc.sendOverride(new int[18]));
+        assertTrue(fc.setMode(4));
+        assertTrue(fc.armDisarm(false));
     }
 
     private static MAVLinkPacket forced(boolean arm, boolean asInt) {
@@ -216,67 +190,37 @@ class LockRuleTest {
             msg_command_int c = new msg_command_int();
             c.command = 400;
             c.param1 = arm ? 1 : 0;
-            c.param2 = LockRule.FORCE_MAGIC;
+            c.param2 = FcOutRule.FORCE_MAGIC;
             return pack(c);
         }
         msg_command_long c = new msg_command_long();
         c.command = 400;
         c.param1 = arm ? 1 : 0;
-        c.param2 = LockRule.FORCE_MAGIC;
+        c.param2 = FcOutRule.FORCE_MAGIC;
         return pack(c);
     }
 
     @Test
-    void theForceMagicNeverGoesOutLockedOrNot(@TempDir Path state) {
+    void theForceMagicNeverGoesOutFromThePiOrTheTunnel() {
         RecordingWire wire = new RecordingWire();
-        RoverLock lock = new RoverLock(state);
-        FcLink fc = new FcLink(wire, lock);
-        for (boolean locked : new boolean[]{true, false}) {
-            lock.set(locked);
-            for (boolean arm : new boolean[]{true, false}) {
-                for (boolean asInt : new boolean[]{false, true}) {
-                    MAVLinkPacket p = forced(arm, asInt);
-                    assertFalse(fc.send(p), "forced " + (arm ? "arm" : "disarm") + (locked ? " locked" : " unlocked"));
-                    byte[] f = p.encodePacket();
-                    assertFalse(fc.sendFrame(f, 0, f.length));
-                    assertTrue(LockRule.neverAllowed(p));
-                }
+        FcLink fc = new FcLink(wire);
+        int n = 0;
+        for (boolean arm : new boolean[]{true, false}) {
+            for (boolean asInt : new boolean[]{false, true}) {
+                MAVLinkPacket p = forced(arm, asInt);
+                assertFalse(fc.send(p), "forced " + (arm ? "arm" : "disarm"));
+                byte[] f = p.encodePacket();
+                assertFalse(fc.sendFrame(f, 0, f.length), "the tunnel's forced " + (arm ? "arm" : "disarm"));
+                assertTrue(FcOutRule.neverAllowed(p));
+                n += 2;
+                assertEquals(n, fc.refusedOut(), "counted");
             }
         }
         assertEquals(0, wire.written.size());
-        lock.set(false);
         assertTrue(fc.armDisarm(true), "the Pi's own ARM: no force");
         assertEquals(0f, new msg_command_long(MavSession.pad(wire.written.get(0))).param2);
     }
 
-    @Test
-    void readsAndTheLinksOwnMessagesPassWhileLocked(@TempDir Path state) {
-        RecordingWire wire = new RecordingWire();
-        FcLink fc = new FcLink(wire, new RoverLock(state));
-        for (Map.Entry<String, MAVLinkPacket> e : reading().entrySet()) assertTrue(fc.send(e.getValue()), e.getKey());
-        assertEquals(reading().size(), wire.written.size());
-        assertEquals(0, fc.refusedByLock());
-        assertTrue(fc.armDisarm(false), "DISARM is never held back");
-    }
-
-    @Test
-    void unlockedEverythingGoesAndTheLockFileDecides(@TempDir Path state) throws Exception {
-        RecordingWire wire = new RecordingWire();
-        RoverLock lock = new RoverLock(state);
-        assertTrue(lock.set(false));
-        assertEquals("unlocked", Files.readString(state.resolve(RoverLock.FILE)).trim());
-        FcLink fc = new FcLink(wire, lock);
-        for (Map.Entry<String, MAVLinkPacket> e : moving().entrySet()) assertTrue(fc.send(e.getValue()), e.getKey());
-        assertEquals(moving().size(), wire.written.size());
-        assertFalse(new RoverLock(state).locked(), "kept across a restart");
-        lock.set(true);
-        assertTrue(new RoverLock(state).locked());
-        Files.writeString(state.resolve(RoverLock.FILE), "whatever");
-        assertTrue(new RoverLock(state).locked(), "anything but 'unlocked' is locked");
-        Files.writeString(state.resolve(RoverLock.FILE), "");
-        assertTrue(new RoverLock(state).locked());
-        assertTrue(new RoverLock(null).locked());
-    }
 
     /** A 16-byte MAVLink id. */
     static final class MavId {

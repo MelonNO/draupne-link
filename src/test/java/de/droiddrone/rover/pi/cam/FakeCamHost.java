@@ -37,7 +37,7 @@ final class FakeCamHost implements PiPart.Host {
         return fc;
     }
 
-    @Override
+    /** The made-up FcPort's own refusal (round 6: the Pi has no lock; Host.locked() is gone). */
     public boolean locked() {
         return locked;
     }

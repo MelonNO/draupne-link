@@ -96,7 +96,6 @@ class PcDrivingLoopbackTest {
     }
 
     void up() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         Files.writeString(state.resolve(RoverPi.LIMIT_FILE), "100");
         PcConfig config = PcConfig.defaults();
         rover = new FakeArduRover();

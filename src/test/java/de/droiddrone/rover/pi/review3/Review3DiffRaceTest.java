@@ -8,7 +8,6 @@ import de.droiddrone.common.MissionItem;
 import de.droiddrone.rover.RoverDriveWire;
 import de.droiddrone.rover.RoverRules;
 import de.droiddrone.rover.RoverWire;
-import de.droiddrone.rover.pi.RoverLock;
 import de.droiddrone.rover.pi.RoverPi;
 import de.droiddrone.rover.pi.outputs.OutputsConfig;
 import de.droiddrone.rover.pi.virt.VirtualArduRover;
@@ -51,7 +50,6 @@ class Review3DiffRaceTest {
     @Test
     void aDiffAskedJustAfterStartIsSwitchedWhileTheRouteDrives() throws Exception {
         fc = new VirtualArduRover();
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         RoverPi.Options o = new RoverPi.Options();
         o.bind = InetAddress.getLoopbackAddress();
         o.allowAnyNetwork = true;
