@@ -21,7 +21,8 @@ import java.util.Map;
  *   <li>{@link #NET_ADDRESS}: the network's address settings, which the simulator has none of (its network is the
  *       PC's) and the real Pixhawk 6X lists once NET_ENABLE is on (its own list, read 2026-12-01);</li>
  *   <li>{@link #realRoverNow()}: the real rover's Pixhawk as it was left on 2 Dec at about 00:40 (its backup and the
- *       night's changes), the settings the plan is about - nothing else of it.</li>
+ *       night's changes) - with the gimbal's turn limits the pilot set later that day (+/-135 deg, for LOOK BACK) - the
+ *       settings the plan is about, nothing else of it.</li>
  * </ul>
  */
 public final class RoverBoards {
@@ -70,7 +71,7 @@ public final class RoverBoards {
                 "SERVO6_FUNCTION", 96, "SERVO7_FUNCTION", 56, "SERVO8_FUNCTION", 56, "SERVO9_FUNCTION", 56,
                 "SERVO3_MIN", 1100, "SERVO3_MAX", 1900, "SERVO3_REVERSED", 0, "SERVO4_MIN", 1100, "SERVO4_MAX", 1900, "SERVO4_REVERSED", 0,
                 "SERVO6_MIN", 1100, "SERVO6_MAX", 1900, "SERVO6_REVERSED", 0, "SERVO_RC_FS_MSK", 0, "SCR_ENABLE", 1,
-                "SERIAL1_PROTOCOL", 8, "SERIAL1_BAUD", 115, "MNT1_TYPE", 8, "MNT1_DEFLT_MODE", 3, "MNT1_YAW_MIN", -80, "MNT1_YAW_MAX", 80,
+                "SERIAL1_PROTOCOL", 8, "SERIAL1_BAUD", 115, "MNT1_TYPE", 8, "MNT1_DEFLT_MODE", 3, "MNT1_YAW_MIN", -135, "MNT1_YAW_MAX", 135,
                 "MNT1_PITCH_MIN", -90, "MNT1_PITCH_MAX", 25, "MNT1_RC_RATE", 90, "CAM1_TYPE", 4,
                 "RC7_OPTION", 214, "RC8_OPTION", 213, "RC9_OPTION", 167, "RC7_DZ", 30, "RC8_DZ", 30, "RC9_DZ", 30,
                 "BATT_MONITOR", 21, "BATT_CAPACITY", 3300, "BATT_LOW_VOLT", 0, "BATT_CRT_VOLT", 0, "BATT_FS_LOW_ACT", 0, "BATT_FS_CRT_ACT", 0,

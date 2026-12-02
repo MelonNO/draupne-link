@@ -80,6 +80,8 @@ class RoverPlanTest {
         assertEquals(26f, change(plan, "NET_P2_IP3").to());
         assertEquals("NET_ENABLE", change(plan, "NET_IPADDR3").shownBy());
         assertEquals("MNT1_TYPE", change(plan, "MNT1_YAW_MAX").shownBy());
+        assertEquals(135f, change(plan, "MNT1_YAW_MAX").to(), "the pilot's limits: LOOK BACK");
+        assertEquals(-135f, change(plan, "MNT1_YAW_MIN").to());
         assertEquals("BATT_MONITOR", change(plan, "BATT_LOW_VOLT").shownBy());
         assertEquals(12.8f, change(plan, "BATT_LOW_VOLT").to(), 1e-4, "4S: 3.2 V a cell");
         assertEquals(12.0f, change(plan, "BATT_CRT_VOLT").to(), 1e-4, "4S: 3.0 V a cell");

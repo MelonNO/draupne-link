@@ -364,6 +364,9 @@ class RoverWizardWalkTest {
         assertTrue(link.done);
         next();
         assertEquals("FIRST DRIVE", wizard.titleText());
+        // no page asked the rover for a mode (a self-driving one while disarmed breaks ArduRover 4.7.3 until a restart)
+        assertTrue(board.commands.stream().noneMatch(x -> Math.round(x[0]) == 176), "no DO_SET_MODE");
+        assertEquals(List.of(), board.setModes, "no SET_MODE");
         click(footer("FINISH"));
         assertTrue(asked.contains("finished"));
     }
