@@ -55,18 +55,18 @@ public final class PadCalibrationWizard {
             new Step(Kind.END, "CAMERA", "Camera down", "RIGHT STICK fully DOWN and hold.", RY, 1, true, "CAMERA  UP / DOWN"),
             new Step(Kind.BUTTON, "LB", "Press LB", "Zoom out (held).", PadState.LB, 0, true, "LB  ZOOM OUT"),
             new Step(Kind.BUTTON, "RB", "Press RB", "Zoom in (held).", PadState.RB, 0, true, "RB  ZOOM IN"),
-            new Step(Kind.BUTTON, "A", "Press A", "Lights on / off.", PadState.A, 0, true, "A  LIGHTS"),
+            new Step(Kind.BUTTON, "A", "Press A", "TRACK: the camera locks onto what is at the centre.", PadState.A, 0, true, "A  TRACK"),
             new Step(Kind.BUTTON, "X", "Press X", "Front diff.", PadState.X, 0, true, "X  FRONT DIFF"),
             new Step(Kind.BUTTON, "B", "Press B", "Rear diff.", PadState.B, 0, true, "B  REAR DIFF"),
-            new Step(Kind.BUTTON, "Y", "Press Y", "Photo.", PadState.Y, 0, true, "Y  PHOTO"),
+            new Step(Kind.BUTTON, "Y", "Press Y", "Lights on / off.", PadState.Y, 0, true, "Y  LIGHTS"),
             new Step(Kind.BUTTON, "DUP", "Press D-pad UP", "Camera forward.", PadState.DPAD_UP, 0, true, "D-PAD UP  CAMERA FORWARD"),
-            new Step(Kind.BUTTON, "DDOWN", "Press D-pad DOWN", "Camera backward.", PadState.DPAD_DOWN, 0, true, "D-PAD DOWN  CAMERA BACKWARD"),
+            new Step(Kind.BUTTON, "DDOWN", "Press D-pad DOWN", "Camera back.", PadState.DPAD_DOWN, 0, true, "D-PAD DOWN  CAMERA BACK"),
             new Step(Kind.BUTTON, "DLEFT", "Press D-pad LEFT", "Throttle limit down.", PadState.DPAD_LEFT, 0, true, "D-PAD LEFT  LIMIT DOWN"),
             new Step(Kind.BUTTON, "DRIGHT", "Press D-pad RIGHT", "Throttle limit up.", PadState.DPAD_RIGHT, 0, true, "D-PAD RIGHT  LIMIT UP"),
             new Step(Kind.BUTTON, "LS_CLICK", "Click the LEFT STICK", "Press it in: MANUAL / SPEED.", PadState.LEFT_THUMB, 0, true, "LEFT STICK CLICK  MANUAL / SPEED"),
-            new Step(Kind.BUTTON, "RS_CLICK", "Click the RIGHT STICK", "Press it in: camera REC on / off.", PadState.RIGHT_THUMB, 0, true, "RIGHT STICK CLICK  REC"),
-            new Step(Kind.BUTTON, "MENU", "Press MENU", "Driving: hold 1 s to arm / disarm (the first hold unlocks).", PadState.MENU, 0, true, "MENU  ARM / DISARM (HOLD 1 S)"),
-            new Step(Kind.BUTTON, "VIEW", "Press VIEW", "Driving: a tap cancels self-driving; held 2 s, disarmed: LOCK.", PadState.VIEW, 0, true, "VIEW  CANCEL / LOCK"),
+            new Step(Kind.BUTTON, "RS_CLICK", "Click the RIGHT STICK", "Press it in: autofocus.", PadState.RIGHT_THUMB, 0, true, "RIGHT STICK CLICK  AUTOFOCUS"),
+            new Step(Kind.BUTTON, "MENU", "Press MENU", "Driving: hold 1 s to arm / disarm.", PadState.MENU, 0, true, "MENU  ARM / DISARM (HOLD 1 S)"),
+            new Step(Kind.BUTTON, "VIEW", "Press VIEW", "Driving: a tap cancels a self-driving action.", PadState.VIEW, 0, true, "VIEW  CANCEL SELF-DRIVING"),
             new Step(Kind.CHECK, "NONE", "Check and save", "Move every stick, trigger and button: each must follow. Then FINISH.", -1, 0, false, null));
 
     /** Each axis's smallest and largest reading seen, and its rest (the centre step; a trigger: released). */
@@ -382,7 +382,7 @@ public final class PadCalibrationWizard {
 
     // ------------------------------------------------------------------ kept on this PC
 
-    /** "lx=-1.000:0.010:0.998;...;seen=A  LIGHTS|..." - what FINISH saves; read back by {@link #checking}. */
+    /** "lx=-1.000:0.010:0.998;...;seen=A  TRACK|..." - what FINISH saves; read back by {@link #checking}. */
     public String encode() {
         StringBuilder b = new StringBuilder();
         String[] names = {"lx", "ly", "rx", "ry", "lt", "rt"};
@@ -396,6 +396,22 @@ public final class PadCalibrationWizard {
         return b.toString();
     }
 
+    /**
+     * A row as saved, in today's words: a row is known by its control (the words before the job), so a calibration saved
+     * before the pad's jobs changed (rounds 5 and 6: "A  LIGHTS" is now "A  TRACK") still shows its controls seen.
+     */
+    static String currentRow(String saved) {
+        for (Step st : STEPS) if (saved.equals(st.row())) return saved; // today's words already
+        int cut = saved.indexOf("  ");
+        String control = cut < 0 ? saved : saved.substring(0, cut);
+        for (Step st : STEPS) {
+            if (st.row() == null) continue;
+            int c = st.row().indexOf("  ");
+            if ((c < 0 ? st.row() : st.row().substring(0, c)).equals(control)) return st.row();
+        }
+        return saved;
+    }
+
     private boolean decode(String text) {
         if (text == null || text.isBlank()) return false;
         String[] names = {"lx", "ly", "rx", "ry", "lt", "rt"};
@@ -406,7 +422,7 @@ public final class PadCalibrationWizard {
                 if (eq < 0) continue;
                 String k = part.substring(0, eq).trim(), v = part.substring(eq + 1);
                 if (k.equals("seen") || k.equals("skipped")) {
-                    for (String r : v.split("\\|")) if (!r.isBlank()) (k.equals("seen") ? seen : skipped).add(r);
+                    for (String r : v.split("\\|")) if (!r.isBlank()) (k.equals("seen") ? seen : skipped).add(currentRow(r));
                     continue;
                 }
                 int i = java.util.Arrays.asList(names).indexOf(k);

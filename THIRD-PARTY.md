@@ -12,6 +12,7 @@ DRAUPNE Link is licensed under the GPL-3.0 (see [LICENSE](LICENSE)). The release
 | [Barlow](https://github.com/jpt/barlow) (Regular, Medium, Bold, Semi Condensed Bold) by The Barlow Project Authors, unmodified TTFs in `src/main/resources/fonts/` | The app's text and headings | SIL OFL 1.1 (`src/main/resources/fonts/OFL-Barlow.txt`) |
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (Regular, Bold) by The JetBrains Mono Project Authors, unmodified TTFs in `src/main/resources/fonts/` | The app's figures and readouts | SIL OFL 1.1 (`src/main/resources/fonts/OFL-JetBrainsMono.txt`) |
 | [ZXing](https://github.com/zxing/zxing) | QR codes | Apache-2.0 |
+| [BoofCV](https://boofcv.org) (`org.boofcv:boofcv-recognition`, `-feature`, `-ip`, `-types` 1.6.0) with [DDogleg](https://github.com/lessthanoptimal/ddogleg), [GeoRegression](https://github.com/lessthanoptimal/GeoRegression) and [EJML](https://ejml.org) | The rover camera's target tracking (its circulant tracker; see docs/rover/TRACKING.md) | Apache-2.0 |
 | [Gson](https://github.com/google/gson) | Reading Tailscale status | Apache-2.0 |
 | [jSerialComm](https://fazecast.github.io/jSerialComm/) | Talking to Betaflight over USB | Apache-2.0 / LGPL-3.0 |
 | [JNA](https://github.com/java-native-access/jna) | Writing ArduPilot onto a Betaflight board through the STM32's USB DFU (Windows' WinUSB) | Apache-2.0 / LGPL-2.1 |

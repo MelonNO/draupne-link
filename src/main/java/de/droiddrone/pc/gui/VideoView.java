@@ -293,11 +293,11 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
             osd.setPictureFlip(mirror != upsideDown, upsideDown); // the motion boxes turn with the picture
             boolean ground = roverGround.getAsBoolean();
             osd.paint(g, (w - ow) / 2, (h - oh) / 2, ow, oh, data, ground ? groundLayout(osdLayout) : osdLayout);
-            if (ground) RoverOsdItems.paintAll(g, pictureRect, groundLayout(osdLayout), roverState.get(), data.telemetry(), data.fcLost()); // round 3: the rover's movable OSD elements, where the driver put them
-            if (ground) RoverOsd.paintOverlay(g, pictureRect, roverState.get()); // round 3: every rover part's lights and words, and the pad menu
+            if (ground) paintRoverLayers(g, pictureRect, data); // round 3: the rover's movable OSD elements and every part's lights
         } else {
             paintStats(g);
         }
+        keepRoverOverlay(fresh); // round 6: a rover's layers for the recording's copy with the OSD (HUD hidden too)
         DetectionAreaLayer areas = areaLayer;
         if (areas != null) areas.paint(g, pictureRect, mirror != upsideDown, upsideDown);
         VideoMark mark = markLayer;
@@ -446,6 +446,78 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
     /** The OSD's figures as last painted (the Swing thread), or null; for the recording with the OSD. */
     OsdRenderer.Data lastOsdData() {
         return lastOsd;
+    }
+
+    // ------------------------------------------------------------------ round 6 (L): a rover's copies with the OSD
+
+    /**
+     * A rover's own OSD layers over the base OSD: its movable elements where the driver put them (round 3), then every
+     * rover part's lights and words. The screen and the copies with the OSD (STILL, the recording) draw the same.
+     */
+    private void paintRoverLayers(Graphics2D g, Rectangle picture, OsdRenderer.Data data) {
+        de.droiddrone.rover.RoverWire.State s = roverState.get();
+        RoverOsdItems.paintAll(g, picture, groundLayout(osdLayout), s, data.telemetry(), data.fcLost());
+        RoverOsd.paintOverlay(g, picture, s);
+    }
+
+    /**
+     * Round 6 (the pilot: "make the recording button and photo button the same for rover as it is on drones"): a rover's
+     * own layers painted now (the Swing thread) into a transparent image the size of the picture on screen, for a STILL's
+     * copy with the OSD; null for a drone, or while nothing is connected.
+     */
+    BufferedImage roverOverlayNow() {
+        if (!roverGround.getAsBoolean()) return null;
+        OsdRenderer.Data d = osdData.get();
+        Rectangle r = pictureRect;
+        if (d == null || !d.connected() || r == null || r.width <= 0 || r.height <= 0) return null;
+        return paintOverlayInto(new BufferedImage(r.width, r.height, BufferedImage.TYPE_INT_ARGB), d);
+    }
+
+    private BufferedImage paintOverlayInto(BufferedImage img, OsdRenderer.Data d) {
+        Graphics2D g = img.createGraphics();
+        try {
+            g.setComposite(java.awt.AlphaComposite.Clear);
+            g.fillRect(0, 0, img.getWidth(), img.getHeight());
+            g.setComposite(java.awt.AlphaComposite.SrcOver);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING, java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            paintRoverLayers(g, new Rectangle(0, 0, img.getWidth(), img.getHeight()), d);
+        } finally {
+            g.dispose();
+        }
+        return img;
+    }
+
+    /** The recording's copy of a rover's layers, renewed at most this often while it records (a frame takes the newest). */
+    static final long ROVER_OVERLAY_EVERY_NS = 100_000_000L;
+    /** Three images taken in turn: the recording's thread draws one while the next is painted (no tearing, no garbage). */
+    private final BufferedImage[] overlays = new BufferedImage[3];
+    private int overlayNext;
+    private long overlayAt;
+    private volatile BufferedImage roverOverlay;
+
+    /** The Swing thread, each paint: while a recording with the OSD runs, a rover's layers are kept fresh for its frames. */
+    private void keepRoverOverlay(OsdRenderer.Data fresh) {
+        Rectangle r = pictureRect;
+        if (!osdRecording || !roverGround.getAsBoolean() || fresh == null || !fresh.connected() || r.width <= 0 || r.height <= 0) {
+            roverOverlay = null;
+            return;
+        }
+        long now = System.nanoTime();
+        if (roverOverlay != null && now - overlayAt < ROVER_OVERLAY_EVERY_NS) return;
+        overlayAt = now;
+        BufferedImage img = overlays[overlayNext];
+        if (img == null || img.getWidth() != r.width || img.getHeight() != r.height) {
+            img = new BufferedImage(r.width, r.height, BufferedImage.TYPE_INT_ARGB);
+            overlays[overlayNext] = img;
+        }
+        overlayNext = (overlayNext + 1) % overlays.length;
+        roverOverlay = paintOverlayInto(img, fresh);
+    }
+
+    /** A rover's layers as last kept for the recording (any thread), or null: a drone, or no recording with the OSD. */
+    BufferedImage roverOverlay() {
+        return roverOverlay;
     }
 
     /**

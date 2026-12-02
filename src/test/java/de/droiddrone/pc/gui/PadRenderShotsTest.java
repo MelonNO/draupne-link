@@ -54,6 +54,7 @@ class PadRenderShotsTest {
         save(PadRender.view(rt, 1500, new double[]{5, -90, 1.5, 5.8, 3, -4}, w, h), d.resolve("M-pad3d-x-side-pulled.png"));
         save(PadRender.view(rt, 0, new double[]{150, 0, 1.3, 0, 3, -4}, w, h), d.resolve("M-pad3d-x-back.png"));
         save(PadRender.still(PadState.rest(), new double[]{20, 0, 3.2, -2.7, -0.9, -1.5}, w, h), d.resolve("M-pad3d-x-dpad.png"));
+        save(PadRender.still(PadState.rest(), new double[]{24, 0, 2.0, -3.5, 1.5, -1}, w, h), d.resolve("M-pad3d-x-stick.png"));
         save(PadRender.still(PadState.rest(), new double[]{20, 0, 3.2, 5.6, 2.5, -1.5}, w, h), d.resolve("M-pad3d-x-buttons.png"));
         // the sheet: the TX16S as the drone calibration draws it, the pad as the rover's will
         BufferedImage tx = ControllerRender.frame(ControllerRender.Show.REST, -1, 0, w, h);

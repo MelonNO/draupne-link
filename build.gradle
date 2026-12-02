@@ -30,6 +30,12 @@ dependencies {
     implementation 'org.bytedeco:ffmpeg:7.1-1.5.11'  // video decoding
     runtimeOnly 'org.bytedeco:ffmpeg:7.1-1.5.11:windows-x86_64'
     runtimeOnly 'org.bytedeco:javacpp:1.5.11:windows-x86_64'
+    // round 5: the rover camera's target tracking - BoofCV's circulant tracker, pure Java (docs/rover/TRACKING.md); the
+    // tracker needs BoofCV's image, types, feature and recognition parts: the geometry part and Trove (LGPL) are left out
+    implementation('org.boofcv:boofcv-recognition:1.6.0') {
+        exclude group: 'net.sf.trove4j'
+        exclude group: 'org.boofcv', module: 'boofcv-geo'
+    }
 
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'

@@ -65,10 +65,16 @@ final class OsdRecorder implements VideoPipeline.RecordingTap {
         /** A file with the OSD is being written: the screen takes the OSD's figures even with the HUD hidden. */
         void recording(boolean on);
 
+        /** Round 6 (L): a rover's own OSD layers as the screen last kept them for the recording; null for a drone. */
+        default java.awt.image.BufferedImage roverOverlay() {
+            return null;
+        }
+
         static Source of(VideoView v) {
             return new Source() {
                 public OsdRenderer.Data osdData() { return v.lastOsdData(); }
-                public OsdLayout osdLayout() { return v.getOsdLayout(); }
+                public OsdLayout osdLayout() { return v.shownLayout(); } // round 6: a rover's without the flying elements
+                public java.awt.image.BufferedImage roverOverlay() { return v.roverOverlay(); }
                 public boolean mirror() { return v.isMirror(); }
                 public boolean upsideDown() { return v.isUpsideDown(); }
                 public double displayMs() { return v.displayMs(); }
@@ -283,7 +289,7 @@ final class OsdRecorder implements VideoPipeline.RecordingTap {
         OsdRenderer.Data osd = view.osdData();
         // fleet AL-21: the lead's recording leaves the launch views out (each reserve's phone records its own launch)
         if (osd != null && osd.fleet() != null) osd = osd.withFleet(osd.fleet().withoutMinis());
-        frame.draw(decoder, flipX, flipY, osd, view.osdLayout(), view.displayMs());
+        frame.draw(decoder, flipX, flipY, osd, view.osdLayout(), view.displayMs(), view.roverOverlay());
         try {
             writer.write(frame.pixels(), ptsMs);
         } catch (EncoderProcess.Down e) {

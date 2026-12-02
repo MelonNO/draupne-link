@@ -610,6 +610,11 @@ public class ControlLink {
                     onSleepHello(d, packet.getLength());               // not a sign of the link, which is down on purpose
                     continue;
                 }
+                if (roverFarEnd() && de.droiddrone.common.OverwatchProtocol.isFromPhone(d, packet.getLength())) {
+                    OverwatchSink sink = overwatchSink; // round 5 (N): a rover's overwatch packets come from its link port
+                    if (sink != null) sink.offer(d, packet.getLength(), packet.getAddress(), packet.getPort());
+                    continue;
+                }
                 if (de.droiddrone.common.SleepSnapshot.isPiece(d, packet.getLength())) { // 2026-11-25: its camera picture,
                     SnapshotStore s = snapshots;                                          // asked for at its check-in: nor this
                     if (s != null) s.onPiece(remoteIp.getHostAddress(), d, packet.getLength());

@@ -76,7 +76,7 @@ class RoverScreenTest {
         OsdLayout ground = OsdLayout.forGround(all);
         for (OsdElement e : OsdLayout.FLYING_ONLY) assertFalse(ground.isOn(e), e + " off for a rover");
         for (OsdElement e : new OsdElement[]{OsdElement.SPEED, OsdElement.HEADING, OsdElement.BATTERY, OsdElement.FLIGHT_MODE,
-                OsdElement.ARMED, OsdElement.WARNINGS, OsdElement.HOME}) {
+                OsdElement.ARMED, OsdElement.HOME}) { // round 6: WARNINGS is the rover's own box now
             assertEquals(all.isOn(e), ground.isOn(e), e + " as the pilot set it");
         }
         assertTrue(all.isOn(OsdElement.HORIZON), "the pilot's own layout untouched");

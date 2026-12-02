@@ -25,7 +25,8 @@ import java.util.function.Consumer;
  *     ...
  * }
  * </pre>
- * It starts LOCKED, as a real rover does ({@link Options#unlocked} for a test that drives at once), disarmed in HOLD
+ * Round 6 (the pilot: the lock is removed completely): it starts without a lock ({@link Options#unlocked}, on by default,
+ * keeps an older Pi program unlocked; the Pi ignores the file once builder H's change is in), disarmed in HOLD
  * (the Pixhawk's own radio failsafe at boot), on its own state folder (a temporary one, deleted at close, unless given).
  *
  * <p>Safety: it binds a loopback address only (127.x.x.x; anything else is refused here), so it can never reach or be
@@ -43,8 +44,8 @@ public final class VirtualRover implements AutoCloseable {
         public String name = "RoverZulu";
         /** Its state folder (lock, name, throttle limit); null: a temporary one, deleted at close. */
         public Path stateDir;
-        /** Unlocked at the start (tests that drive at once); a real rover starts LOCKED. */
-        public boolean unlocked;
+        /** Round 6: no lock - on by default (an older Pi program's lock file says unlocked; ignored by the new one). */
+        public boolean unlocked = true;
         /** The throttle limit at the start, %; 0: the Pi's own default (40). */
         public int throttleLimitPct;
         /** A made-up camera picture (H.264 through the Pi's real video sender); off: no video part, as a Pi without a camera. */
@@ -74,7 +75,7 @@ public final class VirtualRover implements AutoCloseable {
         this.tempState = tempState;
     }
 
-    /** One on 127.0.0.1 with this link key and name: LOCKED, no camera. */
+    /** One on 127.0.0.1 with this link key and name: no lock, no camera. */
     public static VirtualRover onLoopback(String key, String name) throws IOException {
         Options o = new Options();
         o.key = key;

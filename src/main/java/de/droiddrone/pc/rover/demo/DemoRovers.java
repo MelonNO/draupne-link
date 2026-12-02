@@ -20,7 +20,7 @@ import java.util.function.Consumer;
  * service finds it as any rover (its own NAME_REPLY, kind ROVER) - the PHONE list, FLEET, the map, all VIRTUAL - and the
  * window's own CONNECT, rover panel and pad drive it. Nothing on the PC's side is faked.
  *
- * <p>Like a real rover each starts LOCKED and disarmed in HOLD: the pilot presses UNLOCK, arms (the pad's Menu 1 s) and
+ * <p>Like a real rover each starts disarmed in HOLD (round 6: no lock): the driver arms (the pad's Menu 1 s) and
  * drives.
  *
  * <p>Safety (DemoGate, as for DEMO's drones): loopback only - 127.0.0.81 up, clear of the virtual fleet's drones (11 up),
@@ -89,7 +89,7 @@ public final class DemoRovers implements AutoCloseable {
             close();
             throw e;
         }
-        this.log.accept("Rovers: " + String.join(", ", rovers.keySet()) + " up (virtual, LOCKED).");
+        this.log.accept("Rovers: " + String.join(", ", rovers.keySet()) + " up (virtual).");
     }
 
     /**

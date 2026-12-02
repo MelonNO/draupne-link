@@ -628,8 +628,20 @@ public class MainWindow extends JFrame {
     /** Round 4 (N): a rover selected in the list or connected - it has no DEEP SLEEP, CHECK EVERY, microphone or device GPS. */
     private boolean roverChosen() {
         Connection c = connection;
-        if (c != null && c.getLink().isGroundVehicle()) return true;
-        return isRoverName(config.getString(Names.PHONE_NAME_KEY));
+        return roverChosen(c != null && c.getLink().isGroundVehicle(), config.getString(Names.PHONE_NAME_KEY));
+    }
+
+    /** As {@link #roverChosen()}: the link's far end drives, or the vehicle chosen in the list is a rover by its name. */
+    public static boolean roverChosen(boolean groundLink, String chosen) {
+        return groundLink || isRoverName(chosen);
+    }
+
+    /**
+     * The check-in interval a power mode is sent with (askPower): a drone's as before round 4 - CHECK EVERY as its app
+     * can take it (SleepCheck.forPhone); a rover's always the constant kind (round 4: its overwatch watches all the time).
+     */
+    public static int sentInterval(int wantedMin, int phonePcBuild, boolean rover) {
+        return rover ? SleepCheck.ALWAYS : SleepCheck.forPhone(wantedMin, phonePcBuild);
     }
 
     /**
@@ -3130,6 +3142,8 @@ public class MainWindow extends JFrame {
         roverDriving = rover;
         if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);
         if (rover != null) rover.settings(new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)); // Rover: CONTROLS, the pad's feel, tilt
+        if (rover != null) rover.focusAction(rover.cam()::focus); // Rover round 5 (L): the right-stick click focuses the camera at the picture's centre
+        if (rover != null) { VideoPipeline tv = video; rover.trackAction(() -> { de.droiddrone.pc.rover.track.RoverTracking.app().attach(tv, videoView::pictureFlipX, videoView::isUpsideDown); de.droiddrone.pc.rover.track.RoverTracking.of(rover.drive()).toggle(); }); } // Rover round 5 (T): A locks the camera onto the picture's centre / lets go
         ControlLink roverLink = connection.getLink();
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)
         cameraView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its camera's view on the map
@@ -3152,9 +3166,7 @@ public class MainWindow extends JFrame {
             if (rover != null) rover.drive().radioSticks(s.getLastChannels()); // Rover: GO on the screen wants them at rest
         });
         if (!watch && WindowsTuning.keepAwake(true)) logLine("PC and screen stay awake while connected.");
-        power.wanted = ControlLink.POWER_NORMAL;
-        power.phoneAsleep = false;
-        power.awaitingWake = false;
+        power.linkStarted(); // round 5 (N): and nothing sent on this link yet (the last link's ask called a rover too old)
         lastState = null;
         lastStateText = null;
         lastSpectators = 0;
@@ -5818,9 +5830,9 @@ public class MainWindow extends JFrame {
         int build = connection.getLink().getTelemetry().getPhonePcBuild();
         int wantedInterval = power.intervalFor(mode);
         if (mode != ControlLink.POWER_STANDBY) showIntervalFor(mode == ControlLink.POWER_OVERWATCH);
-        power.sentIntervalMin = SleepCheck.forPhone(wantedInterval, build);
-        if (roverChosen()) power.sentIntervalMin = SleepCheck.ALWAYS; // round 4 (N): a rover's overwatch always watches, no CHECK EVERY
-        if (mode != ControlLink.POWER_STANDBY && power.sentIntervalMin != wantedInterval) {
+        boolean rover = roverChosen();
+        power.sentIntervalMin = sentInterval(wantedInterval, build, rover); // round 4 (N): a rover's overwatch always watches
+        if (!rover && mode != ControlLink.POWER_STANDBY && power.sentIntervalMin != wantedInterval) { // round 5: a drone's only
             logLine("CHECK EVERY Constant needs drone app 2.3.0-pc." + SleepCheck.ALWAYS_MIN_PC_BUILD
                     + " (it has " + (build < 0 ? "an older one" : "pc." + build) + "): " + power.sentIntervalMin + " min instead.");
         }

@@ -189,6 +189,7 @@ public final class VirtualRoverCamera implements AutoCloseable {
         double camN = (s.lat() - startLat) * 111_320.0, camE = (s.lon() - startLon) * 111_320.0 * Math.cos(Math.toRadians(startLat));
         render(pixels, width, height, camN, camE, MAST_M, s.headingDeg() + s.gimbalYawDeg(), s.gimbalPitchDeg(),
                 hfov(s.zoomTimes()));
+        VirtualTrackTargets.draw(pixels, width, height, camN, camE, MAST_M, s.headingDeg() + s.gimbalYawDeg(), s.gimbalPitchDeg(), hfov(s.zoomTimes()), System.nanoTime() / 1_000_000L); // round 5 (T): a cart to track
         cross(pixels, width, height);
         label(pixels, width, "VIRTUAL", 10, 10, 3);
     }

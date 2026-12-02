@@ -90,4 +90,16 @@ class PadCalibrationWizardTest {
         assertEquals("Steer right", PadCalibrationWizard.checking(null).step().title(), "nothing saved: the first step");
         assertEquals("Steer right", PadCalibrationWizard.checking("rubbish").step().title());
     }
+
+    /** Rounds 5 and 6 changed the buttons' jobs: a calibration saved before still shows its buttons seen, in today's words. */
+    @Test
+    void aCalibrationSavedBeforeTheJobsChangedStillReads() {
+        String old = walk(0f).encode().replace("A  TRACK", "A  LIGHTS").replace("Y  LIGHTS", "Y  PHOTO")
+                .replace("RIGHT STICK CLICK  AUTOFOCUS", "RIGHT STICK CLICK  REC").replace("VIEW  CANCEL SELF-DRIVING", "VIEW  CANCEL / LOCK");
+        PadCalibrationWizard c = PadCalibrationWizard.checking(old);
+        assertTrue(c.seenRows().contains("A  TRACK"), c.seenRows().toString());
+        assertTrue(c.seenRows().contains("Y  LIGHTS"));
+        assertTrue(c.seenRows().contains("VIEW  CANCEL SELF-DRIVING"));
+        assertTrue(c.allPass(), c.verdicts().toString());
+    }
 }

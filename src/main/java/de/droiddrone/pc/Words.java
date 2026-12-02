@@ -68,6 +68,16 @@ public final class Words {
         return rover ? ROVER : far(pilotRole);
     }
 
+    /**
+     * FLEET's count over its list (round 5: rovers were counted as drones): "3 DRONES", "1 ROVER", and with both kinds
+     * the shorter "4 VEHICLES" (each row's sign says which).
+     */
+    public static String fleetCount(int drones, int rovers) {
+        if (drones > 0 && rovers > 0) return (drones + rovers) + " VEHICLES";
+        if (rovers > 0) return rovers + (rovers == 1 ? " ROVER" : " ROVERS");
+        return drones + (drones == 1 ? " DRONE" : " DRONES");
+    }
+
     /** What one connection's armed time is called: a drone's flight, a rover's drive. */
     public static String trip(boolean rover) {
         return rover ? "drive" : "flight";
