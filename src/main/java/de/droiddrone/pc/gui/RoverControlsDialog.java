@@ -25,8 +25,8 @@ import java.awt.Window;
 /**
  * ROVER CALIBRATION (round 3: CALIBRATE > ROVER; it was the rover panel's CONTROLS): the pilot's radio (a TX16S as a
  * USB joystick) assigned by moving each control as asked - steering, throttle (centre = stop), ARM, MANUAL / SPEED,
- * camera aim and zoom, STOP - the pad's feel (trigger curve, steering expo), the tilt that warns and the OSD's pitch and
- * roll thresholds, the camera's mast height; the pad's buttons and the four switches shown on the pad's picture as they
+ * camera aim and zoom, the self-driving's cancel - the pad's feel (trigger curve, steering expo), the tilt that warns and
+ * the OSD's pitch and roll thresholds, the camera's mast height; the pad's buttons and the switches shown on the pad's picture as they
  * are pressed. Saved per PC (RoverSettings) on SAVE.
  * <p>
  * Its radio comes from a {@link Source}: a connected rover's driving (LEARN only while that rover says it is disarmed;
@@ -98,23 +98,22 @@ final class RoverControlsDialog extends JDialog {
     private final JLabel[] rows = new JLabel[ControlsLearner.STEPS.length];
     /** What each learnt control reads now (R4-4: a switch learnt the wrong way round shows before SAVE). */
     private final JLabel[] rowsNow = new JLabel[ControlsLearner.STEPS.length];
-    /** R4-10: the radio's STOP (optional), learnt on its own: STOP whoever drives. */
-    static final ControlsLearner.Step STOP_STEP = new ControlsLearner.Step("stop", "STOP", "Press your STOP control and hold it", true);
+    /** R4-10: the radio's STOP control (optional), learnt on its own - round 4: it cancels a self-driving action. */
+    static final ControlsLearner.Step STOP_STEP = new ControlsLearner.Step("stop", "CANCEL", "Press your CANCEL control and hold it", true);
     static final int STOP = 100;
-    private final JButton learnStop = Theme.secondaryButton("LEARN STOP");
+    private final JButton learnStop = Theme.secondaryButton("LEARN CANCEL");
     /**
-     * Round 3: the radio's four switches (optional, learnt on their own as STOP is), each the way it is held at NEXT:
-     * the "on" end is LOCKED, HIGH, ON.
+     * Round 3: the radio's switches (optional, learnt on their own as STOP is), each the way it is held at NEXT: the "on"
+     * end is LOCKED, ON. Round 4: no gear.
      */
     static final ControlsLearner.Step[] SWITCH_STEPS = {
             new ControlsLearner.Step("fdiff", "FRONT DIFF", "Flip your FRONT DIFF switch to LOCKED and leave it", true),
             new ControlsLearner.Step("rdiff", "REAR DIFF", "Flip your REAR DIFF switch to LOCKED and leave it", true),
-            new ControlsLearner.Step("gear", "GEAR", "Flip your GEAR switch to HIGH and leave it", true),
             new ControlsLearner.Step("lights", "LIGHTS", "Flip your LIGHTS switch to ON and leave it", true)};
     static final int SWITCHES = 101;
     private final JButton learnSwitches = Theme.secondaryButton("LEARN SWITCHES");
     private final JLabel switchesRow = Theme.label("SWITCHES: -", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
-    private final JLabel stopRow = Theme.label("STOP: -", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
+    private final JLabel stopRow = Theme.label("CANCEL: -", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
     private final JButton learn = Theme.secondaryButton("LEARN"), next = Theme.secondaryButton("NEXT"),
             skip = Theme.secondaryButton("SKIP"), save = Theme.primaryButton("SAVE"), cancel = Theme.secondaryButton("CANCEL");
     private final JSlider triggerCurve = percent(0), steerExpo = percent(0);
@@ -167,18 +166,18 @@ final class RoverControlsDialog extends JDialog {
         radioButtons.add(next);
         radioButtons.add(skip);
         radioButtons.add(learnStop);
-        learnStop.setToolTipText("Optional: a switch or button of the radio that STOPs the rover (HOLD), whoever drives");
+        learnStop.setToolTipText("Optional: a switch or button of the radio that cancels a self-driving action, whoever drives");
         learnStop.addActionListener(e -> startStopLearning());
         body.add(left(stopRow));
         radioButtons.add(learnSwitches);
-        learnSwitches.setToolTipText("Optional: the radio's switches for the front diff, rear diff, gear and lights (as the pad's X, B, Y, A)");
+        learnSwitches.setToolTipText("Optional: the radio's switches for the front diff, rear diff and lights (as the pad's X, B, A)");
         learnSwitches.addActionListener(e -> startSwitchLearning());
         body.add(left(switchesRow));
         body.add(left(radioButtons));
         body.add(heading("PAD"));
         body.add(left(row(Theme.label("Throttle curve", Theme.font(Font.PLAIN, 12f), Theme.TEXT), triggerCurve, triggerText)));
         body.add(left(row(Theme.label("Steering expo", Theme.font(Font.PLAIN, 12f), Theme.TEXT), steerExpo, steerText)));
-        body.add(left(Theme.label("Switches on the pad: A lights, X front diff, B rear diff, Y gear (they light up on the picture)",
+        body.add(left(Theme.label("Switches on the pad: A lights, X front diff, B rear diff (they light up on the picture)",
                 Theme.font(Font.PLAIN, 12f), Theme.MUTED)));
         body.add(heading("WARNINGS"));
         body.add(left(row(Theme.label("Pitch: amber from", Theme.font(Font.PLAIN, 12f), Theme.TEXT), pitchWarn,
@@ -300,7 +299,7 @@ final class RoverControlsDialog extends JDialog {
         stepShown();
     }
 
-    /** LEARN STOP: the radio's STOP control alone (R4-10); on a rover known disarmed, as LEARN. */
+    /** LEARN CANCEL: the radio's STOP control alone (R4-10; round 4: the self-driving's cancel); disarmed only, as LEARN. */
     void startStopLearning() {
         String why = source.learnRefused();
         if (why != null) {
@@ -315,7 +314,7 @@ final class RoverControlsDialog extends JDialog {
         stepShown();
     }
 
-    /** LEARN SWITCHES: front diff, rear diff, gear, lights, each optional; on a rover known disarmed, as LEARN. */
+    /** LEARN SWITCHES: front diff, rear diff, lights, each optional; on a rover known disarmed, as LEARN. */
     void startSwitchLearning() {
         String why = source.learnRefused();
         if (why != null) {
@@ -367,7 +366,7 @@ final class RoverControlsDialog extends JDialog {
         skip.setEnabled(step >= 0 && current().optional());
         learnStop.setEnabled(step < 0);
         learnSwitches.setEnabled(step < 0);
-        stopRow.setText("STOP: " + ControlsLearner.words(working.stop()));
+        stopRow.setText("CANCEL: " + ControlsLearner.words(working.stop()));
         StringBuilder sw = new StringBuilder("SWITCHES:");
         for (ControlsLearner.Step st : SWITCH_STEPS) sw.append("  ").append(st.label()).append(' ').append(ControlsLearner.words(working.get(st.name())));
         switchesRow.setText(sw.toString());

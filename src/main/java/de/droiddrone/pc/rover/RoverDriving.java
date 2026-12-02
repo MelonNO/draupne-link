@@ -234,10 +234,7 @@ public final class RoverDriving {
     private void camera(PadReading r) {
         if (r.pressed(PadButtons.Act.PHOTO)) cam.photo();
         if (r.pressed(PadButtons.Act.CAM_BACK)) cam.lookBack();
-        if (r.pressed(PadButtons.Act.REC)) {
-            de.droiddrone.rover.RoverCamWire.State c = de.droiddrone.pc.rover.cam.RoverCamControl.cam(drive.freshState());
-            cam.record(!de.droiddrone.pc.rover.cam.RoverCamControl.recording(c));
-        }
+        if (r.pressed(PadButtons.Act.REC)) cam.toggleRecord(de.droiddrone.pc.rover.cam.RoverCamControl.cam(drive.freshState()));
     }
     private final PadMenu menu = new PadMenu();
     private long otherSeenAt = Long.MIN_VALUE + 1;

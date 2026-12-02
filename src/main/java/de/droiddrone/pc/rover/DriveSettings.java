@@ -4,9 +4,9 @@ import de.droiddrone.rover.RoverDriveWire;
 import de.droiddrone.rover.RoverWire;
 
 /**
- * The rover's driving settings as the screen shows and changes them (RoverDriveWire): the hand speed limit, the
- * self-driving one, and what it does when the link is lost - hold, or drive back after a wait. The values shown are the
- * ones the rover REPORTS (its driving entry in ROVER_STATE); a change goes as ROVER_SET through the drive's one
+ * The rover's driving settings as the screen shows and changes them (RoverDriveWire): the self-driving speed limit
+ * (round 4: no hand limit any more - the PC never asks ROVER_SET 17), and what it does when the link is lost - hold,
+ * or drive back after a wait. The values shown are the ones the rover REPORTS (its driving entry in ROVER_STATE); a change goes as ROVER_SET through the drive's one
  * {@link RoverSets} (its sequence numbers from the link's one source). Driving back is off on every rover until the
  * pilot switches it on here, with a second press to confirm; then {@link RoverDriveWire#OFFERED_WAIT_S} s, adjustable.
  * The words for a link loss in progress (the rover's phase and countdown) are here too.
@@ -14,7 +14,7 @@ import de.droiddrone.rover.RoverWire;
  * Thread-safe as DriveInput; the screen calls it on the window's thread.
  */
 public final class DriveSettings {
-    /** The screen's range for both limits, km/h (the rover's top speed is about 25 km/h). */
+    /** The screen's range for the self-driving limit, km/h (the rover's top speed is about 25 km/h). */
     public static final int MIN_KMH = RoverDriveWire.AUTO_LIMIT_MIN_X10 / 10, MAX_KMH = RoverDriveWire.AUTO_LIMIT_MAX_X10 / 10;
     /** The waits the -/+ step through, seconds (the rover takes 5..3600). */
     public static final int[] WAIT_STEPS = {5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1800, 3600};
@@ -36,11 +36,6 @@ public final class DriveSettings {
     /** The rover's driving entry now (fresh state), or null: no state, or a rover without the driving part. */
     public RoverDriveWire.State reported() {
         return RoverDriveWire.State.of(drive.freshState());
-    }
-
-    /** The hand limit, km/h (clamped to the screen's range). @return true if asked */
-    public boolean setHandKmh(int kmh) {
-        return ask(RoverDriveWire.SET_SPEED_LIMIT_HAND, clampKmh(kmh) * 10);
     }
 
     /** The self-driving limit, km/h (clamped). @return true if asked */
@@ -142,7 +137,7 @@ public final class DriveSettings {
 
     // ------------------------------------------------------------------ the words
 
-    /** "10 km/h", "NONE" (0: no hand limit). */
+    /** "10 km/h", "NONE" (0: no limit). */
     public static String kmh(int x10) {
         if (x10 <= 0) return "NONE";
         return x10 % 10 == 0 ? x10 / 10 + " km/h" : String.format(java.util.Locale.ROOT, "%.1f km/h", x10 / 10.0);

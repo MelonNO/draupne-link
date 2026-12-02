@@ -236,16 +236,12 @@ class PcDrivingLoopbackTest {
     }
 
     @Test
-    void theLimitsAndDriveBackSetOnTheRoverAndShownAsItReports() throws Exception {
+    void theSelfLimitAndDriveBackSetOnTheRoverAndShownAsItReports() throws Exception {
         up();
         DriveSettings settings = new DriveSettings(drive);
         Waits.waitFor(() -> settings.reported() != null, 3000, "the rover's driving entry at the PC");
-        assertEquals(RoverDriveWire.DEFAULT_HAND_LIMIT_X10, settings.reported().handLimitX10);
         assertEquals(RoverDriveWire.WAIT_NEVER, settings.reported().waitS, "driving back off on a new rover");
-        assertTrue(settings.setHandKmh(12));
-        Waits.waitFor(() -> pi.drive().handLimitX10() == 120, 3000, "the hand limit on the Pi");
-        Waits.waitFor(() -> settings.reported().handLimitX10 == 120, 3000, "and reported back");
-        assertTrue(settings.setAutoKmh(8));
+        assertTrue(settings.setAutoKmh(8)); // round 4: no hand limit
         Waits.waitFor(() -> pi.drive().autoLimitX10() == 80 && settings.reported().autoLimitX10 == 80, 3000, "the self-driving limit");
         // driving back: two presses, then 30 s; longer; off
         assertFalse(settings.pressDriveBack());

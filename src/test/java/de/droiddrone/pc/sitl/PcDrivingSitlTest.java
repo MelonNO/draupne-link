@@ -141,7 +141,7 @@ class PcDrivingSitlTest {
                     return d != null && d.has(RoverDriveWire.FLAG_POSITION_OK);
                 }, 20_000, "the rover reports a position");
 
-                // the pad: Menu held a second - ARM, then GO (MANUAL)
+                // the pad: Menu held a second - ARM, then MANUAL asked (round 4: no GO)
                 hold(PadState.rest().press(PadState.MENU, true), 1300);
                 hold(PadState.rest(), 300);
                 until(() -> armed && mode == RoverRules.MODE_MANUAL, 8000, "armed and in MANUAL by the pad");
@@ -149,23 +149,23 @@ class PcDrivingSitlTest {
                 say("pad: armed, MANUAL");
                 Thread.sleep(1200); // past the Pi's guard after a session's HOLD
 
-                // D-pad up: SPEED, the simulator's own mode the judge
-                hold(PadState.rest().press(PadState.DPAD_UP, true), 100);
+                // the left-stick click (round 4): SPEED, the simulator's own mode the judge
+                hold(PadState.rest().press(PadState.LEFT_THUMB, true), 100);
                 hold(PadState.rest(), 100);
                 until(() -> mode == RoverRules.MODE_ACRO, 5000, "SPEED (ACRO) at the simulator");
                 until(() -> drive.modeNow() == RoverRules.MODE_ACRO && drive.modeAsked() < 0, 5000, "SPEED reported at the PC");
                 assertNull(drive.modeRefusal(MonoClock.ms()), "nothing refused");
-                say("D-pad up: SPEED at the simulator and the PC");
+                say("left-stick click: SPEED at the simulator and the PC");
                 hold(PadState.rest().with(PadState.RIGHT_TRIGGER, 0.7f), 0);
                 until(() -> out3 > 1530, 8000, "the throttle output in SPEED (output 3): " + out3);
                 say("throttle in SPEED: output 3 at " + out3);
                 // off centre: nothing asked
-                hold(PadState.rest().with(PadState.RIGHT_TRIGGER, 0.4f).press(PadState.DPAD_UP, true), 100);
+                hold(PadState.rest().with(PadState.RIGHT_TRIGGER, 0.4f).press(PadState.LEFT_THUMB, true), 100);
                 hold(PadState.rest().with(PadState.RIGHT_TRIGGER, 0.4f), 200);
                 assertEquals("MANUAL: centre sticks", drive.modeRefusal(MonoClock.ms()));
                 assertEquals(RoverRules.MODE_ACRO, mode, "still SPEED");
                 hold(PadState.rest(), 1500);
-                hold(PadState.rest().press(PadState.DPAD_UP, true), 100);
+                hold(PadState.rest().press(PadState.LEFT_THUMB, true), 100);
                 hold(PadState.rest(), 100);
                 until(() -> mode == RoverRules.MODE_MANUAL && drive.modeNow() == RoverRules.MODE_MANUAL, 5000, "MANUAL again");
                 say("off centre: nothing asked; at rest: MANUAL again");
@@ -173,23 +173,23 @@ class PcDrivingSitlTest {
                 // the driving settings, set and reported back
                 DriveSettings settings = new DriveSettings(drive);
                 until(() -> settings.reported() != null, 3000, "the driving entry");
-                assertTrue(settings.setHandKmh(12));
-                until(() -> settings.reported().handLimitX10 == 120 && pi.drive().handLimitX10() == 120, 3000, "hand limit 12 km/h");
-                assertTrue(settings.setAutoKmh(7));
+                assertTrue(settings.setAutoKmh(7)); // round 4: no hand limit
                 until(() -> settings.reported().autoLimitX10 == 70, 3000, "self limit 7 km/h");
                 assertFalse(settings.pressDriveBack());
                 assertTrue(settings.pressDriveBack());
                 until(() -> settings.reported().waitS == RoverDriveWire.OFFERED_WAIT_S, 3000, "drive back after 30 s");
                 assertTrue(settings.pressDriveBack());
                 until(() -> settings.reported().waitS == RoverDriveWire.WAIT_NEVER, 3000, "drive back off");
-                say("limits 12 / 7 km/h and drive back on, off: reported back");
+                say("self limit 7 km/h and drive back on, off: reported back");
 
-                // STOP (View), then View held 2 s: disarmed
+                // round 4: View held does nothing to a rover the driver drives; Menu held 1 s disarms
                 hold(PadState.rest().press(PadState.VIEW, true), 2400);
                 hold(PadState.rest(), 200);
-                until(() -> !armed, 5000, "disarmed by View held");
-                assertTrue(mode == RoverRules.MODE_HOLD, "HOLD after STOP: " + mode);
-                say("View: HOLD, held 2 s: disarmed");
+                assertTrue(armed, "View held: still armed (only Menu disarms)");
+                hold(PadState.rest().press(PadState.MENU, true), 1300);
+                hold(PadState.rest(), 200);
+                until(() -> !armed, 5000, "disarmed by Menu held");
+                say("View held: nothing; Menu held 1 s: disarmed");
             } finally {
                 pumping = false;
                 if (pump != null) pump.join(2000);

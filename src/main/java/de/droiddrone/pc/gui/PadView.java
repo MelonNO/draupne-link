@@ -24,13 +24,13 @@ import java.awt.geom.RoundRectangle2D;
  * {@link PadState} (null: no pad - everything at rest, greyed). Window thread only.
  */
 class PadView extends JComponent {
-    /** What each control does on a rover (DriveInput / PadMapper, round 3's layout). */
+    /** What each control does on a rover (DriveInput / PadMapper; round 4: PadButtons' one table). */
     static final String[][] WORDS = {
             {"RT", "forward"}, {"LT", "reverse"}, {"LS", "steer"}, {"RS", "camera"}, {"LB / RB", "zoom"},
-            {"A", "lights"}, {"X", "front diff"}, {"B", "rear diff"}, {"Y", "gear"},
-            {"MENU", "hold 1 s: unlock / arm / GO"}, {"VIEW", "STOP; hold 2 s: disarm / lock"},
-            {"D-PAD UP", "MANUAL / SPEED"}, {"D-PAD RIGHT", "PHOTO"}, {"D-PAD DOWN", "LOOK BACK"}, {"D-PAD LEFT", "menu"},
-            {"RS CLICK", "look forward"}};
+            {"A", "lights"}, {"X", "front diff"}, {"B", "rear diff"}, {"Y", "PHOTO"},
+            {"MENU", "hold 1 s: unlock / arm / disarm"}, {"VIEW", "tap: cancel self-driving; hold 2 s: lock"},
+            {"D-PAD LEFT", "throttle limit down"}, {"D-PAD RIGHT", "throttle limit up"}, {"D-PAD UP", "LOOK FORWARD"},
+            {"D-PAD DOWN", "LOOK BACK"}, {"LS CLICK", "MANUAL / SPEED"}, {"RS CLICK", "REC"}};
 
     private volatile PadState state;
     private volatile PadModel model;

@@ -39,12 +39,13 @@ import java.util.function.BooleanSupplier;
  * <pre>
  * gradlew roverStand -Pargs="--pi &lt;address&gt; --port 6286 --key-file &lt;file with key=...&gt; --steps connect,unlock,arm,... --log stand.log"
  * </pre>
- * Steps: connect | unlock | lock | state | arm-offcentre | arm | stop | go | disarm | steer | throttle=&lt;pct&gt;,&lt;ms&gt; |
- * reverse=&lt;pct&gt;,&lt;ms&gt; | limit=&lt;pct&gt; | front=on|off | rear=on|off | gear=on|off | lights=on|off | interlock | aim |
- * linkcut=&lt;ms&gt; | video=&lt;s&gt; | watch=&lt;s&gt; | sleep=&lt;ms&gt;.
+ * Steps: connect | unlock | lock | state | arm-offcentre | arm | view | disarm | steer | throttle=&lt;pct&gt;,&lt;ms&gt; |
+ * reverse=&lt;pct&gt;,&lt;ms&gt; | limit=&lt;pct&gt; | front=on|off | rear=on|off | lights=on|off | interlock | aim |
+ * linkcut=&lt;ms&gt; | video=&lt;s&gt; | watch=&lt;s&gt; | sleep=&lt;ms&gt;. Round 4 (the pilot: no STOP, no GO for the driver, no gear):
+ * "view" checks that View's tap and hold leave the driver's MANUAL alone; "disarm" is Menu held 1 s.
  * <p>
- * Safety: throttle and reverse at most 20 % for at most 2 s, and only while ROVER_STATE shows the diffs and the gear at an
- * end and FLAG_THROTTLE_BLOCKED clear; any failure, exception or Ctrl-C: the pad at rest, STOP, DISARM (SET_DISARM), then
+ * Safety: throttle and reverse at most 20 % for at most 2 s, and only while ROVER_STATE shows the diffs at an end and
+ * FLAG_THROTTLE_BLOCKED clear; any failure, exception or Ctrl-C: the pad at rest, STOP, DISARM (SET_DISARM), then
  * closed; a watchdog does the same when a step runs 2 s past its time. The pad is always let go at the end of a step.
  * <p>
  * The PC's packets go through a small relay in this program, so {@code linkcut} can stop EVERYTHING from the PC (pings,
@@ -121,7 +122,7 @@ public final class RoverStandRun implements AutoCloseable {
         RoverWire.State s = state;
         if (s == null) return "no ROVER_STATE";
         return "state " + flags(s) + ", mode " + RoverRules.modeName(mode()) + ", aux front " + pos(s.aux[0]) + " rear " + pos(s.aux[1])
-                + " gear " + pos(s.aux[2]) + " lights " + pos(s.aux[3]) + ", out1-6 " + java.util.Arrays.toString(s.servoUs)
+                + " lights " + pos(s.aux[3]) + ", out1-6 " + java.util.Arrays.toString(s.servoUs)
                 + ", limit " + s.throttleLimitPct + " %, set " + s.lastSetSeq + "=" + s.lastSetResult + ", sticks " + s.stickAgeMs + " ms old"
                 + ", gimbal " + s.gimbalYawCd / 100.0 + "/" + s.gimbalPitchCd / 100.0 + " deg zoom " + s.zoomX10 / 10.0;
     }
@@ -318,11 +319,11 @@ public final class RoverStandRun implements AutoCloseable {
         }
     }
 
-    /** Throttle steps only with every diff and the gear at an end and the interlock clear. */
+    /** Throttle steps only with both diffs at an end and the interlock clear (round 4: no gear). */
     boolean throttleSafe() {
         RoverWire.State s = state;
         if (s == null || MonoClock.ms() - stateAt > 1000) return false;
-        for (int i : new int[]{RoverWire.FRONT_DIFF, RoverWire.REAR_DIFF, RoverWire.GEAR}) {
+        for (int i : new int[]{RoverWire.FRONT_DIFF, RoverWire.REAR_DIFF}) {
             if (s.aux[i] != RoverWire.POS_OFF && s.aux[i] != RoverWire.POS_ON) return false;
         }
         return !s.has(RoverWire.FLAG_THROTTLE_BLOCKED) && !s.has(RoverWire.FLAG_LOCKED);
@@ -369,25 +370,19 @@ public final class RoverStandRun implements AutoCloseable {
                     long armed = timeUntil(() -> has(RoverWire.FLAG_ARMED), 3000);
                     check(armed >= 0, "armed after " + armed + " ms");
                     long manual = timeUntil(() -> mode() == RoverRules.MODE_MANUAL, 4000);
-                    check(manual >= 0, "GO: MANUAL after " + manual + " ms more (" + stateLine() + ")");
+                    check(manual >= 0, "MANUAL after " + manual + " ms more (" + stateLine() + ")");
                 }
-                case "stop" -> {
-                    deadline(4000);
-                    hold(PadState.VIEW, 150);
-                    long t = timeUntil(() -> mode() == RoverRules.MODE_HOLD, 3000);
-                    check(t >= 0, "STOP: HOLD after " + t + " ms");
-                }
-                case "go" -> {
+                case "view" -> {
                     deadline(6000);
-                    padRest();
-                    Thread.sleep(300);
-                    hold(PadState.MENU, 1200);
-                    long t = timeUntil(() -> mode() == RoverRules.MODE_MANUAL, 3000);
-                    check(t >= 0, "GO: MANUAL after " + t + " ms");
+                    hold(PadState.VIEW, 150);
+                    hold(PadState.VIEW, 2300);
+                    check(has(RoverWire.FLAG_ARMED) && mode() == RoverRules.MODE_MANUAL,
+                            "View's tap and hold: still armed in MANUAL (" + stateLine() + ")");
                 }
                 case "disarm" -> {
                     deadline(6000);
-                    hold(PadState.VIEW, 2300);
+                    padRest();
+                    hold(PadState.MENU, 1300);
                     long t = timeUntil(() -> !has(RoverWire.FLAG_ARMED), 3000);
                     check(t >= 0, "DISARM: disarmed after " + t + " ms (" + stateLine() + ")");
                 }
@@ -411,7 +406,7 @@ public final class RoverStandRun implements AutoCloseable {
                     drive.setThrottleLimit(pct);
                     check(until(() -> state != null && state.throttleLimitPct == pct, 3000), "limit " + pct + " % (" + stateLine() + ")");
                 }
-                case "front", "rear", "gear", "lights" -> outputStep(name, arg);
+                case "front", "rear", "lights" -> outputStep(name, arg);
                 case "interlock" -> interlockStep();
                 case "aim" -> aimStep();
                 case "zoom" -> zoomStep(arg);
@@ -479,7 +474,7 @@ public final class RoverStandRun implements AutoCloseable {
         }
         deadline(ms + 6000);
         if (!until(this::throttleSafe, 3000)) { // a diff just switched settles 1.5 s: waited for, never overridden
-            check(false, "refused: diffs / gear not at an end, interlock set or locked (" + stateLine() + ")");
+            check(false, "refused: diffs not at an end, interlock set or locked (" + stateLine() + ")");
             return;
         }
         pad = PadState.rest().with(reverse ? PadState.LEFT_TRIGGER : PadState.RIGHT_TRIGGER, triggerAxis(pct));
@@ -504,13 +499,11 @@ public final class RoverStandRun implements AutoCloseable {
         int item = switch (name) {
             case "front" -> RoverWire.FRONT_DIFF;
             case "rear" -> RoverWire.REAR_DIFF;
-            case "gear" -> RoverWire.GEAR;
             default -> RoverWire.LIGHTS;
         };
         int button = switch (name) {
             case "front" -> PadState.X;
             case "rear" -> PadState.B;
-            case "gear" -> PadState.Y;
             default -> PadState.A;
         };
         int want = "on".equals(arg) ? RoverWire.POS_ON : RoverWire.POS_OFF;

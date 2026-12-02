@@ -47,25 +47,18 @@ class DriveSettingsTest {
         drive.onRoverState(s);
     }
 
+    /** Round 4: the hand limit is gone (the pilot) - only the self-driving limit goes, as km/h times ten. */
     @Test
-    void limitsGoAsSetsInKmhTimesTenWithTheLinksNumbers() {
-        assertTrue(settings.setHandKmh(12));
-        assertEquals(RoverDriveWire.SET_SPEED_LIMIT_HAND, last().item);
-        assertEquals(120, last().value);
-        assertEquals(seq, last().seq, "the number drawn from the one source");
-        RoverDriveWire.State d = new RoverDriveWire.State();
-        d.handLimitX10 = 120;
-        answer(d);
-        assertEquals(120, settings.reported().handLimitX10);
+    void theSelfLimitGoesAsASetInKmhTimesTenWithTheLinksNumbers() {
         assertTrue(settings.setAutoKmh(99));
         assertEquals(RoverDriveWire.SET_SPEED_LIMIT_AUTO, last().item);
         assertEquals(RoverDriveWire.AUTO_LIMIT_MAX_X10, last().value, "clamped to what the rover takes");
-        assertFalse(settings.pending(RoverDriveWire.SET_SPEED_LIMIT_HAND));
+        assertEquals(seq, last().seq, "the number drawn from the one source");
         assertTrue(settings.pending(RoverDriveWire.SET_SPEED_LIMIT_AUTO));
-        answer(d);
-        assertTrue(settings.setHandKmh(0));
-        assertEquals(RoverDriveWire.SET_SPEED_LIMIT_HAND, last().item);
+        answer(new RoverDriveWire.State());
+        assertTrue(settings.setAutoKmh(0));
         assertEquals(DriveSettings.MIN_KMH * 10, last().value, "never 0 (no limit) from the screen");
+        assertTrue(port.sets.stream().noneMatch(x -> x.item == RoverDriveWire.SET_SPEED_LIMIT_HAND), "never ROVER_SET 17");
     }
 
     @Test
@@ -113,7 +106,7 @@ class DriveSettingsTest {
     void aRoverWithoutTheDrivingPartAsksNothing() {
         drive.onRoverState(withDriving(null, true));
         assertNull(settings.reported());
-        assertFalse(settings.setHandKmh(10));
+        assertFalse(settings.setAutoKmh(10));
         assertFalse(settings.pressDriveBack());
         assertFalse(settings.pressDriveBack());
         assertTrue(port.sets.isEmpty());
