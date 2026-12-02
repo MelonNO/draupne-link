@@ -40,6 +40,15 @@ class VirtualRoverTest {
     }
 
     @Test
+    void aStateFolderWithARouterLoginIsRefused(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.nio.file.Files.writeString(dir.resolve("rover.properties"), "router.user=x");
+        VirtualRover.Options o = new VirtualRover.Options();
+        o.key = PcConfig.defaults().getKey();
+        o.stateDir = dir;
+        assertThrows(IllegalArgumentException.class, () -> VirtualRover.start(o), "never a real router's API from a virtual rover");
+    }
+
+    @Test
     void onlyALoopbackAddressIsTaken() throws Exception {
         VirtualRover.Options o = new VirtualRover.Options();
         o.key = PcConfig.defaults().getKey();

@@ -93,6 +93,13 @@ public final class VirtualRover implements AutoCloseable {
             state = temp;
         }
         Files.createDirectories(state);
+        // the Pi's router part (RouterWatch, joined with the video) reads its login from here: a virtual rover never has
+        // one, so it never asks a real router anything
+        Path props = state.resolve("rover.properties");
+        if (Files.exists(props) && Files.readString(props).contains("router.")) {
+            deleteTree(temp);
+            throw new IllegalArgumentException("a virtual rover's state folder holds a router login: refused (it would reach a real router)");
+        }
         if (o.unlocked) Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         if (o.throttleLimitPct > 0) Files.writeString(state.resolve("rover-throttle-limit"), String.valueOf(o.throttleLimitPct));
         VirtualArduRover fc = new VirtualArduRover(o.fc);

@@ -1,14 +1,13 @@
 package de.droiddrone.rover.pi.virt;
 
 import de.droiddrone.pc.video.H264Encoder;
-import de.droiddrone.rover.RoverWire;
 import de.droiddrone.rover.pi.RoverPi;
 import de.droiddrone.rover.pi.video.AnnexB;
+import de.droiddrone.rover.pi.video.PiVideo;
 import de.droiddrone.rover.pi.video.PiVideoSender;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.util.List;
 import java.util.function.Consumer;
 
 /**
@@ -31,6 +30,7 @@ public final class VirtualRoverCamera implements AutoCloseable {
     /** The ZR10's widest horizontal view, degrees (1x). */
     static final double HFOV_DEG = 70;
 
+    private final PiVideo video;
     private final PiVideoSender sender;
     private final VirtualArduRover fc;
     private final int width, height, fps, bitRate;
@@ -52,10 +52,15 @@ public final class VirtualRoverCamera implements AutoCloseable {
         this.bitRate = bitRate;
         this.log = log == null ? s -> { } : log;
         pixels = new int[width * height];
-        sender = new PiVideoSender(pi.link()::sendPacket);
+        // the Pi's REAL video part with this camera as its source (N's recipe): the weak link's small stream, the
+        // observer tiles, standby and overwatch work on these pictures as on the ZR10's
+        video = PiVideo.external(pi.link()::sendPacket, bundledFfmpeg());
+        video.smallOptions().encoder = "libopenh264"; // the PC's bundled ffmpeg has no libx264
+        video.smallOptions().inputFps = this.fps;
+        sender = video.sender();
         sender.setFront(false);
         sender.setDefaultSize(width, height);
-        cutter = new AnnexB(AnnexB.Codec.H264, 4 << 20, sender::accessUnit);
+        cutter = new AnnexB(AnnexB.Codec.H264, 4 << 20, video.source()::offer);
         VirtualArduRover.Snapshot s = fc.snapshot();
         startLat = s.lat();
         startLon = s.lon();
@@ -64,15 +69,15 @@ public final class VirtualRoverCamera implements AutoCloseable {
     /** The camera wired into this Pi program (before its start), as RoverPi wires its RTSP camera. */
     static VirtualRoverCamera attach(RoverPi pi, VirtualArduRover fc, int w, int h, int fps, int bitRate, Consumer<String> log) {
         VirtualRoverCamera c = new VirtualRoverCamera(pi, fc, w, h, fps, bitRate, log);
-        pi.link().onEveryPacket((d, off, len) -> c.sender.handle(d, d.length));
-        pi.link().onSessionEnd(c.sender::stop);
-        pi.addStateFiller(st -> {
-            if (c.delivering()) st.flags |= RoverWire.FLAG_CAMERA;
-        });
+        // as RoverPi wires its RTSP camera's PiVideo; its FLAG_CAMERA (a picture within 2 s) comes from VideoPart's fill
+        pi.link().onEveryPacket((d, off, len) -> c.video.handle(d, d.length));
+        pi.link().onSessionEnd(c.video::sessionEnded);
+        de.droiddrone.rover.pi.park.ParkJoin.join(pi, c.video, null, null);
         return c;
     }
 
     void start() {
+        video.start(); // the camera's stream wanted, as RoverPi starts its RTSP camera's
         thread = new Thread(this::run, "virtualRoverCamera");
         thread.setDaemon(true);
         thread.setPriority(Thread.NORM_PRIORITY);
@@ -84,16 +89,22 @@ public final class VirtualRoverCamera implements AutoCloseable {
         return sender;
     }
 
-    /**
-     * FLAG_CAMERA's rule (a picture within the last 2 s): pictures came lately - or no PC streams, when the made-up
-     * camera draws nothing but stands ready (a real ZR10 streams to the Pi all the time). Never after it failed.
-     */
-    boolean delivering() {
-        if (failed != null) return false;
-        if (!sender.streaming()) return true;
-        long at = lastPictureNs;
-        return at != 0 && System.nanoTime() - at < 2_000_000_000L;
+    /** The Pi's video part this camera feeds (its path, small stream, tiles ...). */
+    public PiVideo video() {
+        return video;
     }
+
+    /** The PC's own ffmpeg program (bundled with JavaCPP) for the small stream and the tiles; "ffmpeg" if none. */
+    static String bundledFfmpeg() {
+        try {
+            return org.bytedeco.javacpp.Loader.load(org.bytedeco.ffmpeg.ffmpeg.class);
+        } catch (Throwable e) {
+            return "ffmpeg";
+        }
+    }
+
+    /** Pictures a second while no PC watches the main stream (overwatch, tiles, the camera flag): the PC's CPU spared. */
+    static final int IDLE_FPS = 10;
 
     private volatile long lastPictureNs;
     private volatile double workMsAvg;
@@ -113,34 +124,39 @@ public final class VirtualRoverCamera implements AutoCloseable {
         return failed;
     }
 
+    /**
+     * Draws as the ZR10 streams to the Pi: all the time while the video part wants the camera (not in standby), at the
+     * full rate while the pilot's PC watches, else {@link #IDLE_FPS}; a key frame every 2 s, and one at once when a PC
+     * starts watching (the real camera makes it wait up to 2 s).
+     */
     private void run() {
-        long periodNs = 1_000_000_000L / fps;
-        long next = System.nanoTime();
-        int sinceKey = 0;
-        boolean wantKey = true;
+        long next = System.nanoTime(), keyAt = 0;
+        boolean wasWatched = false;
         while (open) {
             try {
-                if (!sender.streaming()) {
-                    wantKey = true;
+                if (!video.cameraWanted()) { // standby: the camera's stream closed
                     drawing = false;
                     Thread.sleep(40);
                     next = System.nanoTime();
+                    keyAt = 0;
                     continue;
                 }
+                boolean watched = sender.streaming();
+                long periodNs = 1_000_000_000L / (watched ? fps : Math.min(fps, IDLE_FPS));
                 if (encoder == null) encoder = new H264Encoder(width, height, fps, bitRate, Integer.MAX_VALUE / 4);
                 drawing = true;
                 long t0 = System.nanoTime();
-                VirtualArduRover.Snapshot s = fc.snapshot();
-                draw(s);
-                boolean key = wantKey || sinceKey >= fps * 2; // the camera's own key frame every 2 s
-                List<H264Encoder.Packet> out = encoder.encode(pixels, key);
-                for (H264Encoder.Packet p : out) {
+                draw(fc.snapshot());
+                boolean key = keyAt == 0 || t0 - keyAt >= 2_000_000_000L || (watched && !wasWatched);
+                wasWatched = watched;
+                for (H264Encoder.Packet p : encoder.encode(pixels, key)) {
                     byte[] data = p.data();
-                    if (p.keyFrame()) data = concat(encoder.config(), data); // its parameter sets ahead, as dump_extra does
+                    if (p.keyFrame()) {
+                        data = concat(encoder.config(), data); // its parameter sets ahead, as dump_extra does
+                        keyAt = t0;
+                    }
                     cutter.feed(data, 0, data.length);
-                    cutter.idle(); // the picture is whole: out to the sender
-                    sinceKey = p.keyFrame() ? 1 : sinceKey + 1;
-                    if (p.keyFrame()) wantKey = false;
+                    cutter.idle(); // the picture is whole: into the video part, as one ffmpeg gave
                 }
                 frames++;
                 lastPictureNs = System.nanoTime();
@@ -379,7 +395,7 @@ public final class VirtualRoverCamera implements AutoCloseable {
                 Thread.currentThread().interrupt();
             }
         }
-        sender.close();
+        video.close();
         H264Encoder e = encoder;
         encoder = null;
         if (e != null && (t == null || !t.isAlive())) e.close();
