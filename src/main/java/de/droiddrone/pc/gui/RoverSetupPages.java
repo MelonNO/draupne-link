@@ -473,9 +473,10 @@ final class RoverSetupPages {
             return ArduFirmware.parseApj(ArduFirmwareFlow.download(url, http));
         }
 
+        /** NEXT once the search is over: the board taken AND its identity read (the restart's check needs it). */
         @Override
         boolean canContinue() {
-            return !flashing && state.isRover();
+            return !flashing && !searching && state.isRover();
         }
 
         @Override
