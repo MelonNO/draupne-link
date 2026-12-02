@@ -71,3 +71,64 @@ the version pair that matches the project's JavaCPP 1.5.11; a newer OpenCV prese
 Nothing invented here: the search and the learning are BoofCV's own code (`CirculantTracker.updateTrackLocation`,
 `performLearning`); the PSR is MOSSE's formula. Only BoofCV's `performTracking` is overridden, to take its learning out
 of the search (`CirculantTarget.Tracker`).
+
+## The pictures it works on
+
+The PC's own decoded pictures, never the screen's buffer: the video pipeline's `PictureTap` hands the tracker a second
+reference to the picture just shown (`VideoDecoder.keep`, av_frame_clone: 0.4 us measured), between frames, only while
+tracking and only when the tracker's thread is idle - the newest picture; pictures that come while it works are skipped.
+On its own thread (`roverTracking`, below normal priority) the tracker scales the picture's brightness to 640 x 360
+(`VideoDecoder.GreyScaler`, FFmpeg's scaler, 0.12 ms for 1280 x 720) and runs the search (0.4 - 0.6 ms). At 30 pictures a
+second that is about 2 % of one core. **Delay added to the video: none** (nothing is copied or converted on the decode
+thread; the screen's picture is untouched). A drone's video never gets the tap.
+
+## The loop (`TrackSteer`)
+
+The square's offset from the picture's centre becomes ROVER_AIM's yaw and pitch rates, the same -100..100 the camera
+stick gives (full stick = the Pi's 30 deg/s), sent by DriveInput at most 20 a second exactly as the stick's: nothing new
+reaches the Pi or the Pixhawk, and only the camera moves. The picture is 150 - 300 ms old when it reaches the tracker
+(the video's own glass-to-glass figure, 250 ms when it has none), so the loop knows the delay instead of steering on an
+old error (which swings):
+
+- **Smith predictor**: it keeps a model of where its own rates have turned the gimbal; a picture says where the target
+  was when it was taken (the model's angle then plus the picture's error, in degrees through the field of view at the
+  zoom - `RoverCamView`), so the motion made since does not count as error again.
+- **Alpha-beta filter** (alpha 0.5, beta 0.08) on that bearing: where the target is and how fast it moves - a walker,
+  a car, or the rover turning under it. The rate is that speed plus 1.5/s times the error foreseen for when the rate
+  reaches the gimbal (0.1 s).
+- A dead band of 1 % of the picture (0.6 deg at 1x, finer zoomed in), the rate limited to the full stick and, zoomed
+  in, to 1.5 picture widths a second; its changes limited to 90 deg/s per second. LOST: zero at once, the gimbal
+  stands.
+
+Simulated (`TrackSteerSimTest`) with pictures 150 and 300 ms old, a gimbal turning 0.7 to 1.4 times as fast as the
+loop assumes, 20 ROVER_AIM a second: a target 10 deg off is back within 1.5 deg in at most 2.3 s without swinging past
+(10x zoom: 2 deg off, within 0.25 deg in 2.2 s); a target crossing at 5 deg/s is followed within 0.9 deg after 3 s;
+to and fro +/-15 deg (up to 7.9 deg/s) within 4.1 deg; the rover turning at 10 deg/s for 3 s leaves the target at most
+6 deg off and, after a sudden stop, one swing of up to 6 deg past, back within 1.5 deg 2.3 s later.
+On DEMO's virtual rover end to end (`TrackOnVirtualRoverTest`) the gimbal follows the cart to 23 deg and stays within
+1.5 deg of it.
+
+## Joined how
+
+- The pad's A: builder G's table calls `RoverDriving.trackAction`; MainWindow gives it (one line) the connection's video
+  for the tracker, then `RoverTracking.of(drive).toggle()`.
+- The aim: three lines in `DriveInput.aim()` - `RoverTracking.merge(...)`: the stick's rates when nothing is tracked or
+  a clear stick move (10 %) or a LOOK lets go, the tracker's while it holds a target, zero while LOST. It reads fields
+  only: nothing is added to the stick frames.
+- On the picture: `pc/gui/RoverTrackUi` (a RoverUiPart, one line in the services file): the square, and TRACK as a
+  movable OSD element (osd.roverTrack).
+- DEMO: `VirtualTrackTargets`, an orange cart with a black and white board 15 m in front of the virtual rover's start,
+  driving 6 m to each side and back in 25 s; one line in `VirtualRoverCamera.draw`.
+
+## To try on the real camera (not done: the rover was off)
+
+1. A on something with texture 20 - 50 m away at 1x, then at 5x and 10x: the square on it, the gimbal turning the right
+   way (if it turns away, the picture's flip setting or GimbalControl's yawSign is wrong for tracking too).
+2. The same while the rover drives slowly and turns: the target held, no swinging. If it swings, the gimbal's real rate
+   differs much from the commanded one (30 deg/s full stick): note how far past the centre it goes.
+3. Zoom with LB / RB while locked: the square follows the zoom the camera reports (the ZR10 reports its zoom about once
+   a second while zooming; between reports the square keeps its size).
+4. Walk through the picture in front of the target: LOST, the gimbal stands, found again when it shows again; covered
+   longer than 3 s: let go.
+5. A clear move of the camera stick and LOOK FORWARD let go at once; LOOK BACK (D-pad down) too once builder G's line
+   is in (until then: LOST, then let go after 3 s).
