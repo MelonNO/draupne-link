@@ -185,10 +185,10 @@ final class OsdRenderer {
     static final int PING_EXCESS_ALARM_MS = 150;
 
     private static final Color ACCENT = Theme.ACCENT; // symbols and labels
-    private static final Color YELLOW = Theme.WARN;  // warnings only
+    static final Color YELLOW = Theme.WARN;  // warnings only
     private static final Color GREEN = Theme.OK;
-    private static final Color RED = Theme.BAD;
-    private static final Color WHITE = new Color(0xf2f2ea);
+    static final Color RED = Theme.BAD;
+    static final Color WHITE = new Color(0xf2f2ea);
     private static final Color STALE = Theme.MUTED; // values frozen since the flight controller went quiet
     private static final Color OUTLINE = new Color(0, 0, 0, 200);
     private static final long STALE_MS = 2000;
@@ -1545,6 +1545,18 @@ final class OsdRenderer {
      * 0.12-0.17 ms: the stroke is rasterised afresh every time. A whole HUD is about 60 strings, under 2 ms.
      */
     private void text(String s, float x, float y, Color c) {
+        outlined(g, s, x, y, c);
+        if (box != null) {
+            FontMetrics fm = g.getFontMetrics();
+            mark(x - 1.5, y - fm.getAscent() - 1.5, fm.stringWidth(s) + 3, fm.getAscent() + fm.getDescent() + 3);
+        }
+    }
+
+    /**
+     * The OSD's own text (round 5, builder G: the rover's elements draw their words with it too - the Betaflight OSD
+     * style): the string eight times in the outline colour, shifted 1.5 px, then itself in c, in g's font.
+     */
+    static void outlined(Graphics2D g, String s, float x, float y, Color c) {
         g.setColor(OUTLINE);
         for (int dx = -1; dx <= 1; dx++) {
             for (int dy = -1; dy <= 1; dy++) {
@@ -1553,10 +1565,11 @@ final class OsdRenderer {
         }
         g.setColor(c);
         g.drawString(s, x, y);
-        if (box != null) {
-            FontMetrics fm = g.getFontMetrics();
-            mark(x - 1.5, y - fm.getAscent() - 1.5, fm.stringWidth(s) + 3, fm.getAscent() + fm.getDescent() + 3);
-        }
+    }
+
+    /** The OSD's value font at this unit (picture height / 720): what ARMED, SAT, the speed are drawn in. */
+    static Font valueFont(float unit) {
+        return Theme.monoFont(Font.BOLD, 18 * unit);
     }
 
     private void centered(String s, float cx, float y, Color c) {

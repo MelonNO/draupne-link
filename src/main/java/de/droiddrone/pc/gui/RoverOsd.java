@@ -91,29 +91,26 @@ final class RoverOsd extends JComponent {
      * from an older Pi. For VideoView, beside paintRoverLine.
      * @return true if drawn
      */
+    /** Round 5: the small lines' font (health, parked) - the base OSD's mono at its small size. */
+    static java.awt.Font smallFont(java.awt.Rectangle picture) {
+        return Theme.monoFont(java.awt.Font.BOLD, 14 * picture.height / 720f);
+    }
+
     static boolean paintHealth(Graphics2D g, java.awt.Rectangle picture, RoverWire.State s) {
         String line = de.droiddrone.pc.rover.park.RoverHealth.line(s);
         if (line.isEmpty() || picture == null || picture.width <= 0) return false;
         Graphics2D r = Theme.smooth((Graphics2D) g.create());
         try {
-            float size = Math.max(10f, Math.min(14f, picture.height / 50f));
-            r.setFont(Theme.font(java.awt.Font.PLAIN, size));
+            // round 5 (the pilot: every OSD text in the Betaflight OSD style): the base OSD's own text, no tile
+            r.setFont(smallFont(picture));
             FontMetrics fm = r.getFontMetrics();
-            String[] parts = line.split(" · ");
-            int x = picture.x + 8, y = picture.y + picture.height - 8 - fm.getDescent();
-            int w = 0;
-            for (int i = 0; i < parts.length; i++) w += fm.stringWidth(parts[i]) + (i > 0 ? fm.stringWidth(" · ") : 0);
-            r.setColor(new Color(0, 0, 0, 140));
-            r.fillRoundRect(x - 4, y - fm.getAscent() - 2, Math.min(w + 8, picture.width - 8), fm.getHeight() + 4, 6, 6);
+            String[] parts = line.toUpperCase(java.util.Locale.ROOT).split(" · ");
+            float x = picture.x + 8, y = picture.y + picture.height - 8 - fm.getDescent();
             r.setClip(picture);
             for (int i = 0; i < parts.length; i++) {
-                if (i > 0) {
-                    r.setColor(Theme.MUTED);
-                    r.drawString(" · ", x, y);
-                    x += fm.stringWidth(" · ");
-                }
-                r.setColor(RoverPanel.healthWarns(parts[i]) ? Theme.WARN : Theme.TEXT);
-                r.drawString(parts[i], x, y);
+                if (i > 0) x += fm.stringWidth("  ");
+                OsdRenderer.outlined(r, parts[i], x, y, RoverPanel.healthWarns(parts[i].toLowerCase(java.util.Locale.ROOT))
+                        || RoverPanel.healthWarns(parts[i]) ? OsdRenderer.YELLOW : OsdRenderer.WHITE);
                 x += fm.stringWidth(parts[i]);
             }
         } finally {

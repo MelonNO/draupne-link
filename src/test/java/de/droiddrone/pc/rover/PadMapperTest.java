@@ -100,14 +100,14 @@ class PadMapperTest {
 
     @Test
     void buttonsCountOncePerPress() {
-        PadState a = PadState.rest().press(A, true);
-        assertTrue(m.next(a, 0).lights());
-        assertFalse(m.next(a, 10).lights(), "held is not pressed again");
+        PadState y = PadState.rest().press(Y, true); // round 5: Y is the lights
+        assertTrue(m.next(y, 0).lights());
+        assertFalse(m.next(y, 10).lights(), "held is not pressed again");
         assertFalse(m.next(PadState.rest(), 20).lights());
-        assertTrue(m.next(a, 30).lights());
+        assertTrue(m.next(y, 30).lights());
         assertTrue(m.next(PadState.rest().press(X, true), 40).frontDiff());
         assertTrue(m.next(PadState.rest().press(B, true), 50).rearDiff());
-        assertTrue(m.next(PadState.rest().press(Y, true), 60).pressed(PadButtons.Act.PHOTO), "round 4: Y is PHOTO");
+        assertTrue(m.next(PadState.rest().press(A, true), 60).pressed(PadButtons.Act.TRACK), "round 5: A is TRACK");
         assertTrue(m.next(PadState.rest().press(DPAD_UP, true), 70).lookForward(), "round 4: D-pad up looks forward");
     }
 

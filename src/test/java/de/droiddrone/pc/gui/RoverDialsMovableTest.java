@@ -36,28 +36,22 @@ class RoverDialsMovableTest {
     }
 
     @Test
-    void theDefaultsAreTodaysPlacesAtEverySize() {
+    void theDefaultsAreThePilotsPlacesAtEverySize() {
+        // round 6 (the pilot: "use the current OSD layout as the standard"): his screen's places are the defaults
+        double[][] his = {{0.50000, 0.77778}, {0.34375, 0.77778}, {0.73438, 0.77778}};
         for (int[] size : new int[][]{{1280, 720}, {1920, 1080}, {640, 360}, {960, 720}, {1366, 768}}) {
             Rectangle picture = new Rectangle(0, 0, size[0], size[1]);
-            double[][] today = RoverInstruments.layout(picture);
             for (int i = 0; i < 3; i++) {
-                Rectangle2D b = RoverOsdItems.box(picture, dial(i), OsdLayout.defaultPlacement(dial(i)));
-                assertEquals(today[i][0], b.getX(), 1e-9, size[0] + " " + i);
-                assertEquals(today[i][1], b.getY(), 1e-9);
-                assertEquals(today[i][2], b.getHeight(), 1e-9);
+                OsdLayout.Placement p = OsdLayout.defaultPlacement(dial(i));
+                assertEquals(his[i][0], p.x(), 1e-9, size[0] + " " + i);
+                assertEquals(his[i][1], p.y(), 1e-9);
+                Rectangle2D b = RoverOsdItems.box(picture, dial(i), p);
+                assertTrue(picture.contains(b.getBounds()), "inside the picture " + size[0] + " " + i);
             }
         }
         for (int i = 0; i < 3; i++) {
             assertTrue(dial(i).sized() && dial(i).movable() && dial(i).hideable());
             assertTrue(OsdLayout.defaultPlacement(dial(i)).on(), "shown on a rover until hidden");
-            assertEquals(OsdLayout.Align.RIGHT, OsdLayout.defaultPlacement(dial(i)).align());
-        }
-        // the default fractions say the same place on a 16:9 picture (what a drag starts from)
-        Rectangle hd = new Rectangle(0, 0, 1280, 720);
-        double[][] today = RoverInstruments.layout(hd);
-        for (int i = 0; i < 3; i++) {
-            assertEquals(today[i][0] + today[i][2] * 232 / 272, RoverInstruments.DEFAULT_X[i] * 1280, 0.01, "right edge " + i);
-            assertEquals(today[i][1], RoverInstruments.DEFAULT_Y * 720, 0.01);
         }
     }
 
@@ -80,11 +74,13 @@ class RoverDialsMovableTest {
         assertEquals(57.6, yaw.getY(), 1e-9);
         assertEquals(1.3 * RoverInstruments.HEIGHT_SHARE * 720, yaw.getHeight(), 1e-9, "large (round 4: the dials 0.22 of the height)");
         assertTrue(lit(img, yaw) > 2000, "drawn at its new place");
-        double[][] today = RoverInstruments.layout(picture);
-        assertEquals(0, lit(img, new Rectangle2D.Double(today[0][0] + 10, today[0][1] + 10, today[0][2] * 232 / 272 - 20, today[0][2] - 20)),
+        Rectangle2D yawWas = RoverOsdItems.box(picture, dial(0), OsdLayout.defaultPlacement(dial(0)));
+        Rectangle2D pitchWas = RoverOsdItems.box(picture, dial(1), OsdLayout.defaultPlacement(dial(1)));
+        assertEquals(0, lit(img, new Rectangle2D.Double(yawWas.getX() + 10, yawWas.getY() + 10, yawWas.getWidth() - 20, yawWas.getHeight() - 20)),
                 "and no longer at its old one");
-        assertTrue(lit(img, new Rectangle2D.Double(today[1][0], today[1][1], today[1][2] * 232 / 272, today[1][2])) > 2000, "pitch where it was");
-        assertEquals(0, lit(img, new Rectangle2D.Double(today[2][0] + 10, today[2][1] + 10, today[2][2] * 232 / 272 - 20, today[2][2] - 20)),
+        assertTrue(lit(img, pitchWas) > 2000, "pitch where it was");
+        Rectangle2D rollWas = RoverOsdItems.box(picture, dial(2), OsdLayout.defaultPlacement(dial(2)));
+        assertEquals(0, lit(img, new Rectangle2D.Double(rollWas.getX() + 10, rollWas.getY() + 10, rollWas.getWidth() - 20, rollWas.getHeight() - 20)),
                 "roll hidden");
         double[][] now = RoverInstruments.layoutNow(picture);
         assertEquals(64, now[0][0], 1e-9, "the layout system says where it is now");

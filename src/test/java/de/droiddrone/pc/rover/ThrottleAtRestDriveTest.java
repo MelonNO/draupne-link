@@ -71,4 +71,21 @@ class ThrottleAtRestDriveTest {
         assertFalse(drive.armOn());
         assertEquals("ARM refused: release the trigger", drive.note(now));
     }
+
+    /** Round 6: the Pi ends a self-driving action on the driver's throttle (builder H's rule) - the PC says CANCELLED. */
+    @Test
+    void theThrottleEndingASelfDrivingActionSaysCancelled() {
+        PadMapper m = new PadMapper();
+        drive.onRoverState(DriveModeTest.state(true, false, true));
+        port.mode = RoverRules.MODE_GUIDED;
+        for (long end = now + 100; now < end; now += 4) drive.tick(m.next(PadState.rest(), now));
+        assertNull(drive.note(now));
+        drive.tick(m.next(PadState.rest().with(RIGHT_TRIGGER, 0f), now)); // the driver presses the trigger
+        now += 4;
+        port.mode = RoverRules.MODE_HOLD; // the Pi puts it in HOLD
+        drive.tick(m.next(PadState.rest().with(RIGHT_TRIGGER, 0f), now));
+        assertEquals("CANCELLED", drive.note(now));
+        assertTrue(port.events.contains("Pad: the throttle ended the self-driving (HOLD)."), port.events.toString());
+        assertEquals(0, port.stops, "nothing sent by the PC for it");
+    }
 }

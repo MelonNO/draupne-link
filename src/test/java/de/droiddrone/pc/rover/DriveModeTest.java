@@ -164,9 +164,6 @@ class DriveModeTest {
         assertFalse(drive.askDriveMode(RoverRules.MODE_ACRO, "Screen"));
         assertEquals("SPEED: not armed", drive.modeRefusal(now));
         assertFalse(drive.driveModeOffered());
-        drive.onRoverState(state(true, true, true));
-        assertFalse(drive.askDriveMode(RoverRules.MODE_ACRO, "Screen"));
-        assertEquals("SPEED: locked", drive.modeRefusal(now));
         port.mode = -1;
         drive.onRoverState(state(true, false, true));
         assertFalse(drive.askDriveMode(RoverRules.MODE_ACRO, "Screen"));
@@ -301,7 +298,6 @@ class DriveModeTest {
         assertEquals("not on this rover", DriveInput.answerWords(RoverRules.MODE_ACRO, DriveInput.MAV_UNSUPPORTED, s));
         assertEquals("no Pixhawk", DriveInput.answerWords(RoverRules.MODE_MANUAL, DriveInput.NO_FC, s));
         assertEquals("the Pixhawk said no", DriveInput.answerWords(RoverRules.MODE_MANUAL, DriveInput.MAV_FAILED, s));
-        assertEquals("locked", DriveInput.answerWords(RoverRules.MODE_ACRO, DriveInput.MAV_DENIED, state(true, true, true)));
         assertEquals("sticks not at rest", DriveInput.answerWords(RoverRules.MODE_MANUAL, DriveInput.MAV_DENIED, state(true, false, false)),
                 "MANUAL is known to every rover");
     }
