@@ -6,11 +6,13 @@ import com.MAVLink.common.msg_command_long;
 import com.MAVLink.common.msg_gimbal_device_attitude_status;
 import com.MAVLink.common.msg_gimbal_manager_set_pitchyaw;
 import com.MAVLink.common.msg_mount_orientation;
+import com.MAVLink.common.msg_statustext;
 import com.MAVLink.enums.CAMERA_ZOOM_TYPE;
 import com.MAVLink.enums.GIMBAL_DEVICE_FLAGS;
 import com.MAVLink.enums.GIMBAL_MANAGER_FLAGS;
 import com.MAVLink.enums.MAV_CMD;
 import com.MAVLink.enums.MAV_RESULT;
+import de.droiddrone.rover.RoverCamWire;
 import de.droiddrone.rover.RoverWire;
 
 import java.util.concurrent.Executors;
@@ -103,6 +105,20 @@ public final class GimbalControl implements AutoCloseable {
     public static final int NO_RESULT = -2;
     /** After a refused zoom, no new zoom start for this long (a stop still goes). */
     public static final long ZOOM_REFUSED_BACKOFF_MS = 5000;
+    /**
+     * A dead gimbal (2 Dec: it lost power, the attitude went on with 131.93 / -14.39): ArduRover's SIYI driver keeps
+     * sending GIMBAL_DEVICE_ATTITUDE_STATUS with the last angles AND the last rates, its time the autopilot's own and
+     * its failure flags always 0 (AP_Mount_Backend, 4.7.3). So: the report's angles and rates standing still bit for bit
+     * this long, over at least {@link #FROZEN_MIN_REPEATS} messages, count as dead. A live gimbal's 0.1-degree angles
+     * and rates are expected to stir within that time; that is still to be checked on the rover (docs/rover/CAMERA.md).
+     */
+    public static final long FROZEN_MS = 5000;
+    static final int FROZEN_MIN_REPEATS = 3;
+    /**
+     * The Pixhawk's own word, "Mount: not healthy" (its pre-arm check, disarmed only, every 30 s; SIYI: no attitude reply
+     * for 1 s): dead for this long, unless the report moves meanwhile.
+     */
+    public static final long NOT_HEALTHY_MS = 35_000;
 
     private final MavPort port;
     private final Options o;
@@ -119,6 +135,9 @@ public final class GimbalControl implements AutoCloseable {
     private long lastAimMs;
     private boolean lookForwardHeld, lookBackHeld;
     private int watchdogStops, lookBackRefused, fcLinkUps;
+    /** Aims that turned the camera or pressed a look button (the reversing rule leaves the camera to the pilot then). */
+    private volatile int pilotMoves;
+    private int autoLooks;
     private ScheduledExecutorService ticker;
     private volatile double yawMin, yawMax, pitchMin, pitchMax;
 
@@ -129,7 +148,13 @@ public final class GimbalControl implements AutoCloseable {
     private volatile int zoomX10;
     private volatile int lastZoomResult = NO_RESULT, lastLookResult = NO_RESULT;
     private volatile int zoomRefused;
+    /** CAMERA_SETTINGS' 100 % as the camera's model has it ({@link #zoomMaxX(double)}); NaN: the options'. */
+    private volatile double zoomMaxX = Double.NaN;
     private volatile long zoomRefusedAtMs = Long.MIN_VALUE / 2;
+    // ---- a dead gimbal (port thread writes)
+    private float[] lastSig;
+    private volatile int sigRepeats;
+    private volatile long sigChangedAtMs = Long.MIN_VALUE / 2, notHealthyAtMs = Long.MIN_VALUE / 2;
 
     public GimbalControl(MavPort port, Options options) {
         this(port, options, () -> System.nanoTime() / 1_000_000L);
@@ -144,6 +169,7 @@ public final class GimbalControl implements AutoCloseable {
         port.on(msg_gimbal_device_attitude_status.MAVLINK_MSG_ID_GIMBAL_DEVICE_ATTITUDE_STATUS, this::onAttitude);
         port.on(msg_mount_orientation.MAVLINK_MSG_ID_MOUNT_ORIENTATION, this::onMountOrientation);
         port.on(msg_camera_settings.MAVLINK_MSG_ID_CAMERA_SETTINGS, this::onCameraSettings);
+        port.on(msg_statustext.MAVLINK_MSG_ID_STATUSTEXT, this::onStatusText);
     }
 
     // ------------------------------------------------------------------ control
@@ -156,9 +182,61 @@ public final class GimbalControl implements AutoCloseable {
         pitchMax = pitchMaxDeg;
     }
 
-    /** Yaw 180 (straight back) is inside the mount's known yaw limits. */
+    /** The mount turns far enough to look back: its yaw limits reach {@link RoverCamWire#LOOK_BACK_MIN_DEG} one way. */
     public boolean lookBackAvailable() {
-        return yawMax >= 179.5 || yawMin <= -179.5;
+        return !Double.isNaN(lookBackYaw());
+    }
+
+    /**
+     * Where LOOK BACK aims (MAVLink yaw, degrees against the nose): straight back if the mount turns that far, else as
+     * far as it turns, the way it turns further; NaN when neither way reaches {@link RoverCamWire#LOOK_BACK_MIN_DEG}
+     * (the rover's mount as set on 2 Dec: +/-80 - no look back).
+     */
+    public double lookBackYaw() {
+        double hi = yawMax, lo = yawMin;
+        boolean right = hi >= RoverCamWire.LOOK_BACK_MIN_DEG, left = lo <= -RoverCamWire.LOOK_BACK_MIN_DEG;
+        if (!right && !left) return Double.NaN;
+        if (right && (!left || hi >= -lo)) return Math.min(180, hi);
+        return Math.max(-180, lo);
+    }
+
+    /** How far the mount turns its farther way, whole degrees (0..180); 0 when its limits are not known. */
+    public int yawReachDeg() {
+        return reachDeg(yawMin, yawMax);
+    }
+
+    static int reachDeg(double lo, double hi) {
+        double r = Math.max(Double.isNaN(hi) ? 0 : hi, Double.isNaN(lo) ? 0 : -lo);
+        return (int) Math.round(Math.max(0, Math.min(180, r)));
+    }
+
+    /**
+     * The reversing rule's own look (round 2): back (as {@link #lookBackYaw}) or ahead, level, as one look command - the
+     * angle target replaces any rate on ArduPilot's side. Not counted as the pilot's move.
+     * @return false: not sent (back, and the mount does not turn far enough)
+     */
+    public synchronized boolean autoLook(boolean back) {
+        double yaw = back ? lookBackYaw() : 0;
+        if (Double.isNaN(yaw)) return false;
+        lookCommand(0, o.yawSign * yaw);
+        ratesActive = false;
+        sentPitch = sentYaw = 0;
+        pendingRate = false;
+        autoLooks++;
+        return true;
+    }
+
+    /** The reversing rule's looks sent so far (diagnostics). */
+    public synchronized int autoLooks() {
+        return autoLooks;
+    }
+
+    /**
+     * Counts the pilot's camera moves: every aim with a turning rate, and every press of LOOK FORWARD or LOOK BACK (not
+     * zoom). A rising count says the pilot moved the camera; any thread.
+     */
+    public int pilotMoves() {
+        return pilotMoves;
     }
 
     /** Look-back presses not done because the mount can't turn that far. */
@@ -186,7 +264,10 @@ public final class GimbalControl implements AutoCloseable {
 
     public synchronized void onAim(RoverWire.Aim a, long nowMs) {
         if (a == null) return;
+        // a button "held" across a pause (no aim for the watchdog's time) was let go: the screen's button sends one aim a press
+        if (nowMs - lastAimMs > o.watchdogMs) lookForwardHeld = lookBackHeld = false;
         lastAimMs = nowMs;
+        if (a.yawRate != 0 || a.pitchRate != 0 || a.lookForward && !lookForwardHeld || a.lookBack && !lookBackHeld) pilotMoves++;
         boolean fwd = a.lookForward, back = a.lookBack && !a.lookForward;
         if (back && !lookBackAvailable()) {
             if (!lookBackHeld) lookBackRefused++; // the mount can't turn that far: the press does nothing
@@ -194,7 +275,7 @@ public final class GimbalControl implements AutoCloseable {
         }
         if ((fwd && !lookForwardHeld) || (back && !lookBackHeld)) {
             // the angle target replaces any rate on ArduPilot's side: no zero rate after it (that would stop the move)
-            lookCommand(0, fwd ? 0 : 180);
+            lookCommand(0, fwd ? 0 : o.yawSign * lookBackYaw()); // back: as far as the mount turns (yawSign undone inside)
             ratesActive = false;
             sentPitch = sentYaw = 0;
             pendingRate = false;
@@ -401,6 +482,7 @@ public final class GimbalControl implements AutoCloseable {
     private void onAttitude(MAVLinkMessage msg) {
         if (!(msg instanceof msg_gimbal_device_attitude_status m)) return;
         if (o.gimbalDeviceId != 0 && m.gimbal_device_id != 0 && m.gimbal_device_id != o.gimbalDeviceId) return;
+        noteSignature(m);
         double[] e = eulerDeg(m.q);
         if (e == null) return;
         double[] yp = mountYawPitch(e[0], e[1], e[2]);
@@ -442,14 +524,54 @@ public final class GimbalControl implements AutoCloseable {
 
     private void onCameraSettings(MAVLinkMessage msg) {
         if (!(msg instanceof msg_camera_settings m)) return;
-        int x10 = zoomX10FromPercent(m.zoomLevel, o.zoomMaxX);
+        double max = zoomMaxX;
+        int x10 = zoomX10FromPercent(m.zoomLevel, Double.isNaN(max) ? o.zoomMaxX : max);
         if (x10 > 0) zoomX10 = x10;
     }
 
-    /** An attitude came within {@link #ATTITUDE_STALE_MS}. */
+    /** An attitude came within {@link #ATTITUDE_STALE_MS}, and it does not look dead ({@link #gimbalDead}). */
     public boolean hasGimbal() {
         long now = clock.getAsLong();
-        return now - attitudeAtMs <= ATTITUDE_STALE_MS || now - fallbackAtMs <= ATTITUDE_STALE_MS;
+        boolean fresh = now - attitudeAtMs <= ATTITUDE_STALE_MS || now - fallbackAtMs <= ATTITUDE_STALE_MS;
+        return fresh && !gimbalDead(now);
+    }
+
+    /**
+     * The gimbal's report comes but is a dead one's: its angles and rates stood still bit for bit for {@link #FROZEN_MS}
+     * (at least {@link #FROZEN_MIN_REPEATS} messages), or the Pixhawk said "Mount: not healthy" within
+     * {@link #NOT_HEALTHY_MS} and the report has not moved since.
+     */
+    public boolean gimbalDead() {
+        return gimbalDead(clock.getAsLong());
+    }
+
+    private boolean gimbalDead(long now) {
+        if (now - attitudeAtMs > ATTITUDE_STALE_MS) return false; // no report at all: stale, not "dead"
+        boolean frozen = sigRepeats >= FROZEN_MIN_REPEATS && now - sigChangedAtMs >= FROZEN_MS;
+        return frozen || now - notHealthyAtMs < NOT_HEALTHY_MS;
+    }
+
+    /** Port thread: the report's angles and rates against the last ones. */
+    private void noteSignature(msg_gimbal_device_attitude_status m) {
+        float[] q = m.q == null ? new float[4] : m.q;
+        float[] sig = {q.length > 0 ? q[0] : 0, q.length > 1 ? q[1] : 0, q.length > 2 ? q[2] : 0, q.length > 3 ? q[3] : 0,
+                m.angular_velocity_x, m.angular_velocity_y, m.angular_velocity_z};
+        if (java.util.Arrays.equals(sig, lastSig)) { // bit for bit (NaN equal to NaN)
+            sigRepeats++;
+            return;
+        }
+        lastSig = sig;
+        sigRepeats = 1;
+        sigChangedAtMs = clock.getAsLong();
+        notHealthyAtMs = Long.MIN_VALUE / 2; // it moves: whatever was said before, it lives
+    }
+
+    private void onStatusText(MAVLinkMessage msg) {
+        if (!(msg instanceof msg_statustext m) || m.text == null) return;
+        int n = 0;
+        while (n < m.text.length && m.text[n] != 0) n++;
+        String text = new String(m.text, 0, n, java.nio.charset.StandardCharsets.US_ASCII);
+        if (text.toLowerCase(java.util.Locale.ROOT).contains("mount: not healthy")) notHealthyAtMs = clock.getAsLong();
     }
 
     /** Yaw against the nose, hundredths of a degree, -18000..17999, + = right; 0 when unknown. */
@@ -465,6 +587,16 @@ public final class GimbalControl implements AutoCloseable {
     /** Pitch, hundredths of a degree, + = up; 0 when unknown. */
     public int getPitchCd() {
         return hasGimbal() ? pitchCd : 0;
+    }
+
+    /**
+     * The zoom at CAMERA_SETTINGS' 100 %, from the camera's model (round 2): ArduRover 4.7's SIYI driver reports
+     * zoomLevel = (zoom - 1) / (max - 1) * 100 with max 30 for the ZR10, ZR30 and ZT30 ("30x hybrid zoom", optical and
+     * digital) and 6 for the A8, A2 and ZT6 (AP_Mount_Siyi::get_zoom_mult_max, send_camera_settings). Not 10 (the ZR10's
+     * optical end) as first thought.
+     */
+    public void zoomMaxX(double max) {
+        if (max >= 1) zoomMaxX = max;
     }
 
     /** Zoom times ten (10 = 1.0x): the last CAMERA_SETTINGS answer; 0 = none yet. */
@@ -494,8 +626,10 @@ public final class GimbalControl implements AutoCloseable {
     }
 
     /**
-     * Into a ROVER_STATE: gimbal yaw / pitch / zoom, FLAG_GIMBAL set or cleared; FLAG_CAMERA only ever set here (when
-     * {@link #cameraAnswers()}), never cleared - the video side may have set it. The caller decides the final flag.
+     * Into a ROVER_STATE: gimbal yaw / pitch / zoom, FLAG_GIMBAL set or cleared (cleared too while the gimbal looks
+     * dead: no view drawn from old angles); FLAG_CAMERA only ever set here (when {@link #cameraAnswers()} and the gimbal
+     * does not look dead - the Pixhawk accepts a zoom for a dead camera too), never cleared - the video side may have
+     * set it. The caller decides the final flag.
      */
     public void fill(RoverWire.State s) {
         boolean g = hasGimbal();
@@ -503,7 +637,7 @@ public final class GimbalControl implements AutoCloseable {
         s.gimbalPitchCd = g ? getPitchCd() : 0;
         s.zoomX10 = getZoomX10();
         s.flags = g ? s.flags | RoverWire.FLAG_GIMBAL : s.flags & ~RoverWire.FLAG_GIMBAL;
-        if (cameraAnswers()) s.flags |= RoverWire.FLAG_CAMERA;
+        if (cameraAnswers() && !gimbalDead()) s.flags |= RoverWire.FLAG_CAMERA;
     }
 
     // ------------------------------------------------------------------ maths

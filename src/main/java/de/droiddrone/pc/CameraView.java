@@ -3,7 +3,12 @@ package de.droiddrone.pc;
 import de.droiddrone.pc.map.CameraFootprint;
 import de.droiddrone.pc.map.FlightTrack;
 import de.droiddrone.pc.map.TileCache;
+import de.droiddrone.pc.rover.cam.RoverCamView;
 import de.droiddrone.pc.video.Klv;
+import de.droiddrone.rover.RoverWire;
+
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Where the drone's camera looks (1.0.39): the latest position, attitude and altitude with the camera's settings, as
@@ -44,6 +49,7 @@ public final class CameraView {
         hfovDeg = number(config.getString(HFOV_KEY), DEFAULT_HFOV, 5, 170);
         tiltDeg = number(config.getString(TILT_KEY), DEFAULT_TILT, -90, 90);
         invertPitch = "true".equalsIgnoreCase(config.getString("osdInvertPitch"));
+        RoverCamView.settings(RoverCamView.Settings.of(config::getString)); // rover: the mast's height, the camera's angle
     }
 
     public static double number(String s, double fallback, double min, double max) {
@@ -84,6 +90,10 @@ public final class CameraView {
      */
     public CameraFootprint.Pose pose(FcTelemetry t, FlightTrack track, long positionStaleMs) {
         if (t == null || track == null) return null;
+        if (rover()) { // rover: its gimbal's aim from ROVER_STATE, the camera on its mast
+            RoverLook r = roverLook(t, track, positionStaleMs);
+            return r == null ? null : r.pose();
+        }
         FlightTrack.Point last = track.last();
         FcTelemetry.Attitude att = t.getAttitude();
         long now = System.currentTimeMillis();
@@ -105,6 +115,7 @@ public final class CameraView {
         CameraFootprint.Pose p = pose(t, track);
         if (p == null) return null;
         if (terrain != null) terrain.around(p.lat(), p.lon());
+        if (rover()) return CameraFootprint.compute(p, terrain, groundFallback(t, track, p), roverRange(p));
         return CameraFootprint.compute(p, terrain, groundFallback(t, track, p));
     }
 
@@ -164,6 +175,7 @@ public final class CameraView {
 
     /** Where the terrain isn't known: the ground at launch, else below the drone by its height over launch, else 50 m. */
     private double groundFallback(FcTelemetry t, FlightTrack track, CameraFootprint.Pose p) {
+        if (rover()) return p.altM() - RoverCamView.settings().mastM(); // rover: the ground under it, the mast below the camera
         double ground = groundAtLaunch(track);
         FcTelemetry.Altitude baro = t.getAltitude();
         return !Double.isNaN(ground) ? ground : baro != null ? p.altM() - baro.meters() : p.altM() - 50;
@@ -218,6 +230,7 @@ public final class CameraView {
 
     /** As above, the platform named (1.0.65: one stream per drone, each under its drone's name). */
     public Klv.Frame klv(long arrivedMs, FcTelemetry t, FlightTrack track, String missionId, String country, String designation) {
+        if (rover()) return roverKlv(arrivedMs, t, track, missionId, country, designation);
         CameraFootprint.View v = compute(t, track);
         double nan = Double.NaN;
         if (v == null) {
@@ -253,4 +266,71 @@ public final class CameraView {
     }
 
     private volatile double[] launchGround; // {lat, lon, ground m}
+
+    // ------------------------------------------------------------------ rover (round 2): its gimbal's view
+
+    /**
+     * Rover: the connected vehicle drives - the view is then its camera's (RoverCamView): the gimbal's yaw against the
+     * nose and its pitch and zoom from ROVER_STATE, the camera the mast's height over the ground. Null: a drone, as before.
+     */
+    private volatile BooleanSupplier roverGround;
+    private volatile Supplier<RoverWire.State> roverState = () -> null;
+    private final RoverCamView.Fresh roverFresh = new RoverCamView.Fresh();
+
+    /** Rover: where the vehicle's kind and its ROVER_STATE come from (the window, per connection); null, null: a drone. */
+    public void setRover(BooleanSupplier ground, Supplier<RoverWire.State> state) {
+        roverState = state == null ? () -> null : state;
+        roverGround = ground;
+    }
+
+    private boolean rover() {
+        BooleanSupplier g = roverGround;
+        return g != null && g.getAsBoolean();
+    }
+
+    /** The rover's camera now: its pose, the rover's own heading and the aim it was made from. */
+    record RoverLook(CameraFootprint.Pose pose, double roverHeadingDeg, RoverCamView.Aim aim) {}
+
+    /** Null without a fresh ROVER_STATE with the gimbal's angles, a position or a heading. */
+    RoverLook roverLook(FcTelemetry t, FlightTrack track, long positionStaleMs) {
+        if (t == null || track == null) return null;
+        FlightTrack.Point last = track.last();
+        if (last == null || System.currentTimeMillis() - last.timeMs() > positionStaleMs) return null;
+        RoverCamView.Aim aim = RoverCamView.aim(roverFresh.fresh(roverState.get(), MonoClock.ms()));
+        double heading = LiveHeading.of(t);
+        if (aim == null || Double.isNaN(heading)) return null;
+        double ground = terrain == null ? Double.NaN : terrain.heightM(last.lat(), last.lon());
+        if (Double.isNaN(ground)) ground = Double.isNaN(last.altM()) ? 0 : last.altM(); // flat: the GPS's height
+        CameraFootprint.Pose p = RoverCamView.pose(last.lat(), last.lon(), ground, heading, aim, RoverCamView.settings(), aspect);
+        return p == null ? null : new RoverLook(p, heading, aim);
+    }
+
+    private double roverRange(CameraFootprint.Pose p) {
+        return RoverCamView.rangeM(RoverCamView.zoomOf(p.hfovDeg(), RoverCamView.settings().hfov1xDeg()));
+    }
+
+    /**
+     * The STANAG frame for a rover: the platform's heading is the rover's, the sensor's azimuth and elevation are the
+     * gimbal's (against the nose, and against the horizon); the platform's pitch and roll are not sent (the gimbal holds
+     * them). The view's corners where the picture's corner rays end - on the ground, or where the view ends - and its
+     * centre where the middle ray meets the ground, else the middle of the corners: a level camera's middle shows the sky.
+     */
+    private Klv.Frame roverKlv(long arrivedMs, FcTelemetry t, FlightTrack track, String missionId, String country, String designation) {
+        double nan = Double.NaN;
+        RoverLook r = roverLook(t, track, STALE_MS);
+        if (r == null) {
+            return new Klv.Frame(arrivedMs * 1000, missionId, designation, SENSOR, nan, nan, nan, nan, nan, nan, nan,
+                    nan, nan, nan, nan, nan, nan, nan, nan, nan, null, country);
+        }
+        CameraFootprint.Pose p = r.pose();
+        if (terrain != null) terrain.around(p.lat(), p.lon());
+        CameraFootprint.View v = CameraFootprint.compute(p, terrain, groundFallback(t, track, p), roverRange(p));
+        FlightTrack.Point last = track.last();
+        double[][] corners = RoverCamView.corners(v);
+        double[] c = RoverCamView.centre(v, corners);
+        return new Klv.Frame(arrivedMs * 1000, missionId, designation, SENSOR, r.roverHeadingDeg(), nan, nan,
+                last == null ? nan : last.speedKmh() / 3.6, p.lat(), p.lon(), p.altM(), p.hfovDeg(), p.vfovDeg(),
+                RoverCamView.wrap360(r.aim().yawDeg()), r.aim().pitchDeg(), 0, v.slantRangeM(),
+                c == null ? nan : c[0], c == null ? nan : c[1], c == null || c.length < 3 ? nan : c[2], corners, country);
+    }
 }
