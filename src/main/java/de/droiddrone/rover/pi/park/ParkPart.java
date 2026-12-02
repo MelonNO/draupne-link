@@ -186,7 +186,8 @@ public final class ParkPart implements PiPart {
         int watchers = (video.pilotWatching() ? 1 : 0) + (tiles == null ? 0 : tiles.observers());
         Overwatch o = overwatch;
         state.extras.put(RoverParkWire.EXTRA_PARK, new RoverParkWire.Park(power, watchers, o == null ? 0 : o.mode(), o == null ? 0 : o.view(),
-                o == null ? 0 : o.views(), o == null ? 0 : o.alerts(), o == null ? RoverParkWire.DEFAULT_SWEEP_S : o.sweepS()).encode());
+                o == null ? 0 : o.views(), o == null ? 0 : o.alerts(), o == null ? RoverParkWire.DEFAULT_SWEEP_S : o.sweepS(),
+                o == null ? 0 : o.chosenMode()).encode());
     }
 
     public boolean standby() {

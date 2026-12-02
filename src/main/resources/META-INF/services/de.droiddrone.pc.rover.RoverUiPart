@@ -1,2 +1,3 @@
 # Round 3: the rover screen's parts (pc.rover.RoverUiPart), one class name a line - each owner adds its own.
 de.droiddrone.pc.gui.RoverCamUi
+de.droiddrone.pc.gui.RoverParkUi
