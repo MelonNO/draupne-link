@@ -1079,7 +1079,9 @@ public class RcSession {
                 // rover work: a link that says it is a rover, its FC not known yet - which stick is safe isn't known
                 // either: nothing goes out until it is (READING FC)
                 reading = true;
-            } else if (blip) {
+            } else if (blip && (!ground || sticksSafe(channels, true))) {
+                // review A2 (rover work): a ground vehicle's quick resume too only centred - a pad back within 2 s with
+                // the stick held back would drive it at once (its Pi may not have held it yet); a drone's as before
                 rcEnabled = true;
                 events.accept("Joystick back after " + (now - lostAt) + " ms - RC output resumed.");
             } else if (fcArmed && ground && !sticksSafe(channels, true)) {
@@ -1099,7 +1101,8 @@ public class RcSession {
                 linkLost = false; // said: a later start with no loss in between is no LINK BACK
                 if (kept) events.accept(ARM_KEPT_LOG);
                 keepModeAtStart(true);
-            } else if (leadArmed && leadArmOn(channels)) {
+            } else if (leadArmed && leadArmOn(channels) && (!ground || sticksSafe(channels, true))) {
+                // review A2 (rover work): a ground vehicle as a new lead only centred
                 // the same for the group's new lead (FL-6): its fleet report said armed and flying a moment ago, and
                 // its own telemetry (ArduPilot's heartbeat, once a second, twice) would keep the sticks 1 - 2 s. Not
                 // with the radio's ARM off: that frame would disarm it in the air - its own telemetry decides then
