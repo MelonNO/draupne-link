@@ -85,7 +85,7 @@ final class RoverPanel extends JPanel {
         RoverDriving d = driving;
         if (d != null) d.drive().sets().request(item, value, d.drive().now());
     });
-    /** Builder N's health line (Pi, 4G, video), small; PI UNDER-VOLTAGE and a missing 4G in the warning colour. */
+    /** Builder N's health line (Pi, mobile network, video), small; PI UNDER-VOLTAGE and a missing network in the warning colour. */
     private final JLabel health = Theme.label(" ", Theme.font(Font.PLAIN, 11f), Theme.MUTED);
     private final JPanel healthRow = row();
     /** Every key event of the app passes here first: while KEYS is on, the driving keys of this window are the rover's. */
@@ -126,7 +126,7 @@ final class RoverPanel extends JPanel {
         add(third);
         healthRow.setAlignmentX(LEFT_ALIGNMENT);
         healthRow.add(health);
-        health.setToolTipText("The rover's Pi, its 4G and its video (warnings only)");
+        health.setToolTipText("The rover's Pi, its mobile network and its video (warnings only)");
         add(healthRow);
         parkBar.setAlignmentX(LEFT_ALIGNMENT);
         parkBar.setVisible(false);
@@ -649,12 +649,12 @@ final class RoverPanel extends JPanel {
     }
 
     /**
-     * A segment of the health line said in the warning colour: PI UNDER-VOLTAGE, the 4G down or refused, and RoverHealth's
-     * other capitals (what is wrong); not "4G ?" (not read yet).
+     * A segment of the health line said in the warning colour: PI UNDER-VOLTAGE, the mobile network down or refused, and RoverHealth's
+     * other capitals (what is wrong); not a "?" (not read yet).
      */
     static boolean healthWarns(String segment) {
-        return segment.contains("UNDER-VOLTAGE") || segment.startsWith("4G DOWN") || segment.startsWith("4G LOGIN")
-                || !segment.contains("?") && segment.chars().anyMatch(Character::isLetter)
+        // RoverHealth says what is wrong in capitals (PI UNDER-VOLTAGE, the network down or its login refused, ...)
+        return segment.contains("UNDER-VOLTAGE") || !segment.contains("?") && segment.chars().anyMatch(Character::isLetter)
                 && segment.equals(segment.toUpperCase(java.util.Locale.ROOT));
     }
 
