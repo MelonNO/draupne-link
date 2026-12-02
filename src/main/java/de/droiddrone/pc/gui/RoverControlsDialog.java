@@ -23,12 +23,68 @@ import java.awt.GridLayout;
 import java.awt.Window;
 
 /**
- * CONTROLS: the pilot's radio (a TX16S as a USB joystick) assigned by moving each control as asked - steering,
- * throttle, ARM, MANUAL / SPEED, camera aim and zoom - and the pad's feel (trigger curve, steering expo) and the tilt
- * that warns. Saved per PC (RoverSettings) on SAVE. Opened only on a disarmed rover; while it learns, no controller's
- * frames go (RoverDriving.learning). Window thread only.
+ * ROVER CALIBRATION (round 3: CALIBRATE > ROVER; it was the rover panel's CONTROLS): the pilot's radio (a TX16S as a
+ * USB joystick) assigned by moving each control as asked - steering, throttle (centre = stop), ARM, MANUAL / SPEED,
+ * camera aim and zoom, STOP - the pad's feel (trigger curve, steering expo), the tilt that warns and the OSD's pitch and
+ * roll thresholds, the camera's mast height; the pad's buttons and the four switches shown on the pad's picture as they
+ * are pressed. Saved per PC (RoverSettings) on SAVE.
+ * <p>
+ * Its radio comes from a {@link Source}: a connected rover's driving (LEARN only while that rover says it is disarmed;
+ * while it learns no controller's frames go - RoverDriving.learning; the window ends with its connection), or, with no
+ * link at all, this PC's radio read directly (nothing receives sticks; LEARN refused once a link is up). Window thread
+ * only.
  */
 final class RoverControlsDialog extends JDialog {
+    /** Where the radio, the pad and the settings come from, and the rules LEARN keeps. */
+    interface Source {
+        RoverSettings settings();
+
+        /** The radio's state now (null: no radio). */
+        Joystick.State radioState();
+
+        Joystick.Info radioDevice();
+
+        /** null: LEARN may start now; else why not. */
+        String learnRefused();
+
+        /** No controller's frames while on (a connected rover); nothing when no link. */
+        void learning(boolean on);
+
+        /** The pad's reading for its picture (null: no pad). */
+        de.droiddrone.pc.rover.PadState padState();
+    }
+
+    /** A connected rover's driving as the source: every rule of RoverDriving (R4-5 disarmed, learning stops frames). */
+    static Source of(RoverDriving d) {
+        return new Source() {
+            public RoverSettings settings() {
+                return d.settings();
+            }
+
+            public Joystick.State radioState() {
+                return d.radioState();
+            }
+
+            public Joystick.Info radioDevice() {
+                return d.radioDevice();
+            }
+
+            public String learnRefused() {
+                return d.learnRefused();
+            }
+
+            public void learning(boolean on) {
+                d.learning(on);
+            }
+
+            public de.droiddrone.pc.rover.PadState padState() {
+                return d.padState();
+            }
+        };
+    }
+
+    private final Source source;
+    /** The connection's driving (null: opened with no link). */
     private final RoverDriving driving;
     private final RoverSettings settings;
     private RadioControls working;
@@ -51,15 +107,26 @@ final class RoverControlsDialog extends JDialog {
             skip = Theme.secondaryButton("SKIP"), save = Theme.primaryButton("SAVE"), cancel = Theme.secondaryButton("CANCEL");
     private final JSlider triggerCurve = percent(0), steerExpo = percent(0);
     private final JSlider tilt = new JSlider(10, 45, 25);
+    /** Round 3: the pad's picture (lights up as it is used), the OSD's pitch / roll thresholds, the camera's mast height. */
+    final PadView padView = new PadView();
+    final javax.swing.JSpinner pitchWarn = degrees(), pitchAlarm = degrees(), rollWarn = degrees(), rollAlarm = degrees();
+    final javax.swing.JSpinner mast = new javax.swing.JSpinner(new javax.swing.SpinnerNumberModel(
+            de.droiddrone.pc.rover.cam.RoverCamView.settings().mastM(), de.droiddrone.pc.rover.cam.RoverCamView.MIN_MAST_M,
+            de.droiddrone.pc.rover.cam.RoverCamView.MAX_MAST_M, 0.1));
     private final JLabel triggerText = Theme.label(" ", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
     private final JLabel steerText = Theme.label(" ", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
     private final JLabel tiltText = Theme.label(" ", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
     private final Timer timer = new Timer(50, e -> tick());
 
     RoverControlsDialog(Window owner, RoverDriving driving) {
-        super(owner, "CONTROLS", ModalityType.MODELESS);
+        this(owner, of(driving), driving);
+    }
+
+    RoverControlsDialog(Window owner, Source source, RoverDriving driving) {
+        super(owner, "Rover calibration", ModalityType.MODELESS);
+        this.source = source;
         this.driving = driving;
-        this.settings = driving.settings();
+        this.settings = source.settings();
         this.working = settings.radio();
         JPanel root = new JPanel(new BorderLayout(0, 8));
         root.setBackground(Theme.PANEL);
@@ -67,6 +134,9 @@ final class RoverControlsDialog extends JDialog {
         JPanel body = new JPanel();
         body.setOpaque(false);
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        JLabel top = Theme.label("ROVER CALIBRATION", Theme.headingFont(15f), Theme.TEXT);
+        top.setAlignmentX(Component.LEFT_ALIGNMENT);
+        body.add(top);
         body.add(heading("RADIO"));
         body.add(left(device));
         JPanel table = new JPanel(new GridLayout(rows.length, 3, 10, 2));
@@ -94,9 +164,20 @@ final class RoverControlsDialog extends JDialog {
         body.add(heading("PAD"));
         body.add(left(row(Theme.label("Throttle curve", Theme.font(Font.PLAIN, 12f), Theme.TEXT), triggerCurve, triggerText)));
         body.add(left(row(Theme.label("Steering expo", Theme.font(Font.PLAIN, 12f), Theme.TEXT), steerExpo, steerText)));
+        body.add(left(Theme.label("Switches on the pad: A lights, X front diff, B rear diff, Y gear (they light up on the picture)",
+                Theme.font(Font.PLAIN, 12f), Theme.MUTED)));
         body.add(heading("WARNINGS"));
         body.add(left(row(Theme.label("Tilt", Theme.font(Font.PLAIN, 12f), Theme.TEXT), tilt, tiltText)));
+        body.add(left(row(Theme.label("Pitch: amber from", Theme.font(Font.PLAIN, 12f), Theme.TEXT), pitchWarn,
+                Theme.label("red from", Theme.font(Font.PLAIN, 12f), Theme.TEXT), pitchAlarm, Theme.label("deg", Theme.font(Font.PLAIN, 12f), Theme.MUTED))));
+        body.add(left(row(Theme.label("Roll: amber from", Theme.font(Font.PLAIN, 12f), Theme.TEXT), rollWarn,
+                Theme.label("red from", Theme.font(Font.PLAIN, 12f), Theme.TEXT), rollAlarm, Theme.label("deg", Theme.font(Font.PLAIN, 12f), Theme.MUTED))));
+        body.add(heading("CAMERA"));
+        body.add(left(row(Theme.label("Mast height", Theme.font(Font.PLAIN, 12f), Theme.TEXT), mast,
+                Theme.label("m over the ground (the view on the map)", Theme.font(Font.PLAIN, 12f), Theme.MUTED))));
         root.add(body, BorderLayout.CENTER);
+        padView.setPreferredSize(new java.awt.Dimension(460, 470));
+        root.add(padView, BorderLayout.WEST);
         JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         bottom.setOpaque(false);
         bottom.add(cancel);
@@ -107,6 +188,11 @@ final class RoverControlsDialog extends JDialog {
         triggerCurve.setValue((int) Math.round(c.trigger() * 100));
         steerExpo.setValue((int) Math.round(c.steer() * 100));
         tilt.setValue(Math.max(10, Math.min(45, settings.tiltDeg())));
+        RoverSettings.Tilt t = settings.tilt();
+        pitchWarn.setValue(t.pitchWarnDeg());
+        pitchAlarm.setValue(t.pitchAlarmDeg());
+        rollWarn.setValue(t.rollWarnDeg());
+        rollAlarm.setValue(t.rollAlarmDeg());
         triggerCurve.setToolTipText("0 %: straight, as the first drive. Higher: finer near the middle of the triggers");
         steerExpo.setToolTipText("0 %: straight. Higher: finer near the middle of the steering stick");
         tilt.setToolTipText("TILT warns from this lean, degrees");
@@ -125,7 +211,7 @@ final class RoverControlsDialog extends JDialog {
             @Override
             public void windowClosed(java.awt.event.WindowEvent e) {
                 timer.stop();
-                driving.learning(false);
+                source.learning(false);
             }
         });
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
@@ -135,6 +221,12 @@ final class RoverControlsDialog extends JDialog {
         pack();
         setLocationRelativeTo(owner);
         timer.start();
+    }
+
+    private static javax.swing.JSpinner degrees() {
+        javax.swing.JSpinner s = new javax.swing.JSpinner(new javax.swing.SpinnerNumberModel(25, RoverSettings.Tilt.MIN_DEG, RoverSettings.Tilt.MAX_DEG, 1));
+        s.setPreferredSize(new java.awt.Dimension(56, 24));
+        return s;
     }
 
     private static JSlider percent(int v) {
@@ -177,7 +269,7 @@ final class RoverControlsDialog extends JDialog {
             if (!n.equals(rowsNow[i].getText())) rowsNow[i].setText(n);
             rows[i].setForeground(i == step ? Theme.WARN : b == null ? Theme.MUTED : Theme.TEXT);
         }
-        Joystick.Info d = driving.radioDevice();
+        Joystick.Info d = source.radioDevice();
         String saved = working.device();
         device.setText(d == null ? "No radio: plug in the TX16S (USB joystick)"
                 : "Radio: " + d.name() + (saved != null && !saved.equalsIgnoreCase(d.name()) ? " (assigned for " + saved + ")" : ""));
@@ -185,15 +277,15 @@ final class RoverControlsDialog extends JDialog {
 
     /** LEARN: from the first step; no controller's frames meanwhile. */
     void startLearning() {
-        String why = driving.learnRefused(); // R4-5: checked at the press - the dialog is modeless
+        String why = source.learnRefused(); // R4-5: checked at the press - the dialog is modeless
         if (why != null) {
             prompt.setText("LEARN: " + why + ".");
             return;
         }
-        driving.learning(true);
+        source.learning(true);
         working = RadioControls.NONE;
         step = 0;
-        learner.begin(driving.radioState());
+        learner.begin(source.radioState());
         found = null;
         refreshRows();
         stepShown();
@@ -201,14 +293,14 @@ final class RoverControlsDialog extends JDialog {
 
     /** LEARN STOP: the radio's STOP control alone (R4-10); on a rover known disarmed, as LEARN. */
     void startStopLearning() {
-        String why = driving.learnRefused();
+        String why = source.learnRefused();
         if (why != null) {
             prompt.setText("LEARN: " + why + ".");
             return;
         }
-        driving.learning(true);
+        source.learning(true);
         step = STOP;
-        learner.begin(driving.radioState());
+        learner.begin(source.radioState());
         found = null;
         refreshRows();
         stepShown();
@@ -222,15 +314,15 @@ final class RoverControlsDialog extends JDialog {
     void nextStep(boolean take) {
         if (step < 0) return;
         ControlsLearner.Step st = current();
-        if (take && (found == null || !learner.held(driving.radioState())) || !take && !st.optional()) return; // R4-4: held
+        if (take && (found == null || !learner.held(source.radioState())) || !take && !st.optional()) return; // R4-4: held
         working = working.with(st.name(), take ? found : null);
         step = step == STOP ? ControlsLearner.STEPS.length : step + 1;
         found = null;
         if (step >= ControlsLearner.STEPS.length) {
             step = -1;
-            driving.learning(false);
+            source.learning(false);
         } else {
-            learner.begin(driving.radioState());
+            learner.begin(source.radioState());
         }
         refreshRows();
         stepShown();
@@ -245,7 +337,7 @@ final class RoverControlsDialog extends JDialog {
             foundText.setText(found == null ? "Waiting ..." : "Found: " + ControlsLearner.words(found) + ". NEXT");
         }
         learn.setText(step < 0 && working.complete() ? "LEARN AGAIN" : "LEARN");
-        next.setEnabled(step >= 0 && found != null && learner.held(driving.radioState()));
+        next.setEnabled(step >= 0 && found != null && learner.held(source.radioState()));
         skip.setEnabled(step >= 0 && current().optional());
         learnStop.setEnabled(step < 0);
         stopRow.setText("STOP: " + ControlsLearner.words(working.stop()));
@@ -259,7 +351,7 @@ final class RoverControlsDialog extends JDialog {
      * SAVE: "ARM: ON / OFF", "THROTTLE: FORWARD / STOP / REVERSE", "SPEED / MANUAL".
      */
     private String now(String name, RadioControls.Binding b) {
-        Joystick.State s = driving.radioState();
+        Joystick.State s = source.radioState();
         if (b == null || s == null) return "";
         return switch (name) {
             case "arm" -> "now " + (b.on(s) ? "ARMED" : "OFF");
@@ -274,7 +366,7 @@ final class RoverControlsDialog extends JDialog {
 
     /** SAVE only with the radio at rest as learnt (R4-4): ARM reading OFF, the throttle at STOP - else why not. */
     String unsafeToSave() {
-        Joystick.State s = driving.radioState();
+        Joystick.State s = source.radioState();
         if (!working.complete()) return null;
         if (s == null) return "Plug in the radio to SAVE.";
         if (working.arm().on(s)) return "ARM reads ARMED: switch it OFF to SAVE (if it is OFF, LEARN it again).";
@@ -283,8 +375,9 @@ final class RoverControlsDialog extends JDialog {
     }
 
     private void tick() {
+        padView.setState(source.padState());
         if (step >= 0) {
-            Joystick.State s = driving.radioState();
+            Joystick.State s = source.radioState();
             RadioControls.Binding b = learner.look(s, working);
             if (b != null) found = b; // R4-4: as it is held now (its way round), not as first seen
         }
@@ -293,14 +386,25 @@ final class RoverControlsDialog extends JDialog {
     }
 
     void saveAll() {
-        Joystick.Info d = driving.radioDevice();
+        Joystick.Info d = source.radioDevice();
         if (working.complete()) settings.radio(d == null ? working : working.withDevice(d.name()));
         else if (working.equals(RadioControls.NONE)) settings.radio(RadioControls.NONE);
         settings.curves(new PadMapper.Curves(triggerCurve.getValue() / 100.0, steerExpo.getValue() / 100.0));
         settings.tiltDeg(tilt.getValue());
+        settings.tilt(new RoverSettings.Tilt((Integer) pitchWarn.getValue(), (Integer) pitchAlarm.getValue(), (Integer) rollWarn.getValue(),
+                (Integer) rollAlarm.getValue()));
+        double m = ((Number) mast.getValue()).doubleValue();
+        de.droiddrone.pc.rover.cam.RoverCamView.settings(new de.droiddrone.pc.rover.cam.RoverCamView.Settings(m,
+                de.droiddrone.pc.rover.cam.RoverCamView.settings().hfov1xDeg()));
+        settings.saveOther(java.util.Map.of(de.droiddrone.pc.rover.cam.RoverCamView.MAST_KEY, String.format(java.util.Locale.ROOT, "%.1f", m)));
     }
 
-    /** The connection's driving this dialog works on. */
+    /** Its learning ended now (the window closing for another connection, or none: R4-6). */
+    void endLearning() {
+        source.learning(false);
+    }
+
+    /** The connection's driving this dialog works on (null: opened with no link). */
     RoverDriving driving() {
         return driving;
     }

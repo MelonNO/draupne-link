@@ -44,6 +44,7 @@ public final class ParkJoin {
         if (router) pi.add(new RouterWatch());
         if (video == null) return null;
         video.log(line -> System.out.println("RoverPi: " + line));
+        video.sessionPc(() -> pi.link().pilot()); // a reconnect of the same PC keeps the stream going
         pi.add(new VideoPart(video, tiles));
         String ffmpeg = video.smallOptions().ffmpeg;
         Overwatch.Env env = new Overwatch.Env() {
@@ -87,6 +88,11 @@ public final class ParkJoin {
             @Override
             public boolean sendTo(InetSocketAddress to, byte[] packet) {
                 return pi.link().sendTo(to, packet);
+            }
+
+            @Override
+            public long pilotSilentMs() {
+                return pi.link().pilotSilentMs();
             }
         }, system);
         pi.add(part);

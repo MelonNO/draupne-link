@@ -207,7 +207,7 @@ class RoverWizardWalkTest {
     @Test
     void everyPageAsTheOwnerWalksIt() throws Exception {
         open();
-        assertEquals("BEFORE YOU START", wizard.titleText());
+        assertEquals("BEFORE YOU START", wizard.titleText(), "the guide opens on its first step");
         next();
         // 2. ROUTER: a short password is refused before anything is sent
         RoverSetupPiPages.RouterPage router = page(RoverSetupPiPages.RouterPage.class);
@@ -223,25 +223,26 @@ class RoverWizardWalkTest {
         WizardDialog.Page card = page(RoverSetupPiPages.PiCardPage.class);
         waitForOnSwing(() -> text(card).contains("This PC's key: ssh-ed25519"), 5000, text(card));
         assertTrue(text(card).contains("Host name: roveralpha"), text(card));
-        assertTrue(text(card).contains("User name: draupne"));
+        assertTrue(text(card).contains("User name: draupne"), "the Pi's user: " + text(card));
         next();
         // 4. PI INSTALL
         RoverSetupPiPages.PiInstallPage install = page(RoverSetupPiPages.PiInstallPage.class);
         click(button(install.view(), "INSTALL"));
         waitForOnSwing(() -> install.done, 5000, "installed");
-        assertTrue(stepsRun.contains("install RoverAlpha"));
+        assertTrue(stepsRun.contains("install RoverAlpha"), "the install asked for RoverAlpha: " + stepsRun);
         next();
         // 5. PIXHAWK: found, ArduRover
         waitForOnSwing(() -> state.found != null && nextOn(), 10_000, "the Pixhawk found");
-        assertTrue(text(page(RoverSetupPages.PixhawkPage.class)).contains("ArduRover on COMFAKE1"));
+        // the label comes with the end of the search (after the board's identity is read): waited for, not assumed
+        waitForOnSwing(() -> text(page(RoverSetupPages.PixhawkPage.class)).contains("ArduRover on COMFAKE1"), 10_000, "the board named");
         next();
 
         // 6. SETTINGS: the plan, CONFIRM, RESTART, CONFIRM what showed after it, RESTART
         RoverSetupPixhawkPages.SettingsPage settings = page(RoverSetupPixhawkPages.SettingsPage.class);
         waitForOnSwing(() -> text(settings).contains("Compass and level: on CALIBRATE."), 10_000, "the whole plan shown"); // its last line
         assertTrue(text(settings).contains("SERVO3_FUNCTION 70 -> 94"), text(settings));
-        assertTrue(text(settings).contains("RCMAP_THROTTLE 3 -> 2"));
-        assertTrue(text(settings).contains("Then RESTART PIXHAWK"));
+        assertTrue(text(settings).contains("RCMAP_THROTTLE 3 -> 2"), "throttle moved to channel 2 in the plan: " + text(settings));
+        assertTrue(text(settings).contains("Then RESTART PIXHAWK"), "the plan says a restart follows: " + text(settings));
         assertFalse(settings.canContinue(), "NEXT waits for CONFIRM");
         confirmAndWait(settings, "Done:");
         assertTrue(text(settings).contains("Done:"), text(settings));
@@ -250,7 +251,7 @@ class RoverWizardWalkTest {
         assertEquals(0.5f, board.params.get("RC_FS_TIMEOUT"));
         assertEquals(26f, board.params.get("NET_P2_IP3"));
         assertFalse(board.params.containsKey("NET_IPADDR3"), "the network's addresses wait for a restart");
-        assertTrue(state.restartOwed);
+        assertTrue(state.restartOwed, "a restart owed after writing RCMAP / NET / MNT1 / SCR settings");
         waitForOnSwing(() -> !settings.canContinue(), 2000, "NEXT off until the restart");
         int sets = board.sets;
         click(button(settings.view(), "CONFIRM"));
@@ -276,7 +277,7 @@ class RoverWizardWalkTest {
         RoverSetupPixhawkPages.ScriptPage script = page(RoverSetupPixhawkPages.ScriptPage.class);
         waitForOnSwing(() -> text(script).contains("Then the scripts restart"), 10_000, "the card read"); // its last line
         assertTrue(text(script).contains("WRITE: /APM/scripts/" + SwitchScript.NAME), text(script));
-        assertFalse(nextOn());
+        assertFalse(nextOn(), "no NEXT before the script is on the card: " + text(script));
         confirmAndWait(script, "Done");
         waitForOnSwing(this::nextOn, 5000, "the script runs: " + text(script));
         assertArrayEquals(SwitchScript.content(), board.files.get("/APM/scripts/" + SwitchScript.NAME));
@@ -289,7 +290,7 @@ class RoverWizardWalkTest {
         click(button(cal.view(), "COMPASS BY HEADING"));
         waitForOnSwing(() -> cal.compassDone, 8000, "compass: " + text(cal));
         float[] c = board.commands.stream().filter(x -> Math.round(x[0]) == RoverTools.MAV_CMD_FIXED_MAG_CAL_YAW).findFirst().orElseThrow();
-        assertEquals(90f, c[1], 1e-4);
+        assertEquals(90f, c[1], 1e-4, "the heading given: 90 deg");
         click(button(cal.view(), "LEVEL"));
         waitForOnSwing(() -> cal.levelDone, 8000, "level: " + text(cal));
         assertTrue(asked.contains("Compass") && asked.contains("Level"), asked.toString());
@@ -308,11 +309,11 @@ class RoverWizardWalkTest {
         int wheels = (int) asked.stream().filter("Wheels off the ground"::equals).count();
         click(button(outs.view(), "STEER RIGHT"));
         waitForOnSwing(() -> board.motorTests.size() == 1 && !outs.busy, 3000, "steered");
-        assertArrayEquals(new float[]{RoverTools.TEST_STEERING, RoverTools.TYPE_PERCENT, 30, 2}, board.motorTests.get(0), 1e-4f);
+        assertArrayEquals(new float[]{RoverTools.TEST_STEERING, RoverTools.TYPE_PERCENT, 30, 2}, board.motorTests.get(0), 1e-4f, "steer right 30 % for 2 s");
         waitForOnSwing(() -> text(outs).contains("front diff 1100"), 5000, "the outputs read: " + text(outs));
         click(button(outs.view(), "DRIVE FORWARD 10 %"));
         waitForOnSwing(() -> board.motorTests.size() == 2 && !outs.busy, 3000, "driven: " + text(outs));
-        assertArrayEquals(new float[]{RoverTools.TEST_THROTTLE, RoverTools.TYPE_PERCENT, 10, 2}, board.motorTests.get(1), 1e-4f);
+        assertArrayEquals(new float[]{RoverTools.TEST_THROTTLE, RoverTools.TYPE_PERCENT, 10, 2}, board.motorTests.get(1), 1e-4f, "forward 10 % for 2 s");
         click(button(outs.view(), "FRONT DIFF"));
         waitForOnSwing(() -> text(outs).contains("front diff 1900"), 5000, "front diff on: " + text(outs));
         waitForOnSwing(() -> !outs.busy, 3000, "the press over");
@@ -351,7 +352,7 @@ class RoverWizardWalkTest {
             click(button(cam.view(), k.name()));
             waitForOnSwing(() -> cam.passed.contains(k) && !cam.busy, 3000, k.name());
         }
-        assertTrue(cam.done);
+        assertTrue(cam.done, "every camera check passed: " + cam.passed);
         next();
         next();
         RoverSetupPiPages.LinkPage link = page(RoverSetupPiPages.LinkPage.class);
@@ -361,14 +362,14 @@ class RoverWizardWalkTest {
             waitForOnSwing(() -> link.passed.contains(s) && !link.busy, 3000, s.words);
         }
         assertEquals(before + 4, asked.stream().filter("Wheels off the ground"::equals).count(), "arm, drive, cut the mobile network, stop the Pi asked");
-        assertTrue(link.done);
+        assertTrue(link.done, "every link step passed: " + link.passed);
         next();
-        assertEquals("FIRST DRIVE", wizard.titleText());
+        assertEquals("FIRST DRIVE", wizard.titleText(), "the last step");
         // no page asked the rover for a mode (a self-driving one while disarmed breaks ArduRover 4.7.3 until a restart)
         assertTrue(board.commands.stream().noneMatch(x -> Math.round(x[0]) == 176), "no DO_SET_MODE");
         assertEquals(List.of(), board.setModes, "no SET_MODE");
         click(footer("FINISH"));
-        assertTrue(asked.contains("finished"));
+        assertTrue(asked.contains("finished"), "FINISH ran the guide's end: " + asked);
     }
 
     @Test
@@ -379,7 +380,7 @@ class RoverWizardWalkTest {
         RoverSetupPages.PixhawkPage px = page(RoverSetupPages.PixhawkPage.class);
         waitForOnSwing(() -> state.found != null && text(px).contains("This is a drone's board. Use ArduPilot drone setup."), 10_000, text(px));
         assertFalse(nextOn(), "no NEXT past a copter");
-        assertEquals("This is a drone's board. Use ArduPilot drone setup.", px.status());
+        assertEquals("This is a drone's board. Use ArduPilot drone setup.", px.status(), "the footer says why");
         int sets = board.sets;
         Thread.sleep(300);
         assertEquals(sets, board.sets, "nothing written");

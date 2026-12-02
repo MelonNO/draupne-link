@@ -25,6 +25,10 @@ public final class RoverCamControl {
     private String photoWords, recordWords;
     private long photoWordsAt, recordWordsAt;
     private boolean photoAsked, recordAsked;
+    /** The newest photo answer for the OSD's flash: when (clock ms; MIN: none), good or not, the count then. */
+    private long flashAt = Long.MIN_VALUE / 2;
+    private boolean flashGood;
+    private int flashCount = RoverCamWire.UNKNOWN;
 
     public RoverCamControl(RoverLinkPort port, RoverSets sets, LongSupplier clock) {
         this.port = port;
@@ -93,6 +97,9 @@ public final class RoverCamControl {
         if (seenPhotoAnswers >= 0 && c.photoAnswers != seenPhotoAnswers && photoAsked) {
             photoWords = photoWords(c.photoResult);
             photoWordsAt = now;
+            flashAt = now;
+            flashGood = c.photoResult == 0;
+            flashCount = c.images;
         }
         if (seenRecordAnswers >= 0 && c.recordAnswers != seenRecordAnswers && recordAsked) {
             recordWords = recordAnswerWords(c.recordResult);
@@ -100,6 +107,16 @@ public final class RoverCamControl {
         }
         seenPhotoAnswers = c.photoAnswers;
         seenRecordAnswers = c.recordAnswers;
+    }
+
+    /** The OSD's PHOTO flash this long after a photo's answer. */
+    public static final long PHOTO_FLASH_MS = 2000;
+
+    /** The PHOTO flash: the newest photo answer of this PC's within {@link #PHOTO_FLASH_MS}, else null. */
+    public record Flash(boolean good, int count) {}
+
+    public synchronized Flash photoFlash(long now) {
+        return now - flashAt <= PHOTO_FLASH_MS ? new Flash(flashGood, flashCount) : null;
     }
 
     /** The newest photo or recording answer in words while it is new, else null. */
