@@ -193,7 +193,7 @@ class PcDrivingLoopbackTest {
         pad = PadState.rest().with(PadState.RIGHT_TRIGGER, 0.2f);
         Thread.sleep(300);
         assertEquals(manualAsks, asks(RoverRules.MODE_MANUAL), "nothing asked with the throttle on");
-        assertEquals("MANUAL: centre sticks", drive.modeRefusal(MonoClock.ms()));
+        assertEquals("MANUAL: release the trigger", drive.modeRefusal(MonoClock.ms()));
         assertEquals(RoverRules.MODE_ACRO, rover.mode);
         // at rest: back to MANUAL
         pad = PadState.rest();

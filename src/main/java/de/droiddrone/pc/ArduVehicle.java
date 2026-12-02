@@ -314,11 +314,14 @@ public enum ArduVehicle {
 
     /**
      * The safe sticks to start or arm with. A copter: the throttle at the bottom (at or below throttleBottomMaxUs) - as
-     * before. A ground vehicle: steering and throttle both centred ({@link RoverRules#safeToArm}).
+     * before. A ground vehicle: the steering centred and (rover round 4) the throttle REALLY at rest -
+     * {@link RoverRules#throttleAtRest} (the PC does not know the Pixhawk's dead zone: 5 us), not the 50 us centre band:
+     * a lightly held trigger or a radio's stick resting at 1540 drives a rover.
      */
     public static boolean sticksSafe(short[] ch, boolean ground, int throttleBottomMaxUs) {
         if (ch == null || ch.length <= THROTTLE_INDEX) return false;
-        return ground ? RoverRules.safeToArm(ch[STEERING_INDEX], ch[THROTTLE_INDEX]) : ch[THROTTLE_INDEX] <= throttleBottomMaxUs;
+        return ground ? RoverRules.centred(ch[STEERING_INDEX]) && RoverRules.throttleAtRest(ch[THROTTLE_INDEX], -1)
+                : ch[THROTTLE_INDEX] <= throttleBottomMaxUs;
     }
 
     /** The throttle's at-rest value: a copter's bottom (1000), a ground vehicle's centre (1500). */

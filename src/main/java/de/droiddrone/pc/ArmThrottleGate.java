@@ -15,7 +15,8 @@ package de.droiddrone.pc;
  * as above. Not for a drone that counts as flying without its own word (a group's new lead).
  * <p>
  * Rover work (2026-12-01): on a ground vehicle "throttle at the bottom" is FULL REVERSE. Its rule is the centre: ARM
- * reaches it only when turned on with the steering and the throttle both centred (RoverRules.safeToArm; the frame's
+ * reaches it only when turned on with the steering centred and the throttle at rest (round 4: RoverRules.centred and
+ * RoverRules.throttleAtRest; the frame's
  * roll and throttle, {@link ArduVehicle#STEERING_INDEX}). Everything else - PREARM, on from the start, the FC's word -
  * as for a copter.
  */
@@ -117,9 +118,11 @@ public final class ArmThrottleGate {
             held = false;
             pending = false; // 2026-12-01 F-247: off - nothing to judge; ARMED - the drone has it so
         } else {
-            // rover work: on a ground vehicle "up" is any stick out of the centre - low throttle is full reverse
+            // rover work: on a ground vehicle "up" is any stick out of the centre - low throttle is full reverse; round 4:
+            // the throttle out of its dead zone already (RoverRules.throttleAtRest), the steering out of its band
             boolean throttleUp = ground
-                    ? !de.droiddrone.rover.RoverRules.safeToArm(ch[ArduVehicle.STEERING_INDEX], ch[throttleIndex])
+                    ? !(de.droiddrone.rover.RoverRules.centred(ch[ArduVehicle.STEERING_INDEX])
+                    && de.droiddrone.rover.RoverRules.throttleAtRest(ch[throttleIndex], -1))
                     : ch[throttleIndex] > throttleBottomMaxUs;
             if (!wasOn && !fcDisarmed && !mayFly) {
                 // 2026-12-01 F-247: turned on (or on at the gate's first frame) with the FC's state unknown - held OFF, as

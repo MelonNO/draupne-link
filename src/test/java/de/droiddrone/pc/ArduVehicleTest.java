@@ -120,7 +120,7 @@ class ArduVehicleTest {
     @Test
     void safeSticksByKind() {
         short[] bottom = {1500, 1500, 1500, 1000};
-        short[] centred = {1540, 1200, 1800, 1460}; // pitch and yaw don't count on a rover
+        short[] centred = {1540, 1200, 1800, 1500}; // pitch and yaw do not count on a rover; round 4: the throttle at rest
         short[] steered = {1600, 1500, 1500, 1500};
         assertTrue(ArduVehicle.sticksSafe(bottom, false, 1050), "a copter: throttle at the bottom");
         assertFalse(ArduVehicle.sticksSafe(centred, false, 1050));

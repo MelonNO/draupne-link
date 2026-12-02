@@ -59,7 +59,7 @@ class RefusalLogTest {
         hold(PadState.rest(), 100);
         hold(PadState.rest().with(RIGHT_TRIGGER, 0.5f), 50);
         hold(PadState.rest().with(RIGHT_TRIGGER, 0.5f).press(MENU, true), 1500);
-        assertEquals(1, count("Pad: ARM refused - release triggers."), port.events.toString());
+        assertEquals(1, count("Pad: ARM refused - release the trigger."), port.events.toString());
         // round 4: a refused MANUAL / SPEED says why too (the left-stick click with a trigger pressed)
         hold(PadState.rest(), 100);
         hold(PadState.rest().press(MENU, true), 1100);
@@ -68,8 +68,8 @@ class RefusalLogTest {
         hold(PadState.rest(), 3200);
         hold(PadState.rest().with(RIGHT_TRIGGER, 0.5f), 50);
         hold(PadState.rest().with(RIGHT_TRIGGER, 0.5f).press(LEFT_THUMB, true), 50);
-        assertEquals(1, count("Pad: SPEED not asked - centre sticks."), port.events.toString());
-        assertEquals("SPEED: centre sticks", drive.modeRefusal(now));
+        assertEquals(1, count("Pad: SPEED not asked - release the trigger."), port.events.toString());
+        assertEquals("SPEED: release the trigger", drive.modeRefusal(now));
         assertTrue(port.events.stream().noneMatch(e -> e.contains("GO")), "never a GO: " + port.events);
     }
 

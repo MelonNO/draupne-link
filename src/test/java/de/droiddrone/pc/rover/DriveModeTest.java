@@ -139,7 +139,7 @@ class DriveModeTest {
         tick(PadState.rest().with(RIGHT_TRIGGER, 0.2f));
         tick(PadState.rest().with(RIGHT_TRIGGER, 0.2f).press(LEFT_THUMB, true));
         assertTrue(port.asked.isEmpty());
-        assertEquals("SPEED: centre sticks", drive.modeRefusal(now));
+        assertEquals("SPEED: release the trigger", drive.modeRefusal(now));
         now += 4;
         tick(PadState.rest().with(LEFT_X, 0.5f));
         tick(PadState.rest().with(LEFT_X, 0.5f).press(LEFT_THUMB, true));
@@ -289,7 +289,7 @@ class DriveModeTest {
         port.mode = RoverRules.MODE_MANUAL;
         drive.radioSticks(new short[]{1500, 1500, 1500, 1700, 2000, 1500, 1500, 1500});
         assertFalse(drive.askDriveMode(RoverRules.MODE_ACRO, "Radio"));
-        assertEquals("SPEED: centre sticks", drive.modeRefusal(now));
+        assertEquals("SPEED: throttle to stop", drive.modeRefusal(now));
         drive.radioSticks(new short[]{1500, 1500, 1500, 1500, 2000, 1500, 1500, 1500});
         assertTrue(drive.askDriveMode(RoverRules.MODE_ACRO, "Radio"));
     }

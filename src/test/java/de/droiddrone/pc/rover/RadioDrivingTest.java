@@ -123,7 +123,7 @@ class RadioDrivingTest {
         radio = with(with(radio, 2, 0.3f), 4, 1f); // throttle on while flipping
         poll();
         assertFalse(driving.drive().armOn());
-        assertEquals("ARM refused: centre sticks", driving.drive().note(now));
+        assertEquals("ARM refused: throttle to stop", driving.drive().note(now));
         radio = with(radio, 2, 0f);
         pollFor(100);
         assertFalse(driving.drive().armOn(), "centred later: still needs a new flip");
@@ -151,7 +151,7 @@ class RadioDrivingTest {
         radio = with(button(radio, 3, false), 2, 0.4f); // MANUAL with the throttle on: refused
         poll();
         assertEquals(2, port.asked.size());
-        assertEquals("MANUAL: centre sticks", driving.drive().modeRefusal(now));
+        assertEquals("MANUAL: throttle to stop", driving.drive().modeRefusal(now));
         // the map's STOP (HOLD), then the switch asks its mode from HOLD (round 4: no GO, just the mode)
         radio = with(radio, 2, 0f);
         driving.drive().stop("Map");

@@ -205,7 +205,7 @@ public final class DriveInput {
         boolean radioFirst = "Radio".equals(source) && !r.triggersUsable(); // the pad's per-trigger rule is silent (round 3)
         String why = radioFirst ? firstWords()
                 : r.viewDown() ? viewWord() + " held"
-                : !r.triggersReleased() ? ("Keys".equals(source) ? "let go of W and S" : "release triggers")
+                : !r.triggersReleased() ? throttleWords()
                 : !RoverRules.centred(r.steeringUs()) ? "centre steering"
                 : s == null ? "no rover state" : null;
         if (why != null) {
@@ -431,12 +431,30 @@ public final class DriveInput {
         return mode == RoverRules.MODE_MANUAL || mode == RoverRules.MODE_ACRO || mode == RoverRules.MODE_STEERING;
     }
 
-    /** The sticks in use are at rest: the pad's (triggers out, steering centred), else the radio's last frame. */
+    /**
+     * The sticks in use are at rest: the pad's (triggers out, steering centred), else the radio's last frame. Round 4:
+     * the throttle REALLY at rest (RoverRules.throttleAtRest - the Pixhawk's dead zone, 5 us while not known here), the
+     * steering in its centre band: a lightly held trigger or a radio's stick resting at 1540 still drives a rover.
+     */
     public boolean sticksCentred() {
-        if (padActive) return triggersOut && RoverRules.safeToArm(steeringUs, throttleUs); // the radio's triggersOut: seen centred too
+        if (padActive) return triggersOut && RoverRules.centred(steeringUs) && RoverRules.throttleAtRest(throttleUs, -1);
         short[] f = radioFrame;
         int st = layout.steeringIndex(), th = layout.throttleIndex();
-        return f != null && f.length > Math.max(st, th) && RoverRules.safeToArm(f[st], f[th]);
+        return f != null && f.length > Math.max(st, th) && RoverRules.centred(f[st]) && RoverRules.throttleAtRest(f[th], -1);
+    }
+
+    /** Why the sticks in use are not at rest, in the driver's words: the throttle's first, then the steering. */
+    private String sticksWhy() {
+        short[] f = radioFrame;
+        int th = layout.throttleIndex();
+        boolean throttle = padActive ? !triggersOut || !RoverRules.throttleAtRest(throttleUs, -1)
+                : f == null || f.length <= th || !RoverRules.throttleAtRest(f[th], -1);
+        return throttle ? throttleWords() : "centre steering";
+    }
+
+    /** Round 4: the throttle not at rest, as the one driving knows it - the pad's trigger, the keys, the radio's stick. */
+    private String throttleWords() {
+        return "Keys".equals(source) ? "let go of W and S" : "Pad".equals(source) && padActive ? "release the trigger" : "throttle to stop";
     }
 
     /** The radio's frame as the RC session has it, each poll while the radio drives (null: none). */
@@ -598,7 +616,7 @@ public final class DriveInput {
         if (RoverRules.isSelfDriving(m)) return "self-driving (View cancels it)";
         if (!RoverRules.isStickMode(m) && m != RoverRules.MODE_HOLD) return "not now (" + RoverRules.modeName(m) + ")";
         if (radioUntrusted()) return firstWords();
-        if (!sticksCentred()) return "centre sticks";
+        if (!sticksCentred()) return sticksWhy();
         if (mode == RoverRules.MODE_ACRO && !positionOk(s)) return "needs GPS";
         return null;
     }
@@ -748,13 +766,14 @@ public final class DriveInput {
         checkDriveMode(now);
         repeats(now);
         aim(r.yawRate(), r.pitchRate(), r.zoomRate(), false, now);
-        armHint(r.throttleUsable() && !r.throttleCentred(), now);
+        armHint(r.throttleUsable() && (!r.throttleCentred() || !RoverRules.throttleAtRest(r.throttleUs(), -1)), now);
         sets.poll(now);
         return frame(r.steeringUs(), r.throttleUs());
     }
 
+    /** Round 4: the throttle REALLY at rest (inside its dead zone, exactly 1500 from the mapper), the steering centred. */
     private boolean radioAtRest(RadioMapper.Reading r) {
-        return r.throttleUsable() && r.throttleCentred() && RoverRules.centred(r.steeringUs());
+        return r.throttleUsable() && r.throttleCentred() && RoverRules.throttleAtRest(r.throttleUs(), -1) && RoverRules.centred(r.steeringUs());
     }
 
     private void radioArmRule(RadioMapper.Reading r, long now) {
@@ -773,7 +792,8 @@ public final class DriveInput {
         RoverWire.State s = freshState(now);
         String why = !radioArmSeenOff ? "switch ARM off first"
                 : !r.throttleUsable() ? RADIO_THROTTLE_FIRST
-                : !radioAtRest(r) ? "centre sticks"
+                : !RoverRules.throttleAtRest(r.throttleUs(), -1) || !r.throttleCentred() ? throttleWords()
+                : !RoverRules.centred(r.steeringUs()) ? "centre steering"
                 : s == null ? "no rover state"
                 : s.has(RoverWire.FLAG_LOCKED) ? "locked" : null;
         if (why != null) {

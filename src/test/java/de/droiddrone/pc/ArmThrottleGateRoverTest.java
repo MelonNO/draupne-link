@@ -23,7 +23,7 @@ class ArmThrottleGateRoverTest {
     void armTurnedOnCentredGoesThrough() {
         ArmThrottleGate g = new ArmThrottleGate(ARM);
         assertFalse(apply(g, frame(1500, 1500, 1000), true, false));
-        short[] f = frame(1520, 1470, 2000); // within the centre band
+        short[] f = frame(1520, 1500, 2000); // the steering within its band, the throttle at rest (round 4)
         assertFalse(apply(g, f, true, false));
         assertEquals(2000, f[ARM], "ARM as the radio has it");
         assertFalse(g.held());

@@ -146,7 +146,7 @@ class DriveInputTest {
         drive.onRoverState(state(false, false));
         short[] f = hold(PadState.rest().press(MENU, true).with(RIGHT_TRIGGER, -0.5f), 1500);
         assertEquals(1000, f[4]);
-        assertEquals("ARM refused: release triggers", drive.note(now));
+        assertEquals("ARM refused: release the trigger", drive.note(now));
         // both triggers pressed alike: throttle 1500, still no rest
         f = hold(PadState.rest(), 20);
         f = hold(PadState.rest().press(MENU, true).with(RIGHT_TRIGGER, 1f).with(LEFT_TRIGGER, 1f), 1500);

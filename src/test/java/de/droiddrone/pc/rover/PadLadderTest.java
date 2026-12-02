@@ -100,8 +100,8 @@ class PadLadderTest {
         hold(PadState.rest(), 100);
         hold(PadState.rest().with(RIGHT_TRIGGER, 0.3f).press(MENU, true), 1100);
         assertFalse(drive.armOn());
-        assertEquals("ARM refused: release triggers", drive.note(now));
-        assertTrue(port.events.contains("Pad: ARM refused - release triggers."));
+        assertEquals("ARM refused: release the trigger", drive.note(now));
+        assertTrue(port.events.contains("Pad: ARM refused - release the trigger."));
         hold(PadState.rest(), 100);
         hold(PadState.rest().with(LEFT_X, 0.5f).press(MENU, true), 1100);
         assertFalse(drive.armOn());

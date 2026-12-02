@@ -162,7 +162,7 @@ class PcDrivingSitlTest {
                 // off centre: nothing asked
                 hold(PadState.rest().with(PadState.RIGHT_TRIGGER, 0.4f).press(PadState.LEFT_THUMB, true), 100);
                 hold(PadState.rest().with(PadState.RIGHT_TRIGGER, 0.4f), 200);
-                assertEquals("MANUAL: centre sticks", drive.modeRefusal(MonoClock.ms()));
+                assertEquals("MANUAL: release the trigger", drive.modeRefusal(MonoClock.ms()));
                 assertEquals(RoverRules.MODE_ACRO, mode, "still SPEED");
                 hold(PadState.rest(), 1500);
                 hold(PadState.rest().press(PadState.LEFT_THUMB, true), 100);
