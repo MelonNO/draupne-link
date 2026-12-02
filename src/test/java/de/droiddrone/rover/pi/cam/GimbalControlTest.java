@@ -157,11 +157,14 @@ class GimbalControlTest {
         assertEquals(0f, port.lastPitchYaw().pitch_rate);
         assertEquals(1, g.watchdogStops());
         g.tick(400);
+        g.tick(401); // the stop again, 100 ms apart (a stop lost or refused by the lock)
+        g.tick(501);
         g.tick(10_000);
-        assertEquals(2, port.pitchYaws().size(), "silence after the stop");
+        assertEquals(4, port.pitchYaws().size(), "the stop three times, then silence");
+        assertEquals(0f, port.lastPitchYaw().yaw_rate);
         assertEquals(1, g.watchdogStops());
         g.onAim(aim(20, 0, 0), 10_050); // the pilot again: moves again
-        assertEquals(3, port.pitchYaws().size());
+        assertEquals(5, port.pitchYaws().size());
     }
 
     @Test
@@ -312,8 +315,11 @@ class GimbalControlTest {
         assertEquals(2, port.zooms().size());
         assertEquals(0f, port.zooms().get(1).param2);
         assertEquals(0, port.pitchYaws().size(), "no rate was moving: none sent");
-        g.tick(1000);
-        assertEquals(2, port.zooms().size());
+        g.tick(401);
+        g.tick(501);
+        g.tick(10_000);
+        assertEquals(4, port.zooms().size(), "the zoom's stop three times, then silence");
+        assertEquals(0f, port.zooms().get(3).param2);
     }
 
     @Test

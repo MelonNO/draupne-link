@@ -191,6 +191,7 @@ class RoverSafetyTest {
         pc.raw(FcCommand.mode(RoverRules.MODE_HOLD));
         drive(1500, 1500, 1000, 300);
         Waits.waitFor(() -> rover.commands(176).stream().anyMatch(c -> Math.round(c.param2) == RoverRules.MODE_HOLD), 2000, "HOLD always");
+        drive(1500, 1500, 1000, 900); // MANUAL within 1 s of the session's HOLD would be refused (a late GO copy)
         drive(1520, 1480, 1000, 200);
         pc.raw(FcCommand.mode(RoverRules.MODE_MANUAL));
         drive(1520, 1480, 1000, 200);

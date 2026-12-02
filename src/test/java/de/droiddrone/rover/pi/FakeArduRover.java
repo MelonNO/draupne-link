@@ -48,6 +48,10 @@ final class FakeArduRover implements MavSession.Wire {
     /** Its ground speed (VFR_HUD), m/s - the bench's walk stands it still (0) so a diff may be moved. */
     volatile float groundspeed = 1.25f;
     volatile boolean answerParams = true;
+
+    {
+        for (int i = 1; i <= 8; i++) params.put("SERVO" + i + "_FUNCTION", i == 1 ? 26f : i == 2 ? 70f : 0f);
+    }
     /** Its outputs 1-8 as SERVO_OUTPUT_RAW says them. */
     volatile int[] servo = {1500, 1500, 1100, 1900, 1000, 1500, 0, 0};
     /** Says nothing at all (a Pixhawk rebooting, its USB out). */

@@ -243,6 +243,14 @@ public final class RoverPi implements AutoCloseable {
             fc.onMessage(com.MAVLink.common.msg_servo_output_raw.MAVLINK_MSG_ID_SERVO_OUTPUT_RAW, this::servoOutput);
             sticks.aux(this::auxChannel);
             sticks.gate(this::throttleAllowed);
+            sticks.frameHooks(now -> {
+                de.droiddrone.rover.pi.outputs.SwitchedOutputs so = outputs;
+                if (so != null) so.onConditions(fc.groundSpeedMs(), fc.armed(), lock.locked(), fc.alive(), now);
+            }, (us, now) -> {
+                de.droiddrone.rover.pi.outputs.SwitchedOutputs so = outputs;
+                if (so != null) so.onThrottleSent(us, now);
+            });
+            for (int i = 1; i <= 8; i++) fc.requestParam("SERVO" + i + "_FUNCTION");
             auxPort = this::auxSet;
         }
         // the camera's aim and zoom (agent D): through FcLink's choke point (the lock), only with a mount on the Pixhawk
@@ -332,6 +340,15 @@ public final class RoverPi implements AutoCloseable {
                     + ": ArduRover arms only with them centred)");
             c.idleUs = RoverRules.NEUTRAL_US;
         }
+        // the throttle outputs' read-back for the interlock's press lead (SERVOn_FUNCTION 70, 73, 74); none found: empty
+        java.util.List<Integer> thr = new java.util.ArrayList<>();
+        for (int i = 1; i <= 8; i++) {
+            Float fn = fc.param("SERVO" + i + "_FUNCTION");
+            if (fn == null) return; // read first
+            int f = Math.round(fn);
+            if (f == 70 || f == 73 || f == 74) thr.add(i);
+        }
+        c.throttleOutputs = thr.stream().mapToInt(Integer::intValue).toArray();
         try {
             de.droiddrone.rover.pi.outputs.SwitchedOutputs so = new de.droiddrone.rover.pi.outputs.SwitchedOutputs(c, (item, wantOn, result) ->
                     log("output " + item + " -> " + (wantOn == 1 ? "on" : "off") + ": result " + result));
@@ -360,8 +377,7 @@ public final class RoverPi implements AutoCloseable {
         if (outputsConfig == null) return true;
         de.droiddrone.rover.pi.outputs.SwitchedOutputs so = outputs;
         if (so == null || outputsRefused != null || outputsOverlap()) return false; // configured but not running: blocked
-        so.onConditions(fc.groundSpeedMs(), fc.armed(), lock.locked(), fc.alive(), now);
-        return interlock.throttleAllowed(now);
+        return interlock.throttleAllowed(now); // the frame builder's own question, once a frame (onConditions: frameStart)
     }
 
     /** Why throttle is held now, for the log and the tests: "free", the interlock's reason, or why the outputs part isn't running. */

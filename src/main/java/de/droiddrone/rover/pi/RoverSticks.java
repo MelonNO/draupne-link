@@ -60,6 +60,23 @@ public final class RoverSticks {
     private final int armIndex;
     private volatile ThrottleGate gate = ThrottleGate.OPEN;
     private volatile AuxChannels aux = AuxChannels.LEAVE_ALL;
+    /** Told at the start of every frame built (the outputs' conditions) and of every frame's throttle really written. */
+    private volatile java.util.function.LongConsumer frameStart = t -> { };
+    private volatile ThrottleSent throttleSent = (us, t) -> { };
+
+    /** The frame's logical throttle (1500 = neutral, before the channel's sense is mirrored), for a frame really written. */
+    @FunctionalInterface
+    public interface ThrottleSent {
+        void sent(int throttleUs, long nowMs);
+    }
+
+    public void frameHooks(java.util.function.LongConsumer start, ThrottleSent sent) {
+        frameStart = start == null ? t -> { } : start;
+        throttleSent = sent == null ? (us, t) -> { } : sent;
+    }
+
+    /** The last frame's logical throttle (see ThrottleSent). */
+    private int logicalThrottle = RoverRules.NEUTRAL_US;
     private volatile int limitPct = 100;
 
     // under this
@@ -190,6 +207,11 @@ public final class RoverSticks {
                 return;
             }
             overridesSent++;
+            try {
+                throttleSent.sent(logicalThrottle, now); // only for frames really written
+            } catch (RuntimeException ignored) {
+                // the outputs' own problem
+            }
             if (sentOkAt != 0) {
                 long gap = now - sentOkAt;
                 if (gap > worstGapMs) worstGapMs = gap;
@@ -247,6 +269,11 @@ public final class RoverSticks {
         if (centreOwed && fresh && RoverRules.safeToArm(steerUs, throttleUs)) centreOwed = false;
         boolean drive = fresh && fc.armed() && mode == RoverRules.MODE_MANUAL && !centreOwed && !mapChanged;
         if (stopped) drive = false;
+        try {
+            frameStart.accept(now); // the outputs' conditions, before their channels and the interlock are asked
+        } catch (RuntimeException ignored) {
+            // the interlock then judges on what it had
+        }
         int steer = drive ? stick(steerUs) : RoverRules.NEUTRAL_US;
         int throttle = drive ? RoverRules.limitThrottle(stick(throttleUs), limitPct) : RoverRules.NEUTRAL_US;
         // the other channels first (a press the outputs start in this frame), then the interlock judges this frame
@@ -271,6 +298,7 @@ public final class RoverSticks {
         // the channels' dead zones (RCn_DZ, 30 on the rover): travel starts at the zone's edge, exactly centred stays 1500
         steer = deadZone(steer, map[4], 500);
         throttle = deadZone(throttle, map[5], limitPct * 5);
+        logicalThrottle = throttle; // exactly 1500 when neutral (the dead zone keeps it so)
         if (steerReversed) steer = 3000 - steer; // the channel's own sense: ArduPilot reverses override values too
         if (throttleReversed) throttle = 3000 - throttle;
         int[] f = new int[18];

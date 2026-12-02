@@ -181,8 +181,10 @@ class RoverPiLoopbackTest {
         // frames back: the sticks again, but HOLD stays until the pilot picks a mode
         int modesBefore = rover.commands(176).size();
         startSticks();
-        Waits.waitFor(() -> rover.lastOverride().chan1_raw == 1700, 3000, "the pilot's sticks again");
+        Waits.waitFor(() -> pi.sticks().lastFrameAt() != 0 && FcLink.now() - pi.sticks().lastFrameAt() < 200, 3000, "the pilot's frames again");
+        Thread.sleep(300);
         assertEquals(RoverRules.MODE_HOLD, rover.mode);
+        assertEquals(1500, rover.lastOverride().chan1_raw, "in HOLD the sticks are neutral (MANUAL is the one driving mode)");
         Thread.sleep(1500);
         assertEquals(RoverRules.MODE_HOLD, rover.mode, "no surprise restart");
         assertEquals(modesBefore, rover.commands(176).size(), "no mode asked by the Pi");

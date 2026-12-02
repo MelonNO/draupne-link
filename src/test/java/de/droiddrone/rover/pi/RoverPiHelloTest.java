@@ -135,6 +135,21 @@ class RoverPiHelloTest {
             Thread.sleep(60);
         }
         assertTrue(pi.link().roverAware() && pi.link().pilot().getPort() == a.port(), "the rover-aware PC pilots");
+        // the pilot takes MANUAL as the app does (centred first; the sticks drive only in MANUAL)
+        for (int i = 0; i < 10; i++) {
+            a.sticks(1500, 1500, 1500, 1500, 1000, 1500, 1500, 1500);
+            Thread.sleep(20);
+        }
+        a.raw(FcCommand.mode(RoverRules.MODE_MANUAL));
+        long end0 = FcLink.now() + 1000;
+        while (rover.mode != RoverRules.MODE_MANUAL && FcLink.now() < end0) {
+            a.sticks(1500, 1500, 1500, 1500, 1000, 1500, 1500, 1500);
+            Thread.sleep(20);
+        }
+        for (int i = 0; i < 10; i++) {
+            a.sticks(1500, 1500, 1500, 1500, 1000, 1500, 1500, 1500);
+            Thread.sleep(20);
+        }
         int overridesBefore = rover.overrides().size();
         long end = FcLink.now() + 2500;
         int sessions = pi.link().sessions();
@@ -150,7 +165,7 @@ class RoverPiHelloTest {
             assertTrue(o.chan2_raw == 1550 || o.chan2_raw == 1500, "only the pilot's throttle or neutral: " + o.chan2_raw);
             assertTrue(o.chan1_raw == 1600 || o.chan1_raw == 1500, "only the pilot's steering or neutral: " + o.chan1_raw);
         }
-        assertEquals(RoverRules.MODE_HOLD, rover.mode, "arming or frames never change the mode; the pilot's mode command does");
+        assertEquals(RoverRules.MODE_MANUAL, rover.mode, "the pilot's own mode command, nothing else");
     }
 
     @Test
