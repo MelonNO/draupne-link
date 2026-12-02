@@ -984,9 +984,18 @@ public class RcSession {
         long now = clock.getAsLong();
         // rover work: what the link drives or flies, judged once a frame (null: a rover's link, its FC not known yet)
         ArduVehicle vehicleKind = vehicle.get();
+        ArduVehicle kindBefore = vehicleNow;
         vehicleNow = vehicleKind;
         boolean ground = vehicleKind != null && vehicleKind.ground();
         boolean vehicleUnknown = vehicleKind == null;
+        if (rcEnabled && vehicleKind != kindBefore) {
+            // review A3 (rover work): the kind changed while live (COPTER until its FC said it is a rover - a link with no
+            // rover hint at connect): stopped, so the start rule runs again under the new kind - the live frame may be a
+            // copter's resting throttle, full reverse on a rover. A drone's kind never changes
+            events.accept("Vehicle kind changed - RC output off until the sticks are at rest.");
+            rcEnabled = false;
+            lostAt = 0;
+        }
         int beeperAt = beeperChannelNow(); // 2026-12-01 (Q-81): an ArduPilot drone's Lost Copter Sound AUX, else AUX14
         boolean beep = channels != null && beepNow(now, beeperAt);
         beeping = beep;
