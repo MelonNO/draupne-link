@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
  *   <li>Pi lost: steering and throttle to neutral 0.5 s after its last frame, HOLD 1 s later (measured in the simulator:
  *       throttle output at rest 0.84 s, HOLD 1.52 s). Never a stick gesture that arms; never arming off centre.</li>
  *   <li>Outputs from the rover's map ({@link RoverOutputs}): steering, throttle, the switch script's three outputs (front
- *       diff, rear diff, gear: ArduPilot's Script 1-3, toggled by a pulse on RC3 / RC4 / RC6 - tools/rover/
+ *       diff, rear diff: ArduPilot's Script 1 and 2, toggled by a pulse on RC3 / RC4 - tools/rover/
  *       draupne_switches.lua) and the lights as a pass-through of RC5. Any other output that would also drive is
  *       switched off.</li>
  *   <li>Battery 4S or 6S Li-ion: warnings only, at the drones' per-cell limits (3.2 V low, 3.0 V critical).</li>
@@ -41,7 +41,9 @@ public final class RoverPlan {
     }
 
     /** RC channels: the Pi's sticks (RCMAP) and its switch channels (OutputsConfig.defaults, the switch script). */
-    public static final int RC_STEERING = 1, RC_THROTTLE = 2, RC_FRONT_DIFF = 3, RC_REAR_DIFF = 4, RC_LIGHTS = 5, RC_GEAR = 6;
+    public static final int RC_STEERING = 1, RC_THROTTLE = 2, RC_FRONT_DIFF = 3, RC_REAR_DIFF = 4, RC_LIGHTS = 5;
+    /** Round 4 (the pilot, 2 Dec: "Compleetly remove the high and low gear this servo is removed"): channel 6 unused. */
+    public static final int RC_UNUSED = 6;
     /** Where the unused yaw and pitch sticks go: channels nothing sends (on 4 and 7 they blocked arming). */
     public static final int RC_UNUSED_YAW = 11, RC_UNUSED_PITCH = 12;
     /**
@@ -49,8 +51,11 @@ public final class RoverPlan {
      * pilot, 2 Dec): the plan clears them - the Pi aims the camera, and an RC camera option may pull the gimbal back.
      */
     public static final int RC_CAM_PAN = 7, RC_CAM_TILT = 8, RC_CAM_ZOOM = 9;
-    /** Outputs nothing is connected to (the pilot, 2 Dec): the first rover passed channel 6 through on them. */
-    public static final int[] OUTPUTS_UNUSED = {7, 8, 9};
+    /**
+     * Outputs nothing is connected to (the pilot, 2 Dec): 6 had the gear servo (removed, round 4); the first rover passed
+     * channel 6 through on 7, 8 and 9.
+     */
+    public static final int[] OUTPUTS_UNUSED = {6, 7, 8, 9};
 
     /** SERVOn_FUNCTION values (ArduPilot's SRV_Channel functions). */
     public static final int FN_NONE = 0, FN_STEERING = 26, FN_THROTTLE = 70, FN_THROTTLE_LEFT = 73, FN_THROTTLE_RIGHT = 74,
@@ -58,7 +63,7 @@ public final class RoverPlan {
     /** RCx_OPTION values: mount yaw, mount pitch, camera zoom. */
     public static final int OPTION_MOUNT_YAW = 214, OPTION_MOUNT_PITCH = 213, OPTION_CAMERA_ZOOM = 167;
 
-    /** A switch's ends (SERVOn_MIN off: diff open, low gear; SERVOn_MAX on), as the Pi's OutputsConfig reads them. */
+    /** A switch's ends (SERVOn_MIN off: diff open; SERVOn_MAX on: locked), as the Pi's OutputsConfig reads them. */
     public static final int SWITCH_OFF_US = 1100, SWITCH_ON_US = 1900;
     /** The Pi's full stick (it clamps to these) and the dead zone it compensates. */
     public static final int STICK_MIN_US = 1101, STICK_MAX_US = 1901, STICK_DZ_US = 30;
@@ -144,23 +149,22 @@ public final class RoverPlan {
         put(w, "RC" + RC_FRONT_DIFF + "_OPTION", 0, "channel " + RC_FRONT_DIFF + ": front diff switch only");
         put(w, "RC" + RC_REAR_DIFF + "_OPTION", 0, "channel " + RC_REAR_DIFF + ": rear diff switch only");
         put(w, "RC" + RC_LIGHTS + "_OPTION", 0, "channel " + RC_LIGHTS + ": lights only");
-        put(w, "RC" + RC_GEAR + "_OPTION", 0, "channel " + RC_GEAR + ": gear switch only");
+        put(w, "RC" + RC_UNUSED + "_OPTION", 0, "channel " + RC_UNUSED + ": unused (no gear any more)");
         // outputs
         put(w, "SERVO" + o.steering() + "_FUNCTION", FN_STEERING, "output " + o.steering() + ": steering servo");
         put(w, "SERVO" + o.throttle() + "_FUNCTION", FN_THROTTLE, "output " + o.throttle() + ": both ESCs, forward and reverse");
         put(w, "SERVO" + o.frontDiff() + "_FUNCTION", FN_SCRIPT_1, "output " + o.frontDiff() + ": front diff (switch script)");
         put(w, "SERVO" + o.rearDiff() + "_FUNCTION", FN_SCRIPT_2, "output " + o.rearDiff() + ": rear diff (switch script)");
-        put(w, "SERVO" + o.gear() + "_FUNCTION", FN_SCRIPT_3, "output " + o.gear() + ": low/high gear (switch script)");
         put(w, "SERVO" + o.lights() + "_FUNCTION", FN_RCIN_1 - 1 + RC_LIGHTS,
                 "output " + o.lights() + ": lights follow channel " + RC_LIGHTS + ", kept if the Pi dies");
-        for (int out : new int[]{o.frontDiff(), o.rearDiff(), o.gear()}) {
-            String what = out == o.gear() ? "gear" : out == o.frontDiff() ? "front diff" : "rear diff";
+        for (int out : new int[]{o.frontDiff(), o.rearDiff()}) {
+            String what = out == o.frontDiff() ? "front diff" : "rear diff";
             put(w, "SERVO" + out + "_MIN", SWITCH_OFF_US, what + ": off at " + SWITCH_OFF_US);
             put(w, "SERVO" + out + "_MAX", SWITCH_ON_US, what + ": on at " + SWITCH_ON_US);
             put(w, "SERVO" + out + "_REVERSED", 0, what + ": not reversed (the Pi reads its ends)");
         }
         for (int out : OUTPUTS_UNUSED) {
-            if (!o.uses(out)) put(w, "SERVO" + out + "_FUNCTION", FN_NONE, "output " + out + ": nothing connected");
+            if (!o.uses(out)) put(w, "SERVO" + out + "_FUNCTION", FN_NONE, "output " + out + ": nothing connected" + (out == 6 ? " (no gear)" : ""));
         }
         put(w, "SERVO_RC_FS_MSK", 0, "Pi lost: the lights keep their state");
         put(w, "SCR_ENABLE", 1, "runs the switch script");
@@ -218,7 +222,9 @@ public final class RoverPlan {
             if (o.uses(n)) continue;
             Float f = now.get("SERVO" + n + "_FUNCTION");
             if (f == null || !drives(Math.round(f))) continue;
-            put(all, "SERVO" + n + "_FUNCTION", FN_NONE, "output " + n + ": off (" + what(Math.round(f)) + " is on " + mapped(o, Math.round(f)) + ")");
+            int fn = Math.round(f);
+            put(all, "SERVO" + n + "_FUNCTION", FN_NONE, fn == FN_SCRIPT_3 ? "output " + n + ": off (the gear servo is removed)"
+                    : "output " + n + ": off (" + what(fn) + " is on " + mapped(o, fn) + ")");
         }
         return changes(all, now);
     }
@@ -234,7 +240,6 @@ public final class RoverPlan {
             case FN_STEERING -> "steering";
             case FN_SCRIPT_1 -> "front diff";
             case FN_SCRIPT_2 -> "rear diff";
-            case FN_SCRIPT_3 -> "gear";
             default -> "throttle";
         };
     }
@@ -244,7 +249,6 @@ public final class RoverPlan {
             case FN_STEERING -> o.steering();
             case FN_SCRIPT_1 -> o.frontDiff();
             case FN_SCRIPT_2 -> o.rearDiff();
-            case FN_SCRIPT_3 -> o.gear();
             default -> o.throttle();
         };
         return "output " + out;

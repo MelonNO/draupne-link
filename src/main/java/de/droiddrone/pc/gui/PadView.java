@@ -24,13 +24,18 @@ import java.awt.geom.RoundRectangle2D;
  * {@link PadState} (null: no pad - everything at rest, greyed). Window thread only.
  */
 class PadView extends JComponent {
-    /** What each control does on a rover (DriveInput / PadMapper; round 4: PadButtons' one table). */
+    /**
+     * What each control does on a rover - the pilot's final round-4 answers: the D-pad's left / right the throttle limit
+     * down / up, up / down the camera forward / backward; the left-stick click MANUAL / SPEED, the right-stick click REC;
+     * Y PHOTO; MENU held 1 s arms / disarms (locked: the first hold unlocks); VIEW tapped cancels self-driving, held 2 s
+     * while disarmed LOCKs; no STOP / GO for the driver, no gear, no pad menu.
+     */
     static final String[][] WORDS = {
             {"RT", "forward"}, {"LT", "reverse"}, {"LS", "steer"}, {"RS", "camera"}, {"LB / RB", "zoom"},
             {"A", "lights"}, {"X", "front diff"}, {"B", "rear diff"}, {"Y", "PHOTO"},
-            {"MENU", "hold 1 s: unlock / arm / disarm"}, {"VIEW", "tap: cancel self-driving; hold 2 s: lock"},
-            {"D-PAD LEFT", "throttle limit down"}, {"D-PAD RIGHT", "throttle limit up"}, {"D-PAD UP", "LOOK FORWARD"},
-            {"D-PAD DOWN", "LOOK BACK"}, {"LS CLICK", "MANUAL / SPEED"}, {"RS CLICK", "REC"}};
+            {"MENU", "hold 1 s: arm / disarm (first: unlock)"}, {"VIEW", "tap: cancel self-driving; hold 2 s: LOCK"},
+            {"D-PAD UP", "camera forward"}, {"D-PAD DOWN", "camera backward"}, {"D-PAD LEFT", "throttle limit down"},
+            {"D-PAD RIGHT", "throttle limit up"}, {"LS CLICK", "MANUAL / SPEED"}, {"RS CLICK", "REC"}};
 
     private volatile PadState state;
     private volatile PadModel model;
@@ -277,6 +282,7 @@ class PadView extends JComponent {
             case "D-PAD DOWN" -> s.button(PadState.DPAD_DOWN);
             case "D-PAD LEFT" -> s.button(PadState.DPAD_LEFT);
             case "RS CLICK" -> s.button(PadState.RIGHT_THUMB);
+            case "LS CLICK" -> s.button(PadState.LEFT_THUMB);
             default -> false;
         };
     }

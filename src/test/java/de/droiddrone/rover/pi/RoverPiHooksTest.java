@@ -200,14 +200,14 @@ class RoverPiHooksTest {
         Waits.waitFor(() -> pc.last() != null && RoverDriveWire.State.of(pc.last()) != null, 3000, "entry 1");
         RoverDriveWire.State d = RoverDriveWire.State.of(pc.last());
         assertEquals(RoverDriveWire.WAIT_NEVER, d.waitS, "driving back is off until the pilot switches it on");
-        assertEquals(RoverDriveWire.DEFAULT_HAND_LIMIT_X10, d.handLimitX10);
+        assertEquals(0, d.handLimitX10, "no hand limit any more (round 4): the field reserved, 0");
         assertEquals(RoverDriveWire.DEFAULT_AUTO_LIMIT_X10, d.autoLimitX10);
         assertEquals(RoverDriveWire.PHASE_NONE, d.phase);
         assertFalse(d.has(RoverDriveWire.FLAG_POSITION_OK), "no GPS on the fake");
         assertTrue(d.has(RoverDriveWire.FLAG_OUTPUTS_OK), "no outputs part: no such rule");
 
         pc.set(1, RoverDriveWire.SET_SPEED_LIMIT_HAND, 150);
-        assertEquals(RoverWire.RESULT_DONE, answered(1).lastSetResult);
+        assertEquals(RoverWire.RESULT_UNKNOWN_ITEM, answered(1).lastSetResult, "the hand limit is gone (round 4)");
         pc.set(2, RoverDriveWire.SET_SPEED_LIMIT_AUTO, 5);
         assertEquals(RoverWire.RESULT_BAD_VALUE, answered(2).lastSetResult, "below 1 km/h");
         pc.set(3, RoverDriveWire.SET_SPEED_LIMIT_AUTO, 251);
@@ -220,16 +220,12 @@ class RoverPiHooksTest {
         assertEquals(RoverWire.RESULT_DONE, answered(6).lastSetResult);
         pc.set(7, RoverDriveWire.SET_CONTINUE_WITHOUT_LINK, 1);
         assertEquals(RoverWire.RESULT_DONE, answered(7).lastSetResult);
-        pc.set(8, RoverDriveWire.SET_SPEED_LIMIT_HAND, 0);
-        assertEquals(RoverWire.RESULT_DONE, answered(8).lastSetResult, "0: no hand limit");
-        pc.set(9, RoverDriveWire.SET_SPEED_LIMIT_HAND, 120);
-        assertEquals(RoverWire.RESULT_DONE, answered(9).lastSetResult);
         Waits.waitFor(() -> {
             RoverDriveWire.State x = RoverDriveWire.State.of(pc.last());
-            return x.handLimitX10 == 120 && x.autoLimitX10 == 45 && x.waitS == 30 && x.has(RoverDriveWire.FLAG_CONTINUE_WITHOUT_LINK);
+            return x.handLimitX10 == 0 && x.autoLimitX10 == 45 && x.waitS == 30 && x.has(RoverDriveWire.FLAG_CONTINUE_WITHOUT_LINK);
         }, 3000, "the entry shows them");
-        Waits.waitFor(() -> Files.exists(state.resolve(RoverDrive.WAIT_FILE)) && Files.exists(state.resolve(RoverDrive.HAND_FILE))
-                && "120".equals(read(RoverDrive.HAND_FILE)), 3000, "kept");
+        Waits.waitFor(() -> Files.exists(state.resolve(RoverDrive.WAIT_FILE)) && Files.exists(state.resolve(RoverDrive.AUTO_FILE))
+                && "45".equals(read(RoverDrive.AUTO_FILE)), 3000, "kept");
 
         // a restart: the limits and the wait come back, "continue without link" does not
         pc.close();
@@ -238,7 +234,7 @@ class RoverPiHooksTest {
         rover = new FakeArduRover();
         pi = new RoverPi(options(), rover).start();
         RoverDriveWire.State back = pi.driveState(FcLink.now());
-        assertEquals(120, back.handLimitX10);
+        assertEquals(0, back.handLimitX10);
         assertEquals(45, back.autoLimitX10);
         assertEquals(30, back.waitS);
         assertFalse(back.has(RoverDriveWire.FLAG_CONTINUE_WITHOUT_LINK), "never kept");

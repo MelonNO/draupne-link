@@ -97,7 +97,7 @@ public final class DriveRoute {
 
     /**
      * A saved drive as a route: FORWARDS - its points in the order driven; BACKWARDS - the same points from its end to
-     * its start, in reverse gear (the rover backs along the way it came).
+     * its start, in reverse (the rover backs along the way it came).
      */
     public static RoverRoute route(String name, List<FlightTrack.Point> track, double speedKmh, boolean backwards) {
         List<RoverRoute.Point> pts = thin(driven(track), TOLERANCE_M);

@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Rover round 2, click-to-go on the screen: the map's right-click offers GO HERE for a rover (no FLY HERE, no height),
- * the approval box shows target, distance, speed and the true diffs and gear - or why not - and only its GO sends; the
+ * the approval box shows target, distance, speed and the true diffs - or why not - and only its GO sends; the
  * strip's STOP always goes. Boxes are made, never shown; the rover made up.
  */
 class RoverAutoGoHereTest {
@@ -194,7 +194,7 @@ class RoverAutoGoHereTest {
             assertTrue(t.contains("59.90100, 10.70000"), t.toString());
             assertTrue(t.contains("111 m straight"), t.toString());
             assertTrue(t.contains("up to 4.5 km/h (self-driving limit)"), t.toString());
-            assertTrue(t.contains("FRONT DIFF OPEN, REAR DIFF OPEN, GEAR HIGH"), t.toString());
+            assertTrue(t.contains("FRONT DIFF OPEN, REAR DIFF OPEN"), t.toString());
             assertTrue(box.goEnabled());
             double[] p = s.mapPoint();
             assertEquals(59.901, p[0], 1e-9);

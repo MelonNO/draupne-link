@@ -51,7 +51,7 @@ public final class VirtualRover implements AutoCloseable {
         public boolean camera;
         /** The camera's picture size and rate. */
         public int cameraWidth = 800, cameraHeight = 450, cameraFps = 25, cameraKbps = 1200;
-        /** The switched outputs (diff locks, gear, lights) as on the real rover. */
+        /** The switched outputs (diff locks, lights; round 4: no gear) as on the real rover. */
         public boolean outputs = true;
         /** The made-up Pixhawk (where it stands, its battery, GPS ...). */
         public VirtualArduRover.Options fc = new VirtualArduRover.Options();

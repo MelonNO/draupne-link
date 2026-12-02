@@ -16,7 +16,7 @@ import java.util.function.Consumer;
  * disarms after, wheels off the ground); the switches as the Pi presses them (an RC override pulse; this PC is
  * system 255 on USB, the ground station the rover takes sticks from); the outputs read back from SERVO_OUTPUT_RAW.
  * <p>
- * The pilot's rule holds here too: <b>no throttle unless both diffs and the gear read at an end</b>
+ * The pilot's rule holds here too: <b>no throttle unless both diffs read at an end</b> (round 4: no gear any more)
  * ({@link #switchesAtEnd}), throttle at most {@link #MAX_THROTTLE_PCT} % for {@link #MAX_THROTTLE_S} s. Nothing here
  * runs while the rover says armed or hasn't said. Blocks its caller (a page's worker).
  */
@@ -106,14 +106,14 @@ public final class RoverTools {
     }
 
     /**
-     * The pilot's rule: null when both diffs and the gear read within {@link RoverRules#AUX_END_BAND_US} of one of their
+     * The pilot's rule: null when both diffs read within {@link RoverRules#AUX_END_BAND_US} of one of their
      * ends (SERVOn_MIN / SERVOn_MAX), else why not. Unknown outputs are not at an end.
      */
     public static String switchesAtEnd(int[] out, RoverOutputs map, Map<String, Float> params) {
         if (out == null) return "outputs not read";
-        String[] names = {"front diff", "rear diff", "gear"};
-        int[] o = {map.frontDiff(), map.rearDiff(), map.gear()};
-        for (int i = 0; i < 3; i++) {
+        String[] names = {"front diff", "rear diff"};
+        int[] o = {map.frontDiff(), map.rearDiff()};
+        for (int i = 0; i < o.length; i++) {
             Float min = params.get("SERVO" + o[i] + "_MIN"), max = params.get("SERVO" + o[i] + "_MAX");
             int lo = min == null ? RoverPlan.SWITCH_OFF_US : Math.round(min), hi = max == null ? RoverPlan.SWITCH_ON_US : Math.round(max);
             int v = out[o[i]];
@@ -143,7 +143,7 @@ public final class RoverTools {
 
     /**
      * Throttle, percent (+ forward; at most {@link #MAX_THROTTLE_PCT}), for seconds (at most {@link #MAX_THROTTLE_S}) -
-     * refused unless both diffs and the gear read at an end now.
+     * refused unless both diffs read at an end now.
      */
     public int drive(double pct, double seconds, RoverOutputs map, Map<String, Float> params) throws IOException, InterruptedException {
         bench();
@@ -158,7 +158,7 @@ public final class RoverTools {
     /** One press on a switch channel (3, 4 or 6): 1900 for four frames at 20 a second, then six frames at rest. */
     public void press(int rc) throws IOException, InterruptedException {
         bench();
-        if (rc != RoverPlan.RC_FRONT_DIFF && rc != RoverPlan.RC_REAR_DIFF && rc != RoverPlan.RC_GEAR) throw new IOException("channel " + rc + " is no switch");
+        if (rc != RoverPlan.RC_FRONT_DIFF && rc != RoverPlan.RC_REAR_DIFF) throw new IOException("channel " + rc + " is no switch");
         synchronized (sendLock) { // the neutral frames wait: one of theirs in the middle would cut the press short
             for (int f = 0; f < 10; f++) {
                 overrides(f < 4 ? rc : 0, lightsUs);

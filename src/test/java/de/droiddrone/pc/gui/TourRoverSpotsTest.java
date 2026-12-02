@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 /**
  * Round 3: the tour's rover steps light the OSD element that answers - the stand-in's place covers what RoverDriveOsd
  * draws there (LOCKED, the lights, the hold ring) at 1280x720 and 1920x1080; and the notices drawn offscreen over a
- * ground picture with that OSD, saved to %LOCALAPPDATA%\DraupneRover\round3\shots\k-tour-*.png when that folder is there.
+ * ground picture with that OSD, saved to %LOCALAPPDATA%\DraupneRover\round4\shots\k-tour-*.png when that folder is there.
  */
 class TourRoverSpotsTest {
     static RoverWire.State state(boolean locked, boolean frontDiff, boolean rearDiff) {
@@ -102,10 +102,10 @@ class TourRoverSpotsTest {
         return img;
     }
 
-    /** Each OSD step's notice over the picture, lit where it points: k-tour-<step>-<width>.png in round3\shots. */
+    /** Each OSD step's notice over the picture, lit where it points: k-tour-<step>-<width>.png in round4\shots. */
     @Test
     void theNoticesDrawnOffscreen() throws Exception {
-        java.io.File dir = new java.io.File(System.getenv().getOrDefault("LOCALAPPDATA", ""), "DraupneRover/round3/shots");
+        java.io.File dir = new java.io.File(System.getenv().getOrDefault("LOCALAPPDATA", ""), "DraupneRover/round4/shots");
         for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
             int w = size[0], h = size[1];
             for (TourRover.OsdStep st : TourRover.OSD_STEPS) {

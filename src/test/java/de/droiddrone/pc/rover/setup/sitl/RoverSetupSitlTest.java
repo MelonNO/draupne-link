@@ -167,7 +167,7 @@ class RoverSetupSitlTest {
     static final String FIGHTING = "function update()\n  SRV_Channels:set_output_pwm(94, 1500)\n  return update, 20\nend\nreturn update, 100\n";
 
     /**
-     * The switch script proven on ArduRover: the simulator's wiring (front diff on 9, rear diff 4, gear 6) with
+     * The switch script proven on ArduRover: the simulator's wiring (front diff on 9, rear diff 4; no gear since round 4) with
      * scripting on and an older script on the card holding output 9 at 1500; the setup's install by MAVLink FTP sets
      * that one aside and starts ours; then pulses as the Pi sends them (1900 for 200 ms, then 1000) flip each output
      * between its ends, and nothing fights it.
@@ -176,7 +176,7 @@ class RoverSetupSitlTest {
     void theSwitchScriptTogglesTheOutputsOnArduRover() throws Exception {
         RoverOutputs o = RoverOutputs.SIMULATOR;
         sitl = start(List.of("SCR_ENABLE 1", "SERVO" + o.frontDiff() + "_FUNCTION 94", "SERVO" + o.rearDiff() + "_FUNCTION 95",
-                "SERVO" + o.gear() + "_FUNCTION 96", "SERVO" + o.lights() + "_FUNCTION 55"), Map.of("toggle_old.lua", FIGHTING));
+                "SERVO" + o.lights() + "_FUNCTION 55"), Map.of("toggle_old.lua", FIGHTING));
         int[] out = new int[17];
         sitl.fc.onPacket(p -> {
             if (p.msgid != com.MAVLink.common.msg_servo_output_raw.MAVLINK_MSG_ID_SERVO_OUTPUT_RAW) return;
@@ -208,12 +208,12 @@ class RoverSetupSitlTest {
         assertEquals(FIGHTING, java.nio.file.Files.readString(r.saved().get(0)));
         assertNull(ftp.read(SwitchScript.SIM_DIR + "/toggle_old.lua"), "off the card");
         assertArrayEquals(SwitchScript.content(), ftp.read(SwitchScript.SIM_DIR + "/" + SwitchScript.NAME));
-        for (int n : new int[]{o.frontDiff(), o.rearDiff(), o.gear()}) {
+        for (int n : new int[]{o.frontDiff(), o.rearDiff()}) {
             assertTrue(de.droiddrone.testing.Waits.until(() -> at.applyAsInt(n) == RoverPlan.SWITCH_OFF_US, 5000), "output " + n + " off: " + at.applyAsInt(n));
         }
-        int[][] presses = {{RoverPlan.RC_FRONT_DIFF, o.frontDiff()}, {RoverPlan.RC_REAR_DIFF, o.rearDiff()}, {RoverPlan.RC_GEAR, o.gear()},
+        int[][] presses = {{RoverPlan.RC_FRONT_DIFF, o.frontDiff()}, {RoverPlan.RC_REAR_DIFF, o.rearDiff()},
                 {RoverPlan.RC_FRONT_DIFF, o.frontDiff()}};
-        int[] want = {RoverPlan.SWITCH_ON_US, RoverPlan.SWITCH_ON_US, RoverPlan.SWITCH_ON_US, RoverPlan.SWITCH_OFF_US};
+        int[] want = {RoverPlan.SWITCH_ON_US, RoverPlan.SWITCH_ON_US, RoverPlan.SWITCH_OFF_US};
         for (int i = 0; i < presses.length; i++) {
             int rc = presses[i][0], output = presses[i][1], w = want[i];
             pulse(rc);
@@ -223,7 +223,6 @@ class RoverSetupSitlTest {
         Thread.sleep(1000);
         assertEquals(RoverPlan.SWITCH_OFF_US, at.applyAsInt(o.frontDiff()), "nothing fights it any more");
         assertEquals(RoverPlan.SWITCH_ON_US, at.applyAsInt(o.rearDiff()));
-        assertEquals(RoverPlan.SWITCH_ON_US, at.applyAsInt(o.gear()));
     }
 
     /** One press as the Pi makes it: the channel at 1900 for four frames at 20 a second, then six frames at rest (1000). */
@@ -248,7 +247,7 @@ class RoverSetupSitlTest {
         // no receiver, as the real rover (its radio failsafe on until sticks come); the sticks as the plan maps them
         sitl = start(List.of("SIM_RC_FAIL 1", "RCMAP_THROTTLE 2", "RCMAP_PITCH 12", "RCMAP_YAW 11", "SCR_ENABLE 1", "SERVO2_FUNCTION 0",
                 "SERVO" + o.frontDiff() + "_FUNCTION 94", "SERVO" + o.rearDiff() + "_FUNCTION 95",
-                "SERVO" + o.gear() + "_FUNCTION 96", "SERVO" + o.lights() + "_FUNCTION 55"));
+                "SERVO" + o.lights() + "_FUNCTION 55"));
         List<String> said = new java.util.concurrent.CopyOnWriteArrayList<>();
         sitl.fc.onText(said::add);
         de.droiddrone.pc.rover.setup.RoverTools tools = new de.droiddrone.pc.rover.setup.RoverTools(sitl.fc);

@@ -2959,7 +2959,7 @@ public class MainWindow extends JFrame {
         // ... and the fleet's DISCARD LEAD and CALL RESERVE buttons always (2026-11-24, the pilot)
         ModeSwitch.Purpose[] purposes = ModeSwitch.calibrationPurposes(config);
         Map<String, String> result = CalibrationDialog.run(owner == null ? this : owner, service, snap.selected(), snap.state(),
-                purposes);
+                purposes, config.getChannelSpecs(), config.getAxisCalibrations()); // round 4 (M): opens on "Check and save"
         if (result == null) {
             logLine("Calibration cancelled.");
             return false;

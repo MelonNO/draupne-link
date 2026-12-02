@@ -79,7 +79,7 @@ class SwitchedOutputsPropertyTest {
         long end = s.t + 30_000;
         while (s.t < end) {
             int what = r.nextInt(100);
-            int ch = RoverOutputsSim.TOGGLED_CH[r.nextInt(3)];
+            int ch = RoverOutputsSim.PI_TOGGLED_CH[r.nextInt(RoverOutputsSim.PI_TOGGLED_CH.length)];
             if (what < 35) {
                 int item = r.nextInt(AUX_COUNT);
                 if (s.request(item, r.nextInt(2)) == RESULT_WORKING) working[item]++;
@@ -131,7 +131,7 @@ class SwitchedOutputsPropertyTest {
         // the Pixhawk sees the rest value (not a jammed 1900 left behind by a release it ignores)
         boolean restSeen = s.idleUs != 0 || !s.releaseKeepsLast;
         for (int item = 0; item < AUX_COUNT; item++) {
-            if (item == LIGHTS) continue;
+            if (item == LIGHTS || s.so.config().outputs[item] == null) continue; // no gear (round 4)
             int ch = s.so.config().outputs[item].rcChannel;
             // never held up longer than one press (first high frame to the release frame)
             assertTrue(s.maxPiHighMs[ch] <= bound, "channel " + ch + " sent high " + s.maxPiHighMs[ch] + " ms > " + bound);

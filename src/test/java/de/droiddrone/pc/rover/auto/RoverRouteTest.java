@@ -42,7 +42,7 @@ class RoverRouteTest {
         List<MissionItem> b = r.withBackwards(true).mission(59.9, 10.7, 6);
         assertEquals(7, b.size());
         assertEquals(RoverRoute.DO_SET_REVERSE, b.get(2).command);
-        assertEquals(1f, b.get(2).param1, "reverse gear on before the points");
+        assertEquals(1f, b.get(2).param1, "reverse on before the points");
         assertEquals(RoverRoute.DO_SET_REVERSE, b.get(6).command);
         assertEquals(0f, b.get(6).param1, "and off at the end");
         assertEquals(3, r.withSpeed(3).mission(59.9, 10.7, 6).get(1).param2 * 3.6, 1e-4, "slower than the limit: as asked");
@@ -69,7 +69,7 @@ class RoverRouteTest {
         assertNull(p.refusal());
         assertEquals(RoverAuto.Kind.ROUTE, p.kind());
         assertEquals(6.0, p.speedKmh(), 1e-9, "held to the limit");
-        assertEquals("3 points, BACKWARDS (reverse gear).", p.lines().get(0));
+        assertEquals("3 points, BACKWARDS (in reverse).", p.lines().get(0));
         assertEquals("Speed held to the self-driving limit.", p.lines().get(1));
         assertEquals(59.901, p.lat(), 1e-9, "its first point");
         assertEquals("No points: draw the route on the map", auto.planRoute(new RoverRoute("x", List.of(), 5, false)).refusal());

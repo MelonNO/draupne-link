@@ -22,7 +22,7 @@ import java.util.List;
 /**
  * A rover's route (rover round 2): the map's route tools as for drones - ROUTE, then click the points; drag, add, delete
  * on the right-click - and, for a rover, its own box in place of the route window: no heights; one speed for the route,
- * never above the self-driving limit; FORWARDS or BACKWARDS (reverse gear along the same points); the tick "Continue
+ * never above the self-driving limit; FORWARDS or BACKWARDS (in reverse along the same points); the tick "Continue
  * without link"; and START - sent to the rover, read back, then AUTO from its first point. PAUSE (HOLD) and CONTINUE on
  * the strip. Window thread only.
  */
@@ -118,7 +118,7 @@ final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
         JPanel way = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         way.setOpaque(false);
         ButtonGroup g = new ButtonGroup();
-        JRadioButton fwd = radio("FORWARDS", !backwards), back = radio("BACKWARDS (reverse gear)", backwards);
+        JRadioButton fwd = radio("FORWARDS", !backwards), back = radio("BACKWARDS (in reverse)", backwards);
         fwd.addActionListener(e -> backwards = false);
         back.addActionListener(e -> backwards = true);
         g.add(fwd);

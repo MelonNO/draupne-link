@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Click-to-go (rover round 2): the approval box's plan - target, distance, speed, the true diff and gear state, or why
+ * Click-to-go (rover round 2): the approval box's plan - target, distance, speed, the true diffs (round 4: no gear), or why
  * not in plain words - and the one command only on GO, watched to the end; STOP always wins, nothing is sent again by
  * itself. The rover made up (FakeAutoPort).
  */
@@ -30,7 +30,7 @@ class RoverAutoGoToTest {
         assertEquals(Mercator.distanceM(59.9, 10.7, LAT, LON), p.distanceM(), 1e-6);
         assertEquals(111, Math.round(p.distanceM()), "about 111 m");
         assertEquals(6.0, p.speedKmh(), 1e-9, "the self-driving limit the rover says");
-        assertEquals("FRONT DIFF LOCKED, REAR DIFF OPEN, GEAR LOW", p.outputs());
+        assertEquals("FRONT DIFF LOCKED, REAR DIFF OPEN", p.outputs());
         assertTrue(rover.sent.isEmpty(), "a plan sends nothing");
         assertEquals(0, rover.stops);
     }
@@ -43,9 +43,12 @@ class RoverAutoGoToTest {
         rover.state.aux[RoverWire.REAR_DIFF] = RoverWire.POS_BETWEEN;
         assertEquals("Rear diff still moving: not at an end", auto.planGoTo(LAT, LON).refusal());
         rover.state = FakeAutoPort.ready();
-        rover.state.aux[RoverWire.GEAR] = RoverWire.POS_UNKNOWN;
-        assertEquals("Gear not known: not at an end", auto.planGoTo(LAT, LON).refusal());
-        assertEquals("FRONT DIFF LOCKED, REAR DIFF OPEN, GEAR ?", auto.planGoTo(LAT, LON).outputs());
+        rover.state.aux[RoverWire.FRONT_DIFF] = RoverWire.POS_UNKNOWN;
+        assertEquals("Front diff not known: not at an end", auto.planGoTo(LAT, LON).refusal());
+        assertEquals("FRONT DIFF ?, REAR DIFF OPEN", auto.planGoTo(LAT, LON).outputs());
+        rover.state = FakeAutoPort.ready();
+        rover.state.aux[RoverWire.GEAR] = RoverWire.POS_BETWEEN; // round 4: the gear's place means nothing any more
+        assertNull(auto.planGoTo(LAT, LON).refusal());
         rover.state = FakeAutoPort.ready();
         rover.state.flags &= ~RoverWire.FLAG_ARMED;
         rover.armed = false;
@@ -74,7 +77,7 @@ class RoverAutoGoToTest {
         RoverDriveWire.State d = RoverDriveWire.State.of(rover.state);
         d.flags = RoverDriveWire.FLAG_POSITION_OK; // the Pi: outputs not OK, though each reads at an end
         rover.state.extras.put(RoverDriveWire.EXTRA_ID, d.encode());
-        assertEquals("Diffs or gear not at an end", auto.planGoTo(LAT, LON).refusal());
+        assertEquals("A diff not at an end", auto.planGoTo(LAT, LON).refusal());
         d.flags = RoverDriveWire.FLAG_OUTPUTS_OK;
         rover.state.extras.put(RoverDriveWire.EXTRA_ID, d.encode());
         assertEquals("Position not good enough yet: wait for GPS", auto.planGoTo(LAT, LON).refusal());
@@ -84,7 +87,7 @@ class RoverAutoGoToTest {
     }
 
     @Test
-    void aRoverThatSwitchesNoDiffsOrGearHasNoneToWaitFor() {
+    void aRoverThatSwitchesNoDiffsHasNoneToWaitFor() {
         for (int i = 0; i < 3; i++) rover.state.aux[i] = RoverWire.POS_UNKNOWN; // no outputs part on its Pi
         assertNull(auto.planGoTo(LAT, LON).refusal(), "the Pi says its outputs are fine");
         assertEquals("none switched by this rover", auto.planGoTo(LAT, LON).outputs());
@@ -188,9 +191,9 @@ class RoverAutoGoToTest {
     void refusedByThePiIsSaidAndNeverSentAgain() {
         assertNull(auto.start(auto.planGoTo(LAT, LON)));
         tick(300);
-        rover.state.aux[RoverWire.GEAR] = RoverWire.POS_BETWEEN;
+        rover.state.aux[RoverWire.REAR_DIFF] = RoverWire.POS_BETWEEN;
         rover.tunnelAnswers("the rover said no, or did not answer"); // the Pi kept it from the Pixhawk
-        assertEquals("REFUSED: Gear still moving: not at an end", auto.status(), "the PC's own reading of why");
+        assertEquals("REFUSED: Rear diff still moving: not at an end", auto.status(), "the PC's own reading of why");
         assertFalse(auto.busy());
         rover.state = FakeAutoPort.ready();
         assertNull(auto.start(auto.planGoTo(LAT, LON)));

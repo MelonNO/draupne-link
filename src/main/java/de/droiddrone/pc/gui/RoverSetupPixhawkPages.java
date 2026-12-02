@@ -49,11 +49,11 @@ final class RoverSetupPixhawkPages {
     }
 
     /** Said on the page and asked before anything that starts the switch script (review R4): it starts with all off. */
-    static final String SWITCHES_MOVE = "The diffs and gear will move to OFF (the switch script starts with all off).";
+    static final String SWITCHES_MOVE = "The diffs will move to OFF (the switch script starts with both off).";
 
-    /** "The diffs and gear will move to OFF" asked: true only on the owner's OK. No wheel turns, but they are moving parts. */
+    /** "The diffs will move to OFF" asked: true only on the owner's OK. No wheel turns, but they are moving parts. */
     static boolean switchesMayMove(JComponent near) {
-        return Dialogs.confirm(near, SWITCHES_MOVE + "\nHands away from the diffs and the gearbox.", "Diffs and gear",
+        return Dialogs.confirm(near, SWITCHES_MOVE + "\nHands away from the diffs.", "Diffs",
                 javax.swing.JOptionPane.OK_CANCEL_OPTION) == javax.swing.JOptionPane.OK_OPTION;
     }
 
@@ -89,7 +89,7 @@ final class RoverSetupPixhawkPages {
         @Override
         String hint() {
             return "Its id in the fleet, the battery, the gimbal's port, the self-driving speed. The plan shows every change; "
-                    + "CONFIRM saves a backup, writes and reads back each one. Then RESTART PIXHAWK: the diffs and gear move to OFF.";
+                    + "CONFIRM saves a backup, writes and reads back each one. Then RESTART PIXHAWK: the diffs move to OFF.";
         }
 
         @Override
@@ -265,8 +265,8 @@ final class RoverSetupPixhawkPages {
 
         @Override
         String hint() {
-            return "The script on the Pixhawk's SD card that moves the diffs and the gear. CONFIRM writes it and reads it back; "
-                    + "another script driving them is saved on this PC and taken off the card. When it starts, the diffs and gear move to OFF.";
+            return "The script on the Pixhawk's SD card that moves the diffs. CONFIRM writes it and reads it back; "
+                    + "another script driving them is saved on this PC and taken off the card. When it starts, the diffs move to OFF.";
         }
 
         @Override

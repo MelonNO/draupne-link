@@ -25,12 +25,14 @@ class RoverParamNamesSitlTest {
                 "RCMAP_ROLL", "RCMAP_THROTTLE", "RCMAP_YAW", "RCMAP_PITCH",               // RoverSticks, RoverPi (outputs)
                 "MNT1_TYPE", "MNT1_YAW_MIN", "MNT1_YAW_MAX", "MNT1_PITCH_MIN", "MNT1_PITCH_MAX", // the camera part
                 "WP_SPEED", "RTL_SPEED",                                                     // the self-driving limit (round 3)
-                "SPEED_MAX", "CRUISE_SPEED", "CRUISE_THROTTLE",                              // SPEED's top speed (round 3)
                 "DRV_WAIT", "DRV_OUTS", "DRV_OUT_LO", "DRV_OUT_HI", "DRV_GONE_MS"));         // draupne-driveback.lua
         for (int c = 1; c <= 8; c++) {
             n.add("RC" + c + "_REVERSED");
             n.add("RC" + c + "_DZ");
             n.add("RC" + c + "_OPTION");
+            n.add("RC" + c + "_MIN"); // SPEED's real throttle range (review 3, 9)
+            n.add("RC" + c + "_MAX");
+            n.add("RC" + c + "_TRIM");
             n.add("SERVO" + c + "_FUNCTION");
         }
         return n;

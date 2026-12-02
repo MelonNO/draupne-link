@@ -128,15 +128,14 @@ final class TourRover implements AutoCloseable {
                 new Tour.Step(S_DRIVE.title(), S_DRIVE.text(), osd(S_DRIVE.osd()))
                         .live(main::tourVideo).skip(none).of(FEATURE),
                 new Tour.Step(S_DISARM.title(), S_DISARM.text(), osd(S_DISARM.osd()))
-                        .live(main::tourVideo).skip(none)
-                        .waitFor(this::disarmed, "Hold Menu", true).of(FEATURE),
+                        .live(main::tourVideo).skip(none).waitFor(() -> !armed(), "Hold Menu", true).of(FEATURE),
                 new Tour.Step(S_SWITCHES.title(), S_SWITCHES.text(), osd(S_SWITCHES.osd()))
+                        .live(main::tourVideo).skip(none).of(FEATURE),
+                new Tour.Step(S_LIMIT.title(), S_LIMIT.text(), osd(S_LIMIT.osd()))
                         .live(main::tourVideo).skip(none).of(FEATURE),
                 new Tour.Step(S_CAMERA.title(), S_CAMERA.text(), osd(S_CAMERA.osd()))
                         .live(main::tourVideo).skip(none).of(FEATURE),
                 new Tour.Step(S_TILT.title(), S_TILT.text(), osd(S_TILT.osd()))
-                        .live(main::tourVideo).skip(none).of(FEATURE),
-                new Tour.Step(S_LIMIT.title(), S_LIMIT.text(), osd(S_LIMIT.osd()))
                         .live(main::tourVideo).skip(none).of(FEATURE),
                 new Tour.Step("DISCONNECT", "Ends the link. Press it.", main::tourConnectButton).skip(none)
                         .waitFor(() -> !main.tourConnected(), "Press it", true).of(FEATURE));
@@ -145,30 +144,25 @@ final class TourRover implements AutoCloseable {
     /** An OSD step's words and the element it lights (the offscreen pictures draw them too). */
     record OsdStep(String title, String text, Osd osd) {}
 
+    // round 4, the pilot's pad table: Menu held arms and disarms (the first hold unlocks); no STOP, no GO - let go and it
+    // stands; View's tap only cancels self-driving; D-pad left / right the throttle limit, up / down the camera forward /
+    // back; left-stick click MANUAL / SPEED; Y PHOTO; right-stick click REC; no gear
     static final OsdStep S_UNLOCK = new OsdStep("UNLOCK", "A rover starts LOCKED: nothing moves it. Hold Menu 1 s (keys: hold Enter).", Osd.LOCKED);
-    static final OsdStep S_ARM = new OsdStep("ARM", "Hold Menu 1 s again: ARM, then MANUAL. Triggers released, stick centred. The ring fills.", Osd.HOLD);
-    static final OsdStep S_DRIVE = new OsdStep("DRIVE", "Right trigger forward, left back, left stick steers (keys: W S A D). Mode, limit and "
-            + "refusals show here.", Osd.WORDS);
-    // round 4 (G, the pilot: no STOP, no GO): triggers released, it stands; Menu held disarms
-    static final OsdStep S_DISARM = new OsdStep("DISARM", "Let go of the triggers: it stands. Hold Menu 1 s: DISARM (keys: Enter). "
-            + "Disarmed, hold View 2 s: LOCK.", Osd.HOLD);
+    static final OsdStep S_ARM = new OsdStep("ARM", "Hold Menu 1 s again: ARM. Triggers released, stick centred. The ring fills.", Osd.HOLD);
+    static final OsdStep S_DRIVE = new OsdStep("DRIVE", "Right trigger forward, left back, left stick steers (keys: W S A D). Let go: it "
+            + "stands. Left-stick click: MANUAL / SPEED.", Osd.WORDS);
+    static final OsdStep S_DISARM = new OsdStep("DISARM", "Hold Menu 1 s: DISARM. Then hold View 2 s: LOCK. While it drives itself, "
+            + "tap View to stop it.", Osd.HOLD);
     static final OsdStep S_SWITCHES = new OsdStep("SWITCHES", "X front diff, B rear diff, A lights. A locked diff lights here. Diffs "
             + "move only when almost stopped.", Osd.LIGHTS);
+    static final OsdStep S_LIMIT = new OsdStep("THROTTLE LIMIT", "D-pad left / right: down / up. It shows here for a moment.", Osd.WORDS);
     static final OsdStep S_CAMERA = new OsdStep("ROVER CAMERA", "Where it looks, 12 = ahead. Right stick aims, LB / RB zoom. D-pad up "
-            + "looks forward, down looks back. Y: photo. Right-stick click: REC.", Osd.CAMERA);
+            + "looks forward, down back. Y: photo, right-stick click: record.", Osd.CAMERA);
     static final OsdStep S_TILT = new OsdStep("TILT", "The rover's pitch and roll. Amber and red warn; they never stop it.", Osd.TILT);
-    static final OsdStep S_LIMIT = new OsdStep("THROTTLE LIMIT", "D-pad left / right: the throttle limit down / up, 5 % a press. "
-            + "It shows here for 3 s. Left-stick click: MANUAL / SPEED.", Osd.WORDS);
 
     /** The OSD steps in their order. */
-    static final List<OsdStep> OSD_STEPS = List.of(S_UNLOCK, S_ARM, S_DRIVE, S_DISARM, S_SWITCHES, S_CAMERA, S_TILT, S_LIMIT);
+    static final List<OsdStep> OSD_STEPS = List.of(S_UNLOCK, S_ARM, S_DRIVE, S_DISARM, S_SWITCHES, S_LIMIT, S_CAMERA, S_TILT);
 
-    /** DISARM shows: the rover disarmed (Menu held). */
-    boolean disarmed() {
-        VirtualRover r = rover();
-        if (r == null) return false;
-        return !r.fc().snapshot().armed();
-    }
 
     // ------------------------------------------------------------------ the OSD's places (round 3: no buttons, the pad)
 
@@ -177,7 +171,7 @@ final class TourRover implements AutoCloseable {
 
     /**
      * Where an OSD element is drawn on the picture (RoverDriveOsd / RoverOsd draw them in these proportions; they scale
-     * with the picture): LOCKED large, top right of the middle; the lights (diff, lamp) top right; the words (mode,
+     * with the picture): LOCKED large, top right of the middle; the lights (diff, lamp); the words (mode,
      * limit, refusals) under them; the hold ring lower right; builder L's instruments
      * lower right: the yaw ring (the camera), pitch and roll (the tilt).
      */

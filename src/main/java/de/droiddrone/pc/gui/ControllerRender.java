@@ -217,6 +217,23 @@ final class ControllerRender extends JComponent {
         showSwitch(s, switchSlot, switchLabel);
     }
 
+    /**
+     * Round 4, the rover's form on the TX16S: the words under the picture instead of the drone's ("STEER  RIGHT" for the
+     * stick the drone calls roll); null: the drone's words. The drone's calibration never sets it.
+     */
+    private String labelOverride;
+
+    /** Pictures of a window: the clock stands this far into the step shown (-1: runs again). */
+    void holdClock(long msIntoStep) {
+        fixedNow = msIntoStep < 0 ? -1 : shownAt + msIntoStep;
+        repaint();
+    }
+
+    void showLabel(String text) {
+        labelOverride = text;
+        repaint();
+    }
+
     /** SWITCH: the toggle in this slot (slotFor) flips, the label says which AUX. */
     void showSwitch(int slot, String label) {
         showSwitch(Show.SWITCH, slot, label);
@@ -1516,6 +1533,7 @@ final class ControllerRender extends JComponent {
     }
 
     private void label(Graphics2D g, String text) {
+        if (labelOverride != null) text = labelOverride;
         g.setFont(Theme.headingFont(12f));
         FontMetrics fm = g.getFontMetrics();
         int tw = fm.stringWidth(text), x = (getWidth() - tw) / 2, y = getHeight() - 6;

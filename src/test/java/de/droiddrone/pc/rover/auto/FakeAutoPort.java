@@ -28,13 +28,13 @@ class FakeAutoPort implements AutoPort {
     String uploadAnswer;
     final List<String> log = new ArrayList<>();
 
-    /** Armed, unlocked, its Pixhawk there, both diffs and the gear at an end, a position, the self-driving limit 6 km/h. */
+    /** Armed, unlocked, its Pixhawk there, both diffs at an end (no gear: round 4), a position, the self-driving limit 6 km/h. */
     static RoverWire.State ready() {
         RoverWire.State s = new RoverWire.State();
         s.flags = RoverWire.FLAG_FC_LINK | RoverWire.FLAG_ARMED;
         s.aux[RoverWire.FRONT_DIFF] = RoverWire.POS_ON;
         s.aux[RoverWire.REAR_DIFF] = RoverWire.POS_OFF;
-        s.aux[RoverWire.GEAR] = RoverWire.POS_OFF;
+        s.aux[RoverWire.GEAR] = RoverWire.POS_UNKNOWN; // round 4: no gear servo, the Pi always says "unknown" here
         RoverDriveWire.State d = new RoverDriveWire.State();
         d.flags = RoverDriveWire.FLAG_OUTPUTS_OK | RoverDriveWire.FLAG_POSITION_OK;
         d.autoLimitX10 = 60;

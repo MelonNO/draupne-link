@@ -16,7 +16,7 @@ import java.util.List;
  * The self-driving part on the rover's OSD (rover round 3: no buttons under the video): one short line for what the
  * rover is doing by itself ("GO HERE: 35 m TO GO", "HOME: DRIVING", "ROUTE: DRIVING"), every refusal and end in plain
  * words for {@link #SAY_MS} ("REFUSED: Rear diff still moving: not at an end"), and the pad menu's HOME approval - where to,
- * how far, how fast, the diffs and gear as the rover says them, or why not, and "HOLD A 1 s TO GO - B CANCELS" with A's
+ * how far, how fast, the diffs as the rover says them, or why not, and "HOLD A 1 s TO GO - B CANCELS" with A's
  * hold filling a bar. Top centre for the line (never the picture's middle), the approval at the right edge; sizes follow
  * the picture's height. Java2D only.
  */
@@ -52,7 +52,7 @@ final class RoverAutoOsd {
         rows.add(new String[]{"TO", way});
         rows.add(new String[]{"DISTANCE", Double.isNaN(p.distanceM()) ? "?" : AutoCheck.distance(p.distanceM())});
         rows.add(new String[]{"SPEED", "up to " + AutoCheck.kmh(p.speedKmh())});
-        rows.add(new String[]{"DIFFS, GEAR", p.outputs()});
+        rows.add(new String[]{"DIFFS", p.outputs()});
         return new Approval("HOME" + (p.rover() == null ? "" : ": " + p.rover()), rows, p.refusal(), hold);
     }
 
@@ -122,7 +122,7 @@ final class RoverAutoOsd {
         int pad = Math.round(size * 0.8f);
         int boxW = Math.round(Math.min(w * 0.36f, size * 19f));
         int x = Math.round(w * 0.03f); // round 3, all elements together (G): the left column, under the pad menu
-        int nameW = g.getFontMetrics(name).stringWidth("DIFFS, GEAR") + pad;
+        int nameW = g.getFontMetrics(name).stringWidth("DIFFS") + pad;
         int lineH = Math.round(size * 1.35f);
         List<String> why = a.refusal() == null ? List.of() : wrap(a.refusal(), g.getFontMetrics(value), boxW - 2 * pad);
         int rowsH = 0;

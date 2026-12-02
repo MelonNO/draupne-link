@@ -1,7 +1,6 @@
 package de.droiddrone.rover.pi.outputs;
 
 import static de.droiddrone.rover.RoverWire.FRONT_DIFF;
-import static de.droiddrone.rover.RoverWire.GEAR;
 import static de.droiddrone.rover.RoverWire.POS_BETWEEN;
 import static de.droiddrone.rover.RoverWire.POS_OFF;
 import static de.droiddrone.rover.RoverWire.POS_ON;
@@ -50,12 +49,13 @@ public final class ThrottleInterlock {
 
         @Override
         public String toString() {
-            String what = item == FRONT_DIFF ? "front diff " : item == REAR_DIFF ? "rear diff " : item == GEAR ? "gear " : "";
+            String what = item == FRONT_DIFF ? "front diff " : item == REAR_DIFF ? "rear diff " : "";
             return allowed() ? "throttle free" : "throttle held: " + what + reason.text + (waitMs > 0 ? " " + waitMs + " ms" : "");
         }
     }
 
-    private static final int[] GUARDED = { FRONT_DIFF, REAR_DIFF, GEAR };
+    /** No throttle unless both DIFFS are at an end (the gear servo is removed: round 4). */
+    private static final int[] GUARDED = { FRONT_DIFF, REAR_DIFF };
 
     private final SwitchedOutputs outputs;
 
