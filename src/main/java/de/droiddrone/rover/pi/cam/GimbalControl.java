@@ -106,15 +106,13 @@ public final class GimbalControl implements AutoCloseable {
     public static final int NO_RESULT = -2;
     /** After a refused zoom, no new zoom start for this long (a stop still goes). */
     public static final long ZOOM_REFUSED_BACKOFF_MS = 5000;
-    /**
+    /*
      * A dead gimbal (2 Dec: it lost power, the attitude went on with 131.93 / -14.39): ArduRover's SIYI driver keeps
-     * sending GIMBAL_DEVICE_ATTITUDE_STATUS with the last angles AND the last rates, its time the autopilot's own and
-     * its failure flags always 0 (AP_Mount_Backend, 4.7.3). So: the report's angles and rates standing still bit for bit
-     * this long, over at least {@link #FROZEN_MIN_REPEATS} messages, count as dead. A live gimbal's 0.1-degree angles
-     * and rates are expected to stir within that time; that is still to be checked on the rover (docs/rover/CAMERA.md).
+     * sending GIMBAL_DEVICE_ATTITUDE_STATUS with the last angles AND the last rates. Round 2 called a report standing
+     * still bit for bit for 5 s dead; round 6 (the pilot: the gimbal's arrow disappears "when the gimbal is not rotated
+     * after a while ... make it always be there") removed that rule: a gimbal not moved is a gimbal. Only the Pixhawk's
+     * own "Mount: not healthy" counts now (below), or no report at all.
      */
-    public static final long FROZEN_MS = 5000;
-    static final int FROZEN_MIN_REPEATS = 3;
     /**
      * The Pixhawk's own word, "Mount: not healthy" (its pre-arm check, disarmed only, every 30 s; SIYI: no attitude reply
      * for 1 s): dead for this long, unless the report moves meanwhile.
@@ -162,8 +160,7 @@ public final class GimbalControl implements AutoCloseable {
     private volatile long zoomRefusedAtMs = Long.MIN_VALUE / 2;
     // ---- a dead gimbal (port thread writes)
     private float[] lastSig;
-    private volatile int sigRepeats;
-    private volatile long sigChangedAtMs = Long.MIN_VALUE / 2, notHealthyAtMs = Long.MIN_VALUE / 2;
+    private volatile long notHealthyAtMs = Long.MIN_VALUE / 2;
 
     public GimbalControl(MavPort port, Options options) {
         this(port, options, () -> System.nanoTime() / 1_000_000L);
@@ -588,9 +585,8 @@ public final class GimbalControl implements AutoCloseable {
     }
 
     /**
-     * The gimbal's report comes but is a dead one's: its angles and rates stood still bit for bit for {@link #FROZEN_MS}
-     * (at least {@link #FROZEN_MIN_REPEATS} messages), or the Pixhawk said "Mount: not healthy" within
-     * {@link #NOT_HEALTHY_MS} and the report has not moved since.
+     * The gimbal's report comes but is a dead one's: the Pixhawk said "Mount: not healthy" within {@link #NOT_HEALTHY_MS}
+     * and the report has not moved since. Round 6: a report that stands still is no longer called dead.
      */
     public boolean gimbalDead() {
         return gimbalDead(clock.getAsLong());
@@ -598,8 +594,7 @@ public final class GimbalControl implements AutoCloseable {
 
     private boolean gimbalDead(long now) {
         if (now - attitudeAtMs > ATTITUDE_STALE_MS) return false; // no report at all: stale, not "dead"
-        boolean frozen = sigRepeats >= FROZEN_MIN_REPEATS && now - sigChangedAtMs >= FROZEN_MS;
-        return frozen || now - notHealthyAtMs < NOT_HEALTHY_MS;
+        return now - notHealthyAtMs < NOT_HEALTHY_MS;
     }
 
     /** Port thread: the report's angles and rates against the last ones. */
@@ -607,14 +602,9 @@ public final class GimbalControl implements AutoCloseable {
         float[] q = m.q == null ? new float[4] : m.q;
         float[] sig = {q.length > 0 ? q[0] : 0, q.length > 1 ? q[1] : 0, q.length > 2 ? q[2] : 0, q.length > 3 ? q[3] : 0,
                 m.angular_velocity_x, m.angular_velocity_y, m.angular_velocity_z};
-        if (java.util.Arrays.equals(sig, lastSig)) { // bit for bit (NaN equal to NaN)
-            sigRepeats++;
-            return;
-        }
+        if (java.util.Arrays.equals(sig, lastSig)) return; // bit for bit (NaN equal to NaN): no news
         lastSig = sig;
-        sigRepeats = 1;
-        sigChangedAtMs = clock.getAsLong();
-        notHealthyAtMs = Long.MIN_VALUE / 2; // it moves: whatever was said before, it lives
+        notHealthyAtMs = Long.MIN_VALUE / 2; // it moves: whatever the Pixhawk said before, it lives
     }
 
     private void onStatusText(MAVLinkMessage msg) {
