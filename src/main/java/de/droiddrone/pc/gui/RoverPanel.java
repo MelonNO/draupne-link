@@ -16,17 +16,12 @@ import java.awt.FlowLayout;
  * dispatcher, the window's liveness stamps, the keyboard's real state, KEYS off at every connect and while hidden),
  * CONTROLS' life with its connection (opened from SETUP > Rover controls), DRIVE BACK's OFF asked again until taken, the
  * repeats while no joystick thread runs. It hosts the rows of other parts until their owners have moved them to the
- * pad menu and the OSD (builder N's PARKED row, builder L's camera row - each a TODO of theirs); with none left it is
- * zero high. Shown only while a ground vehicle is connected. Window thread only.
+ * pad menu and the OSD (builder L's camera row - its TODO; N's PARKED row moved: RoverParkUi); with none left it is zero
+ * high. Shown only while a ground vehicle is connected. Window thread only.
  */
 final class RoverPanel extends JPanel {
     private RoverDriving driving;
     private RoverControlsDialog controls;
-    /** TODO(builder N): the PARKED row until N's pad-menu items (OVERWATCH HOLD / SWEEP, SAVE VIEW, CLEAR VIEWS) land. */
-    private final RoverParkBar parkBar = new RoverParkBar((item, value) -> {
-        RoverDriving d = driving;
-        if (d != null) d.drive().sets().request(item, value, d.drive().now());
-    });
     /** Every key event of the app passes here first: while KEYS is on, the driving keys of this window are the rover's. */
     private final java.awt.KeyEventDispatcher keyDispatcher = this::dispatchKey;
     private final java.awt.event.WindowFocusListener focusLost = new java.awt.event.WindowAdapter() {
@@ -49,9 +44,6 @@ final class RoverPanel extends JPanel {
         setLayout(new javax.swing.BoxLayout(this, javax.swing.BoxLayout.Y_AXIS));
         setBackground(Theme.PANEL);
         setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.LINE));
-        parkBar.setAlignmentX(LEFT_ALIGNMENT);
-        parkBar.setVisible(false);
-        add(parkBar);
         addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override
             public void componentResized(java.awt.event.ComponentEvent e) {
@@ -302,13 +294,6 @@ final class RoverPanel extends JPanel {
         }
         d.drive().service(); // repeats and the camera's stop also when no joystick thread runs
         d.driveSettings().service(); // R4-8: an OFF asked again until the rover takes it
-        RoverWire.State s = d.drive().freshState();
-        parkBar.show(s);
-        boolean parked = s != null && !s.has(RoverWire.FLAG_ARMED);
-        if (parkBar.isVisible() != parked) {
-            parkBar.setVisible(parked);
-            revalidate();
-        }
     }
 
     /**
@@ -351,8 +336,4 @@ final class RoverPanel extends JPanel {
         return d.padPresent() ? "Pad ready" : " ";
     }
 
-    // ------------------------------------------------------------------ for tests
-    boolean parkShown() {
-        return parkBar.isVisible();
-    }
 }

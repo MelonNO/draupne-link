@@ -19,22 +19,6 @@ class RoverPanelParkHealthTest {
     }
 
     @Test
-    void theParkedRowOnlyWhileDisarmed() throws Exception {
-        RoverPanelSettingsTest t = new RoverPanelSettingsTest();
-        SwingUtilities.invokeAndWait(() -> {
-            RoverPanel p = new RoverPanel();
-            p.follow(t.driving);
-            assertFalse(p.parkShown(), "no state");
-            t.driving.drive().onRoverState(state(false));
-            p.follow(t.driving);
-            assertTrue(p.parkShown(), "disarmed");
-            t.driving.drive().onRoverState(state(true));
-            p.follow(t.driving);
-            assertFalse(p.parkShown(), "armed");
-        });
-    }
-
-    @Test
     void whichSegmentsWarn() {
         assertTrue(RoverPanel.healthWarns("PI UNDER-VOLTAGE"));
         assertTrue(RoverPanel.healthWarns("4G DOWN"));
