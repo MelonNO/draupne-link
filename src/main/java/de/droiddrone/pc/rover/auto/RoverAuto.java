@@ -50,6 +50,11 @@ public final class RoverAuto {
         public boolean mayStart() {
             return refusal == null;
         }
+
+        /** The same at this speed (round 5: HOME's own speed, never above the self-driving limit). */
+        public Plan withSpeed(double kmh) {
+            return new Plan(kind, rover, lat, lon, distanceM, kmh, outputs, lines, refusal);
+        }
     }
 
     /**
@@ -177,6 +182,7 @@ public final class RoverAuto {
         Plan now = p.kind() == Kind.HOME ? planHome() : p.kind() == Kind.HOME_TRACK ? planHomeTrack()
                 : plan(p.kind(), p.lat(), p.lon(), p.lines());
         if (now.refusal() != null) return now.refusal();
+        if (p.speedKmh() > 0 && p.speedKmh() < now.speedKmh()) now = now.withSpeed(p.speedKmh()); // round 5: a slower one asked
         if (p.kind() == Kind.GO_TO || p.kind() == Kind.HOME_POINT) return sendPlace(now);
         return send(now, FcCommand.mode(p.kind().mode));
     }
