@@ -607,6 +607,7 @@ public final class NameService {
         Set<String> onlineIps = new HashSet<>();
         Set<String> onlinePcNames = new HashSet<>();
         List<String> unnamedPhones = new ArrayList<>();
+        List<String> unnamedRovers = new ArrayList<>(); // rover work: answering RoverNew - named as unnamed phones are
         java.util.Map<String, List<String>> claims = new java.util.LinkedHashMap<>(); // name (lower case) -> the addresses answering with it
         String key = config.getKey();
         // S-LINK-2: each device asked from this PC's address on its side - loopback for the virtual fleet, the Tailscale
@@ -681,6 +682,9 @@ public final class NameService {
                     if (reply.kind() == Names.Kind.PHONE) unnamedPhones.add(ip);
                     continue;
                 }
+                // rover work: a rover with no name of its own answers RoverNew - filed as it is (visible, connectable),
+                // and the master gives it the next free Rover letter below
+                if (reply.kind() == Names.Kind.ROVER && Names.unnamedRover(reply.name())) unnamedRovers.add(ip);
                 if (reply.kind() == Names.Kind.PC) {
                     onlinePcNames.add(reply.name());
                     if (reply.stanag() == null) pcStanag.remove(reply.name()); // 1.0.65
@@ -762,6 +766,22 @@ public final class NameService {
                     try {
                         socket.send(new DatagramPacket(assign, assign.length, InetAddress.getByName(ip), ports.getOrDefault(ip, port)));
                         log.accept("Names: phone at " + ip + " is " + name + ".");
+                    } catch (IOException ignored) {
+                    }
+                }
+                // rover work: the same for a rover answering RoverNew - the next free RoverAlpha, RoverBravo ...
+                java.util.Map<String, String> roverNames = namesFor(unnamedRovers, taken -> names.firstFree(Names.Kind.ROVER, taken));
+                for (String ip : unnamedRovers) {
+                    String name = roverNames.get(ip);
+                    if (name == null) {
+                        if (noNameSaid.add(ip)) log.accept(noNameLeft(ip));
+                        continue;
+                    }
+                    given.add(name);
+                    byte[] assign = Names.assign(key, name);
+                    try {
+                        socket.send(new DatagramPacket(assign, assign.length, InetAddress.getByName(ip), ports.getOrDefault(ip, port)));
+                        log.accept("Names: rover at " + ip + " is " + name + ".");
                     } catch (IOException ignored) {
                     }
                 }
