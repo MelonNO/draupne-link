@@ -88,6 +88,34 @@ final class RoverAutoOsd {
         }
     }
 
+    /**
+     * Round 3 (G): the lines in a box of their own (a movable OSD element: RoverDriveElements.AUTO_STATUS), each centred
+     * across it on a dark plate, from its top down; nothing below its bottom.
+     */
+    static void paintLinesIn(Graphics2D g0, java.awt.geom.Rectangle2D box, List<Line> lines, float size) {
+        if (lines == null || lines.isEmpty() || box == null) return;
+        Graphics2D g = Theme.smooth((Graphics2D) g0.create());
+        try {
+            g.setFont(Theme.headingFont(size));
+            FontMetrics fm = g.getFontMetrics();
+            int pad = Math.round(size * 0.45f), lh = fm.getAscent() + fm.getDescent();
+            double y = box.getY() + pad / 2.0 + fm.getAscent();
+            for (Line l : lines) {
+                if (y + fm.getDescent() > box.getMaxY()) break;
+                String t = fit(l.text(), fm, (int) box.getWidth() - 2 * pad);
+                int tw = fm.stringWidth(t);
+                double x = box.getCenterX() - tw / 2.0;
+                g.setColor(new Color(0, 0, 0, 190));
+                g.fill(new RoundRectangle2D.Double(x - pad, y - fm.getAscent() - pad / 2.0, tw + 2 * pad, lh + pad, pad, pad));
+                g.setColor(l.warn() ? Theme.WARN : Theme.TEXT);
+                g.drawString(t, (float) x, (float) y);
+                y += lh + pad + Math.round(size * 0.3f);
+            }
+        } finally {
+            g.dispose();
+        }
+    }
+
     /** The approval at the right edge: title, rows, why not or the hold hint, A's bar. */
     private static void paintApproval(Graphics2D g, int w, int h, Approval a, float size) {
         Font head = Theme.headingFont(size * 1.05f), name = Theme.headingFont(size * 0.78f), value = Theme.font(Font.PLAIN, size * 0.86f);

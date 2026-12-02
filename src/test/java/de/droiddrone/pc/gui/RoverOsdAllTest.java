@@ -72,6 +72,9 @@ class RoverOsdAllTest {
         cam.recordS = 75;
         m.put("L REC / PHOTO / zoom", g -> RoverCamUi.paintLights(g, p, cam, new de.droiddrone.pc.rover.cam.RoverCamControl.Flash(true, 3),
                 null, 30));
+        m.put("I status lines", g -> RoverAutoOsd.paintLinesIn(g, RoverDriveElements.autoStatusBox(p), List.of(
+                new RoverAutoOsd.Line("ROUTE 3 OF 7 - 120 m", false), new RoverAutoOsd.Line("HOME: no position", true)),
+                Math.max(11f, p.height / 38f)));
         m.put("I approval", g -> {
             Graphics2D r = (Graphics2D) g.create();
             r.translate(p.x, p.y);

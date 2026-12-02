@@ -92,16 +92,7 @@ public final class RoverAutoUiPart implements RoverUiPart {
 
     @Override
     public void paintOsd(Graphics2D g, Rectangle picture, RoverDriving d, RoverWire.State s) {
-        RoverAutoUi ui = RoverAutoUi.current();
-        if (ui == null || picture == null || picture.width <= 0) return;
-        Graphics2D r = (Graphics2D) g.create();
-        try {
-            r.translate(picture.x, picture.y);
-            r.clipRect(0, 0, picture.width, picture.height);
-            RoverAutoOsd.paint(r, picture.width, picture.height, ui.osdLines(), null); // the approval: G's movable element (APPROVAL)
-        } finally {
-            r.dispose();
-        }
+        // round 3: nothing here - the lines and the approval are movable OSD elements (RoverDriveElements.AUTO_STATUS, APPROVAL)
     }
 
     /**

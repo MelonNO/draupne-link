@@ -21,9 +21,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class RoverDriveElementsTest {
     static final List<String> KEYS = List.of(RoverDriveElements.LIGHTS, RoverDriveElements.LOCK, RoverDriveElements.WORDS,
             RoverDriveElements.LINK_LOSS, RoverDriveElements.MENU, RoverDriveElements.HEALTH, RoverDriveElements.PARKED,
-            RoverDriveElements.APPROVAL);
+            RoverDriveElements.APPROVAL, RoverDriveElements.AUTO_STATUS);
     static final List<String> ALWAYS_ON = List.of(RoverDriveElements.LOCK, RoverDriveElements.WORDS, RoverDriveElements.LINK_LOSS,
-            RoverDriveElements.MENU, RoverDriveElements.HEALTH, RoverDriveElements.APPROVAL);
+            RoverDriveElements.MENU, RoverDriveElements.HEALTH, RoverDriveElements.APPROVAL, RoverDriveElements.AUTO_STATUS);
 
     static RoverOsdItems.Item item(String key) {
         RoverOsdItems.Item i = RoverOsdItems.find(key);

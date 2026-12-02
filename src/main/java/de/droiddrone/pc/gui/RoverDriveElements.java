@@ -28,7 +28,8 @@ final class RoverDriveElements {
     private RoverDriveElements() {}
 
     static final String LIGHTS = "roverLights", LOCK = "roverLock", WORDS = "roverWords", LINK_LOSS = "roverLinkLoss",
-            MENU = "roverMenu", HEALTH = "roverHealth", PARKED = "roverParked", APPROVAL = "roverApproval";
+            MENU = "roverMenu", HEALTH = "roverHealth", PARKED = "roverParked", APPROVAL = "roverApproval",
+            AUTO_STATUS = "roverAutoStatus";
 
     /** One light's size on this picture (RoverDriveOsd's u). */
     static float u(Rectangle p) {
@@ -75,6 +76,11 @@ final class RoverDriveElements {
         return new Rectangle2D.Double(h.getX(), h.getY() - h.getHeight() - 2, h.getWidth(), h.getHeight());
     }
 
+    /** I's self-driving status lines: low in the middle, under the link-loss banner, where nothing else is. */
+    static Rectangle2D autoStatusBox(Rectangle p) {
+        return new Rectangle2D.Double(p.x + p.width / 3.0 + 4, p.y + p.height * 0.755, Math.round(p.width * 0.27f), p.height * 0.125);
+    }
+
     static Rectangle2D approvalBox(Rectangle p) {
         float size = Math.max(11f, p.height / 38f);
         double w = Math.min(p.width * 0.36, size * 19), x = p.x + Math.round(p.width * 0.03f), y = p.y + Math.round(p.height * 0.555f);
@@ -119,22 +125,38 @@ final class RoverDriveElements {
                         (g, p, c) -> RoverParkUi.paintLine(g, p, c.preview() ? "watching, sweeping 2 of 4 · 1 alert"
                                 : de.droiddrone.pc.rover.park.RoverParkText.osdLine(c.state())), true),
                 element(APPROVAL, "Rover: self-driving approval", "HOME and the other self-driving starts: hold A 1 s to go. Always on.",
-                        approvalBox(REF), RoverDriveElements::approvalBox, (g, p, c) -> {
-                            if (c.preview()) {
-                                Graphics2D r = (Graphics2D) g.create();
-                                r.translate(p.x, p.y);
-                                RoverAutoOsd.paint(r, p.width, p.height, List.of(), new RoverAutoOsd.Approval("HOME", List.<String[]>of(
-                                        new String[]{"WAY", "its own track back"}, new String[]{"SPEED", "6 km/h"}), null, 0.4));
-                                r.dispose();
-                                return;
+                        approvalBox(REF), RoverDriveElements::approvalBox, RoverDriveElements::paintApproval, false),
+                element(AUTO_STATUS, "Rover: self-driving", "What the self-driving does now (route, HOME, why it stopped). Always on.",
+                        autoStatusBox(REF), RoverDriveElements::autoStatusBox, (g, p, c) -> {
+                            List<RoverAutoOsd.Line> l;
+                            if (c.preview()) l = List.of(new RoverAutoOsd.Line("ROUTE 3 OF 7 - 120 m", false),
+                                    new RoverAutoOsd.Line("HOME: no position", true));
+                            else {
+                                RoverAutoUi ui = RoverAutoUi.current();
+                                l = ui == null ? List.of() : ui.osdLines();
                             }
-                            RoverAutoUi ui = RoverAutoUi.current();
-                            if (ui == null) return;
-                            Graphics2D r = (Graphics2D) g.create();
-                            r.translate(p.x, p.y);
-                            RoverAutoOsd.paint(r, p.width, p.height, List.of(), ui.osdApproval());
-                            r.dispose();
+                            RoverAutoOsd.paintLinesIn(g, autoStatusBox(p), l, Math.max(11f, p.height / 38f));
                         }, false));
+    }
+
+    /** I's approval box where I put it (left column, under the menu); the editor's sample in the preview. */
+    private static void paintApproval(Graphics2D g, Rectangle p, RoverOsdElement.Context c) {
+        RoverAutoOsd.Approval a;
+        if (c.preview()) {
+            a = new RoverAutoOsd.Approval("HOME", List.<String[]>of(new String[]{"WAY", "its own track back"},
+                    new String[]{"SPEED", "6 km/h"}), null, 0.4);
+        } else {
+            RoverAutoUi ui = RoverAutoUi.current();
+            a = ui == null ? null : ui.osdApproval();
+        }
+        if (a == null) return;
+        Graphics2D r = (Graphics2D) g.create();
+        try {
+            r.translate(p.x, p.y);
+            RoverAutoOsd.paint(r, p.width, p.height, List.of(), a);
+        } finally {
+            r.dispose();
+        }
     }
 
     /** The picture the shares are measured on (as a drone element's). */
