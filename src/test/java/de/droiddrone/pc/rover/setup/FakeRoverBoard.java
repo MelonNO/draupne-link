@@ -71,9 +71,52 @@ public final class FakeRoverBoard implements MavSession.Wire {
         beat.start();
     }
 
-    /** Ten times a second, after the heartbeat (the outputs' stream, later). */
+    /** The outputs 1-16 now (index = output). */
+    public final int[] outputs = new int[17];
+    /** The switch script's switches: front diff, rear diff, gear (on, latched, high since ms). */
+    private final boolean[] on = new boolean[3], latched = new boolean[3];
+    private final long[] since = new long[3];
+    private static final int[] SWITCH_RC = {3, 4, 6}, SWITCH_FN = {94, 95, 96};
+    /** Every override frame that came (8 channels each). */
+    public final List<int[]> overrides = new CopyOnWriteArrayList<>();
+    /** Motor tests: {order, type, value, seconds}. */
+    public final List<float[]> motorTests = new CopyOnWriteArrayList<>();
+    private volatile long testUntil;
+    private volatile int testOutput, testValue;
+
+    /** Ten times a second, after the heartbeat: the outputs as ArduRover would set them, streamed. */
     void tick() {
+        int[] o = new int[17];
+        for (int n = 1; n <= 16; n++) {
+            Float f = params.get("SERVO" + n + "_FUNCTION");
+            int fn = f == null ? 0 : Math.round(f);
+            Float trim = params.get("SERVO" + n + "_TRIM");
+            o[n] = fn == 26 || fn == 70 ? (trim == null ? 1500 : Math.round(trim)) : 0;
+            for (int i = 0; i < 3; i++) {
+                if (fn == SWITCH_FN[i] && running.contains(SwitchScript.NAME)) o[n] = switchEnd(n, on[i]);
+            }
+            if (fn == 55) o[n] = rc5;
+        }
+        if (de.droiddrone.pc.MonoClock.ms() < testUntil) o[testOutput] = testValue;
+        synchronized (outputs) {
+            System.arraycopy(o, 0, outputs, 0, 17);
+        }
+        emit(new com.MAVLink.common.msg_servo_output_raw(0, o[1], o[2], o[3], o[4], o[5], o[6], o[7], o[8], (short) 0, o[9], o[10], o[11],
+                o[12], o[13], o[14], o[15], o[16], sysId, 1, true).pack());
     }
+
+    private int switchEnd(int n, boolean isOn) {
+        Float mn = params.get("SERVO" + n + "_MIN"), mx = params.get("SERVO" + n + "_MAX"), rev = params.get("SERVO" + n + "_REVERSED");
+        int off = mn == null ? 1100 : Math.round(mn), onUs = mx == null ? 1900 : Math.round(mx);
+        if (rev != null && rev == 1) {
+            int t = off;
+            off = onUs;
+            onUs = t;
+        }
+        return isOn ? onUs : off;
+    }
+
+    private volatile int rc5;
 
     private void put(String name, float v) {
         if (!params.containsKey(name)) order.add(name);
@@ -168,12 +211,50 @@ public final class FakeRoverBoard implements MavSession.Wire {
 
     /** An accepted command's effect. */
     void command(msg_command_long c) {
+        if (c.command == RoverTools.MAV_CMD_DO_MOTOR_TEST) {
+            motorTests.add(new float[]{c.param1, c.param2, c.param3, c.param4});
+            int fn = Math.round(c.param1) == RoverTools.TEST_THROTTLE ? 70 : 26;
+            for (int n = 1; n <= 16; n++) {
+                Float f = params.get("SERVO" + n + "_FUNCTION");
+                if (f != null && Math.round(f) == fn) testOutput = n;
+            }
+            testValue = Math.round(c.param2) == RoverTools.TYPE_PWM ? Math.round(c.param3) : 1500 + Math.round(c.param3 * 4);
+            testUntil = de.droiddrone.pc.MonoClock.ms() + Math.round(c.param4 * 1000);
+        }
+        if (c.command == RoverTools.MAV_CMD_FIXED_MAG_CAL_YAW && on("COMPASS_USE")) {
+            params.put("COMPASS_OFS_X", 4.8f + c.param1 / 100);
+            params.put("COMPASS_OFS_Y", 13.3f);
+            params.put("COMPASS_OFS_Z", -18f);
+        }
         if (c.command == SwitchScript.MAV_CMD_SCRIPTING && Math.round(c.param1) == SwitchScript.SCRIPTING_RESTART) startScripts();
         if (c.command == 246 && Math.round(c.param1) == 1) restart();
     }
 
-    /** Messages the skeleton doesn't take (overrides, later). */
+    /** RC overrides from system 255: the switch script's channels and the lights' pass-through. */
     void other(MAVLinkPacket p) {
+        if (p.msgid != com.MAVLink.common.msg_rc_channels_override.MAVLINK_MSG_ID_RC_CHANNELS_OVERRIDE || p.sysid != 255) return;
+        com.MAVLink.common.msg_rc_channels_override o = new com.MAVLink.common.msg_rc_channels_override(p);
+        int[] ch = {o.chan1_raw, o.chan2_raw, o.chan3_raw, o.chan4_raw, o.chan5_raw, o.chan6_raw, o.chan7_raw, o.chan8_raw};
+        overrides.add(ch);
+        long now = de.droiddrone.pc.MonoClock.ms();
+        if (ch[4] != 65535 && ch[4] != 0) rc5 = ch[4];
+        if (!running.contains(SwitchScript.NAME)) return;
+        for (int i = 0; i < 3; i++) {
+            int pwm = ch[SWITCH_RC[i] - 1];
+            if (pwm == 65535) continue;
+            if (latched[i]) {
+                if (pwm < 1600) latched[i] = false;
+            } else if (pwm > 1800) {
+                if (since[i] == 0) since[i] = now;
+                else if (now - since[i] >= 60) {
+                    latched[i] = true;
+                    on[i] = !on[i];
+                    since[i] = 0;
+                }
+            } else {
+                since[i] = 0;
+            }
+        }
     }
 
     // ------------------------------------------------------------------ MAVLink FTP
