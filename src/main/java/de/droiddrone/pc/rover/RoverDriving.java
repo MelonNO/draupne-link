@@ -55,6 +55,19 @@ public final class RoverDriving {
         this.pick = pick == null ? () -> Pick.AUTO : pick;
         this.clock = clock;
         this.cam = new de.droiddrone.pc.rover.cam.RoverCamControl(port, drive.sets(), clock);
+        for (PadMenu.Item i : DriveMenuItems.of(this)) menu.add(i);
+        for (RoverUiPart p : RoverUiPart.all()) {
+            try {
+                for (PadMenu.Item i : p.menuItems(this)) menu.add(i);
+            } catch (RuntimeException e) {
+                port.event("A screen part's menu items failed: " + e);
+            }
+        }
+    }
+
+    /** The pad menu of this connection (round 3: D-pad left). */
+    public PadMenu menu() {
+        return menu;
     }
 
     /** The camera's control of this connection (PHOTO, LOOK BACK, REC): the pad's buttons and the camera row share it. */
@@ -183,8 +196,11 @@ public final class RoverDriving {
         }
         hadInput = r != null;
         drive.source("Pad");
+        // round 3: the pad menu (D-pad left) takes the face buttons and the D-pad while open - sticks, triggers, Menu, View live
+        boolean menuTakes = menu.poll(r == null ? null : pad.lastState(), now);
+        if (menuTakes && r != null) r = r.withoutMenuButtons();
         short[] frame = drive.tick(r);
-        if (r != null) camPad.apply(pad.lastState(), cam); // D-pad RIGHT: PHOTO, D-pad DOWN: LOOK BACK (one press each)
+        if (r != null) camPad.apply(menuTakes ? null : pad.lastState(), cam); // D-pad RIGHT: PHOTO, D-pad DOWN: LOOK BACK
         if (frame != null && r == null) return new Out(frame); // the pad gone: the centred frame goes, gap or not
         if (centredFirst != null) return new Out(centredFirst);
         return now < gapUntil ? NO_FRAME : new Out(frame);
@@ -197,6 +213,7 @@ public final class RoverDriving {
     /** The pad's camera buttons (builder L's), to this connection's camera control. */
     private final de.droiddrone.pc.rover.cam.RoverCamPad camPad = new de.droiddrone.pc.rover.cam.RoverCamPad();
     private final de.droiddrone.pc.rover.cam.RoverCamControl cam;
+    private final PadMenu menu = new PadMenu();
     private long otherSeenAt = Long.MIN_VALUE + 1;
     private volatile boolean radioThere;
     /** This PC's rover settings (the radio's assignment, the pad's curves); none until the window gives them. */

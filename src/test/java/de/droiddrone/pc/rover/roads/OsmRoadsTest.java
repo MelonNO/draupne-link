@@ -116,9 +116,11 @@ class OsmRoadsTest {
         assertTrue(t.size() <= 9, t.toString());
         assertNull(OsmRoads.tiles(FROM, new double[]{FROM[0] + 1, FROM[1] + 1}), "100 km: too far for one path");
         String q = OsmRoads.query(TILE);
-        assertTrue(q.contains("[out:json]") && q.contains("way[\"highway\"~\"^(trunk|") && q.contains("(59.97000,10.68000,60.00000,10.74000)")
+        assertTrue(q.contains("[out:json]") && q.contains("way[\"highway\"~\"^(motorway|") && q.contains("(59.97000,10.68000,60.00000,10.74000)")
                 && q.contains("(._;>;);out body qt;"), q);
-        assertFalse(q.contains("steps") || q.contains("motorway"), "never asked for");
+        // round 3: motorways and ways under construction are used (and marked); steps never
+        assertTrue(q.contains("|motorway_link|") && q.contains("|construction|"), q);
+        assertFalse(q.contains("steps"), "never asked for");
     }
 
     @Test
