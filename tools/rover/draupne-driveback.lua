@@ -7,13 +7,14 @@
 --   * the rover is armed and in HOLD, and the Pi is gone: no RC input (its overrides stopped) and no ground station
 --     heard for DRV_GONE_MS;
 --   * it has a 3D GPS fix and a position;
---   * every output in the DRV_OUTS bit mask (bit 0 = output 1; the diffs and the gear) is at an end (within 25 us of
+--   * every output in the DRV_OUTS bit mask (bit 0 = output 1; the two diffs) is at an end (within 25 us of
 --     DRV_OUT_LO or DRV_OUT_HI).
 -- Its speed is the Pixhawk's own WP_SPEED (RTL_SPEED 0), which the Pi keeps at the pilot's self-driving limit.
 -- Once per stop: the Pi back (overrides again), a disarm or another mode ends it. It never arms, never changes a mode
 -- other than HOLD, never moves an output.
 --
--- Parameters (table key 72, prefix DRV_): DRV_WAIT (s, 0 off), DRV_OUTS (mask, default 44 = outputs 3, 4, 6),
+-- Parameters (table key 72, prefix DRV_): DRV_WAIT (s, 0 off), DRV_OUTS (mask, default 12 = outputs 3, 4: the diffs;
+-- no gear since round 4),
 -- DRV_OUT_LO / DRV_OUT_HI (us, 1100 / 1900), DRV_GONE_MS (3000).
 
 local KEY = 72
@@ -21,7 +22,7 @@ local MODE_HOLD, MODE_RTL, MODE_SMART_RTL = 4, 11, 12
 
 assert(param:add_table(KEY, "DRV_", 6), "DRV_ table")
 assert(param:add_param(KEY, 1, "WAIT", 0), "DRV_WAIT")
-assert(param:add_param(KEY, 2, "OUTS", 44), "DRV_OUTS")
+assert(param:add_param(KEY, 2, "OUTS", 12), "DRV_OUTS")
 assert(param:add_param(KEY, 3, "OUT_LO", 1100), "DRV_OUT_LO")
 assert(param:add_param(KEY, 4, "OUT_HI", 1900), "DRV_OUT_HI")
 assert(param:add_param(KEY, 5, "GONE_MS", 3000), "DRV_GONE_MS")

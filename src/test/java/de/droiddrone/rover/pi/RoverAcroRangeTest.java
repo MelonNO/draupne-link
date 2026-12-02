@@ -11,7 +11,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** SPEED (ACRO) through the throttle channel's real range and dead zone: full stick asks exactly the hand limit's share (review 3, 9). */
+/**
+ * SPEED (ACRO) through the throttle channel's real range and dead zone (review 3, 9; no hand limit since round 4): full
+ * stick asks ArduRover exactly the throttle limit's share of its own range - 100 % and 40 %.
+ */
 class RoverAcroRangeTest {
     @TempDir
     Path state;
@@ -31,42 +34,50 @@ class RoverAcroRangeTest {
         return 0;
     }
 
+    /** Full stick (forwards, or backwards) in SPEED at this throttle limit: the pwm the Pi writes once the range is read. */
+    static int fullStick(RoverSticks sticks, long t, int stickUs) throws InterruptedException {
+        int out = 1500;
+        for (int i = 0; i < 80 && out == 1500; i++) { // until the range is read (RC2_MIN / MAX / TRIM / DZ)
+            short[] f = {1500, 1500, 1500, (short) stickUs, 1000, 1500, 1500, 1500};
+            sticks.frame(f, f.length, t + 20L * i);
+            Thread.sleep(25);
+            synchronized (sticks) {
+                out = sticks.fields(t + 20L * i)[1];
+            }
+        }
+        return out;
+    }
+
+    static FakeArduRover acroRover() {
+        FakeArduRover r = new FakeArduRover();
+        r.heartbeatMs = 100_000;
+        r.mode = RoverRules.MODE_ACRO;
+        r.armed = true;
+        r.params.put("RC2_MIN", 1101f);
+        r.params.put("RC2_MAX", 1901f);
+        r.params.put("RC2_TRIM", 1500f);
+        r.params.put("RC2_DZ", 30f);
+        return r;
+    }
+
     @Test
-    void fullStickAsksTheShareThroughTheRealRange() throws Exception {
-        for (int hand : new int[]{50, 250}) {
-            rover = new FakeArduRover();
-            rover.heartbeatMs = 100_000;
-            rover.mode = RoverRules.MODE_ACRO;
-            rover.armed = true;
-            rover.params.put("RC2_MIN", 1101f);
-            rover.params.put("RC2_MAX", 1901f);
-            rover.params.put("RC2_TRIM", 1500f);
-            rover.params.put("RC2_DZ", 30f);
+    void fullStickAsksTheThrottleLimitsShareOfTheRealRange() throws Exception {
+        for (int limit : new int[]{100, 40}) {
+            rover = acroRover();
             RoverLock lock = new RoverLock(state);
             lock.set(false);
             fc = new FcLink(rover, lock).start();
             RoverSticks sticks = new RoverSticks(fc, new RoverLinkLoss(), 4);
-            sticks.limitPct(100);
-            double top = 25 / 3.6 * 1.2; // ArduRover's top speed a little above 25 km/h
-            sticks.speedLimit(() -> hand, () -> 0, () -> true, () -> top);
+            sticks.limitPct(limit);
             Waits.waitFor(() -> fc.alive() && sticks.mapKnown(), 5000, "the map");
             rover.heartbeat();
             Waits.waitFor(() -> fc.armed() && fc.mode() == RoverRules.MODE_ACRO, 3000, "armed in SPEED");
             long t = FcLink.now();
             sticks.manualGranted(t);
-            int out = 0;
-            for (int i = 0; i < 40; i++) { // until the range is read
-                short[] f = {1500, 1500, 1500, (short) 2000, 1000, 1500, 1500, 1500};
-                sticks.frame(f, f.length, t + 20L * i);
-                Thread.sleep(25);
-                synchronized (sticks) {
-                    out = sticks.fields(t + 20L * i)[1];
-                }
-                if (out != 1500) break;
-            }
-            double asked = input(out, 1101, 1901, 1500, 30) * top;
-            double want = hand / 36.0 * RoverDrive.CRUISE_SHARE;
-            assertEquals(want, asked, 0.03 * top, "hand limit " + hand / 10.0 + " km/h: full stick " + out + " us asks " + asked + " m/s");
+            int fwd = fullStick(sticks, t, 2000);
+            assertEquals(limit / 100.0, input(fwd, 1101, 1901, 1500, 30), 0.005, "limit " + limit + " %: full stick " + fwd + " us");
+            int back = fullStick(sticks, t + 2000, 1000);
+            assertEquals(-limit / 100.0, input(back, 1101, 1901, 1500, 30), 0.005, "limit " + limit + " %: full reverse " + back + " us");
             fc.close();
             rover.close();
         }

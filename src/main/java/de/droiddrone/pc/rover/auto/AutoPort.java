@@ -11,7 +11,7 @@ import java.util.function.Consumer;
  * send it a self-driving command. The window makes one over its link (LinkAutoPort); the tests a fake. Every call is
  * quick and does not block (an upload runs on a thread of its own and answers by its callback).
  * <p>
- * Every start goes as a command the rover's Pi judges by its own rules (the lock, diffs and gear at an end, a position);
+ * Every start goes as a command the rover's Pi judges by its own rules (the lock, both diffs at an end, a position);
  * never the MAVLink tunnel around them.
  */
 public interface AutoPort {

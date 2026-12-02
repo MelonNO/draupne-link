@@ -25,7 +25,7 @@ class RoverAutoOsdTest {
     static RoverAutoOsd.Approval approval(double hold, String refusal) {
         return new RoverAutoOsd.Approval("HOME: RoverAlpha", List.of(new String[]{"TO", "WHERE IT WAS ARMED"},
                 new String[]{"DISTANCE", "340 m"}, new String[]{"SPEED", "up to 6 km/h"},
-                new String[]{"DIFFS, GEAR", "FRONT DIFF OPEN, REAR DIFF LOCKED, GEAR LOW"}), refusal, hold);
+                new String[]{"DIFFS", "FRONT DIFF OPEN, REAR DIFF LOCKED"}), refusal, hold);
     }
 
     record Scene(String name, List<RoverAutoOsd.Line> lines, RoverAutoOsd.Approval approval) {}

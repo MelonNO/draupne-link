@@ -148,7 +148,7 @@ class BaselineToolsMenusScenario {
      */
     @Test
     void theToolsRowsAndTheWindowsTheyOpenDoWhatTheySay() throws Exception {
-        AppRig.scenario("baseline-tools-menus-rows").drones(2).setting("advanced", "true").run(rig -> {
+        AppRig.scenario("baseline-tools-menus-rows").drones(2).setting("advanced", "true").setting("developerMenu", "true").run(rig -> {
             Ui ui = rig.ui;
             Window main = rig.main();
 
@@ -180,7 +180,7 @@ class BaselineToolsMenusScenario {
             // VIRTUAL FLEET: the fleet program started through the bench's door
             int started = rig.doors.asked("start").size();
             int from3 = rig.log().size();
-            ui.click(row(rig, "TOOLS", "VIRTUAL FLEET"));
+            ui.click(row(rig, "DEVELOPER", "VIRTUAL FLEET"));
             Ui.pause(800);
             List<String> starts = rig.doors.asked("start").subList(started, rig.doors.asked("start").size());
             boolean already = !logSince(rig, from3, "Virtual fleet already runs").isEmpty();
@@ -236,27 +236,10 @@ class BaselineToolsMenusScenario {
             ui.click(in(ui, names, "CLOSE"));
             ui.until("NAME MAP closed", 5000, () -> !names.isShowing());
 
-            // SETUP: ARDUPILOT FLIGHT LOGS, MISSION PLANNER BRIDGE - no ArduPilot drone
-            ui.click(row(rig, "SETUP", "ARDUPILOT FLIGHT LOGS"));
-            ui.until("the ArduPilot flight logs window", 5000, () -> ui.window("ArduPilot flight logs") != null);
-            Window logs = ui.window("ArduPilot flight logs");
-            rig.check(within(15_000, () -> ui.sees("No landed ArduPilot drone on the link, and none on USB.")), "ARDUPILOT FLIGHT LOGS says it has no ArduPilot drone");
-            rig.check(!enabled(in(ui, logs, "DOWNLOAD")), "DOWNLOAD is greyed");
-            ui.shot("ARDUPILOT FLIGHT LOGS without a drone");
-            ui.closeWindow(logs);
-            ui.until("the logs window closed", 5000, () -> !logs.isShowing());
-            JMenuItem bridge = row(rig, "SETUP", "MISSION PLANNER BRIDGE");
-            rig.check(Ui.textOf(bridge).contains("Off: tune ArduPilot over the link"), "MISSION PLANNER BRIDGE says it is off: " + Ui.edt(() -> Ui.textOf(bridge)));
-            ui.click(bridge);
-            rig.check(within(5000, () -> ui.sees("Connect to an ArduPilot drone first.")), "pressed with no ArduPilot link: \"Connect to an ArduPilot drone first.\"");
-            ui.shot("MISSION PLANNER BRIDGE with no ArduPilot drone");
-            ui.click("OK");
-            rig.check(row(rig, "SETUP", "MISSION PLANNER BRIDGE") != null && Ui.textOf(row(rig, "SETUP", "MISSION PLANNER BRIDGE")).contains("Off:"),
-                    "and it stays off");
-            ui.key(KeyEvent.VK_ESCAPE);
+            // round 4: ARDUPILOT FLIGHT LOGS and MISSION PLANNER BRIDGE removed (the pilot's order)
 
             // RC CHECK before and after PILOT UAV; RESET SETUP refused while the link is up
-            ui.click(row(rig, "TOOLS", "RC CHECK"));
+            ui.click(row(rig, "DEVELOPER", "RC CHECK"));
             ui.until("the RC check window", 5000, () -> ui.window("RC check") != null);
             Window rc = ui.window("RC check");
             Component output = Ui.edt(() -> BaselineToolsAccess.checkRow(rc, "RC output from this PC"));
@@ -268,7 +251,7 @@ class BaselineToolsMenusScenario {
             Pilot pilot = new Pilot(rig);
             ui.front(main);
             pilot.connect();
-            ui.click(row(rig, "TOOLS", "RC CHECK"));
+            ui.click(row(rig, "DEVELOPER", "RC CHECK"));
             ui.until("the RC check window again", 5000, () -> ui.window("RC check") != null);
             Window rc2 = ui.window("RC check");
             Component out2 = Ui.edt(() -> BaselineToolsAccess.checkRow(rc2, "RC output from this PC"));

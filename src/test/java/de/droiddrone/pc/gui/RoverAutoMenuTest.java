@@ -108,6 +108,29 @@ class RoverAutoMenuTest {
         assertTrue(port.places.isEmpty());
     }
 
+    /**
+     * Round 4 (the pilot: no STOP / GO for the driver): while the rover drives itself the map's right-click has the one
+     * fast cancel - STOP, first in the list - which puts it in HOLD (the Pi then hands it back to the driver); none while
+     * it does not.
+     */
+    @Test
+    void theMapsStopCancelsASelfDrivingActionOnly() throws Exception {
+        RoverAutoGoHereTest.Port port = new RoverAutoGoHereTest.Port();
+        SwingUtilities.invokeAndWait(() -> {
+            RoverAutoUi ui = new RoverAutoUi(null, port);
+            ui.showBoxes = false;
+            assertTrue(ui.menuItems(59.9, 10.7).stream().noneMatch(i -> i.getText().startsWith("STOP")), "nothing to cancel");
+            ui.goHere("RoverAlpha", 59.901, 10.7);
+            ui.box().clickGo();
+            List<JMenuItem> items = ui.menuItems(59.9, 10.7);
+            assertEquals("STOP: RoverAlpha (cancel GO HERE)", items.get(0).getText());
+            items.get(0).doClick();
+            assertEquals(1, port.stops, "HOLD");
+            assertEquals("CANCELLED", ui.words());
+            assertFalse(ui.auto().busy());
+        });
+    }
+
     @Test
     void aDronesRightClickIsAsBefore() throws Exception {
         RoverAutoGoHereTest.Port port = new RoverAutoGoHereTest.Port();

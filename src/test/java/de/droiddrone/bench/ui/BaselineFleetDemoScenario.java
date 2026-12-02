@@ -43,7 +43,7 @@ class BaselineFleetDemoScenario {
 
     @Test
     void demoStripScenarioControlsEndAndTheTour() throws Exception {
-        AppRig.scenario("baseline-fleet-demo").run(rig -> {
+        AppRig.scenario("baseline-fleet-demo").setting("advanced", "true").setting("developerMenu", "true").run(rig -> {
             Ui ui = rig.ui;
             List<String> wedge = startDemo(rig);
             Window map = ui.window(MAP);

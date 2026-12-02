@@ -23,7 +23,7 @@ import java.util.function.Supplier;
 
 /**
  * Earlier drives (rover round 2): the rovers' saved drives (this rover's first, then the others'; never a drone's), and
- * for the one picked DRIVE IT AGAIN (the same way, forwards) or BACKWARDS (from its end to its start, in reverse gear).
+ * for the one picked DRIVE IT AGAIN (the same way, forwards) or BACKWARDS (from its end to its start, in reverse).
  * Either puts the drive, thinned, into the rover's route box - the approval and START are there. Window thread only;
  * the files are read off it.
  */
@@ -66,7 +66,7 @@ final class RoverAutoDrives extends JDialog {
         root.add(buttons, BorderLayout.SOUTH);
         setContentPane(root);
         again.setToolTipText("The drive's way again, forwards: into the route box (START there)");
-        backwards.setToolTipText("From the drive's end back to its start in reverse gear: into the route box (START there)");
+        backwards.setToolTipText("From the drive's end back to its start in reverse: into the route box (START there)");
         again.addActionListener(e -> use(false));
         backwards.addActionListener(e -> use(true));
         close.addActionListener(e -> dispose());

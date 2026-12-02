@@ -138,11 +138,14 @@ class RoverDriveBackPiTest {
         sending = false;
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_SMART_RTL, 9000, "driving back");
         sending = true;
-        Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 2500, "link back: HOLD");
-        Thread.sleep(6000);
-        assertEquals(RoverRules.MODE_HOLD, rover.mode, "it stays");
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 2500, "link back: HOLD, the drive back ends");
+        // round 4: no longer "it stays" - with the driver's frames centred 0.5 s it is his again (MANUAL), still
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_MANUAL, 3000, "the driver's again");
+        Thread.sleep(3000);
+        assertEquals(RoverRules.MODE_MANUAL, rover.mode);
+        assertEquals(1500, rover.lastOverride().chan2_raw, "still");
         assertEquals(RoverDriveWire.PHASE_NONE, phase());
-        assertEquals(1, modeAsks(RoverRules.MODE_SMART_RTL));
+        assertEquals(1, modeAsks(RoverRules.MODE_SMART_RTL), "no second drive back");
     }
 
     @Test

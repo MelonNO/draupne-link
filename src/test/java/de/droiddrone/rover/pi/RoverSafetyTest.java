@@ -213,9 +213,15 @@ class RoverSafetyTest {
         Waits.waitFor(() -> rover.armed, 2000, "armed");
         msg_command_long arm = rover.commands(400).get(0);
         assertEquals(0f, arm.param2, "no force");
-        drive(1500, 1500, 2000, 500);
-        assertEquals(RoverRules.MODE_HOLD, rover.mode);
-        assertTrue(rover.commands(176).isEmpty(), "no mode asked by the Pi on arming");
+        // since round 4 the Pi gives an armed rover in HOLD to the driver once his frames have been fresh and centred
+        // 0.5 s (the pilot's "Dont use stop"; here they were centred before the ARM already): MANUAL and nothing else,
+        // the wheels still
+        long end = FcLink.now() + 3000;
+        while (rover.mode != RoverRules.MODE_MANUAL && FcLink.now() < end) drive(1500, 1500, 2000, 100);
+        assertEquals(RoverRules.MODE_MANUAL, rover.mode, "MANUAL, the driver's");
+        assertTrue(rover.commands(176).stream().allMatch(c -> Math.round(c.param2) == RoverRules.MODE_MANUAL));
+        drive(1500, 1500, 2000, 300);
+        assertEquals(1500, rover.lastOverride().chan2_raw, "the wheels still");
     }
 
     @Test

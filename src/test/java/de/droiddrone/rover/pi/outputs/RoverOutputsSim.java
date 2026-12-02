@@ -22,7 +22,10 @@ import java.util.Random;
 final class RoverOutputsSim {
     static final int STEERING = 1, THROTTLE = 2, MAX_CH = 8;
     static final int MIN = 1100, MAX = 1900;
+    /** The pilot's script's toggled channels (it still has the gear's on 6; the Pi never drives 6 since round 4). */
     static final int[] TOGGLED_CH = { 3, 4, 6 };
+    /** The channels the Pi presses: the two diffs (no gear since round 4). */
+    static final int[] PI_TOGGLED_CH = { 3, 4 };
 
     // ---- knobs
     final int idleUs;

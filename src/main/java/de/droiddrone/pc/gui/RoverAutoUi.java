@@ -24,9 +24,10 @@ import java.util.function.Supplier;
 /**
  * The rover's self-driving controls (rover round 2; round 3: no buttons under the video any more): GO HERE, ROUTE TO HERE,
  * HOME (where it was armed, the home point set on the map, or the way it came), SET HOME POINT HERE, DRIVES and CONTINUE
- * on the map's right-click ({@link #menuItems}), HOME also from the pad menu with its approval on the OSD
- * ({@link RoverAutoPadHome}); what it is doing and every refusal on the OSD ({@link RoverAutoOsd}). STOP is the pad's
- * View and the mode bar's (they reach {@link RoverAuto#pilotActed}). Every start from a menu opens the approval box first;
+ * on the map's right-click ({@link #menuItems}), HOME also in TOOLS > Rover settings (round 4: no pad menu); what it
+ * is doing and every refusal on the OSD ({@link RoverAutoOsd}). Round 4: the driver has no STOP / GO; while the rover
+ * drives itself a tap of View, Space, or the map's STOP cancels it (HOLD; the Pi then hands the rover back to the
+ * driver) - they reach {@link RoverAuto#pilotActed} or {@link #cancel}. Every start from a menu opens the approval box first;
  * nothing self-driving is offered to a rover that is not armed. Window thread only (its timer ticks the watching).
  */
 final class RoverAutoUi {
@@ -45,12 +46,11 @@ final class RoverAutoUi {
 
     /** Tests: a clock of their own (the watching, the pad's A hold, the OSD's 4 s). */
     RoverAutoUi(Window owner, AutoPort port, java.util.function.LongSupplier clock) {
-        current = this; // the window's one; the pad menu's and the OSD's part (RoverAutoUiPart) reach it here
+        current = this; // the window's one; the OSD's self-driving element (RoverDriveElements) reaches it here
         this.owner = owner;
         this.port = port;
         this.clock = clock;
         this.auto = new RoverAuto(port, clock);
-        this.padHome = new RoverAutoPadHome(this, clock);
         timer = new Timer(250, e -> tick());
         timer.start();
     }
@@ -72,13 +72,6 @@ final class RoverAutoUi {
     /** Why the map's GO HERE is greyed for the rover flown here; null: it is offered (or no rover). */
     String goHereWhyNot() {
         return port.pilotOfRover() && !armed() ? "arm first" : null;
-    }
-
-    /** HOME from the pad menu, its approval on the OSD. */
-    private final RoverAutoPadHome padHome;
-
-    RoverAutoPadHome padHome() {
-        return padHome;
     }
 
     /** The approval box open now; null: none (one at a time). */
@@ -124,7 +117,6 @@ final class RoverAutoUi {
         auto.tick();
         RoverAutoBox b = box();
         if (b != null && !port.pilotOfRover()) b.refresh();
-        padHome.tick();
     }
 
     // ------------------------------------------------------------------ GO HERE (the map's right-click)
@@ -239,6 +231,9 @@ final class RoverAutoUi {
             port.log("Home point set for " + name + ": " + RoverAutoBox.place(lat, lon) + ".");
         }));
         out.add(item("DRIVES...", true, this::openDrives));
+        if (auto.busy() || de.droiddrone.rover.RoverRules.isSelfDriving(port.mode())) { // round 4: the one fast cancel on the map
+            out.add(0, item("STOP: " + name + " (cancel " + selfWord() + ")", true, () -> cancel("Map")));
+        }
         if (auto.paused() != null && auto.running() == null) out.add(item("CONTINUE ROUTE" + on, armed, this::continueRoute));
         return out;
     }
@@ -248,6 +243,17 @@ final class RoverAutoUi {
         i.setEnabled(enabled);
         i.addActionListener(e -> act.run());
         return i;
+    }
+
+    /** What the rover drives itself for now, in a word ("GO HERE", "HOME", "ROUTE"; "SELF-DRIVING" when not started here). */
+    private String selfWord() {
+        RoverAuto.Kind k = auto.running();
+        return k == null ? "SELF-DRIVING" : k.word;
+    }
+
+    /** The map's STOP (and any screen cancel): HOLD now; the Pi hands the rover back to the driver (round 4). */
+    void cancel(String who) {
+        auto.stop(who);
     }
 
     /** HOME's box with this way chosen. */
@@ -274,9 +280,9 @@ final class RoverAutoUi {
         return RoverAutoOsd.lines(auto.status(), auto.statusAt(), auto.busy(), note, noteAt, clock.getAsLong());
     }
 
+    /** Round 4: HOME left the pad menu (the map's right-click and TOOLS > Rover settings have it, with their box): no OSD approval. */
     RoverAutoOsd.Approval osdApproval() {
-        if (!port.pilotOfRover()) return null;
-        return RoverAutoOsd.approval(padHome.shown(), padHome.wayWord(), padHome.holdShare());
+        return null;
     }
 
     /** The OSD painter (the video's rover OSD calls it with the picture's size). */

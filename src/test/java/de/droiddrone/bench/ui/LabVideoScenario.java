@@ -40,7 +40,7 @@ class LabVideoScenario {
 
     /** One phone; MENU's advanced rows (OSD, OSD LAYOUT, MOTION DETECTION) shown. */
     private AppRig.Plan withLab(String name) {
-        return AppRig.scenario(name).programs("ArduCopter.elf").writable(LabForBench.writes()).fleetButtonsOnRadio().setting("advanced", "true")
+        return AppRig.scenario(name).programs("ArduCopter.elf").writable(LabForBench.writes()).fleetButtonsOnRadio().setting("advanced", "true").setting("developerMenu", "true")
                 .before(user -> {
                     LabFleetScenario.realHeights(user.dataDir().resolve("tiles"));
                     lab = LabForBench.start(1, 0, user.root().resolve("lab"));
@@ -161,7 +161,7 @@ class LabVideoScenario {
 
                 // 1. RC CHECK, held against what ArduPilot reads
                 rig.radio.sticks(0, 0, 0, -1);
-                Component rcRow = LabSceneKit.openRow(rig, "TOOLS", "RC CHECK");
+                Component rcRow = LabSceneKit.openRow(rig, "DEVELOPER", "RC CHECK");
                 String rowWords = Ui.edt(() -> Ui.textOf(rcRow));
                 ui.click(rcRow);
                 ui.until("the RC check window", 5000, () -> ui.window("RC check") != null);

@@ -10,7 +10,7 @@ import java.util.function.BooleanSupplier;
 /**
  * Click-to-go's one command (rover round 2): DO_REPOSITION through the rover's tunnel - "change to GUIDED", the place,
  * the self-driving limit as its speed - which the rover's Pi lets through only by GUIDED's rule (unlocked, the pilot's
- * fresh frames, a position, both diffs and the gear at an end and settled, not within 1 s of a STOP) and caps at the
+ * fresh frames, a position, both diffs at an end and settled, not within 1 s of a STOP) and caps at the
  * self-driving limit. The tunnel is opened first (its first frame, then the Pixhawk's heartbeat names its id); right
  * before the place goes the pilot's wish is asked again, so a STOP pressed meanwhile is never overtaken by it. Never on
  * Swing's thread.
