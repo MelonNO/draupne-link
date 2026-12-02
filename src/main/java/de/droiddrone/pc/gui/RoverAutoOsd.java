@@ -42,7 +42,7 @@ final class RoverAutoOsd {
     }
 
     static boolean warns(String s) {
-        return s.startsWith("REFUSED") || s.startsWith("NOT ") || s.startsWith("HELD") || s.startsWith("ENDED") || s.startsWith("STOP");
+        return s.startsWith("REFUSED") || s.startsWith("NOT ") || s.startsWith("HELD") || s.startsWith("ENDED") || s.startsWith("STOP") || s.startsWith("CANCEL");
     }
 
     /** The approval for the pad's HOME from its plan; null: none shown. */
