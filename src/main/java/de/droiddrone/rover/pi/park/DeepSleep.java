@@ -6,11 +6,8 @@ import de.droiddrone.rover.pi.PiPart;
 import de.droiddrone.rover.pi.health.CommandRunner;
 
 import java.io.IOException;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -51,6 +48,9 @@ public final class DeepSleep {
 
         /** A PHONE_POWER record to the pilot (mode, interval, sleepInS). */
         void phonePower(int mode, int intervalMin, int sleepInS);
+
+        /** A packet from the Pi's link port (PiLink.sendTo): the check-in; the PC's answer comes back there. */
+        boolean sendTo(InetSocketAddress to, byte[] packet);
     }
 
     private final Env env;
@@ -59,6 +59,9 @@ public final class DeepSleep {
     private PiPart.Host host;
     private volatile boolean sleeping, checkingIn, awakeAsked;
     private volatile String lastSay = "";
+    /** The check-in's PC (only its answer counts) and its answer: -1 none, 0 sleep on, 1 wake. */
+    private volatile InetSocketAddress askedPc;
+    private volatile int answer = -1;
 
     public DeepSleep(Env env, CommandRunner runner) {
         this(env, runner, List.of("sudo", "-n", HELPER));
@@ -145,6 +148,7 @@ public final class DeepSleep {
             log("DEEP SLEEP failed (" + r.exit() + "): " + r.out().trim() + " - the rover stays awake");
             sleeping = false;
             clearState();
+            env.phonePower(0, intervalMin, 0); // the PC hears it stays awake
         }
     }
 
@@ -164,22 +168,30 @@ public final class DeepSleep {
             log("DEEP SLEEP on: " + (lastSay.isEmpty() ? "no answer from the PC" : lastSay));
             sleeping = true;
             sleepNow(interval);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException e) { // the PC's address unreadable: awake
             log("sleep check-in: " + e.getMessage() + " - staying awake");
             clearState();
             checkingIn = false;
         }
     }
 
-    /** The window: hellos as the phone's (SleepCheck.helloDue), true when the PC says wake or a pilot came. */
-    boolean window(InetSocketAddress pc, int interval) throws IOException {
-        try (DatagramSocket s = new DatagramSocket()) {
-            s.setSoTimeout(100);
-            long open = System.nanoTime() / 1_000_000L, last = Long.MIN_VALUE / 2;
-            byte[] hello = {PacketIds.SLEEP_HELLO, (byte) 255, 0, (byte) interval, 0, 0, 0, 0};
-            byte[] buf = new byte[64];
+    /**
+     * The window: hellos as the phone's (SleepCheck.helloDue) from the Pi's link port, true when the PC that put the rover
+     * to sleep says wake (or a pilot came). No socket of its own: the answer comes through {@link #onPacket}.
+     */
+    boolean window(InetSocketAddress pc, int interval) {
+        askedPc = pc;
+        answer = -1;
+        long open = System.nanoTime() / 1_000_000L, last = Long.MIN_VALUE / 2;
+        byte[] hello = {PacketIds.SLEEP_HELLO, (byte) 255, 0, (byte) interval, 0, 0, 0, 0};
+        try {
             while (true) {
                 long now = System.nanoTime() / 1_000_000L;
+                int a = answer;
+                if (a >= 0) {
+                    lastSay = a == 1 ? "the PC says wake" : "the PC says sleep on";
+                    return a == 1;
+                }
                 if (now - open >= WINDOW_MS) return false;
                 if (host != null && host.pilotFresh()) {
                     lastSay = "a pilot connected";
@@ -187,25 +199,30 @@ public final class DeepSleep {
                 }
                 if (SleepCheck.helloDue(false, false, now - open, now - last)) {
                     last = now;
-                    s.send(new DatagramPacket(hello, hello.length, pc));
+                    env.sendTo(pc, hello);
                 }
                 try {
-                    DatagramPacket a = new DatagramPacket(buf, buf.length);
-                    s.receive(a);
-                    if (a.getLength() >= 2 && buf[0] == PacketIds.SLEEP_ANSWER) {
-                        lastSay = buf[1] != 0 ? "the PC says wake" : "the PC says sleep on";
-                        return buf[1] != 0;
-                    }
-                } catch (SocketTimeoutException ignored) {
-                    // the next round
-                }
-                try {
-                    Thread.sleep(400);
+                    Thread.sleep(50);
                 } catch (InterruptedException e) {
                     return true; // the program ends: awake
                 }
             }
+        } finally {
+            askedPc = null;
         }
+    }
+
+    /**
+     * A packet that came to the Pi's link port from outside the pilot's session (PiLink: Tailscale peers only): a
+     * SLEEP_ANSWER counts only during the check-in and only from the PC that put the rover to sleep (its address).
+     * @return true: a SLEEP_ANSWER (taken or dropped), false: not this part's
+     */
+    public boolean onPacket(byte[] d, int len, InetSocketAddress from) {
+        if (d == null || len < 2 || d[0] != PacketIds.SLEEP_ANSWER) return false;
+        InetSocketAddress pc = askedPc;
+        if (pc == null || from == null || !pc.getAddress().equals(from.getAddress())) return true; // a stranger's, or none asked
+        answer = d[1] != 0 ? 1 : 0;
+        return true;
     }
 
     // ------------------------------------------------------------------ the state that outlives the halt

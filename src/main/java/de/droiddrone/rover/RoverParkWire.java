@@ -86,13 +86,14 @@ public final class RoverParkWire {
             return (flags & flag) != 0;
         }
 
+        /** The radio as the pilot reads it - never the generation ("mobile network" is the word; DocsTest). */
         public static String networkName(int n) {
             return switch (n) {
-                case NET_2G -> "2G";
-                case NET_3G -> "3G";
-                case NET_4G -> "4G";
-                case NET_5G_NSA -> "5G NSA";
-                case NET_5G_SA -> "5G";
+                case NET_2G -> "GSM";
+                case NET_3G -> "UMTS";
+                case NET_4G -> "LTE";
+                case NET_5G_NSA -> "NR NSA";
+                case NET_5G_SA -> "NR";
                 default -> "?";
             };
         }

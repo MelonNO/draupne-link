@@ -281,6 +281,7 @@ public final class PiVideo implements AutoCloseable {
                 switches++;
                 if (want == null) stopTranscoders();
                 log.accept("video: the camera's stream again (" + (want == null ? "the link is good" : "the small stream ended") + ")");
+                sender.sourceRestarted(); // the small stream's waiting pictures: the old stream (as above)
                 sender.accessUnit(au);
             }
         }
@@ -289,15 +290,18 @@ public final class PiVideo implements AutoCloseable {
     /** A small picture (a transcoder's reader thread). */
     private void fromSmall(Transcoder t, AnnexB.AccessUnit au) {
         synchronized (route) {
+            boolean newStream = false;
             if (t == next) {
                 if (!au.keyFrame) return;
                 if (current != null) current.close();
                 current = next;
                 next = null;
+                newStream = true;
             } else if (t != current) {
                 return;
             }
             if (smallActive) {
+                if (newStream) sender.sourceRestarted(); // the old small stream's waiting pictures: useless now (see below)
                 sender.accessUnit(au);
             } else if (want != null && au.keyFrame) {
                 smallActive = true;
@@ -305,6 +309,10 @@ public final class PiVideo implements AutoCloseable {
                 switches++;
                 switchesToSmall++;
                 log.accept("video: the small stream " + t.spec() + " (weak link), ready " + t.startMs() + " ms after it was asked");
+                // the camera's pictures still waiting for the sender belong to the old stream (the PC starts a new one at
+                // this key frame): dropped now, or behind a busy sender they would age past MAX_WAIT_MS and take this
+                // key frame down with them - a freeze up to the next key frame (measured under load: 1.3 s)
+                sender.sourceRestarted();
                 sender.accessUnit(au);
             }
         }

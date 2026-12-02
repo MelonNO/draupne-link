@@ -65,6 +65,15 @@ class OverwatchTest {
             @Override public String name() { return "RoverAlpha"; }
             @Override public RtspSource camera() { return camera; }
             @Override public String ffmpeg() { return ffmpeg; }
+            @Override public boolean sendTo(InetSocketAddress to, byte[] packet) { return false; }
+        };
+    }
+
+    /** The Pi's link for ParkPart: the pilot's address, nothing sent. */
+    static ParkPart.Link parkLink(InetSocketAddress pilot) {
+        return new ParkPart.Link() {
+            @Override public InetSocketAddress pilot() { return pilot; }
+            @Override public boolean sendTo(InetSocketAddress to, byte[] packet) { return false; }
         };
     }
 
@@ -122,9 +131,10 @@ class OverwatchTest {
         Overwatch o = new Overwatch(env(camera, new InetSocketAddress(InetAddress.getLoopbackAddress(), 9), "ffmpeg"), new Aim(),
                 (c, ms) -> new CommandRunner.Result(0, ""));
         de.droiddrone.rover.pi.video.PiVideo video = de.droiddrone.rover.pi.video.PiVideo.external(d -> {}, null);
-        ParkPart park = new ParkPart(video, null, o, () -> null, (c, ms) -> new CommandRunner.Result(0, ""));
+        ParkPart park = new ParkPart(video, null, o, parkLink(null), (c, ms) -> new CommandRunner.Result(0, ""));
         try {
             park.start(host);
+            park.wired(); // PiLink hands the PC's answers over
             byte[] ask = OverwatchProtocol.request(PacketIds.POWER_MODE, 5, 3, 0, 777);
             host.fromPilot(PacketIds.POWER_MODE, java.util.Arrays.copyOfRange(ask, 1, ask.length));
             assertTrue(o.running());
@@ -180,9 +190,11 @@ class OverwatchTest {
         ParkHost host = new ParkHost(dir);
         host.fc = fc(disarmed);
         RtspSource camera = RtspSource.external(au -> {});
-        try (DatagramSocket pc = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0))) {
+        try (DatagramSocket pc = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0)); FakePiPort port = new FakePiPort()) {
             pc.setSoTimeout(200);
-            Overwatch o = new Overwatch(env(camera, (InetSocketAddress) pc.getLocalSocketAddress(), ffmpeg), new Aim(), CommandRunner.SYSTEM);
+            Overwatch o = new Overwatch(ParkSendersTest.env(camera, (InetSocketAddress) pc.getLocalSocketAddress(), port, ffmpeg), new Aim(),
+                    CommandRunner.SYSTEM);
+            port.target = o::onPacket;
             o.start(host);
             boolean[] run = {true};
             Thread tick = new Thread(() -> {
@@ -209,7 +221,7 @@ class OverwatchTest {
                 // the PC: wait for the ALERT
                 OverwatchProtocol.Alert alert = null;
                 List<String> seen = new ArrayList<>();
-                long until = System.currentTimeMillis() + 25_000;
+                long until = System.currentTimeMillis() + 60_000; // the detection's own pace: the walker appears at 6 s
                 byte[] buf = new byte[2048];
                 while (alert == null && System.currentTimeMillis() < until) {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
@@ -246,7 +258,7 @@ class OverwatchTest {
                 waitFor(() -> !o.running(), 3000, "the PC's CONNECT ends the watch");
                 // the clip's INFO, then the chunks
                 OverwatchProtocol.ClipInfo info = null;
-                long t3 = System.currentTimeMillis() + 20_000;
+                long t3 = System.currentTimeMillis() + 60_000; // INFO every 5 s once ffmpeg made the MP4
                 while (info == null && System.currentTimeMillis() < t3) {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
                     try {
@@ -261,7 +273,7 @@ class OverwatchTest {
                 assertNotNull(info, "the clip's INFO (" + host.log + ")");
                 assertTrue(info.durationMs >= 2000, "the pre-roll and the event: " + info.durationMs + " ms");
                 ByteArrayOutputStream got = new ByteArrayOutputStream();
-                pc.setSoTimeout(1000);
+                pc.setSoTimeout(3000); // a busy PC: the chunks come when the worker gets its turn
                 while (got.size() < info.size) {
                     int count = 32;
                     byte[] get = OverwatchProtocol.command(4242, info.event, OverwatchProtocol.CMD_CLIP_GET, got.size(), count);

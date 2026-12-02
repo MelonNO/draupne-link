@@ -21,6 +21,9 @@ public interface CommandRunner {
 
     Result run(List<String> command, long timeoutMs);
 
+    /** Runs nothing, ever (a virtual rover on the pilot's PC: no system command, no halt). */
+    CommandRunner NONE = (command, timeoutMs) -> new Result(-1, "not run: a virtual rover runs no system command");
+
     /** The real one: a process, its output read whole, killed at the timeout. */
     CommandRunner SYSTEM = (command, timeoutMs) -> {
         Process p;
