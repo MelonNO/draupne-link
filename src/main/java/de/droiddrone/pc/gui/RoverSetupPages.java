@@ -1,0 +1,356 @@
+package de.droiddrone.pc.gui;
+
+import de.droiddrone.pc.AppPaths;
+import de.droiddrone.pc.rover.setup.RoverOutputs;
+import de.droiddrone.pc.rover.setup.RoverSetupSteps;
+import de.droiddrone.pc.rover.setup.RoverTools;
+import de.droiddrone.pc.setup.ardu.ArduFirmware;
+import de.droiddrone.pc.setup.ardu.ArduFirmwareFlow;
+import de.droiddrone.pc.setup.ardu.ArduUsb;
+import de.droiddrone.pc.setup.ardu.MavSession;
+import de.droiddrone.rover.RoverRules;
+
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JTextArea;
+import java.awt.BorderLayout;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * SETUP &gt; Set up a new rover: the design's twelve steps on {@link WizardDialog}, built like the drones'
+ * ArduSetupPages. The Pixhawk's pages work on USB now (PIXHAWK and its firmware, SETTINGS, SWITCH SCRIPT, CALIBRATE,
+ * OUTPUTS - wheels off the ground, CONTROLS); the router's, the Pi's, the camera's and the link check's run their steps
+ * through {@link RoverSetupSteps}, whose real router and Pi parts come later. Every writing step shows its plan, saves
+ * a backup, writes on CONFIRM and reads back; every step that moves something says WHEELS OFF THE GROUND and asks
+ * first; nothing moves when a page opens. All work on the wizard's workers, never Swing's thread.
+ */
+final class RoverSetupPages {
+    private RoverSetupPages() {
+    }
+
+    /** What the pages share: the Pixhawk found, its parameters, the rover's wiring, the steps behind the Pi pages. */
+    static final class State {
+        volatile ArduUsb.Found found;
+        volatile Map<String, Float> params;
+        /** One more each time a Pixhawk is found (a search, a restart): a page's "written" belongs to one. */
+        volatile int board;
+        volatile RoverOutputs outputs = RoverOutputs.REAL;
+        /** A setting ArduRover reads only at its start was written: RESTART PIXHAWK before the rover is used. */
+        volatile boolean restartOwed;
+        /** The router's, the Pi's, the camera's and the link's steps. */
+        volatile RoverSetupSteps steps = RoverSetupSteps.later();
+        /** Tests only: where backups go (null: the drones' backups folder). */
+        volatile Path backupDirForTest;
+
+        MavSession fc() {
+            ArduUsb.Found f = found;
+            return f == null ? null : f.session();
+        }
+
+        void use(ArduUsb.Found f) {
+            params = null;
+            board++;
+            found = f;
+        }
+
+        void close() {
+            MavSession s = fc();
+            if (s != null) s.close();
+            found = null;
+            params = null;
+        }
+
+        /** The Pixhawk's heartbeat says ArduRover (a ground vehicle). */
+        boolean isRover() {
+            MavSession s = fc();
+            return s != null && RoverRules.isGround(s.mavType());
+        }
+
+        Path backups() throws java.io.IOException {
+            Path t = backupDirForTest;
+            return t != null ? t : AppPaths.arduPilotBackupsDir();
+        }
+
+        /** RESTART PIXHAWK: it restarts, is found again on USB and its parameters read; null, or why not. */
+        String restart() {
+            MavSession fc = fc();
+            if (fc == null) return "No Pixhawk.";
+            try {
+                new RoverTools(fc).reboot();
+                close();
+                Thread.sleep(restartWaitMs);
+                long end = de.droiddrone.pc.MonoClock.ms() + 20_000;
+                ArduUsb.Found f = null;
+                while (f == null && de.droiddrone.pc.MonoClock.ms() < end) {
+                    f = ArduUsb.find();
+                    if (f == null) Thread.sleep(1000);
+                }
+                if (f == null) return "Not back yet: PIXHAWK, SEARCH AGAIN.";
+                use(f);
+                params = f.session().readAllParams(30_000);
+                restartOwed = false;
+                return null;
+            } catch (Exception e) {
+                return "Restart: " + e.getMessage();
+            }
+        }
+    }
+
+    /** The wait after a restart before the Pixhawk is looked for again (tests: shorter). */
+    static volatile long restartWaitMs = 6000;
+
+    /** SETUP &rarr; Set up a new rover. */
+    static void open(MainWindow main) {
+        State state = new State();
+        WizardDialog w = create(main, state, pages(state), () -> main.logLine("Rover setup finished."));
+        w.setVisible(true);
+        state.close();
+    }
+
+    /** The design's steps in order (1 to 12, with the switch script after the settings). */
+    static List<WizardDialog.Page> pages(State state) {
+        return List.of(new RoverSetupPiPages.StartPage(), new RoverSetupPiPages.RouterPage(state), new RoverSetupPiPages.PiCardPage(state),
+                new RoverSetupPiPages.PiInstallPage(state), new PixhawkPage(state), new RoverSetupPixhawkPages.SettingsPage(state),
+                new RoverSetupPixhawkPages.ScriptPage(state), new RoverSetupBenchPages.CalibratePage(state),
+                new RoverSetupBenchPages.OutputsPage(state), new RoverSetupPiPages.CameraPage(state), new RoverSetupBenchPages.ControlsPage(state),
+                new RoverSetupPiPages.LinkPage(state), new RoverSetupPiPages.FirstDrivePage());
+    }
+
+    static WizardDialog create(java.awt.Window owner, State state, List<WizardDialog.Page> pages, Runnable finished) {
+        WizardDialog w = new WizardDialog(owner, "Set up a new rover", pages, finished);
+        w.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowClosed(java.awt.event.WindowEvent e) {
+                state.close();
+            }
+        });
+        return w;
+    }
+
+    /** The plan or a page's lines, read-only, mono. */
+    static JTextArea logArea() {
+        return ArduSetupPages.logArea();
+    }
+
+    static void append(JTextArea a, String line) {
+        ArduSetupPages.append(a, line);
+    }
+
+    /** "WHEELS OFF THE GROUND?" before anything moves: true only on the owner's OK. */
+    static boolean wheelsOff(JComponent near, String what) {
+        return Dialogs.confirm(near, "WHEELS OFF THE GROUND?\n" + what + "\nNobody near the wheels.", "Wheels off the ground",
+                javax.swing.JOptionPane.OK_CANCEL_OPTION) == javax.swing.JOptionPane.OK_OPTION;
+    }
+
+    /**
+     * A few values written as every setup write is: the plan's lines shown, a backup saved, each written and read back
+     * (RoverSetupWriter), the state's parameters updated. done gets true when all are on the board.
+     */
+    static void writeValues(WizardDialog.Page page, State state, Map<String, de.droiddrone.pc.setup.ardu.ArduPlan.Wanted> wanted,
+                            JTextArea out, java.util.function.Consumer<Boolean> done) {
+        MavSession fc = state.fc();
+        Map<String, Float> now = state.params;
+        if (fc == null || now == null) {
+            append(out, "No Pixhawk read yet.");
+            done.accept(false);
+            return;
+        }
+        List<de.droiddrone.pc.setup.ardu.ArduPlan.Change> plan = de.droiddrone.pc.rover.setup.RoverPlan.changes(wanted, now);
+        if (plan.isEmpty()) {
+            append(out, "Already so.");
+            done.accept(true);
+            return;
+        }
+        for (String l : de.droiddrone.pc.rover.setup.RoverPlan.lines(plan)) append(out, l);
+        page.background(() -> {
+            try {
+                de.droiddrone.pc.rover.setup.RoverSetupWriter.Result r = new de.droiddrone.pc.rover.setup.RoverSetupWriter(fc, l -> append(out, l))
+                        .write(plan, state.backups(), java.time.LocalDateTime.now());
+                if (r.ok()) {
+                    Map<String, Float> p = new java.util.HashMap<>(now);
+                    for (de.droiddrone.pc.setup.ardu.ArduPlan.Change c : plan) if (r.written().contains(c.name())) p.put(c.name(), c.to());
+                    state.params = p;
+                }
+                return r.ok() ? null : r.failure();
+            } catch (Exception e) {
+                return e.getMessage();
+            }
+        }, failure -> {
+            append(out, failure == null ? "Written and read back." : "STOPPED: " + failure);
+            done.accept(failure == null);
+        });
+    }
+
+    static JPanel row(JComponent... items) {
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        Theme.transparent(row);
+        for (JComponent c : items) row.add(c);
+        return row;
+    }
+
+    // ------------------------------------------------------------------ 5. PIXHAWK (USB) and its firmware
+
+    /** Step 5: the Pixhawk on USB, ArduRover on it - the newest stable for the board, or a file, on a click only. */
+    static final class PixhawkPage extends WizardDialog.Page {
+        private final State state;
+        private final JLabel result = Theme.label(" ", Theme.font(Font.BOLD, 15f), Theme.MUTED);
+        private final JButton again = Theme.secondaryButton("SEARCH AGAIN");
+        private final JButton newest = Theme.secondaryButton("NEWEST ARDUROVER");
+        private final JButton file = Theme.secondaryButton("FIRMWARE FILE...");
+        private boolean searching;
+        private volatile boolean flashing;
+
+        PixhawkPage(State state) {
+            this.state = state;
+        }
+
+        @Override
+        String title() {
+            return "Pixhawk";
+        }
+
+        @Override
+        String hint() {
+            return "Pixhawk on this PC by USB. Mission Planner closed. NEWEST ARDUROVER writes ArduRover for this board.";
+        }
+
+        @Override
+        JComponent build() {
+            JPanel p = new JPanel(new BorderLayout(0, 12));
+            Theme.transparent(p);
+            again.addActionListener(e -> search());
+            newest.addActionListener(e -> flash(true));
+            file.addActionListener(e -> flash(false));
+            buttons();
+            p.add(result, BorderLayout.NORTH);
+            p.add(row(again, newest, file), BorderLayout.CENTER);
+            return p;
+        }
+
+        private void buttons() {
+            boolean idle = !searching && !flashing;
+            again.setEnabled(idle);
+            newest.setEnabled(idle && state.found != null);
+            file.setEnabled(idle && state.found != null);
+        }
+
+        @Override
+        void onShow() {
+            if (state.found == null) search();
+        }
+
+        void search() {
+            if (searching || flashing) return;
+            searching = true;
+            state.close();
+            buttons();
+            result.setText("Listening on USB ...");
+            result.setForeground(Theme.MUTED);
+            background(() -> {
+                try {
+                    ArduUsb.Found f = ArduUsb.find();
+                    if (f == null) return "No Pixhawk heard on USB.";
+                    state.use(f);
+                    return null;
+                } catch (Exception e) {
+                    return e.getMessage();
+                }
+            }, failure -> {
+                searching = false;
+                buttons();
+                ArduUsb.Found f = state.found;
+                if (f == null) {
+                    result.setText(failure == null ? "Not found." : failure);
+                    result.setForeground(Theme.WARN);
+                } else if (state.isRover()) {
+                    result.setText("ArduRover on " + f.port().systemName() + ", id " + f.session().fcSysId());
+                    result.setForeground(Theme.OK);
+                    log("Rover setup: Pixhawk on " + f.port().systemName());
+                } else {
+                    result.setText("Not ArduRover (type " + f.session().mavType() + "): NEWEST ARDUROVER.");
+                    result.setForeground(Theme.WARN);
+                }
+            });
+        }
+
+        /** The firmware read (newest from the list, or a file), confirmed, the board to its bootloader, written. */
+        private void flash(boolean fromList) {
+            MavSession fc = state.fc();
+            if (flashing || fc == null) return;
+            if (fc.armed()) {
+                result.setText("Armed, or not known: firmware only disarmed.");
+                return;
+            }
+            Path picked = null;
+            if (!fromList) {
+                javax.swing.JFileChooser c = new javax.swing.JFileChooser();
+                c.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("ArduPilot firmware (.apj)", "apj"));
+                if (c.showOpenDialog(result) != javax.swing.JFileChooser.APPROVE_OPTION) return;
+                picked = c.getSelectedFile().toPath();
+            }
+            if (Dialogs.confirm(result, "Write ArduRover onto this Pixhawk?\nDon't unplug it until it says Done.", "Firmware",
+                    javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
+            flashing = true;
+            buttons();
+            Path f = picked;
+            background(() -> {
+                try {
+                    int id = ArduFirmwareFlow.boardId(fc);
+                    byte[] bytes;
+                    if (f != null) {
+                        bytes = java.nio.file.Files.readAllBytes(f);
+                    } else {
+                        if (id < 0) return "The board doesn't say its id.";
+                        java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder()
+                                .followRedirects(java.net.http.HttpClient.Redirect.NORMAL).build();
+                        say("Looking up ArduRover for board " + id + " ...");
+                        String url = ArduFirmwareFlow.latest(id, ArduFirmwareFlow.VEHICLE_ROVER, http);
+                        if (url == null) return "No ArduRover for board " + id + ".";
+                        say("Downloading ...");
+                        bytes = ArduFirmwareFlow.download(url, http);
+                    }
+                    ArduFirmware.Apj fw = ArduFirmware.parseApj(bytes);
+                    if (id >= 0 && id != fw.boardId()) return "This firmware is for board " + fw.boardId() + ", this one is " + id + ".";
+                    say("Restarting into the bootloader ...");
+                    String own = state.found.port().systemName();
+                    java.util.Set<String> before = ArduFirmwareFlow.portsNow();
+                    ArduFirmwareFlow.rebootToBootloader(fc);
+                    state.close();
+                    try (ArduFirmwareFlow.SerialWire w = ArduFirmwareFlow.findBootloader(15_000, own, before)) {
+                        ArduFirmware.upload(w, fw, this::say);
+                    }
+                    log("Rover setup: firmware written, " + fw.summary());
+                    return null;
+                } catch (Exception e) {
+                    return "Firmware: " + e.getMessage();
+                }
+            }, failure -> {
+                flashing = false;
+                buttons();
+                result.setText(failure == null ? "Done. SEARCH AGAIN once it has restarted." : failure);
+                result.setForeground(failure == null ? Theme.OK : Theme.WARN);
+            });
+        }
+
+        private void say(String s) {
+            javax.swing.SwingUtilities.invokeLater(() -> result.setText(s));
+        }
+
+        @Override
+        boolean canContinue() {
+            return !flashing && state.isRover();
+        }
+
+        @Override
+        String status() {
+            if (state.found == null) return "A Pixhawk on USB first.";
+            return state.isRover() ? null : "ArduRover first: NEWEST ARDUROVER.";
+        }
+    }
+}
