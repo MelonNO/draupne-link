@@ -185,4 +185,39 @@ class RoverSetupSafetyWalkTest {
         assertTrue(q.contains("COMFAKE1") && q.contains("ArduPilot (made up)") && q.contains("ArduRover"), q);
         assertTrue(onUsb.commands.stream().noneMatch(c -> Math.round(c[0]) == 246), "CANCEL: nothing done");
     }
+
+    // ------------------------------------------------------------------ 2. another board after a restart
+
+    @Test
+    void anotherBoardAfterTheRestartIsRefusedAndNothingIsWrittenToIt() throws Exception {
+        FakeRoverBoard mine = setUpRover();
+        onUsb = mine;
+        toPixhawk();
+        next();
+        RoverSetupPixhawkPages.SettingsPage settings = page(RoverSetupPixhawkPages.SettingsPage.class);
+        waitForOnSwing(() -> text(settings).contains("Compass and level: on CALIBRATE."), 10_000, "planned");
+        // the restart window: another ArduRover on the cable
+        FakeRoverBoard other = board();
+        other.uid = 0x0FEDCBA987654321L;
+        other.params.put("SCR_ENABLE", 1f);
+        other.folders.add(SwitchScript.CARD_DIR);
+        other.files.put(SwitchScript.CARD_DIR + "/toggle_old.lua", "SRV_Channels:set_output_pwm(94, 1500)".getBytes());
+        onUsb = other;
+        click(button(settings.view(), "RESTART PIXHAWK"));
+        waitForOnSwing(() -> !settings.restarting, 15_000, "restart over");
+        waitForOnSwing(() -> text(settings).contains("Not the same Pixhawk"), 5000, text(settings));
+        assertNull(state.found, "the other board is not taken");
+        int sets = other.sets;
+        click(button(settings.view(), "CONFIRM"));
+        Thread.sleep(500);
+        assertEquals(sets, other.sets, "nothing written to the other board");
+        assertTrue(other.ftpOps.isEmpty(), "its card not touched");
+        assertTrue(other.files.containsKey(SwitchScript.CARD_DIR + "/toggle_old.lua"));
+        // a non-rover after the restart: refused too
+        onUsb = mine;
+        mine.mavType = 2;
+        click(button(page(RoverSetupPages.PixhawkPage.class).view(), "SEARCH AGAIN"));
+        waitForOnSwing(() -> state.found != null, 10_000, "found");
+        assertFalse(state.isRover());
+    }
 }

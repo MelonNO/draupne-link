@@ -45,6 +45,11 @@ final class RoverSetupPages {
         volatile boolean restartOwed;
         /** The router's, the Pi's, the camera's and the link's steps. */
         volatile RoverSetupSteps steps = RoverSetupSteps.later();
+        /**
+         * The board's identity (its chip id from AUTOPILOT_VERSION) when it was found: after RESTART PIXHAWK only the same
+         * board is worked on (review R4). In memory only, never logged or shown.
+         */
+        volatile de.droiddrone.pc.rover.setup.BoardId id;
         /** Tests only: where backups go (null: the drones' backups folder). */
         volatile Path backupDirForTest;
 
@@ -55,6 +60,7 @@ final class RoverSetupPages {
 
         void use(ArduUsb.Found f) {
             params = null;
+            id = null;
             board++;
             found = f;
         }
@@ -77,11 +83,21 @@ final class RoverSetupPages {
             return t != null ? t : AppPaths.arduPilotBackupsDir();
         }
 
+        /** null: the board found after a restart is the one before (a rover, the same chip id); else why it is refused. */
+        static String notTheSame(de.droiddrone.pc.rover.setup.BoardId before, MavSession now) throws InterruptedException {
+            String again = " Nothing is done on it: plug in this rover's Pixhawk, then PIXHAWK, SEARCH AGAIN.";
+            if (!RoverRules.isGround(now.mavType())) return "Not the same Pixhawk: a board that is no rover's answered." + again;
+            de.droiddrone.pc.rover.setup.BoardId after = de.droiddrone.pc.rover.setup.BoardId.read(now);
+            boolean same = before == null ? after == null : before.same(after);
+            return same ? null : "Not the same Pixhawk after the restart." + again;
+        }
+
         /** RESTART PIXHAWK: it restarts, is found again on USB and its parameters read; null, or why not. */
         String restart() {
             MavSession fc = fc();
             if (fc == null) return "No Pixhawk.";
             try {
+                de.droiddrone.pc.rover.setup.BoardId before = id != null ? id : de.droiddrone.pc.rover.setup.BoardId.read(fc);
                 new RoverTools(fc).reboot();
                 close();
                 Thread.sleep(restartWaitMs);
@@ -92,7 +108,13 @@ final class RoverSetupPages {
                     if (f == null) Thread.sleep(1000);
                 }
                 if (f == null) return "Not back yet: PIXHAWK, SEARCH AGAIN.";
+                String other = notTheSame(before, f.session());
+                if (other != null) { // a board swapped on the cable meanwhile: not taken, nothing done on it
+                    f.session().close();
+                    return other;
+                }
                 use(f);
+                id = before;
                 params = f.session().readAllParams(30_000);
                 restartOwed = false;
                 return null;
@@ -265,6 +287,7 @@ final class RoverSetupPages {
                     ArduUsb.Found f = ArduUsb.find();
                     if (f == null) return "No Pixhawk heard on USB.";
                     state.use(f);
+                    state.id = de.droiddrone.pc.rover.setup.BoardId.read(f.session()); // in memory only
                     return null;
                 } catch (Exception e) {
                     return e.getMessage();
