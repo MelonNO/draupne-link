@@ -626,6 +626,35 @@ public class MainWindow extends JFrame {
     /** DEEP SLEEP / OVERWATCH, and STANDBY before them while the chosen phone sleeps (1.0.56). */
     private JPanel sleepButtonsRow;
 
+    /** Round 4 (N): a rover selected in the list or connected - it has no DEEP SLEEP, CHECK EVERY, microphone or device GPS. */
+    private boolean roverChosen() {
+        Connection c = connection;
+        if (c != null && c.getLink().isGroundVehicle()) return true;
+        return isRoverName(config.getString(Names.PHONE_NAME_KEY));
+    }
+
+    /**
+     * Round 4 (N, the pilot): what a rover does not have, out of sight while one is chosen - DEEP SLEEP (out of the
+     * buttons' row, OVERWATCH keeps it), CHECK EVERY, the microphone's MUTE, the Pi's temperature row in the card. A drone:
+     * all as before. Each only on a change.
+     */
+    private void roverLook(boolean rover) {
+        JPanel row = sleepButtonsRow;
+        if (row != null && (deepSleepButton.getParent() == row) == rover) {
+            if (rover) row.remove(deepSleepButton);
+            else row.add(deepSleepButton, standbyButton.getParent() == row ? 1 : 0);
+            fitSleepButtons();
+            row.revalidate();
+            row.repaint();
+        }
+        if (checkEveryRow != null && checkEveryRow.isVisible() == rover) checkEveryRow.setVisible(!rover);
+        if (muteButton.isVisible() == rover) muteButton.setVisible(!rover);
+        if (linkRowNames[0] != null && linkRowNames[0].isVisible() == rover) {
+            linkRowNames[0].setVisible(!rover);
+            phoneBatteryValue.setVisible(!rover);
+        }
+    }
+
     /** STANDBY in the sleep buttons' row: only for a phone in DEEP SLEEP or OVERWATCH (the pilot's three buttons otherwise). */
     private void showStandbyButton(boolean on) {
         JPanel row = sleepButtonsRow;
@@ -1692,7 +1721,7 @@ public class MainWindow extends JFrame {
         bindKey(KeyEvent.VK_F11, this::toggleFullScreen);
         // M: the live sound on / off (1.0.45) - a plain letter, so not while a text field takes the typing
         bindKey(KeyEvent.VK_M, () -> {
-            if (!(KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() instanceof JTextComponent)) toggleMute();
+            if (!(KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() instanceof JTextComponent) && !roverChosen()) toggleMute(); // a rover: no microphone
         });
         // P: MARK, S: STILL - plain letters as M
         bindKey(KeyEvent.VK_P, () -> {
@@ -1834,9 +1863,6 @@ public class MainWindow extends JFrame {
                         logLine("Recording stopped.");
                     }
                 }));
-        // Rover (round 3): the camera card's photos and videos - the camera row went; only while a rover is connected
-        if (roverDriving != null) menu.add(new MenuRows.WindowRow(RoverCamFilesDialog.MENU_TITLE, RoverCamFilesDialog.MENU_LINE,
-                () -> RoverCamFilesDialog.open(this, () -> this.roverDriving)));
         if (!advanced) return menu; // the rest: TOOLS > Advanced (POP OUT VIDEO and FULL SCREEN are on the video card)
         menu.add(new MenuRows.SwitchRow("Hardware video decoding", "GPU, from the next connection",
                 hardwareDecode, on -> {
@@ -1901,7 +1927,7 @@ public class MainWindow extends JFrame {
 
     private JPopupMenu toolsMenu() {
         JPopupMenu menu = styledMenu();
-        menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or its device's",
+        if (!roverChosen()) menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or its device's", // round 4 (N): a rover's own GPS only
                 new String[]{"DRONE", "DEVICE"}, preferPhone ? 1 : 0, i -> {
                     preferPhone = i == 1;
                     save(Map.of(GPS_SOURCE_KEY, preferPhone ? "phone" : "drone"));
@@ -3062,7 +3088,6 @@ public class MainWindow extends JFrame {
         de.droiddrone.pc.rover.RoverDriving rover = watch ? null : roverDriving(connection.getLink());
         roverDriving = rover;
         if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);
-        connection.getLink().setRoverCamSink(de.droiddrone.pc.rover.cam.RoverCamFiles.sink(() -> this.roverDriving)); // Rover: the camera card's files (L)
         if (rover != null) rover.settings(new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)); // Rover: CONTROLS, the pad's feel, tilt
         ControlLink roverLink = connection.getLink();
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)
@@ -3411,7 +3436,7 @@ public class MainWindow extends JFrame {
         if (c != null && tr != null) {
             FcTelemetry t = c.getLink().getTelemetry();
             FcTelemetry.Status st = t.getStatus();
-            tr.sample(t.getGps(), t.getPhonePosition(), st != null && st.armed(), preferPhone); // the file goes on its own thread
+            tr.sample(t.getGps(), t.getPhonePosition(), st != null && st.armed(), preferPhone && !roverChosen()); // the file goes on its own thread
             FlightTrack.Point last = tr.last();
             if (last != null) {
                 if (track != tr) track = tr; // the new connection's first position: its track is the one shown now
@@ -5702,6 +5727,7 @@ public class MainWindow extends JFrame {
         int wantedInterval = power.intervalFor(mode);
         if (mode != ControlLink.POWER_STANDBY) showIntervalFor(mode == ControlLink.POWER_OVERWATCH);
         power.sentIntervalMin = SleepCheck.forPhone(wantedInterval, build);
+        if (roverChosen()) power.sentIntervalMin = SleepCheck.ALWAYS; // round 4 (N): a rover's overwatch always watches, no CHECK EVERY
         if (mode != ControlLink.POWER_STANDBY && power.sentIntervalMin != wantedInterval) {
             logLine("CHECK EVERY Constant needs drone app 2.3.0-pc." + SleepCheck.ALWAYS_MIN_PC_BUILD
                     + " (it has " + (build < 0 ? "an older one" : "pc." + build) + "): " + power.sentIntervalMin + " min instead.");
@@ -6492,6 +6518,7 @@ public class MainWindow extends JFrame {
 
     /** What the live audio does, said once a connection in the log, and always in the button's tooltip. */
     private void refreshAudio() {
+        if (roverChosen()) return; // round 4 (N): a rover has no microphone - no "sound muted", no "M unmutes"
         autoMuteAtArming();
         Connection c = connection;
         ControlLink.AudioState s = c == null ? ControlLink.AudioState.NONE : c.getLink().audioState();
@@ -8234,7 +8261,7 @@ public class MainWindow extends JFrame {
             roverPanel.follow(null);
             roverCalibration.follow(null, false); // round 3 (M): the rover's calibration ends with its link
             if (sleepButtonsRow != null && !sleepButtonsRow.isVisible()) sleepButtonsRow.setVisible(true); // a rover's link over
-            if (checkEveryRow != null && !checkEveryRow.isVisible()) checkEveryRow.setVisible(true);
+            roverLook(isRoverName(config.getString(Names.PHONE_NAME_KEY))); // round 4 (N): CHECK EVERY, DEEP SLEEP, MUTE for the chosen kind
             mpBridge.follow(null); // fleet AP-11: no link, no bridge
             return;
         }
@@ -8269,7 +8296,7 @@ public class MainWindow extends JFrame {
         // reports the parked part (round 2: builder N's, the phone's own packets)
         boolean roverLink = roverParkedHidden(link.isGroundVehicle(), link.getRoverState());
         if (sleepButtonsRow != null && sleepButtonsRow.isVisible() == roverLink) sleepButtonsRow.setVisible(!roverLink);
-        if (checkEveryRow != null && checkEveryRow.isVisible() == roverLink) checkEveryRow.setVisible(!roverLink);
+        roverLook(link.isGroundVehicle() || isRoverName(config.getString(Names.PHONE_NAME_KEY))); // round 4 (N): no CHECK EVERY etc. for a rover
         if (!link.isSpectator() && link.getSpectatorCount() > 0) sharePilotView(link);
         if (link.isSpectator()) {
             followWatchedPhone(link);

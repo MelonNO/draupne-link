@@ -72,10 +72,12 @@ final class DroneIcons {
      */
     static final int AP_SHIFT = 12, AP_MASK = 7 << AP_SHIFT;
     static final int AP_NONE = 0, AP_OTHER = 1, AP_TAKEOFF = 2, AP_GUIDED = 3, AP_LOITER = 4, AP_RTL = 5, AP_LAND = 6;
+    /** Round 4 (the pilot's rover pack): a rover's HOLD, its own form (RoverIcons); a drone never has it. */
+    static final int AP_HOLD = 7;
 
     /** The code's bits to OR into a badge set. */
     static int apBits(int code) {
-        return code <= 0 || code > AP_LAND ? 0 : code << AP_SHIFT;
+        return code <= 0 || code > AP_HOLD ? 0 : code << AP_SHIFT;
     }
 
     /** The AUTOPILOT sign a badge set carries; null: none. */
@@ -84,7 +86,7 @@ final class DroneIcons {
             case AP_OTHER -> Sign.AP_OTHER;
             case AP_TAKEOFF -> Sign.AP_TAKEOFF;
             case AP_GUIDED -> Sign.AP_GUIDED;
-            case AP_LOITER -> Sign.AP_LOITER;
+            case AP_LOITER, AP_HOLD -> Sign.AP_LOITER; // a rover's HOLD: RoverIcons draws its own form
             case AP_RTL -> Sign.AP_RTL;
             case AP_LAND -> Sign.AP_LAND;
             default -> null;
@@ -109,14 +111,18 @@ final class DroneIcons {
     }
 
     /**
-     * Rover work (2026-12-01): a ground vehicle's mode as the chip - ArduRover's numbers: HOLD as HOLD, RTL / SMART RTL,
-     * GUIDED; MANUAL, ACRO and STEERING are driven by the pilot (none); anything else AUTOPILOT. A copter's as above.
+     * Rover work (2026-12-01): a ground vehicle's mode as the chip - ArduRover's numbers: HOLD, LOITER and CIRCLE, RTL /
+     * SMART RTL, GUIDED, DOCK (a rover's LAND code: it never lands); MANUAL, ACRO and STEERING are driven by the pilot
+     * (none); anything else AUTOPILOT. Round 4 (the pilot's rover pack): HOLD has its own form ({@link #AP_HOLD}), apart
+     * from LOITER. A copter's as above.
      */
     static int apCodeOf(int arduMode, boolean ground) {
         if (!ground) return apCodeOf(arduMode);
         if (arduMode < 0) return AP_NONE;
         return switch (arduMode) {
-            case de.droiddrone.rover.RoverRules.MODE_HOLD, de.droiddrone.rover.RoverRules.MODE_LOITER -> AP_LOITER;
+            case de.droiddrone.rover.RoverRules.MODE_HOLD -> AP_HOLD;
+            case de.droiddrone.rover.RoverRules.MODE_LOITER, de.droiddrone.rover.RoverRules.MODE_CIRCLE -> AP_LOITER;
+            case de.droiddrone.rover.RoverRules.MODE_DOCK -> AP_LAND;
             case de.droiddrone.rover.RoverRules.MODE_RTL, de.droiddrone.rover.RoverRules.MODE_SMART_RTL -> AP_RTL;
             case de.droiddrone.rover.RoverRules.MODE_GUIDED -> AP_GUIDED;
             case de.droiddrone.rover.RoverRules.MODE_MANUAL, de.droiddrone.rover.RoverRules.MODE_ACRO,

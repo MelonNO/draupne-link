@@ -51,6 +51,7 @@ public final class CameraView {
         invertPitch = "true".equalsIgnoreCase(config.getString("osdInvertPitch"));
         RoverCamView.settings(RoverCamView.Settings.of(config::getString)); // rover: the mast's height, the camera's angle
         RoverCamView.tilt(RoverCamView.Tilt.of(config::getString)); // rover: the tilt instruments' colours
+        RoverCamView.yawZone(RoverCamView.YawZone.of(config::getString)); // rover: the yaw dial's red zone
     }
 
     public static double number(String s, double fallback, double min, double max) {

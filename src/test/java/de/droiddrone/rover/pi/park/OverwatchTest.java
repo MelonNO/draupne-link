@@ -132,7 +132,7 @@ class OverwatchTest {
         Overwatch o = new Overwatch(env(camera, new InetSocketAddress(InetAddress.getLoopbackAddress(), 9), "ffmpeg"), new Aim(),
                 (c, ms) -> new CommandRunner.Result(0, ""));
         de.droiddrone.rover.pi.video.PiVideo video = de.droiddrone.rover.pi.video.PiVideo.external(d -> {}, null);
-        ParkPart park = new ParkPart(video, null, o, parkLink(null), (c, ms) -> new CommandRunner.Result(0, ""));
+        ParkPart park = new ParkPart(video, null, o, parkLink(null));
         try {
             park.start(host);
             park.wired(); // PiLink hands the PC's answers over

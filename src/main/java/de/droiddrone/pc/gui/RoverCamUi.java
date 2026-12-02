@@ -1,6 +1,5 @@
 package de.droiddrone.pc.gui;
 
-import de.droiddrone.pc.rover.PadMenu;
 import de.droiddrone.pc.rover.RoverDriving;
 import de.droiddrone.pc.rover.RoverUiPart;
 import de.droiddrone.pc.rover.cam.RoverCamControl;
@@ -18,8 +17,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The rover camera's part of the screen (round 3; the camera row under the video went): its pad-menu items under CAMERA -
- * LOOK FORWARD, LOOK BACK, REC, REC WHEN ARMED, BACK WHEN REVERSING - and its OSD lights in the style of the rover's others (a dark tile, the
+ * The rover camera's part of the screen (round 3; the camera row under the video went; round 4: no pad menu) - its OSD
+ * lights in the style of the rover's others (a dark tile, the
  * size of the gear's): REC with its time while the camera says it records, NO CARD when it says so, a short PHOTO
  * flash with the count after a photo (red when the camera said it failed), the zoom while zoomed in, and the newest bad
  * answer in words for 4 s.
@@ -41,6 +40,7 @@ public final class RoverCamUi implements RoverUiPart {
     public List<de.droiddrone.pc.rover.RoverOsdElement> osdElements() {
         List<de.droiddrone.pc.rover.RoverOsdElement> l = new java.util.ArrayList<>(RoverInstruments.elements());
         l.add(LIGHTS);
+        l.add(RoverCrosshair.ELEMENT); // round 4: the crosshair
         return l;
     }
 
@@ -77,169 +77,15 @@ public final class RoverCamUi implements RoverUiPart {
         paintLightsAt(g, box, cam, control.photoFlash(now), control.answer(now), fresh == null ? 0 : fresh.zoomX10);
     }
 
-    // ------------------------------------------------------------------ the pad menu
-
-    @Override
-    public List<PadMenu.Item> menuItems(RoverDriving d) {
-        return List.of(new Look(d, false), new Look(d, true), new Rec(d),
-                new Switch(d, "REC WHEN ARMED", RoverCamWire.FLAG_RECORD_WHEN_ARMED, RoverCamWire.SET_RECORD_WHEN_ARMED),
-                new Switch(d, "BACK WHEN REVERSING", RoverCamWire.FLAG_BACK_WHEN_REVERSING, RoverCamWire.SET_BACK_WHEN_REVERSING));
-    }
+    // ------------------------------------------------------------------ no pad menu (round 4)
+    // The pad menu went (the pilot): REC WHEN ARMED and BACK WHEN REVERSING are in TOOLS > Rover settings (builder M,
+    // through RoverCamControl's recordWhenArmed / backWhenReversing); LOOK FORWARD, LOOK BACK, PHOTO and REC by hand are
+    // pad buttons (RoverCamPad: D-pad UP / DOWN, Y, the right-stick click).
 
     /** The camera's entry in the rover's fresh state, or null. */
     static RoverCamWire.State cam(RoverDriving d) {
         RoverWire.State s = d == null ? null : d.drive().freshState();
         return RoverCamControl.cam(s);
-    }
-
-    /**
-     * LOOK FORWARD / LOOK BACK from the menu (a driver with no pad stick click and no keys has no other way to them): A
-     * turns the camera. LOOK BACK only on a mount that turns far enough (the rover's camera entry says it).
-     */
-    static final class Look implements PadMenu.Item {
-        private final RoverDriving d;
-        private final boolean back;
-
-        Look(RoverDriving d, boolean back) {
-            this.d = d;
-            this.back = back;
-        }
-
-        @Override
-        public String section() {
-            return SECTION;
-        }
-
-        @Override
-        public String label() {
-            return back ? "LOOK BACK" : "LOOK FORWARD";
-        }
-
-        @Override
-        public String value() {
-            if (!back) return "";
-            RoverCamWire.State c = cam(d);
-            return c != null && !c.has(RoverCamWire.FLAG_LOOK_BACK_OK) && c.yawReachDeg > 0 ? "MOUNT " + c.yawReachDeg + "°" : "";
-        }
-
-        @Override
-        public boolean enabled() {
-            RoverWire.State s = d.drive().freshState();
-            if (s == null || !(s.has(RoverWire.FLAG_GIMBAL) || s.has(RoverWire.FLAG_CAMERA))) return false;
-            RoverCamWire.State c = RoverCamControl.cam(s);
-            return !back || c != null && c.has(RoverCamWire.FLAG_LOOK_BACK_OK);
-        }
-
-        @Override
-        public void act() {
-            if (back) d.cam().lookBack();
-            else d.drive().lookForward();
-        }
-    }
-
-    /** REC: A starts or stops; its value the camera's own word ("01:23", OFF, NO CARD, ?). */
-    static final class Rec implements PadMenu.Item {
-        private final RoverDriving d;
-
-        Rec(RoverDriving d) {
-            this.d = d;
-        }
-
-        @Override
-        public String section() {
-            return SECTION;
-        }
-
-        @Override
-        public String label() {
-            return "REC";
-        }
-
-        @Override
-        public String value() {
-            if (d.cam().pending(RoverCamWire.SET_RECORD)) return "...";
-            return recValue(cam(d));
-        }
-
-        @Override
-        public boolean enabled() {
-            RoverWire.State s = d.drive().freshState();
-            return s != null && RoverCamControl.cam(s) != null && !s.has(RoverWire.FLAG_LOCKED); // the lock refuses it
-        }
-
-        @Override
-        public void act() {
-            d.cam().record(!RoverCamControl.recording(cam(d)));
-        }
-    }
-
-    /** The REC line's value: "01:23" while recording, OFF, NO CARD, ? (the camera said nothing, or looks dead). */
-    static String recValue(RoverCamWire.State c) {
-        String w = RoverCamControl.recordingWords(c);
-        if (w.startsWith("REC ") && !w.equals("REC ?")) return w.substring(4);
-        if (w.equals("REC")) return "ON";
-        if (w.equals("NOT RECORDING")) return "OFF";
-        if (w.equals("REC ?")) return "?";
-        return w; // NO CARD
-    }
-
-    /** A switch kept on the rover: ON / OFF as the rover says, "..." on its way; left off, right on, A the other. */
-    static final class Switch implements PadMenu.Item {
-        private final RoverDriving d;
-        private final String label;
-        private final int flag, item;
-
-        Switch(RoverDriving d, String label, int flag, int item) {
-            this.d = d;
-            this.label = label;
-            this.flag = flag;
-            this.item = item;
-        }
-
-        @Override
-        public String section() {
-            return SECTION;
-        }
-
-        @Override
-        public String label() {
-            return label;
-        }
-
-        @Override
-        public String value() {
-            if (d.cam().pending(item)) return "...";
-            RoverCamWire.State c = cam(d);
-            return c == null ? "?" : c.has(flag) ? "ON" : "OFF";
-        }
-
-        @Override
-        public boolean enabled() {
-            return cam(d) != null;
-        }
-
-        @Override
-        public boolean left() {
-            set(false);
-            return true;
-        }
-
-        @Override
-        public boolean right() {
-            set(true);
-            return true;
-        }
-
-        @Override
-        public void act() {
-            RoverCamWire.State c = cam(d);
-            set(c == null || !c.has(flag));
-        }
-
-        private void set(boolean on) {
-            if (item == RoverCamWire.SET_RECORD_WHEN_ARMED) d.cam().recordWhenArmed(on);
-            else d.cam().backWhenReversing(on);
-        }
     }
 
     // ------------------------------------------------------------------ the OSD lights

@@ -33,7 +33,8 @@ import java.util.function.Consumer;
  * rules): the ALERT to the PC that asked (again every second until its ACK), the camera's own pictures recorded from
  * {@link #PRE_ROLL_GOPS} key frames back (the pre-roll) until the event ends, made into an MP4 by ffmpeg (copied, not
  * re-encoded) and handed to the PC in chunks when it asks, checked by its SHA-256. Check-ins (SLEEP_HELLO with
- * HELLO_OVERWATCH) as a sleeping phone's; the PC's "wake" or CONNECT ends it.
+ * HELLO_OVERWATCH) as a phone's always-listening one (round 4: a rover's overwatch is always the constant kind - the
+ * camera watches all the time, a hello every minute, no CHECK EVERY); the PC's "wake" or CONNECT ends it.
  *
  * <p>HOLD: the camera stays where it is. SWEEP: it turns between the views the pilot saved (2 to 8,
  * {@link RoverParkWire#DEFAULT_SWEEP_S} s each), the detection paused while it moves and settles. The views are kept

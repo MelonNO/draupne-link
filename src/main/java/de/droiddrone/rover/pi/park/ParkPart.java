@@ -2,11 +2,11 @@ package de.droiddrone.rover.pi.park;
 
 import de.droiddrone.common.OverwatchProtocol;
 import de.droiddrone.common.PacketIds;
+import de.droiddrone.common.SleepCheck;
 import de.droiddrone.common.UdpCommon;
 import de.droiddrone.rover.RoverParkWire;
 import de.droiddrone.rover.RoverWire;
 import de.droiddrone.rover.pi.PiPart;
-import de.droiddrone.rover.pi.health.CommandRunner;
 import de.droiddrone.rover.pi.video.ObserverTiles;
 import de.droiddrone.rover.pi.video.PiVideo;
 
@@ -14,11 +14,11 @@ import java.net.InetSocketAddress;
 
 /**
  * The parked rover as a part of the Pi program: standby (the camera's stream closed when nobody watches -
- * {@link StandbyRule}), overwatch ({@link Overwatch}), deep sleep ({@link DeepSleep}) and their state in ROVER_STATE
- * ({@link RoverParkWire#EXTRA_PARK}). The PC asks for them as it asks a phone: POWER_MODE [0x6E][mode][checkMin]...
- * from the pilot's session - 0 normal, 1 standby (the rover's standby is by itself: answered, nothing else), 2 deep
- * sleep, 3 overwatch (OverwatchProtocol.request's tail) - and the rover answers with the phone's PHONE_POWER record,
- * the mode it is in (a refused one: the mode it stays in).
+ * {@link StandbyRule}), overwatch ({@link Overwatch}) and their state in ROVER_STATE ({@link RoverParkWire#EXTRA_PARK}).
+ * The PC asks for them as it asks a phone: POWER_MODE [0x6E][mode][checkMin]... from the pilot's session - 0 normal,
+ * 1 standby (the rover's standby is by itself: answered, nothing else), 3 overwatch (OverwatchProtocol.request's tail,
+ * always the constant kind on a rover) - and the rover answers with the phone's PHONE_POWER record, the mode it is in
+ * (a refused one: the mode it stays in). Round 4 (the pilot): a rover has no DEEP SLEEP - mode 2 is refused.
  */
 public final class ParkPart implements PiPart {
     /** The phone's PHONE_POWER record (FcTelemetry.PHONE_POWER): [code i16][mode u8][interval u8][sleepInS u16][caps u8]. */
@@ -27,7 +27,6 @@ public final class ParkPart implements PiPart {
     private final PiVideo video;
     private final ObserverTiles tiles;
     private final Overwatch overwatch;
-    private final DeepSleep sleep;
     private final StandbyRule standby = new StandbyRule();
     private Host host;
     private volatile int intervalMin = 10;
@@ -53,41 +52,21 @@ public final class ParkPart implements PiPart {
     private final Link link;
     private long lastArmedAt = Long.MIN_VALUE / 2;
 
-    /**
-     * Deep sleep and overwatch are refused until PiLink hands this part the PC's answers ({@link #wired}): without them
-     * a rover put to sleep could never be woken by its PC's answer, and a clip never fetched.
-     */
+    /** Overwatch is refused until PiLink hands this part the PC's answers ({@link #wired}): without them a clip is never fetched. */
     private volatile boolean wired;
 
     /**
      * @param tiles     null: no observation
      * @param overwatch null: none
-     * @param runner    the system's (the deep sleep's helper); a virtual rover's runs nothing
      */
-    public ParkPart(PiVideo video, ObserverTiles tiles, Overwatch overwatch, Link link, CommandRunner runner) {
+    public ParkPart(PiVideo video, ObserverTiles tiles, Overwatch overwatch, Link link) {
         this.link = link;
         this.video = video;
         this.tiles = tiles;
         this.overwatch = overwatch;
-        this.sleep = new DeepSleep(new DeepSleep.Env() {
-            @Override
-            public InetSocketAddress pilot() {
-                return link.pilot();
-            }
-
-            @Override
-            public void phonePower(int mode, int interval, int sleepInS) {
-                ParkPart.this.phonePower(mode, interval, sleepInS);
-            }
-
-            @Override
-            public boolean sendTo(InetSocketAddress to, byte[] packet) {
-                return link.sendTo(to, packet);
-            }
-        }, runner);
     }
 
-    /** PiLink hands this part the PC's answers (H's line: {@code link.park(part.wired()::onPacket)}): sleep and overwatch allowed. */
+    /** PiLink hands this part the PC's answers (H's line: {@code link.park(part.wired()::onPacket)}): overwatch allowed. */
     public ParkPart wired() {
         wired = true;
         return this;
@@ -95,12 +74,11 @@ public final class ParkPart implements PiPart {
 
     /**
      * A packet that came to the Pi's link port from outside the pilot's session, past PiLink's Tailscale filter: the
-     * PC's overwatch COMMAND or a SLEEP_ANSWER. Each part takes it only from its own PC (see Overwatch / DeepSleep).
+     * PC's overwatch COMMAND or a SLEEP_ANSWER, taken only from the PC that asked for the watch (see Overwatch).
      * Never blocks (the link's receive thread).
      * @return true: this part's (taken or dropped)
      */
     public boolean onPacket(byte[] d, int len, InetSocketAddress from) {
-        if (sleep.checkingIn() && sleep.onPacket(d, len, from)) return true;
         return overwatch != null && overwatch.onPacket(d, len, from);
     }
 
@@ -109,16 +87,15 @@ public final class ParkPart implements PiPart {
         return overwatch != null && overwatch.running();
     }
 
-    /** Normal power for the observers: not overwatching, no deep sleep asked (standby counts as normal). */
+    /** Normal power for the observers: not overwatching (standby counts as normal; a rover has no deep sleep). */
     public boolean normalPower() {
-        return !overwatching() && !sleep.sleeping();
+        return !overwatching();
     }
 
     @Override
     public void start(Host host) {
         this.host = host;
         if (overwatch != null) overwatch.start(host);
-        sleep.start(host);
         host.on(PacketIds.POWER_MODE, this::powerMode);
     }
 
@@ -130,18 +107,13 @@ public final class ParkPart implements PiPart {
         long now = System.nanoTime() / 1_000_000L;
         switch (mode) {
             case 0 -> {
-                sleep.cancel();
                 if (overwatch != null && overwatch.running()) overwatch.stop("the PC asks normal");
                 phonePower(0, intervalMin, 0);
             }
             case 1 -> phonePower(1, intervalMin, 0); // the rover's standby is its own rule: nobody watching
-            case 2 -> {
-                if (!wired) {
-                    refusedUnwired("DEEP SLEEP");
-                    return;
-                }
-                if (overwatch != null && overwatch.running()) overwatch.stop("deep sleep asked");
-                if (!sleep.request(intervalMin)) phonePower(0, intervalMin, 0);
+            case 2 -> { // round 4 (the pilot): a rover has no DEEP SLEEP
+                if (host != null) host.log("DEEP SLEEP refused: a rover has none (OVERWATCH watches, constantly)");
+                phonePower(overwatch != null && overwatch.running() ? OverwatchProtocol.MODE : 0, intervalMin, 0);
             }
             case OverwatchProtocol.MODE -> {
                 if (!wired) {
@@ -149,8 +121,8 @@ public final class ParkPart implements PiPart {
                     return;
                 }
                 int[] tail = OverwatchProtocol.readRequestTail(d, off + 2, off + len);
-                boolean ok = overwatch != null && tail != null && overwatch.begin(tail[2], tail[0], tail[1], intervalMin, now);
-                phonePower(ok ? OverwatchProtocol.MODE : 0, intervalMin, 0);
+                boolean ok = overwatch != null && tail != null && overwatch.begin(tail[2], tail[0], tail[1], SleepCheck.ALWAYS, now);
+                phonePower(ok ? OverwatchProtocol.MODE : 0, ok ? SleepCheck.ALWAYS : intervalMin, 0);
             }
             default -> phonePower(0, intervalMin, 0);
         }
@@ -217,7 +189,7 @@ public final class ParkPart implements PiPart {
 
     @Override
     public void fill(RoverWire.State state, long nowMs) {
-        int power = sleep.sleeping() ? RoverParkWire.Park.SLEEP_SOON : overwatch != null && overwatch.running() ? RoverParkWire.Park.OVERWATCH
+        int power = overwatch != null && overwatch.running() ? RoverParkWire.Park.OVERWATCH
                 : standby.standby() ? RoverParkWire.Park.STANDBY : RoverParkWire.Park.NORMAL;
         int watchers = (video.pilotWatching() ? 1 : 0) + (tiles == null ? 0 : tiles.observers());
         Overwatch o = overwatch;
@@ -228,10 +200,6 @@ public final class ParkPart implements PiPart {
 
     public boolean standby() {
         return standby.standby();
-    }
-
-    public DeepSleep deepSleep() {
-        return sleep;
     }
 
     @Override

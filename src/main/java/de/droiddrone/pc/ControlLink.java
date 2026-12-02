@@ -1347,7 +1347,6 @@ public class ControlLink {
                 versionMismatch = true;
             }
             case de.droiddrone.rover.RoverWire.ROVER_STATE -> onRoverState(data); // rover work: the rover's own parts
-            case de.droiddrone.rover.RoverWire.ROVER_CAM -> { java.util.function.Consumer<byte[]> c = roverCamSink; if (c != null) c.accept(java.util.Arrays.copyOfRange(data, 1, data.length)); } // rover: the camera's files (L)
             case UdpCommon.FcInfo -> {
                 fcRefreshAskedAt = 0;
                 fcInfo = new FcInfo(buffer.readByte(), buffer.readByte(), buffer.readByte(),
@@ -2772,8 +2771,7 @@ public class ControlLink {
      * or a spectator's link, another id, or the far end isn't a rover's (a phone never gets them).
      */
     public boolean sendRover(byte id, byte[] payload) {
-        if (id != de.droiddrone.rover.RoverWire.ROVER_AIM && id != de.droiddrone.rover.RoverWire.ROVER_SET
-                && id != de.droiddrone.rover.RoverWire.ROVER_CAM) return false; // ROVER_CAM: the camera's files (L)
+        if (id != de.droiddrone.rover.RoverWire.ROVER_AIM && id != de.droiddrone.rover.RoverWire.ROVER_SET) return false;
         if (spectator != null || watchOnly || !isConnected() || !roverFarEnd()) return false;
         try {
             UdpPacketData p = new UdpPacketData(id);
@@ -2796,12 +2794,6 @@ public class ControlLink {
     private volatile long roverHelloAnsweredIn = -1;
     private volatile java.util.function.Consumer<de.droiddrone.rover.RoverWire.State> roverStateSink;
     private volatile de.droiddrone.rover.RoverWire.State roverState;
-    /** Rover work (L): who gets each ROVER_CAM payload (the camera's files; the link's thread, must not block); null: nobody. */
-    private volatile java.util.function.Consumer<byte[]> roverCamSink;
-
-    public void setRoverCamSink(java.util.function.Consumer<byte[]> sink) {
-        roverCamSink = sink;
-    }
 
     /**
      * Rover work (session thread, each turn while connected): ROVER_SET SET_HELLO = RoverWire.VERSION to a rover's Pi,

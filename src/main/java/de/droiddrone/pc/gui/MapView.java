@@ -3047,8 +3047,12 @@ class MapView extends JComponent {
             // itself); a resting one stays upright, its camera's way as the short pointer it had
             DroneIcons.Sign sign = d.sign();
             if (!sign.turns() && !Double.isNaN(d.headingDeg())) paintNetHeading(g, c, s.getX(), s.getY(), d.headingDeg());
-            DroneIcons.paintSign(g, sign, s.getX(), s.getY(), 1, sign.turns() ? d.headingDeg() : Double.NaN, ownColor(d, sign));
-            if (d.ground()) DroneIcons.paintGroundMark(g, s.getX(), s.getY(), 1, ownColor(d, sign)); // rover: wheels under it
+            if (d.ground()) { // round 4: a rover's own sign (the pilot's rover pack), its form from its mode
+                RoverIcons.Form f = RoverIcons.of(sign, RoverIcons.apCode(d.badges()));
+                RoverIcons.paint(g, f, s.getX(), s.getY(), 1, f.turns() ? d.headingDeg() : Double.NaN, ownColor(d, sign));
+            } else {
+                DroneIcons.paintSign(g, sign, s.getX(), s.getY(), 1, sign.turns() ? d.headingDeg() : Double.NaN, ownColor(d, sign));
+            }
             if (d.watchesBlind()) paintBlind(g, s.getX(), s.getY());
             DroneIcons.paintBadges(g, d.allBadges(), s.getX(), s.getY(), 1); // SAFE TO AUTOLAUNCH, LOW BATTERY ...
             if (d.queued() != null) paintQueued(g, d.queued(), s.getX(), s.getY());
@@ -3366,8 +3370,12 @@ class MapView extends JComponent {
         // 2026-12-01 (F-244): lost while flown here - its own red LOST sign stands where its track ends (F-055), and this
         // grey arrow, drawn over every sign, left 6 px of it showing. Its LOST sign stands in for the grey arrow; LAST
         // KNOWN and its age stay over it (the place to start looking)
-        if (!(stale && lostSignAt(c, proj)))
-            DroneIcons.paintFlown(g, c.getX(), c.getY(), FLOWN_SCALE, heading < 0 ? Double.NaN : heading, stale ? Theme.MUTED : flown);
+        if (!(stale && lostSignAt(c, proj))) {
+            if (liveGround()) // round 4: the rover driven here - the pack's car, solid; its way not known: upright
+                RoverIcons.paint(g, RoverIcons.Form.FLOWN, c.getX(), c.getY(), FLOWN_SCALE, heading < 0 ? Double.NaN : heading, stale ? Theme.MUTED : flown);
+            else
+                DroneIcons.paintFlown(g, c.getX(), c.getY(), FLOWN_SCALE, heading < 0 ? Double.NaN : heading, stale ? Theme.MUTED : flown);
+        }
         if (last.phone()) { // the phone's GPS, not the drone's
             g.setFont(Theme.headingFont(10.5f));
             g.setColor(Color.WHITE);
@@ -3390,6 +3398,11 @@ class MapView extends JComponent {
 
     /** F-156: the name of the drone the track is of (null: not known). */
     private volatile String liveName;
+
+    /** Round 4: the vehicle driven here is a rover (its name is a rover's): the rover pack's car for it. */
+    private boolean liveGround() {
+        return de.droiddrone.pc.Names.kindOf(liveName) == de.droiddrone.pc.Names.Kind.ROVER;
+    }
 
     void setLiveName(String name) {
         if (java.util.Objects.equals(name, liveName)) return;

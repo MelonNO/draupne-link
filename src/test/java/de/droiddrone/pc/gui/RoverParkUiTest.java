@@ -24,31 +24,6 @@ class RoverParkUiTest {
         return s;
     }
 
-    /** The PARKED items in G's own menu painter (the drive items beside them as G's shot has them). */
-    @Test
-    void theParkedItemsInThePadMenu() throws Exception {
-        java.util.List<de.droiddrone.pc.rover.PadMenu.Line> lines = new java.util.ArrayList<>();
-        lines.add(new de.droiddrone.pc.rover.PadMenu.Line("DRIVING", "THROTTLE LIMIT", "40 %", true));
-        for (RoverWire.State s : new RoverWire.State[]{parked(RoverParkWire.Park.NORMAL, 0, 0, 1, 0), parked(RoverParkWire.Park.NORMAL, 0, 0, 3, 0)}) {
-            de.droiddrone.pc.rover.park.RoverParkMenu m = new de.droiddrone.pc.rover.park.RoverParkMenu(() -> s, (i, v) -> {});
-            java.util.List<de.droiddrone.pc.rover.PadMenu.Line> all = new java.util.ArrayList<>(lines);
-            for (de.droiddrone.pc.rover.PadMenu.Item it : m.items()) all.add(new de.droiddrone.pc.rover.PadMenu.Line(it.section(), it.label(), it.value(), it.enabled()));
-            de.droiddrone.pc.rover.PadMenu.View v = new de.droiddrone.pc.rover.PadMenu.View(true, all, 1);
-            String dir = System.getenv("DRAUPNE_SHOTS");
-            for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
-                BufferedImage img = RoverHealthShotTest.picture(size[0], size[1], true);
-                Graphics2D g = img.createGraphics();
-                assertTrue(RoverOsd.paintMenu(g, new Rectangle(0, 0, size[0], size[1]), v));
-                g.dispose();
-                if (dir != null && !dir.isBlank()) {
-                    Files.createDirectories(Path.of(dir));
-                    String views = all.get(2).value().startsWith("3") ? "3views" : "1view";
-                    javax.imageio.ImageIO.write(img, "png", Path.of(dir, "N-menu-parked-" + views + "-" + size[0] + "x" + size[1] + ".png").toFile());
-                }
-            }
-        }
-    }
-
     @Test
     void itJoinsByItsServiceLine() {
         assertTrue(RoverUiPart.all().stream().anyMatch(p -> p instanceof RoverParkUi), "listed in META-INF/services");
