@@ -425,6 +425,7 @@ public class MainWindow extends JFrame {
                 Names.Position p = d.position();
                 if (p == null || !Boolean.TRUE.equals(p.armed()) || p.flown()) continue;
                 if (now - d.at() + p.ageS() * 1000L > 30_000) continue;
+                if (isRoverName(d.name())) continue; // B1: an armed rover is no drone in the air for CALL RESERVE
                 out.add(new FleetOps.Airborne(d.name(), p.lat(), p.lon()));
             }
             return out;
@@ -771,7 +772,10 @@ public class MainWindow extends JFrame {
         Connection k = connection;
         // Rover: the bar's MAN is GO - the same rule (armed, stopped, sticks at rest) and the same "GO refused"
         de.droiddrone.pc.rover.RoverDriving rd = this.roverDriving;
-        if (k != null && rd != null && isRoverManual(c, k.getLink().isGroundVehicle())) return rd.drive().go();
+        boolean groundBar = k != null && rd != null && k.getLink().isGroundVehicle();
+        if (groundBar && isRoverManual(c, true)) return rd.drive().go();
+        // A1 (review 2026-12-02): STP as every STOP - it ends the pad's GO still to come and is sent until HOLD is read
+        if (groundBar && isRoverHold(c, true)) return rd.drive().stop("Mode bar");
         boolean sent = k != null && k.getLink().sendFcCommand(c);
         if (!sent) logLine("Mode buttons: no ArduPilot drone of this PC's own connected (phone app pc."
                 + ControlLink.FC_COMMAND_MIN_PC_BUILD + " or newer).");
@@ -810,6 +814,23 @@ public class MainWindow extends JFrame {
         }
         if (roverNoCameraSince == 0) roverNoCameraSince = now;
         return now - roverNoCameraSince > ROVER_NO_CAMERA_MS ? ROVER_NO_CAMERA : ROVER_CAMERA_STARTING;
+    }
+
+    /** Rover work (A1): this mode command is HOLD for a ground vehicle (the mode bar's STP), which goes as STOP. */
+    static boolean isRoverHold(byte[] command, boolean ground) {
+        de.droiddrone.common.FcCommand k = command == null ? null : de.droiddrone.common.FcCommand.read(command, command.length);
+        return ground && k != null && k.kind == de.droiddrone.common.FcCommand.MODE
+                && k.mode == de.droiddrone.pc.ArduVehicle.ROVER.stopMode();
+    }
+
+    /** Rover work (A6): a link to this name gets the rover's ARM gate at connect, before its first frame (Rover* names). */
+    static boolean roverGateAtConnect(String target, int armAux, boolean watch) {
+        return !watch && target != null && Names.kindOf(target) == Names.Kind.ROVER && roverArmGateMissing(armAux);
+    }
+
+    /** Rover work (B1, B3): a name that is a rover's - never a drone in the air (reserves, closest approach). */
+    static boolean isRoverName(String name) {
+        return name != null && Names.kindOf(name) == Names.Kind.ROVER;
     }
 
     /** Rover: this mode command is MANUAL for a ground vehicle (the mode bar's MAN), which goes as GO. */
@@ -2924,6 +2945,8 @@ public class MainWindow extends JFrame {
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)
         // Rover: a settings folder with no ARM switch saved (or another one) still gets the ARM gate on the rover's channel
         roverArmGatePending = !watch && roverArmGateMissing(armAux);
+        // A6 (review 2026-12-02): a Rover-named target gets it now, before the first frame can go (again when the kind is known)
+        if (roverGateAtConnect(target.name(), armAux, watch)) s.setArduArmGate(ROVER_ARM_INDEX, -1, () -> true);
         service.setInputListener(state -> {
             // Rover: a ground vehicle's pad - its frame (or none) through every rule a radio's goes through; null: as before
             de.droiddrone.pc.rover.RoverDriving.Out pad = rover == null || sticksPaused() ? null
@@ -3088,6 +3111,21 @@ public class MainWindow extends JFrame {
     }
 
     private void disconnect() {
+        // A5 (review 2026-12-02): a rover's last frame is a centred one (ARM as it went) - it never keeps its throttle
+        // until its link-loss rule; the joystick thread sends it at its next tick (a few ms)
+        de.droiddrone.pc.rover.RoverDriving ending = roverDriving;
+        if (ending != null && connection != null && connection.getLink().isGroundVehicle()) {
+            ending.finish();
+            long until = System.currentTimeMillis() + 150;
+            while (!ending.finished() && System.currentTimeMillis() < until) {
+                try {
+                    Thread.sleep(4);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
         if (power.phoneAsleep && connection != null && !connection.getLink().isSpectator()) {
             String name = config.getString(Names.PHONE_NAME_KEY), ip = config.getString(IP_KEY);
             if (!ip.isEmpty()) {
@@ -6585,7 +6623,9 @@ public class MainWindow extends JFrame {
             if (liveShown && d.name().equalsIgnoreCase(flying)) continue; // shown live already
             Names.Position p = d.position();
             long age = now - d.at() + p.ageS() * 1000L;
-            if (Boolean.TRUE.equals(p.armed()) && age <= 10_000 && !d.name().equalsIgnoreCase(flying) && !VirtualFleet.isVirtual(names.ipOf(d.name()))) {
+            // B3: an armed rover is nothing to come close to in the air
+            if (Boolean.TRUE.equals(p.armed()) && age <= 10_000 && !d.name().equalsIgnoreCase(flying) && !VirtualFleet.isVirtual(names.ipOf(d.name()))
+                    && !isRoverName(d.name())) {
                 airborne.add(new de.droiddrone.pc.flights.ClosestApproach.Other(d.name(), p.lat(), p.lon(), Double.NaN));
             }
             if (observedNames.contains(d.name())) continue; // OBSERVATION draws it, numbered

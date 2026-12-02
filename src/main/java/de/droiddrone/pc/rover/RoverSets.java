@@ -32,7 +32,8 @@ public final class RoverSets {
 
     private final Consumer<byte[]> send;
     private final Deque<Waiting> queue = new ArrayDeque<>();
-    private int nextSeq;
+    /** A8: where the sequence numbers come from - the link's one increasing source in the app. */
+    private final java.util.function.IntSupplier seqSource;
     /** The request in flight (null: none), when it first went out and last went out, and "working" seen. */
     private RoverWire.Set current;
     private long firstAt, lastAt, workingAt = -1;
@@ -40,8 +41,26 @@ public final class RoverSets {
 
     /** @param send sends one ROVER_SET payload (false/lost is fine: it is sent again) */
     public RoverSets(Consumer<byte[]> send, int firstSeq) {
+        this(send, counter(firstSeq));
+    }
+
+    /** @param seqSource the next sequence number each call (16 bits used, 0 skipped) */
+    public RoverSets(Consumer<byte[]> send, java.util.function.IntSupplier seqSource) {
         this.send = send;
-        this.nextSeq = firstSeq;
+        this.seqSource = seqSource;
+    }
+
+    /** An increasing 16-bit counter from first, never 0 (what a session uses without the link's own source). */
+    public static java.util.function.IntSupplier counter(int first) {
+        int[] next = {first & 0xFFFF};
+        return () -> {
+            synchronized (next) {
+                int seq = next[0] & 0xFFFF;
+                if (seq == 0) seq = 1;
+                next[0] = seq + 1;
+                return seq;
+            }
+        };
     }
 
     /** A random first number, never 0 (a rover that took nothing yet says 0): a new session never looks answered by an old one. */
@@ -75,9 +94,8 @@ public final class RoverSets {
     }
 
     private void start(int item, int value, long now) {
-        int seq = nextSeq & 0xFFFF;
-        if (seq == 0) seq = 1;
-        nextSeq = seq + 1;
+        int seq = seqSource.getAsInt() & 0xFFFF;
+        if (seq == 0) seq = seqSource.getAsInt() & 0xFFFF;
         current = new RoverWire.Set(seq, item, value);
         firstAt = now;
         lastAt = now;
@@ -143,6 +161,20 @@ public final class RoverSets {
         if (current != null && current.item == item) return true;
         for (Waiting w : queue) if (w.item == item) return true;
         return false;
+    }
+
+    /**
+     * A9: the link lost - everything asked dropped but DISARM (in flight or waiting), so nothing old goes out when it
+     * comes back; a DISARM still goes until answered.
+     */
+    public synchronized void clearExceptDisarm() {
+        queue.removeIf(w -> w.item != RoverWire.SET_DISARM);
+        if (current != null && current.item != RoverWire.SET_DISARM) {
+            current = null;
+            workingAt = -1;
+            Waiting w = queue.pollFirst();
+            if (w != null) start(w.item, w.value, lastAt);
+        }
     }
 
     /** Everything waiting dropped (the link went): nothing old goes out later. */

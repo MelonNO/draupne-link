@@ -22,7 +22,11 @@ public final class PadMapper {
     /** Camera stick dead zone and expo (0 = linear, 1 = cubic). */
     public static final float AIM_DEAD = 0.15f, AIM_EXPO = 0.3f;
 
+    /** A trigger reads released (out) at or below this: seen once, it is trusted (A2). */
+    public static final float TRIGGER_SEEN_OUT = -0.9f;
     private boolean[] last = new boolean[PadState.BUTTONS];
+    /** A2: each trigger has read released since the pad (re)appeared (left, right). */
+    private boolean leftSeenOut, rightSeenOut;
     private long menuDownAt = -1, viewDownAt = -1;
 
     /** The reading of this poll at now (ms, any monotonic clock). */
@@ -30,8 +34,12 @@ public final class PadMapper {
         if (s == null) s = PadState.rest();
         float steer = dead(s.axis(PadState.LEFT_X), STEER_DEAD);
         int steeringUs = toUs(steer);
+        if (s.axis(PadState.LEFT_TRIGGER) <= TRIGGER_SEEN_OUT) leftSeenOut = true;
+        if (s.axis(PadState.RIGHT_TRIGGER) <= TRIGGER_SEEN_OUT) rightSeenOut = true;
+        boolean usable = leftSeenOut && rightSeenOut;
         float lt = trigger(s.axis(PadState.LEFT_TRIGGER)), rt = trigger(s.axis(PadState.RIGHT_TRIGGER));
-        int throttleUs = toUs(rt - lt);
+        // A2: a trigger not yet seen released may be a driver's 0 for "no data" (47 %): the throttle stays centred
+        int throttleUs = usable ? toUs(rt - lt) : de.droiddrone.rover.RoverRules.NEUTRAL_US;
         boolean released = lt == 0f && rt == 0f;
         int yaw = rate(s.axis(PadState.RIGHT_X));
         int pitch = rate(-s.axis(PadState.RIGHT_Y)); // GLFW: stick up is -1; the camera's + is up
@@ -46,7 +54,7 @@ public final class PadMapper {
         PadReading r = new PadReading(steeringUs, throttleUs, released, yaw, pitch, zoom,
                 pressed(s, PadState.RIGHT_THUMB), pressed(s, PadState.A), pressed(s, PadState.B), pressed(s, PadState.X),
                 pressed(s, PadState.Y), menuPressed, menu, menuDownAt < 0 ? 0 : Math.max(0, now - menuDownAt),
-                viewPressed, view, viewDownAt < 0 ? 0 : Math.max(0, now - viewDownAt));
+                viewPressed, view, viewDownAt < 0 ? 0 : Math.max(0, now - viewDownAt), usable);
         boolean[] b = new boolean[PadState.BUTTONS];
         for (int i = 0; i < b.length; i++) b[i] = s.button(i);
         last = b;
@@ -63,6 +71,8 @@ public final class PadMapper {
         last = b;
         menuDownAt = -1;
         viewDownAt = -1;
+        leftSeenOut = false; // A2: trusted again only once each reads released
+        rightSeenOut = false;
     }
 
     private boolean pressed(PadState s, int button) {

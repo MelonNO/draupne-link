@@ -1759,6 +1759,7 @@ final class FleetOps {
         double bestD = Double.POSITIVE_INFINITY;
         for (Airborne a : host.airborne()) {
             String d = a.name();
+            if (isRover(d)) continue; // B1: an armed rover is no airborne reserve, whoever filed it
             if (d == null || d.equalsIgnoreCase(String.valueOf(flown)) || taken.contains(d)) continue;
             if (outOfReach(d)) continue; // Q-99 (safety): never a real drone while DEMO's wedge flies
             if (l != null && (l.memberState(d) != null || d.equalsIgnoreCase(String.valueOf(l.lead())))) continue;
@@ -1796,6 +1797,7 @@ final class FleetOps {
         List<String> out = new ArrayList<>();
         for (Airborne a : host.airborne()) {
             String d = a.name();
+            if (isRover(d)) continue; // B1: an armed rover is no airborne reserve, whoever filed it
             if (d == null || d.equalsIgnoreCase(String.valueOf(flown)) || taken.contains(d)) continue;
             if (outOfReach(d)) continue; // Q-99 (safety): never a real drone while DEMO's wedge flies
             if (l != null && (l.memberState(d) != null || d.equalsIgnoreCase(String.valueOf(l.lead())))) continue;
@@ -3691,6 +3693,7 @@ final class FleetOps {
     List<JMenuItem> items(String phone) {
         List<JMenuItem> out = new ArrayList<>();
         if (host.watchOnly()) return out; // GU-8: a spectator or observation PC shows the fleet, commands none of it
+        if (isRover(phone)) return out; // B2 (review 2026-12-02): no AUTOLAUNCH, reserve or group items on a rover
         takeControlItems(phone, out); // FD-4
         viewItems(phone, out); // C3
         // AL-1: SAFE TO AUTOLAUNCH on any drone but the one flown (2026-11-24, the pilot's words for it)
@@ -3784,8 +3787,13 @@ final class FleetOps {
     /** The right-click's items and GROUP FLIGHT's, one list (the tour's show, the tests). */
     List<JMenuItem> allItems(String phone) {
         List<JMenuItem> out = new ArrayList<>(items(phone));
-        out.addAll(groupItems(phone));
+        if (!isRover(phone)) out.addAll(groupItems(phone)); // B2: FOLLOW GROUP never on a rover
         return out;
+    }
+
+    /** Rover work (B1, B2): a rover's name - no fleet orders, never a drone in the air. */
+    static boolean isRover(String name) {
+        return name != null && de.droiddrone.pc.Names.kindOf(name) == de.droiddrone.pc.Names.Kind.ROVER;
     }
 
     // ------------------------------------------------------------------ GROUP FLIGHT (2026-11-24, the pilot)
@@ -4686,6 +4694,7 @@ final class FleetOps {
         List<de.droiddrone.pc.flights.ClosestApproach.Other> out = new ArrayList<>();
         if (l == null) return out;
         for (String d : known()) {
+            if (isRover(d)) continue; // B3: a rover is nothing to come close to in the air
             FleetStatus s = l.status(d);
             if (s == null || s.has(FleetStatus.LANDED) || !s.has(FleetStatus.GNSS)) continue;
             out.add(new de.droiddrone.pc.flights.ClosestApproach.Other(d, s.lat, s.lon, s.altAmsl));

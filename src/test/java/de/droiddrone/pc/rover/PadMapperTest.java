@@ -9,6 +9,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class PadMapperTest {
     private final PadMapper m = new PadMapper();
 
+    /** The pad as it comes: at rest first, so its triggers are trusted (A2 has its own test). */
+    @org.junit.jupiter.api.BeforeEach
+    void rested() {
+        m.next(PadState.rest(), 0);
+    }
+
     @Test
     void aPadAtRestIsExactlyTheCentre() {
         PadReading r = m.next(PadState.rest(), 0);
