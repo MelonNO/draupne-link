@@ -115,6 +115,38 @@ class RoverCalibrationShotsTest {
         });
         shootWindow(w[0], 1280, 720, grey, d.resolve("M-rover-calibration-1280-grey.png"));
         shootWindow(w[0], 1920, 1080, busy(1920, 1080), d.resolve("M-rover-calibration-1920-busy.png"));
+        SwingUtilities.invokeAndWait(() -> ((RoverControlsDialog) w[0]).padView.setModel(PadModel.loaded()));
+        shootWindow(w[0], 1280, 720, grey, d.resolve("M-rover-calibration-3d-1280-grey.png"));
+        shootWindow(w[0], 1920, 1080, busy(1920, 1080), d.resolve("M-rover-calibration-3d-1920-busy.png"));
         SwingUtilities.invokeAndWait(w[0]::dispose);
+    }
+
+    /** The pilot's 3D pad at a few view angles, at rest and in use (the angle is chosen by looking). */
+    @Test
+    void the3dPadAtSomeAngles() throws Exception {
+        Path d = dir();
+        SwingUtilities.invokeAndWait(Theme::install);
+        PadModel m = PadModel.loaded();
+        org.junit.jupiter.api.Assertions.assertNotNull(m, "the model reads");
+        PadState busy = PadState.rest().with(PadState.RIGHT_TRIGGER, 0.6f).with(PadState.LEFT_X, 0.9f).with(PadState.RIGHT_Y, -0.8f)
+                .press(PadState.A, true).press(PadState.Y, true).press(PadState.MENU, true).press(PadState.DPAD_UP, true).press(PadState.LB, true);
+        String angles = System.getenv().getOrDefault("DRAUPNE_PAD_TILTS", "-38");
+        for (String a : angles.split(",")) {
+            PadModel.tiltDeg = Double.parseDouble(a.trim());
+            for (boolean used : new boolean[]{false, true}) {
+                BufferedImage img = new BufferedImage(640, 440, BufferedImage.TYPE_INT_RGB);
+                Graphics2D g = img.createGraphics();
+                g.setColor(Theme.BG);
+                g.fillRect(0, 0, 640, 440);
+                long t0 = System.nanoTime();
+                m.paint(g, 0, 0, 640, 440, used ? busy : PadState.rest());
+                long ms = (System.nanoTime() - t0) / 1_000_000;
+                g.setColor(Color.WHITE);
+                g.drawString("tilt " + a + ", " + m.triangles() + " triangles, " + ms + " ms", 8, 16);
+                g.dispose();
+                ImageIO.write(img, "png", d.resolve("M-pad-3d-tilt" + a.trim() + (used ? "-busy" : "-rest") + ".png").toFile());
+            }
+        }
+        PadModel.tiltDeg = 45;
     }
 }
