@@ -31,6 +31,9 @@ class RoverHandLimitTest {
     @BeforeEach
     void up() throws Exception {
         rover = new FakeArduRover();
+        rover.params.put("RC2_MIN", 1000f); // the throttle channel's range (SPEED reads it)
+        rover.params.put("RC2_MAX", 2000f);
+        rover.params.put("RC2_TRIM", 1500f);
         rover.heartbeatMs = 100_000;
         rover.mode = RoverRules.MODE_MANUAL;
         rover.armed = true;
@@ -119,7 +122,12 @@ class RoverHandLimitTest {
         // 2.78 m/s x CRUISE_SHARE / 16.7 m/s of the travel
         int pct = (int) Math.floor(100 * 100 / 36.0 * RoverDrive.CRUISE_SHARE / 16.7);
         assertEquals(pct, sticks.acroPct());
-        assertEquals(1500 + pct * 5, throttle(t + 20, 2000), "full stick: the limit's share");
+        int first = throttle(t + 20, 2000);
+        for (int i = 0; i < 40 && first == 1500; i++) { // the throttle channel's range is read first (RC2_MIN / MAX / TRIM)
+            Thread.sleep(25);
+            first = throttle(t + 20, 2000);
+        }
+        assertEquals(1500 + pct * 5, first, "full stick: the limit's share");
         assertEquals(1500 - pct * 5, throttle(t + 40, 1000), "and in reverse");
         speed = 9; // no governor in SPEED: ArduRover holds the speed
         for (int i = 0; i < 50; i++) throttle(t + 60 + 20L * i, 2000);

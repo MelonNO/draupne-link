@@ -280,9 +280,11 @@ public final class RoverSticks {
         // SPEED (ACRO): ArduRover makes a speed of the stick (its share of the top speed): the hand limit as a share of
         // the stick's travel, under the throttle limit
         int pct = limitPct;
-        if (drive && mode == RoverRules.MODE_ACRO) pct = Math.min(pct, acroPct());
+        boolean acro = drive && mode == RoverRules.MODE_ACRO;
+        if (acro) pct = Math.min(pct, acroPct());
         int steer = drive ? stick(steerUs) : RoverRules.NEUTRAL_US;
-        int throttle = drive ? RoverRules.limitThrottle(stick(throttleUs), pct) : RoverRules.NEUTRAL_US;
+        int throttle = !drive ? RoverRules.NEUTRAL_US : acro ? acroThrottle(stick(throttleUs), pct)
+                : RoverRules.limitThrottle(stick(throttleUs), pct);
         // the other channels first (a press the outputs start in this frame), then the interlock judges this frame
         int[] auxUs = new int[19];
         AuxChannels a = aux;
@@ -304,7 +306,7 @@ public final class RoverSticks {
         if (blocked) throttle = RoverRules.NEUTRAL_US;
         // the channels' dead zones (RCn_DZ, 30 on the rover): travel starts at the zone's edge, exactly centred stays 1500
         steer = deadZone(steer, map[4], 500);
-        throttle = deadZone(throttle, map[5], Math.max(1, pct) * 5);
+        if (!acro) throttle = deadZone(throttle, map[5], Math.max(1, pct) * 5); // SPEED: acroThrottle placed it already
         throttle = governed(throttle, drive && mode == RoverRules.MODE_MANUAL, now); // MANUAL: eased off above the hand limit
         logicalThrottle = throttle; // exactly 1500 when neutral (the dead zone keeps it so)
         if (steerReversed) steer = 3000 - steer; // the channel's own sense: ArduPilot reverses override values too
@@ -356,6 +358,44 @@ public final class RoverSticks {
     }
 
     /** SPEED: the stick's share (percent) that asks the hand limit at full travel; 100 with no limit; 0 while the top speed is unknown. */
+    /**
+     * SPEED (ACRO): the stick's share {@code pct} of ArduRover's own throttle input, through the throttle channel's real
+     * range and dead zone as the Pixhawk reads it (RCn_TRIM, RCn_MIN, RCn_MAX, RCn_DZ, frozen per boot): ArduPilot reads
+     * (pwm - trim - dz) / (max - trim - dz) forwards and the same towards min - so full stick asks exactly that share of
+     * its top speed (review 3, 9). Range not read: neutral (no throttle in SPEED).
+     */
+    int acroThrottle(int stickUs, int pct) {
+        int[] r = throttleRange();
+        if (r == null || pct <= 0) return RoverRules.NEUTRAL_US;
+        double f = Math.max(-1, Math.min(1, (stickUs - RoverRules.NEUTRAL_US) / 500.0)) * pct / 100.0;
+        int min = r[0], max = r[1], trim = r[2], dz = Math.max(0, r[3]);
+        if (Math.abs(f) < 1e-3) return trim;
+        double v = f > 0 ? trim + dz + f * (max - trim - dz) : trim - dz + f * (trim - dz - min);
+        return (int) Math.round(Math.max(min, Math.min(max, v)));
+    }
+
+    /** The throttle channel's {min, max, trim, dz} as first read after the Pixhawk was heard (null: not yet). Under this. */
+    private int[] throttleRange() {
+        if (map == null) return null;
+        if (thrRange != null && thrRangeBoot == mapBoot) return thrRange;
+        int tc = map[1];
+        String[] n = {"RC" + tc + "_MIN", "RC" + tc + "_MAX", "RC" + tc + "_TRIM"};
+        Float[] v = new Float[3];
+        for (int i = 0; i < 3; i++) {
+            fc.requestParam(n[i]);
+            v[i] = fc.param(n[i]);
+            if (v[i] == null || v[i].isNaN()) return null;
+        }
+        int min = Math.round(v[0]), max = Math.round(v[1]), trim = Math.round(v[2]);
+        if (!(min < trim && trim < max)) return null;
+        thrRange = new int[]{min, max, trim, map[5]};
+        thrRangeBoot = mapBoot;
+        return thrRange;
+    }
+
+    private int[] thrRange;
+    private int thrRangeBoot = -1;
+
     public int acroPct() {
         int hand = handLimitX10.getAsInt();
         if (hand <= 0) return 100;

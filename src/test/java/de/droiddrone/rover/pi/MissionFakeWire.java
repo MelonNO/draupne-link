@@ -36,6 +36,9 @@ final class MissionFakeWire implements MavSession.Wire {
         rover.params.putIfAbsent("SPEED_MAX", 0f);
         rover.params.putIfAbsent("CRUISE_SPEED", 2f);
         rover.params.putIfAbsent("CRUISE_THROTTLE", 50f); // SPEED's top speed 4 m/s
+        rover.params.putIfAbsent("RC2_MIN", 1000f); // the throttle channel's range (SPEED reads it)
+        rover.params.putIfAbsent("RC2_MAX", 2000f);
+        rover.params.putIfAbsent("RC2_TRIM", 1500f);
         gpsThread = new Thread(() -> {
             while (!Thread.currentThread().isInterrupted()) {
                 if (gps) {
