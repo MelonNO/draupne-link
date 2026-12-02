@@ -779,22 +779,41 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     static final long RETURN_CENTRED_MS = 500;
     /** The newest frame at most this old when the rover is returned (frames come 20 - 50 a second). */
     static final long RETURN_FRESH_MS = 150;
+    /** A HOLD from the driver's own cancel (any path: the mode bar, PAUSE, the tunnel) is shown at least this long. */
+    static final long RETURN_AFTER_CANCEL_MS = 1000;
     private long returnAskedAt;
     private boolean returnLogged;
+    /** When the heartbeat first showed this HOLD (0: not in HOLD), when the last HOLD was left; this HOLD from a cancel. */
+    private long holdShownAt, holdLeftAt;
+    private boolean holdByCancel;
     private volatile int driverStickMode = RoverRules.MODE_MANUAL;
 
     private void returnToDriver(long now) {
         int m = fc.mode();
         if (fc.armed() && RoverRules.isStickMode(m)) driverStickMode = m; // the driver's mode, for after a HOLD
+        // the clock starts when the heartbeat SHOWS HOLD (never before: the cancel's HOLD may show ~1 s late, round 4, I)
+        if (m == RoverRules.MODE_HOLD) {
+            if (holdShownAt == 0) {
+                holdShownAt = now;
+                long c = holdCmdAt;
+                holdByCancel = c != 0 && c >= holdLeftAt; // the driver cancelled since the last HOLD was left
+            }
+        } else if (m >= 0) {
+            if (holdShownAt != 0 || holdLeftAt == 0) holdLeftAt = now;
+            holdShownAt = 0;
+        }
         if (!fc.armed() || m != RoverRules.MODE_HOLD || lock.locked() || !link.roverAware() || linkLoss.active()
                 || linkLoss.driveBackPending() || sticks.mapChanged()) {
             if (m != RoverRules.MODE_HOLD) returnLogged = false;
             return;
         }
         long since = sticks.centredSince();
-        // the frames THEMSELVES centred over 0.5 s without a gap, the newest just now (a flapping link: never)
+        // the frames THEMSELVES centred over 0.5 s without a gap since HOLD showed, the newest just now (a flapping link:
+        // never); a cancel's HOLD shown 1 s
         long last = sticks.lastFrameAt();
-        if (since == 0 || last - since < RETURN_CENTRED_MS || !pilotFresh(now) || now - last > RETURN_FRESH_MS) return;
+        if (since == 0 || holdShownAt == 0 || last - Math.max(since, holdShownAt) < RETURN_CENTRED_MS || !pilotFresh(now)
+                || now - last > RETURN_FRESH_MS) return;
+        if (holdByCancel && now - holdShownAt < RETURN_AFTER_CANCEL_MS) return;
         int want = driverStickMode == RoverRules.MODE_ACRO && modeRefused(RoverRules.MODE_ACRO) == null ? RoverRules.MODE_ACRO
                 : RoverRules.MODE_MANUAL;
         if (modeRefused(want) != null) return; // fresh centred frames, not within 1 s of the driver's cancel
