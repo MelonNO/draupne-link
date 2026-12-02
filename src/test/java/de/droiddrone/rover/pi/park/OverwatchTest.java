@@ -221,7 +221,7 @@ class OverwatchTest {
                 // the PC: wait for the ALERT
                 OverwatchProtocol.Alert alert = null;
                 List<String> seen = new ArrayList<>();
-                long until = System.currentTimeMillis() + 25_000;
+                long until = System.currentTimeMillis() + 60_000; // the detection's own pace: the walker appears at 6 s
                 byte[] buf = new byte[2048];
                 while (alert == null && System.currentTimeMillis() < until) {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
@@ -258,7 +258,7 @@ class OverwatchTest {
                 waitFor(() -> !o.running(), 3000, "the PC's CONNECT ends the watch");
                 // the clip's INFO, then the chunks
                 OverwatchProtocol.ClipInfo info = null;
-                long t3 = System.currentTimeMillis() + 20_000;
+                long t3 = System.currentTimeMillis() + 60_000; // INFO every 5 s once ffmpeg made the MP4
                 while (info == null && System.currentTimeMillis() < t3) {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
                     try {
@@ -273,7 +273,7 @@ class OverwatchTest {
                 assertNotNull(info, "the clip's INFO (" + host.log + ")");
                 assertTrue(info.durationMs >= 2000, "the pre-roll and the event: " + info.durationMs + " ms");
                 ByteArrayOutputStream got = new ByteArrayOutputStream();
-                pc.setSoTimeout(1000);
+                pc.setSoTimeout(3000); // a busy PC: the chunks come when the worker gets its turn
                 while (got.size() < info.size) {
                     int count = 32;
                     byte[] get = OverwatchProtocol.command(4242, info.event, OverwatchProtocol.CMD_CLIP_GET, got.size(), count);

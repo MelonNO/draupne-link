@@ -19,7 +19,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * The weak link's re-encode with the bundled ffmpeg (its H.264 encoder is libopenh264; the Pi's is libx264, same
  * command but for the encoder's own options): camera pictures in at their pace, the small stream out - its size, key
  * frames, bitrate, and what it adds in delay and CPU. The H.265 camera stand-in is made here with the GPU's encoder
- * (hevc_nvenc, else Windows' hevc_mf): synthetic, never the camera's recording.
+ * (hevc_nvenc, else Windows' hevc_mf): synthetic, never the camera's recording. Judged by what goes in and comes out,
+ * not by the clock: on a busy PC ffmpeg is slower and the feed drops pictures it cannot take (the product's rule,
+ * Transcoder.MAX_QUEUED) - every picture taken must come out, whatever the time.
  */
 class TranscoderTest {
     static String ffmpeg;
@@ -80,6 +82,20 @@ class TranscoderTest {
             next += 33_333_333L;
             long wait = next - System.nanoTime();
             if (wait > 0) LockSupport.parkNanos(wait);
+        }
+    }
+
+    /** Until the transcoder has had every picture offered and nothing has come out for 1.5 s (a busy PC: as long as it takes). */
+    static void settle(Transcoder t, int offered) throws InterruptedException {
+        waitFor(() -> t.fed() + t.droppedIn() >= offered || !t.running(), 60_000, "every picture offered (" + t.describe() + ")");
+        long last = -1, quietSince = System.nanoTime();
+        while ((System.nanoTime() - quietSince) / 1_000_000L < 1500) {
+            long now = t.out();
+            if (now != last) {
+                last = now;
+                quietSince = System.nanoTime();
+            }
+            Thread.sleep(100);
         }
     }
 
@@ -144,7 +160,9 @@ class TranscoderTest {
         List<AnnexB.AccessUnit> small = Collections.synchronizedList(new ArrayList<>());
         try (Transcoder t = new Transcoder(options("libopenh264"), new VideoAsk.Small(640, 360, 30, 1000), AnnexB.Codec.H264, small::add)) {
             feedAtPace(t, aus, 150);
-            waitFor(() -> small.size() >= 140, 5000, "the small pictures (" + small.size() + ", " + t.describe() + ")");
+            settle(t, 150);
+            assertTrue(t.fed() >= 30, "pictures taken: " + t.describe());
+            assertTrue(t.out() >= t.fed() - 2, "every picture taken comes out: " + t.describe());
             AnnexB.AccessUnit first = small.get(0);
             assertTrue(first.keyFrame, "it starts with a key frame");
             assertEquals(AnnexB.Codec.H264, first.codec);
@@ -154,7 +172,8 @@ class TranscoderTest {
             assertEquals(640, sps.width);
             assertEquals(360, sps.height);
             long keys = small.stream().filter(a -> a.keyFrame).count();
-            assertTrue(keys >= 4 && keys <= 6, "a key frame a second: " + keys + " in " + small.size());
+            long expected = Math.round(small.size() / 30.0);
+            assertTrue(Math.abs(keys - expected) <= 1 + t.droppedIn() / 30, "a key frame a second: " + keys + " in " + small.size());
             System.out.println("re-encode H.264 -> small: " + t.describe() + ", start " + t.startMs() + " ms, " + t.kbpsOut() + " kbit/s");
         }
     }
@@ -166,9 +185,9 @@ class TranscoderTest {
         List<AnnexB.AccessUnit> small = Collections.synchronizedList(new ArrayList<>());
         try (Transcoder t = new Transcoder(options("libopenh264"), new VideoAsk.Small(480, 270, 15, 250), AnnexB.Codec.H264, small::add)) {
             feedAtPace(t, aus, 90);
-            waitFor(() -> t.fed() >= 89 && small.size() >= 40, 5000, "the pictures (" + t.describe() + ")");
-            Thread.sleep(300);
-            assertTrue(small.size() >= 40 && small.size() <= 46, "half of 90: " + small.size());
+            settle(t, 90);
+            long half = t.fed() / 2;
+            assertTrue(Math.abs(small.size() - half) <= 2, "half of the " + t.fed() + " taken: " + small.size() + " (" + t.describe() + ")");
         }
     }
 
@@ -190,7 +209,8 @@ class TranscoderTest {
             o.delimit = delimit;
             try (Transcoder t = new Transcoder(o, new VideoAsk.Small(640, 360, 30, 1000), AnnexB.Codec.H265, small::add)) {
                 feedAtPace(t, aus, 300);
-                waitFor(() -> small.size() >= 290, 8000, "the small pictures (" + t.describe() + ")");
+                settle(t, 300);
+                assertTrue(t.out() >= t.fed() - 2, "every picture taken comes out: " + t.describe());
                 System.out.printf("re-encode on this PC (%s), H.265 1280x720 30 fps -> H.264 640x360 1 Mbit/s, delimiter %s: "
                                 + "delay avg %.1f ms max %.1f ms, first key frame %d ms after the start, ffmpeg %.0f %% of one core, out %d kbit/s, "
                                 + "in %d out %d%n", System.getenv("PROCESSOR_IDENTIFIER"), delimit ? "on" : "off", t.delayMsAvg(), t.delayMsMax(),

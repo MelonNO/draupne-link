@@ -88,6 +88,8 @@ public final class PiVideoSender implements AutoCloseable {
     private volatile long keyFrameIntervalMs = -1, keyFrameIntervalFrames = -1;
     private long lastKeyAtNs, framesSinceKey;
     private volatile long framesIn, framesSent, keyFramesSent, framesDropped, configsSent, keyRequests, bitrateRequestsIgnored;
+    /** Of those dropped: for lateness only (behind a full mailbox or one too old - a sender that can't keep up). */
+    private volatile long lateDrops;
     private volatile boolean keyFrameAwaited;
     private volatile long keyRequestedAtNs;
     private volatile long lastKeyWaitMs = -1;
@@ -114,6 +116,7 @@ public final class PiVideoSender implements AutoCloseable {
             AnnexB.AccessUnit oldest = waiting.peek();
             if (waiting.size() >= MAX_WAITING || (oldest != null && au.closedNs - oldest.closedNs > MAX_WAIT_MS * 1_000_000L)) {
                 framesDropped += waiting.size();
+                lateDrops += waiting.size() + (au.keyFrame ? 0 : 1);
                 waiting.clear();
                 if (!au.keyFrame) {
                     framesDropped++;
@@ -299,6 +302,11 @@ public final class PiVideoSender implements AutoCloseable {
     /** Pictures not sent: before the first key frame, behind a full mailbox, or skipped up to a key frame. */
     public long framesDropped() {
         return framesDropped;
+    }
+
+    /** Pictures dropped because the sender fell behind (MAX_WAITING, MAX_WAIT_MS): a starved CPU, a stalled link. */
+    public long lateDrops() {
+        return lateDrops;
     }
 
     public long configsSent() {
