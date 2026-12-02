@@ -170,6 +170,11 @@ final class RoverControlsDialog extends JDialog {
 
     /** LEARN: from the first step; no controller's frames meanwhile. */
     void startLearning() {
+        String why = driving.learnRefused(); // R4-5: checked at the press - the dialog is modeless
+        if (why != null) {
+            prompt.setText("LEARN: " + why + ".");
+            return;
+        }
         driving.learning(true);
         working = RadioControls.NONE;
         step = 0;

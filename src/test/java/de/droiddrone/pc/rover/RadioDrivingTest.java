@@ -199,6 +199,7 @@ class RadioDrivingTest {
         poll();
         driving.learning(true);
         radio = with(with(radio, 2, 1f), 4, 1f);
+        assertEquals(1500, poll().frame()[3], "R4-5: a centred frame first");
         for (int i = 0; i < 100; i++) assertNull(poll().frame());
         assertFalse(driving.drive().armOn());
         assertSame(radio, driving.radioState(), "CONTROLS sees the radio");

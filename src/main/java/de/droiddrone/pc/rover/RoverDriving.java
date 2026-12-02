@@ -108,11 +108,14 @@ public final class RoverDriving {
         lastRadio = radioPresent ? radioState : null;
         lastSelected = radioPresent ? selected : null;
         if (learning) { // CONTROLS learning the radio: its sticks drive nothing (the rover is disarmed for it)
-            drive.tick(null);
+            short[] last = drive.tick(null);
+            // R4-5: the sticks' last word is a centred frame (ARM as it went), never their last throttle held by the Pi
+            short[] first = last != null ? last : hadInput ? drive.centredFrame() : null;
+            hadInput = false;
             drive.service();
             radioMapper.lost();
             drive.radioReset(); // R4-1: after the learning every control must be seen safe first (a switch left on is no flip)
-            return NO_FRAME;
+            return first != null ? new Out(first) : NO_FRAME;
         }
         Pick p = pick.get();
         // AUTO keeps the pad once it drove: its loss is the pad's (no frames), never the radio's turn
@@ -255,6 +258,14 @@ public final class RoverDriving {
 
     public boolean learning() {
         return learning;
+    }
+
+    /** R4-5: LEARN may start only on a rover KNOWN disarmed now (a fresh ROVER_STATE that says so); null: it may, else why not. */
+    public String learnRefused() {
+        de.droiddrone.rover.RoverWire.State s = drive.freshState();
+        if (s == null) return "no word from the rover";
+        if (s.has(de.droiddrone.rover.RoverWire.FLAG_ARMED)) return "disarm the rover first";
+        return null;
     }
 
     /** A radio (a joystick that is not a pad) was there at the last poll. */
