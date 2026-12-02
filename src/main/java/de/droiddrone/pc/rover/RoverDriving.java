@@ -115,6 +115,7 @@ public final class RoverDriving {
             drive.service();
             radioMapper.lost();
             drive.radioReset(); // R4-1: after the learning every control must be seen safe first (a switch left on is no flip)
+            guardArmWas = guardStopWas = -1;
             return first != null ? new Out(first) : NO_FRAME;
         }
         Pick p = pick.get();
@@ -135,18 +136,22 @@ public final class RoverDriving {
             drive.cancelGo(); // a controller change is no time for the ARM's own GO
             using = want;
         }
+        RadioControls controls = st.radio();
+        if (!controls.equals(radioControlsUsed)) { // R4-1: SAVE (another assignment): every control seen safe first
+            radioControlsUsed = controls;
+            radioMapper.lost();
+            drive.radioReset();
+            guardArmWas = guardStopWas = -1;
+        }
+        boolean radioMappedNow = radioPresent && controls.complete() && controls.matches(selected);
+        // R4-10: the radio's STOP, and its ARM switch turned OFF, work whoever drives (the pad, the keys, the radio itself)
+        radioGuard(controls, radioMappedNow ? radioState : null, want == Use.RADIO);
         if (want == Use.KEYS) {
             hadInput = true;
             drive.source("Keys");
             short[] frame = drive.tick(keys.reading(now));
             if (centredFirst != null) return new Out(centredFirst);
             return now < gapUntil ? NO_FRAME : new Out(frame);
-        }
-        RadioControls controls = st.radio();
-        if (!controls.equals(radioControlsUsed)) { // R4-1: SAVE (another assignment): every control seen safe first
-            radioControlsUsed = controls;
-            radioMapper.lost();
-            drive.radioReset();
         }
         if (want == Use.RADIO && controls.complete() && !selectedIsPad && (radioPresent ? controls.matches(selected) : hadInput && radioMapped)) {
             // the radio by the pilot's assignment (CONTROLS): the rover's own reading, through DriveInput's rules
@@ -199,6 +204,29 @@ public final class RoverDriving {
     private volatile Joystick.State lastRadio;
     private volatile Joystick.Info lastSelected;
     private volatile boolean learning;
+    /** R4-10: the radio's STOP and ARM switch at the last poll (1 on, 0 off, -1 not seen yet: a first look only notes). */
+    private int guardArmWas = -1, guardStopWas = -1;
+
+    /**
+     * R4-10: whoever drives, the radio's STOP control turned on is STOP (HOLD) and its ARM switch turned OFF is DISARM -
+     * ARM OFF from any source always works. Edges only (a radio plugged in with its switch off disarms nothing); while
+     * the radio itself drives its ARM is DriveInput's (radioTick), its STOP still here.
+     */
+    private void radioGuard(RadioControls c, Joystick.State s, boolean radioDrives) {
+        if (s == null || !c.complete()) {
+            guardArmWas = guardStopWas = -1;
+            return;
+        }
+        if (c.stop() != null) {
+            int on = c.stop().on(s) ? 1 : 0;
+            if (guardStopWas == 0 && on == 1) drive.stop("Radio STOP");
+            guardStopWas = on;
+        }
+        int arm = c.arm().on(s) ? 1 : 0;
+        if (guardArmWas == 1 && arm == 0 && !radioDrives) drive.disarm("Radio ARM off");
+        guardArmWas = arm;
+    }
+
     /** The radio drove by the pilot's assignment at the last poll (its loss is then this path's: centred once, then none). */
     private boolean radioMapped;
     /** The assignment the radio was last read by (R4-1: another one starts over: every control seen safe first). */

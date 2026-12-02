@@ -42,6 +42,11 @@ final class RoverControlsDialog extends JDialog {
     private final JLabel[] rows = new JLabel[ControlsLearner.STEPS.length];
     /** What each learnt control reads now (R4-4: a switch learnt the wrong way round shows before SAVE). */
     private final JLabel[] rowsNow = new JLabel[ControlsLearner.STEPS.length];
+    /** R4-10: the radio's STOP (optional), learnt on its own: STOP whoever drives. */
+    static final ControlsLearner.Step STOP_STEP = new ControlsLearner.Step("stop", "STOP", "Press your STOP control and hold it", true);
+    static final int STOP = 100;
+    private final JButton learnStop = Theme.secondaryButton("LEARN STOP");
+    private final JLabel stopRow = Theme.label("STOP: -", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
     private final JButton learn = Theme.secondaryButton("LEARN"), next = Theme.secondaryButton("NEXT"),
             skip = Theme.secondaryButton("SKIP"), save = Theme.primaryButton("SAVE"), cancel = Theme.secondaryButton("CANCEL");
     private final JSlider triggerCurve = percent(0), steerExpo = percent(0);
@@ -81,6 +86,10 @@ final class RoverControlsDialog extends JDialog {
         radioButtons.add(learn);
         radioButtons.add(next);
         radioButtons.add(skip);
+        radioButtons.add(learnStop);
+        learnStop.setToolTipText("Optional: a switch or button of the radio that STOPs the rover (HOLD), whoever drives");
+        learnStop.addActionListener(e -> startStopLearning());
+        body.add(left(stopRow));
         body.add(left(radioButtons));
         body.add(heading("PAD"));
         body.add(left(row(Theme.label("Throttle curve", Theme.font(Font.PLAIN, 12f), Theme.TEXT), triggerCurve, triggerText)));
@@ -190,13 +199,32 @@ final class RoverControlsDialog extends JDialog {
         stepShown();
     }
 
+    /** LEARN STOP: the radio's STOP control alone (R4-10); on a rover known disarmed, as LEARN. */
+    void startStopLearning() {
+        String why = driving.learnRefused();
+        if (why != null) {
+            prompt.setText("LEARN: " + why + ".");
+            return;
+        }
+        driving.learning(true);
+        step = STOP;
+        learner.begin(driving.radioState());
+        found = null;
+        refreshRows();
+        stepShown();
+    }
+
+    private ControlsLearner.Step current() {
+        return step == STOP ? STOP_STEP : ControlsLearner.STEPS[step];
+    }
+
     /** NEXT (take what was found) or SKIP (leave it out; only for the optional ones). */
     void nextStep(boolean take) {
         if (step < 0) return;
-        ControlsLearner.Step st = ControlsLearner.STEPS[step];
+        ControlsLearner.Step st = current();
         if (take && (found == null || !learner.held(driving.radioState())) || !take && !st.optional()) return; // R4-4: held
         working = working.with(st.name(), take ? found : null);
-        step++;
+        step = step == STOP ? ControlsLearner.STEPS.length : step + 1;
         found = null;
         if (step >= ControlsLearner.STEPS.length) {
             step = -1;
@@ -213,12 +241,14 @@ final class RoverControlsDialog extends JDialog {
             prompt.setText(working.complete() ? "Ready. SAVE keeps it on this PC." : "LEARN: move each control as asked.");
             foundText.setText(" ");
         } else {
-            prompt.setText(ControlsLearner.STEPS[step].prompt());
+            prompt.setText(current().prompt());
             foundText.setText(found == null ? "Waiting ..." : "Found: " + ControlsLearner.words(found) + ". NEXT");
         }
         learn.setText(step < 0 && working.complete() ? "LEARN AGAIN" : "LEARN");
         next.setEnabled(step >= 0 && found != null && learner.held(driving.radioState()));
-        skip.setEnabled(step >= 0 && ControlsLearner.STEPS[step].optional());
+        skip.setEnabled(step >= 0 && current().optional());
+        learnStop.setEnabled(step < 0);
+        stopRow.setText("STOP: " + ControlsLearner.words(working.stop()));
         String unsafe = unsafeToSave();
         save.setEnabled(step < 0 && unsafe == null);
         if (step < 0 && unsafe != null) foundText.setText(unsafe);
