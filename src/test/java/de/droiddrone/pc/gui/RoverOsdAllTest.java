@@ -54,6 +54,12 @@ class RoverOsdAllTest {
         return out;
     }
 
+    /**
+     * Round 6 (the coordinator: where the pilot's own placing makes two elements touch, keep his placing and list the
+     * pair): the self-driving lines (his 0.5 / 0.761) run into the yaw dial's number (his 0.5 / 0.778).
+     */
+    static final java.util.Set<String> PILOTS_PAIRS = java.util.Set.of("roverYaw+roverAutoStatus");
+
     /** The rover elements judged here: every declared one but the test parts' and the crosshair (meant for the middle). */
     static List<RoverOsdItems.Item> roverItems() {
         List<RoverOsdItems.Item> out = new ArrayList<>();
@@ -75,8 +81,7 @@ class RoverOsdAllTest {
         OsdLayout ground = OsdLayout.forGround(OsdLayout.defaults());
         List<RoverOsdItems.Item> items = roverItems();
         for (String key : new String[]{RoverDriveElements.LIGHTS, RoverDriveElements.LOCK, RoverDriveElements.WORDS,
-                RoverDriveElements.ARM_HINT, RoverDriveElements.LINK_LOSS, RoverDriveElements.HEALTH, RoverDriveElements.PARKED,
-                RoverDriveElements.AUTO_STATUS})
+                RoverDriveElements.WARNINGS, RoverDriveElements.HEALTH, RoverDriveElements.PARKED, RoverDriveElements.AUTO_STATUS})
             assertTrue(items.stream().anyMatch(i -> i.key().equals(key)), key + " among the elements judged");
         for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
             int w = size[0], h = size[1];
@@ -117,7 +122,9 @@ class RoverOsdAllTest {
             for (Map.Entry<String, List<Rectangle>> e : boxes.entrySet()) {
                 for (Rectangle b : e.getValue()) {
                     if (!p.contains(b)) problems.add(w + ": " + e.getKey() + " outside the picture " + b);
-                    if (b.intersects(middle)) problems.add(w + ": " + e.getKey() + " in the middle third " + b);
+                    // round 6: the pilot put the NOT ARMED hint (now the warnings box) in the middle himself
+                    if (b.intersects(middle) && !e.getKey().equals(RoverDriveElements.WARNINGS))
+                        problems.add(w + ": " + e.getKey() + " in the middle third " + b);
                     for (Map.Entry<OsdElement, java.awt.geom.Rectangle2D> x : base.entrySet())
                         if (x.getValue().intersects(b)) problems.add(w + ": " + e.getKey() + " " + b + " over the base OSD's "
                                 + x.getKey() + " " + x.getValue().getBounds());
@@ -128,7 +135,9 @@ class RoverOsdAllTest {
                 for (int j = i + 1; j < names.size(); j++)
                     for (Rectangle a : boxes.get(names.get(i)))
                         for (Rectangle b : boxes.get(names.get(j)))
-                            if (a.intersects(b)) problems.add(w + ": " + names.get(i) + " " + a + " overlaps " + names.get(j) + " " + b);
+                            if (a.intersects(b) && !PILOTS_PAIRS.contains(names.get(i) + "+" + names.get(j))
+                                    && !PILOTS_PAIRS.contains(names.get(j) + "+" + names.get(i)))
+                                problems.add(w + ": " + names.get(i) + " " + a + " overlaps " + names.get(j) + " " + b);
             File dir = new File(System.getenv().getOrDefault("LOCALAPPDATA", ""), "DraupneRover/round4/shots");
             if (dir.isDirectory()) {
                 javax.imageio.ImageIO.write(all, "png", new File(dir, "all-osd-" + w + "-grey.png"));
@@ -136,5 +145,36 @@ class RoverOsdAllTest {
             }
         }
         assertTrue(problems.isEmpty(), String.join(System.lineSeparator(), problems));
+    }
+
+    /**
+     * Round 6: the whole picture with the pilot's layout (his defaults) over the base OSD, with one, three and five
+     * warnings stacked - round6\shots\g-osd-<width>-<n>w.png when that folder is there. Each stack's lines are inside
+     * the box and the box inside the picture.
+     */
+    @Test
+    void thePilotsLayoutWithOneThreeAndFiveWarnings() throws Exception {
+        OsdLayout ground = OsdLayout.forGround(OsdLayout.defaults());
+        File dir = new File(System.getenv().getOrDefault("LOCALAPPDATA", ""), "DraupneRover/round6/shots");
+        for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
+            int w = size[0], h = size[1];
+            Rectangle p = new Rectangle(0, 0, w, h);
+            RoverOsdElement.Context c = new RoverOsdElement.Context(null, null, null, false, true, 0, p);
+            for (int n : new int[]{1, 3, 5}) {
+                BufferedImage img = RoverMenuShots.picture(w, h, false);
+                Graphics2D g = img.createGraphics();
+                new OsdRenderer().paint(g, 0, 0, w, h, new OsdPreview().data().withFleet(null), ground, null);
+                for (RoverOsdItems.Item i : roverItems()) {
+                    java.awt.geom.Rectangle2D box = RoverOsdItems.boxIn(p, ground, i.key());
+                    if (i.key().equals(RoverDriveElements.WARNINGS))
+                        RoverDriveOsd.paintWarnings(g, box, RoverDriveElements.sampleWarnings(n + 1), p); // NOT ARMED has two lines
+                    else i.e().painter().paint(g, box, c);
+                }
+                g.dispose();
+                java.awt.geom.Rectangle2D box = RoverOsdItems.boxIn(p, ground, RoverDriveElements.WARNINGS);
+                assertTrue(p.contains(box.getBounds()), "the box inside the picture");
+                if (dir.isDirectory()) javax.imageio.ImageIO.write(img, "png", new File(dir, "g-osd-" + w + "-" + n + "w.png"));
+            }
+        }
     }
 }

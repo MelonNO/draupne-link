@@ -199,7 +199,7 @@ class RoverDrivingTest {
         RoverWire.State s = DriveInputTest.state(false, false);
         driving.drive().onRoverState(s);
         driving.poll(null, null);
-        pads.state = PadState.rest().press(PadState.A, true);
+        pads.state = PadState.rest().press(PadState.Y, true); // round 5: Y is the lights
         now += 4;
         driving.poll(null, null);
         assertEquals(1, port.sets.size());

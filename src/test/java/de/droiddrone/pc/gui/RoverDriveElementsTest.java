@@ -20,10 +20,10 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class RoverDriveElementsTest {
     static final List<String> KEYS = List.of(RoverDriveElements.LIGHTS, RoverDriveElements.LOCK, RoverDriveElements.WORDS,
-            RoverDriveElements.LINK_LOSS, RoverDriveElements.ARM_HINT, RoverDriveElements.HEALTH, RoverDriveElements.PARKED,
+            RoverDriveElements.WARNINGS, RoverDriveElements.HEALTH, RoverDriveElements.PARKED,
             RoverDriveElements.AUTO_STATUS);
-    static final List<String> ALWAYS_ON = List.of(RoverDriveElements.LOCK, RoverDriveElements.WORDS, RoverDriveElements.LINK_LOSS,
-            RoverDriveElements.ARM_HINT, RoverDriveElements.HEALTH, RoverDriveElements.AUTO_STATUS);
+    static final List<String> ALWAYS_ON = List.of(RoverDriveElements.LOCK, RoverDriveElements.WORDS, RoverDriveElements.WARNINGS,
+            RoverDriveElements.HEALTH, RoverDriveElements.AUTO_STATUS);
 
     static RoverOsdItems.Item item(String key) {
         RoverOsdItems.Item i = RoverOsdItems.find(key);
@@ -36,10 +36,16 @@ class RoverDriveElementsTest {
         OsdLayout l = OsdLayout.forGround(OsdLayout.defaults());
         for (Rectangle p : new Rectangle[]{new Rectangle(0, 0, 1280, 720), new Rectangle(0, 0, 1920, 1080), new Rectangle(40, 30, 1000, 560)}) {
             assertEquals(RoverDriveElements.lightsBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.LIGHTS));
-            assertEquals(RoverDriveElements.lockBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.LOCK));
-            assertEquals(RoverDriveElements.wordsBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.WORDS));
-            assertEquals(RoverDriveElements.armHintBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.ARM_HINT));
+            assertEquals(RoverDriveElements.healthBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.HEALTH));
         }
+        // round 6 (the pilot: "use the current OSD layout as the standard"): his places are the defaults
+        assertEquals(0.55938, OsdLayout.defaultPlacement(item(RoverDriveElements.LOCK)).x(), 1e-9);
+        assertEquals(0.14444, OsdLayout.defaultPlacement(item(RoverDriveElements.LOCK)).y(), 1e-9);
+        assertEquals(0.98750, OsdLayout.defaultPlacement(item(RoverDriveElements.WORDS)).x(), 1e-9);
+        assertEquals(0.50000, OsdLayout.defaultPlacement(item(RoverDriveElements.AUTO_STATUS)).x(), 1e-9);
+        assertEquals(RoverDriveElements.WARNINGS_X, OsdLayout.defaultPlacement(item(RoverDriveElements.WARNINGS)).x(), 1e-9,
+                "the warnings box where he put the NOT ARMED hint");
+        assertEquals(RoverDriveElements.WARNINGS_Y, OsdLayout.defaultPlacement(item(RoverDriveElements.WARNINGS)).y(), 1e-9);
     }
 
     @Test
@@ -105,8 +111,7 @@ class RoverDriveElementsTest {
                 .with(item(RoverDriveElements.LOCK), new OsdLayout.Placement(true, 0.05, 0.62))
                 .with(item(RoverDriveElements.LIGHTS), new OsdLayout.Placement(true, 0.5, 0.05))
                 .with(item(RoverDriveElements.WORDS), new OsdLayout.Placement(true, 0.03, 0.05))
-                .with(item(RoverDriveElements.ARM_HINT), new OsdLayout.Placement(true, 0.97, 0.2))
-                .with(item(RoverDriveElements.LINK_LOSS), new OsdLayout.Placement(true, 0.5, 0.86));
+                .with(item(RoverDriveElements.WARNINGS), new OsdLayout.Placement(true, 0.5, 0.86));
         for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
             BufferedImage img = RoverMenuShots.picture(size[0], size[1], true);
             Graphics2D g = img.createGraphics();

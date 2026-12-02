@@ -6,9 +6,10 @@ import java.util.Map;
 /**
  * Round 4: which pad button does what - one table. Menu (arm / disarm, held) and View (LOCK held, cancel the
  * self-driving with a tap) are DriveInput's ladder, the sticks and triggers PadMapper's; everything pressed once is here.
- * The pilot's table (2 Dec 18:15): D-pad left / right the throttle limit down / up, D-pad up the camera forward, D-pad
- * down the camera back; left-stick click MANUAL / SPEED; Y PHOTO; right-stick click REC on / off; A lights, X front
- * diff, B rear diff. No button does two things.
+ * The pilot's table (round 5, 2 Dec 22:05): D-pad left / right the throttle limit down / up, D-pad up the camera
+ * forward, D-pad down the camera back; left-stick click MANUAL / SPEED; A TRACK (lock onto the picture's centre, again:
+ * let go); right-stick click autofocus at the picture's centre; Y lights, X front diff, B rear diff. No photo and no
+ * record button. No button does two things.
  */
 public final class PadButtons {
     private PadButtons() {
@@ -17,7 +18,7 @@ public final class PadButtons {
     /** What a button pressed once does. */
     public enum Act {
         THROTTLE_DOWN("throttle limit down"), THROTTLE_UP("throttle limit up"), CAM_FORWARD("camera forward"),
-        CAM_BACK("camera back"), DRIVE_MODE("MANUAL / SPEED"), PHOTO("photo"), REC("REC on / off"), LIGHTS("lights"),
+        CAM_BACK("camera back"), DRIVE_MODE("MANUAL / SPEED"), TRACK("track"), AUTOFOCUS("autofocus"), LIGHTS("lights"),
         FRONT_DIFF("front diff"), REAR_DIFF("rear diff");
 
         public final String words;
@@ -30,8 +31,8 @@ public final class PadButtons {
     private static final Map<Act, Integer> TABLE = new EnumMap<>(Map.of(
             Act.THROTTLE_DOWN, PadState.DPAD_LEFT, Act.THROTTLE_UP, PadState.DPAD_RIGHT,
             Act.CAM_FORWARD, PadState.DPAD_UP, Act.CAM_BACK, PadState.DPAD_DOWN,
-            Act.DRIVE_MODE, PadState.LEFT_THUMB, Act.PHOTO, PadState.Y, Act.REC, PadState.RIGHT_THUMB,
-            Act.LIGHTS, PadState.A, Act.FRONT_DIFF, PadState.X, Act.REAR_DIFF, PadState.B));
+            Act.DRIVE_MODE, PadState.LEFT_THUMB, Act.TRACK, PadState.A, Act.AUTOFOCUS, PadState.RIGHT_THUMB,
+            Act.LIGHTS, PadState.Y, Act.FRONT_DIFF, PadState.X, Act.REAR_DIFF, PadState.B));
 
     /** The button (PadState's number) that does this. */
     public static int button(Act a) {
