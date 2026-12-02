@@ -346,7 +346,7 @@ public final class RoverSticks {
     }
 
     /** SPEED: the stick's share (percent) that asks the hand limit at full travel; 100 with no limit; 0 while the top speed is unknown. */
-    int acroPct() {
+    public int acroPct() {
         int hand = handLimitX10.getAsInt();
         if (hand <= 0) return 100;
         double top = acroTopMs.getAsDouble();
