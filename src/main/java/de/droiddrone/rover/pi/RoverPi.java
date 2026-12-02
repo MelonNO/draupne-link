@@ -1246,7 +1246,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         return Math.max(0, Math.min(30, top));
     }
     static final int CMD_DO_CHANGE_SPEED_ = 178;
-    private long speedWrittenAt, driveWaitWrittenAt;
+    private long speedWrittenAt, driveWaitWrittenAt, speedReadAt;
+    /** WP_SPEED and RTL_SPEED are read again this often (a change by another ground station is announced; others not). */
+    static final long SPEED_READ_MS = 5000;
     /** The drive-back script's wait (only there when the script runs on the Pixhawk). */
     static final String DRV_WAIT = "DRV_WAIT";
     private int selfModeSeen = -1, limitSentX10 = -1;
@@ -1266,6 +1268,11 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
         fc.requestParam(WP_SPEED);
         fc.requestParam(RTL_SPEED);
+        if (now - speedReadAt >= SPEED_READ_MS) { // read again now and then: changed behind the Pi's back without a word
+            speedReadAt = now;
+            fc.refreshParam(WP_SPEED);
+            fc.refreshParam(RTL_SPEED);
+        }
         float want = (float) drive.autoCruiseMs();
         Float wp = fc.param(WP_SPEED), rtl = fc.param(RTL_SPEED);
         if (!lock.locked() && now - speedWrittenAt >= 2000 && wp != null && rtl != null) {

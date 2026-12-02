@@ -353,6 +353,13 @@ public final class FcLink implements FcPort, AutoCloseable {
         }
     }
 
+    /** Asks the Pixhawk for a parameter now even when it was read (a value changed behind the Pi's back, unannounced). */
+    public void refreshParam(String name) {
+        if (name == null || name.isEmpty() || name.length() > 16 || fcSysId <= 0) return;
+        paramsWanted.add(name);
+        askParam(name);
+    }
+
     /**
      * PARAM_SET of a float parameter (MAV_PARAM_TYPE_REAL32) through the lock; the Pixhawk's PARAM_VALUE answer updates
      * {@link #param}. False: refused by the lock, or not written.
