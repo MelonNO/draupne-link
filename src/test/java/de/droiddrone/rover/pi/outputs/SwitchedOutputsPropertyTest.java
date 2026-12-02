@@ -61,24 +61,37 @@ class SwitchedOutputsPropertyTest {
     private static RoverOutputsSim oneRun(long seed) {
         Random r = new Random(seed);
         int hz = 20 + r.nextInt(31);
-        OutputsConfig cfg = OutputsConfig.defaults();
-        if (r.nextInt(3) == 0) cfg.idleUs = 1000;
+        OutputsConfig cfg = r.nextInt(3) == 0 ? OutputsConfig.defaults() : PressLeadTest.withThrottleReadBack();
+        if (r.nextInt(3) == 0) cfg.idleUs = 0;
         RoverOutputsSim s = new RoverOutputsSim(cfg, hz, seed);
+        // rest value 0 on a Pixhawk that keeps the last override (as measured) jams the script: still safe, never right
+        if (cfg.idleUs == 0) s.releaseKeepsLast = r.nextBoolean();
         s.frameJitterMs = r.nextInt(6);
         s.servoDelayMs = 20 + r.nextInt(200);
         s.servoPeriodMs = 200 + r.nextInt(101);
         s.scriptPeriodMs = r.nextInt(4) == 0 ? 50 + r.nextInt(51) : 5 + r.nextInt(16);
         s.linkDelayMs = 1 + r.nextInt(30);
         boolean linkTrouble = r.nextBoolean();
+        s.auxBeforeGate = r.nextBoolean();
+        s.throttleSlewUsPerMs = 0.6 + r.nextDouble();
         int[] working = new int[AUX_COUNT];
         s.runFor(1500 + r.nextInt(1500));
         long end = s.t + 30_000;
         while (s.t < end) {
             int what = r.nextInt(100);
             int ch = RoverOutputsSim.TOGGLED_CH[r.nextInt(3)];
-            if (what < 45) {
+            if (what < 35) {
                 int item = r.nextInt(AUX_COUNT);
                 if (s.request(item, r.nextInt(2)) == RESULT_WORKING) working[item]++;
+            } else if (what < 41) {
+                int item = r.nextInt(AUX_COUNT), want = r.nextInt(2); // the session thread's race, inside a frame
+                s.betweenGateAndAux = () -> {
+                    if (s.request(item, want) == RESULT_WORKING) working[item]++;
+                };
+            } else if (what < 47) {
+                int k = r.nextInt(3);
+                s.pilotThrottleUs = k == 0 ? 1500 : 1000 + r.nextInt(1001);
+                if (r.nextInt(6) == 0) s.throttleOutputHeld = r.nextBoolean() ? 0 : 1300 + r.nextInt(400);
             } else if (what < 53) {
                 s.locked = !s.locked && r.nextInt(3) == 0;
             } else if (what < 60) {
@@ -105,21 +118,25 @@ class SwitchedOutputsPropertyTest {
         s.locked = false;
         s.fcLinked = true;
         s.reportsOn = true;
+        s.betweenGateAndAux = null;
         java.util.Arrays.fill(s.reportOverride, 0);
         s.runFor(12_000);
         check(s, working, linkTrouble);
+        PressLeadTest.assertNoPressUnderThrottle(s, OutputsConfig.defaults().pressLeadMs);
         return s;
     }
 
     private static void check(RoverOutputsSim s, int[] working, boolean linkTrouble) {
         long bound = PRESS_MS + s.maxFrameGapMs;
+        // the Pixhawk sees the rest value (not a jammed 1900 left behind by a release it ignores)
+        boolean restSeen = s.idleUs != 0 || !s.releaseKeepsLast;
         for (int item = 0; item < AUX_COUNT; item++) {
             if (item == LIGHTS) continue;
             int ch = s.so.config().outputs[item].rcChannel;
             // never held up longer than one press (first high frame to the release frame)
             assertTrue(s.maxPiHighMs[ch] <= bound, "channel " + ch + " sent high " + s.maxPiHighMs[ch] + " ms > " + bound);
-            if (!linkTrouble) assertTrue(s.maxHighMs[ch] <= bound, "channel " + ch + " high at the Pixhawk " + s.maxHighMs[ch] + " ms");
-            assertEquals(s.idleUs, s.rcIn[ch], "released at the end");
+            if (!linkTrouble && restSeen) assertTrue(s.maxHighMs[ch] <= bound, "channel " + ch + " high at the Pixhawk " + s.maxHighMs[ch] + " ms");
+            if (restSeen) assertEquals(s.idleUs, s.rcIn[ch], "at rest at the end");
 
             // jobs: from one first press to the next; at most two presses and at most one real flip each
             List<Long> starts = new ArrayList<>();
@@ -152,7 +169,7 @@ class SwitchedOutputsPropertyTest {
         }
         assertFalse(s.so.busy());
         assertTrue(s.so.result(LIGHTS) != RESULT_WORKING);
-        if (!linkTrouble) assertEquals(0, s.simultaneousHigh, "two channels up at the Pixhawk at once");
+        if (!linkTrouble && restSeen) assertEquals(0, s.simultaneousHigh, "two channels up at the Pixhawk at once");
 
         // per frame: never two channels sent high; throttle never free while one is sent high or right after a flip
         for (int i = 0; i < s.frames.size(); i++) {

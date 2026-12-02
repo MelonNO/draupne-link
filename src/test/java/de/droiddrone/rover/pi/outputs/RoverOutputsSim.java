@@ -26,6 +26,20 @@ final class RoverOutputsSim {
 
     // ---- knobs
     final int idleUs;
+    /** What the pilot's throttle stick asks for: sent while the gate allows, else 1500. */
+    int pilotThrottleUs = 1500;
+    /** Build the frame asking the aux channels before the gate (the frame builder may do either). */
+    boolean auxBeforeGate;
+    /** Runs once inside the next frame, between the gate's answer and the aux channels (the session thread's race). */
+    Runnable betweenGateAndAux;
+    /** The Pixhawk drives its throttle output itself (a mode with its own speed control): > 0 = held there. */
+    int throttleOutputHeld;
+    /** MOT_SLEWRATE: how fast the throttle output follows RC, us per ms. */
+    double throttleSlewUsPerMs = 1.0;
+    static final int THROTTLE_OUT = 2;
+    private double throttleOut = 1500;
+    /** Per frame: the throttle output (output 2) at the Pixhawk when the frame was built. */
+    final List<Integer> frameThrottleOut = new ArrayList<>();
     /** True (as measured): a 0 leaves the channel at its last override. False: a 0 makes it read 0. */
     boolean releaseKeepsLast = true;
     int frameIntervalMs;
@@ -98,6 +112,8 @@ final class RoverOutputsSim {
         this.idleUs = cfg.idleUs;
         this.rnd = new Random(seed);
         for (int ch : TOGGLED_CH) output[ch] = MIN;
+        output[1] = 1500;
+        output[THROTTLE_OUT] = 1500;
         for (int ch = 0; ch <= MAX_CH; ch++) {
             scriptArmed[ch] = true;
             scriptHighSince[ch] = -1;
@@ -190,6 +206,10 @@ final class RoverOutputsSim {
         }
         // the script
         if (t % scriptPeriodMs == 0) script();
+        // the throttle output slews to RC2 (or to what the Pixhawk itself wants)
+        double target = throttleOutputHeld > 0 ? throttleOutputHeld : rcIn[THROTTLE] != 0 ? rcIn[THROTTLE] : throttleOut;
+        throttleOut = target > throttleOut ? Math.min(target, throttleOut + throttleSlewUsPerMs) : Math.max(target, throttleOut - throttleSlewUsPerMs);
+        output[THROTTLE_OUT] = (int) Math.round(throttleOut);
         // lights pass-through
         if (rcIn[5] != 0) output[5] = rcIn[5];
         // the Pixhawk reports
@@ -202,13 +222,22 @@ final class RoverOutputsSim {
         // the Pi builds a frame
         if (framesOn && t >= nextFrameMs) {
             so.onConditions(speedMs, armed, locked, fcLinked, t);
-            boolean allowed = lock.throttleAllowed(t);
+            boolean allowed = auxBeforeGate || lock.throttleAllowed(t);
+            if (betweenGateAndAux != null) {
+                Runnable r = betweenGateAndAux;
+                betweenGateAndAux = null;
+                r.run();
+            }
             int[] f = new int[MAX_CH + 1];
+            for (int ch = 1; ch <= MAX_CH; ch++) if (ch != STEERING && ch != THROTTLE) f[ch] = so.channelUs(ch, t);
+            if (auxBeforeGate) allowed = lock.throttleAllowed(t);
+            f[STEERING] = 1500;
+            f[THROTTLE] = allowed ? pilotThrottleUs : 1500;
+            so.onThrottleSent(f[THROTTLE], t);
+            frameThrottleOut.add(output[THROTTLE_OUT]);
             long[] wire = new long[MAX_CH + 1];
             wire[0] = t + linkDelayMs;
             for (int ch = 1; ch <= MAX_CH; ch++) {
-                if (ch == STEERING || ch == THROTTLE) f[ch] = 1500;
-                else f[ch] = so.channelUs(ch, t);
                 wire[ch] = f[ch];
                 if (f[ch] > 1600) {
                     if (piHighSince[ch] < 0) piHighSince[ch] = t;
