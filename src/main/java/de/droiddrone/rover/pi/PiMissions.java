@@ -260,6 +260,9 @@ final class PiMissions {
             if (got < 0) return;
             s = new int[]{MissionBlock.RECEIVING, got};
         }
+        // a route's DONE only once the tick has taken it as read back (routeVerified): the upload ends on the Pixhawk's
+        // thread, and a repeated part said it in the gap before - the PC's START 0.1 s later was refused (round 4, DEMO)
+        if (s[0] == MissionUpload.DONE && blockSpeed.containsKey(block)) return;
         String reason = uploads.reason(block);
         if ((block != saidBlock || s[0] != saidState) && (s[0] == MissionUpload.DONE || s[0] == MissionUpload.FAILED)) {
             RoverPi.logLine("route " + block + ": " + (s[0] == MissionUpload.DONE ? "on the Pixhawk, read back" : "FAILED - " + reason));
@@ -333,7 +336,12 @@ final class PiMissions {
             case msg_mission_ack.MAVLINK_MSG_ID_MISSION_ACK -> {
                 msg_mission_ack a = new msg_mission_ack(p);
                 if (a.mission_type == t && a.target_system == FcLink.GCS_SYSID) {
-                    if (t == MissionUpload.TYPE_MISSION && a.type == MissionUpload.ACK_ACCEPTED) ackedId = a.opaque_id;
+                    if (t == MissionUpload.TYPE_MISSION && a.type == MissionUpload.ACK_ACCEPTED) {
+                        ackedId = a.opaque_id;
+                        // the Pixhawk holds this route now: MISSION_CURRENT (once a second) still named the old one, and a
+                        // START within that second was refused (a second, other route; round 4, DEMO)
+                        currentId = a.opaque_id;
+                    }
                     u.onAck(a.type, now);
                 }
             }
