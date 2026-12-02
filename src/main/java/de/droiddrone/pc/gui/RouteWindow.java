@@ -175,7 +175,33 @@ final class RouteWindow extends JDialog {
         setLocationRelativeTo(owner);
     }
 
+    /**
+     * Rover round 2: while a rover is flown here the map's route is the rover's - shown in its own box (RoverAutoRoutes:
+     * no heights, no terrain, a speed capped at its self-driving limit, START / PAUSE / CONTINUE), never this window's.
+     */
+    interface RoverRoutes {
+        /** A rover is flown from here. */
+        boolean active();
+
+        /** The route drawn or edited (null: cleared): the rover's box shows it. */
+        void show(Route r);
+    }
+
+    private RoverRoutes rover;
+
+    void setRover(RoverRoutes r) {
+        rover = r;
+    }
+
+    private boolean roverRoute() {
+        return rover != null && rover.active();
+    }
+
     void open() {
+        if (roverRoute()) { // rover round 2: the rover's own box
+            rover.show(route);
+            return;
+        }
         refreshButtons();
         if (!isVisible()) setVisible(true);
         toFront();
@@ -198,6 +224,16 @@ final class RouteWindow extends JDialog {
     private boolean autoGo;
 
     void setRoute(Route r) {
+        if (roverRoute()) { // rover round 2: drawn for the rover - no terrain plan, no heights
+            autoGo = false;
+            route = r;
+            plan = null;
+            mission = null;
+            planSerial++;
+            map.setRoute(r, null);
+            rover.show(r);
+            return;
+        }
         autoGo = false;
         route = r;
         plan = null;
@@ -215,6 +251,15 @@ final class RouteWindow extends JDialog {
     }
 
     private void edited() {
+        if (roverRoute()) { // rover round 2: the rover's box follows the edit
+            autoGo = false;
+            plan = null;
+            mission = null;
+            planSerial++;
+            map.setRoute(route, null);
+            rover.show(route);
+            return;
+        }
         autoGo = false; // the pilot's own edit: no GO by itself
         settings.setRoute(route);
         mission = null;

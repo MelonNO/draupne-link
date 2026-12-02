@@ -114,6 +114,7 @@ final class MapWindow extends JFrame {
             if (main != null) routeWindow.setReturnPlan(main.fleetOps::returnForFlown, main.fleetOps::flownReturnOnDrone); // RT-9 / FD-6
             if (main != null) routeWindow.setOnGo(main::guidedSuperseded); // G4 (review 2026-11-25): its guided point goes
             if (main != null) routeWindow.setLog(main::logLine); // D11 (review 2026-11-25): FLY HERE stopped by a close, said
+            if (main != null) routeWindow.setRover(main.roverAuto.routes()); // rover round 2: a rover's route, its own box
         }
         return routeWindow;
     }

@@ -21,6 +21,13 @@ final class GuidedPoint {
     static final long SETTLE_MS = 3000;
 
     static final String ITEM = "GUIDED POINT HERE";
+    /** Rover round 2: a rover's GUIDED POINT is click-to-go - the approval box first (RoverAutoStrip.goHere). */
+    static final String ROVER_ITEM = "GO HERE";
+
+    /** Rover round 2: a rover's name (Rover..., Names.Kind.ROVER): its point is GO HERE, no height. */
+    static boolean isRover(String name) {
+        return name != null && de.droiddrone.pc.Names.kindOf(name) == de.droiddrone.pc.Names.Kind.ROVER;
+    }
 
     /** The point sent: where, how high over home, when (MonoClock ms). */
     record Point(double lat, double lon, double heightM, long sentAt) {
@@ -218,6 +225,7 @@ final class GuidedPoint {
 
     /** The right-click's GUIDED POINT HERE for this drone, with the height kept (NaN: asked at the press): "...: B @ 40 M". */
     static String hereItem(String drone, double heightM) {
+        if (isRover(drone)) return ROVER_ITEM + ": " + drone; // rover round 2: click-to-go, no height
         return ITEM + ": " + drone + (Double.isNaN(heightM) ? "" : " @ " + Math.round(heightM) + " M");
     }
 
