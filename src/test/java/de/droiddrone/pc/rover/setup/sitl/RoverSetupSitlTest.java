@@ -4,6 +4,8 @@ import de.droiddrone.pc.rover.setup.RoverBoards;
 import de.droiddrone.pc.rover.setup.RoverOutputs;
 import de.droiddrone.pc.rover.setup.RoverPlan;
 import de.droiddrone.pc.rover.setup.RoverSetupWriter;
+import de.droiddrone.pc.rover.setup.MavFtp;
+import de.droiddrone.pc.rover.setup.SwitchScript;
 import de.droiddrone.pc.setup.ardu.ArduNames;
 import de.droiddrone.pc.setup.ardu.ArduPlan;
 import de.droiddrone.pc.sitl.RoverSitl;
@@ -56,10 +58,15 @@ class RoverSetupSitlTest {
      * on Windows, and RoverSitl refuses a port in use.
      */
     static RoverSitl start(List<String> defaults) throws Exception {
+        return start(defaults, Map.of());
+    }
+
+    /** As above, with Lua scripts in its scripts folder (RoverSitl empties it at every start). */
+    static RoverSitl start(List<String> defaults, Map<String, String> lua) throws Exception {
         if (!de.droiddrone.testing.Waits.until(() -> !answers(RoverSitl.consolePort(INSTANCE)), 20_000)) {
             throw new java.io.IOException("instance " + INSTANCE + " still in use");
         }
-        return RoverSitl.start(INSTANCE, defaults);
+        return RoverSitl.start(INSTANCE, defaults, 1.0, List.of(), lua);
     }
 
     private static boolean answers(int tcp) {
@@ -153,5 +160,79 @@ class RoverSetupSitlTest {
         // planned again: only what waits for the restart
         List<ArduPlan.Change> again = RoverPlan.plan(c, after);
         assertEquals(RoverBoards.NET_ADDRESS, again.stream().map(ArduPlan.Change::name).toList());
+    }
+
+    /** A stand-in for an older switch script (not anybody's real one): it holds the front diff's output at 1500. */
+    static final String FIGHTING = "function update()\n  SRV_Channels:set_output_pwm(94, 1500)\n  return update, 20\nend\nreturn update, 100\n";
+
+    /**
+     * The switch script proven on ArduRover: the simulator's wiring (front diff on 9, rear diff 4, gear 6) with
+     * scripting on and an older script on the card holding output 9 at 1500; the setup's install by MAVLink FTP sets
+     * that one aside and starts ours; then pulses as the Pi sends them (1900 for 200 ms, then 1000) flip each output
+     * between its ends, and nothing fights it.
+     */
+    @Test
+    void theSwitchScriptTogglesTheOutputsOnArduRover() throws Exception {
+        RoverOutputs o = RoverOutputs.SIMULATOR;
+        sitl = start(List.of("SCR_ENABLE 1", "SERVO" + o.frontDiff() + "_FUNCTION 94", "SERVO" + o.rearDiff() + "_FUNCTION 95",
+                "SERVO" + o.gear() + "_FUNCTION 96", "SERVO" + o.lights() + "_FUNCTION 55"), Map.of("toggle_old.lua", FIGHTING));
+        int[] out = new int[17];
+        sitl.fc.onPacket(p -> {
+            if (p.msgid != com.MAVLink.common.msg_servo_output_raw.MAVLINK_MSG_ID_SERVO_OUTPUT_RAW) return;
+            com.MAVLink.common.msg_servo_output_raw r = new com.MAVLink.common.msg_servo_output_raw(p);
+            if (r.port != 0) return;
+            int[] v = {0, r.servo1_raw, r.servo2_raw, r.servo3_raw, r.servo4_raw, r.servo5_raw, r.servo6_raw, r.servo7_raw, r.servo8_raw,
+                    r.servo9_raw, r.servo10_raw, r.servo11_raw, r.servo12_raw, r.servo13_raw, r.servo14_raw, r.servo15_raw, r.servo16_raw};
+            synchronized (out) {
+                System.arraycopy(v, 0, out, 0, v.length);
+            }
+        });
+        sitl.fc.stream(36, 20);
+        java.util.function.IntUnaryOperator at = n -> {
+            synchronized (out) {
+                return out[n];
+            }
+        };
+        assertTrue(de.droiddrone.testing.Waits.until(() -> at.applyAsInt(o.frontDiff()) == 1500, 30_000),
+                "the older script holds output 9 at 1500: " + at.applyAsInt(o.frontDiff()));
+
+        MavFtp ftp = new MavFtp(sitl.fc);
+        SwitchScript.Plan plan = SwitchScript.plan(ftp);
+        assertEquals(SwitchScript.SIM_DIR, plan.dir(), "the simulator's own folder");
+        assertEquals(List.of("toggle_old.lua"), plan.setAside());
+        List<String> log = new ArrayList<>();
+        SwitchScript.Result r = SwitchScript.install(sitl.fc, ftp, plan, backups, log::add, 10_000);
+        assertTrue(r.ok(), r.failure() + " " + log);
+        assertTrue(r.ready(), "ArduRover ran it: " + log);
+        assertEquals(FIGHTING, java.nio.file.Files.readString(r.saved().get(0)));
+        assertNull(ftp.read(SwitchScript.SIM_DIR + "/toggle_old.lua"), "off the card");
+        assertArrayEquals(SwitchScript.content(), ftp.read(SwitchScript.SIM_DIR + "/" + SwitchScript.NAME));
+        for (int n : new int[]{o.frontDiff(), o.rearDiff(), o.gear()}) {
+            assertTrue(de.droiddrone.testing.Waits.until(() -> at.applyAsInt(n) == RoverPlan.SWITCH_OFF_US, 5000), "output " + n + " off: " + at.applyAsInt(n));
+        }
+        int[][] presses = {{RoverPlan.RC_FRONT_DIFF, o.frontDiff()}, {RoverPlan.RC_REAR_DIFF, o.rearDiff()}, {RoverPlan.RC_GEAR, o.gear()},
+                {RoverPlan.RC_FRONT_DIFF, o.frontDiff()}};
+        int[] want = {RoverPlan.SWITCH_ON_US, RoverPlan.SWITCH_ON_US, RoverPlan.SWITCH_ON_US, RoverPlan.SWITCH_OFF_US};
+        for (int i = 0; i < presses.length; i++) {
+            int rc = presses[i][0], output = presses[i][1], w = want[i];
+            pulse(rc);
+            assertTrue(de.droiddrone.testing.Waits.until(() -> at.applyAsInt(output) == w, 3000),
+                    "RC" + rc + " pulse: output " + output + " at " + w + ", reads " + at.applyAsInt(output));
+        }
+        Thread.sleep(1000);
+        assertEquals(RoverPlan.SWITCH_OFF_US, at.applyAsInt(o.frontDiff()), "nothing fights it any more");
+        assertEquals(RoverPlan.SWITCH_ON_US, at.applyAsInt(o.rearDiff()));
+        assertEquals(RoverPlan.SWITCH_ON_US, at.applyAsInt(o.gear()));
+    }
+
+    /** One press as the Pi makes it: the channel at 1900 for four frames at 20 a second, then six frames at rest (1000). */
+    private void pulse(int rc) throws Exception {
+        for (int f = 0; f < 10; f++) {
+            int[] ch = {65535, 65535, 1000, 1000, 65535, 1000, 65535, 65535};
+            if (f < 4) ch[rc - 1] = 1900;
+            sitl.fc.send(new com.MAVLink.common.msg_rc_channels_override(ch[0], ch[1], ch[2], ch[3], ch[4], ch[5], ch[6], ch[7],
+                    (short) sitl.fc.fcSysId(), (short) 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 190, true).pack());
+            Thread.sleep(50);
+        }
     }
 }
