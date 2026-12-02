@@ -105,7 +105,7 @@ class TourRoverSpotsTest {
         return img;
     }
 
-    /** Each OSD step's notice over the picture, lit where it points: k-tour-<step>-<width>.png in round3\shots. */
+    /** Each OSD step's notice over the picture, lit where it points: k-tour-<step>-<width>.png in round4\shots. */
     @Test
     void theNoticesDrawnOffscreen() throws Exception {
         java.io.File dir = new java.io.File(System.getenv().getOrDefault("LOCALAPPDATA", ""), "DraupneRover/round4/shots");
