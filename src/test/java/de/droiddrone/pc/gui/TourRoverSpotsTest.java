@@ -14,8 +14,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Round 3: the tour's rover steps light the OSD element that answers - the stand-in's place covers what RoverDriveOsd
- * draws there (LOCKED, the lights, the hold ring) at 1280x720 and 1920x1080; and the notices drawn offscreen over a
- * ground picture with that OSD, saved to %LOCALAPPDATA%\DraupneRover\round4\shots\k-tour-*.png when that folder is there.
+ * draws there (the warnings box, the lights, the hold ring) at 1280x720 and 1920x1080; and the notices drawn offscreen over a
+ * ground picture with that OSD, saved to %LOCALAPPDATA%\DraupneRover\round6\shots\k-tour-*.png when that folder is there.
  */
 class TourRoverSpotsTest {
     static RoverWire.State state(boolean locked, boolean frontDiff, boolean rearDiff) {
@@ -58,7 +58,11 @@ class TourRoverSpotsTest {
         for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
             int w = size[0], h = size[1];
             Rectangle pic = new Rectangle(0, 0, w, h);
-            // round 6: no LOCKED word any more (the lock is gone) - the tour's LOCKED spot is builder K's to retire
+            // round 6: the one warnings box (no LOCKED word any more: the lock is gone)
+            java.awt.geom.Rectangle2D wbox = warningsBox(pic);
+            double warnIn = inside(w, h, g -> RoverDriveOsd.paintWarnings(g, wbox, RoverDriveElements.sampleWarnings(8), pic),
+                    TourRover.spot(TourRover.Osd.WARNINGS, pic));
+            assertTrue(warnIn > 0.97, "a full stack of warnings inside WARNINGS at " + w + ": " + warnIn);
             double lightsIn = inside(w, h, g -> RoverDriveOsd.paintLights(g, pic, state(false, true, true), false, 0),
                     TourRover.spot(TourRover.Osd.LIGHTS, pic));
             assertTrue(lightsIn > 0.97, "the diff light and lamp inside LIGHTS at " + w + ": " + lightsIn);
@@ -95,19 +99,24 @@ class TourRoverSpotsTest {
         img.setRGB(0, 0, w, h, px, 0, w);
         Graphics2D g = img.createGraphics();
         Rectangle pic = new Rectangle(0, 0, w, h);
-        boolean locked = step == TourRover.S_UNLOCK;
-        RoverDriveOsd.paintLights(g, pic, state(locked, false, step == TourRover.S_SWITCHES), false, 0);
-        if (step == TourRover.S_ARM) RoverDriveOsd.paintHold(g, pic, new DriveInput.Hold("ARM", 0.6f));
-        if (step == TourRover.S_DISARM) RoverDriveOsd.paintHold(g, pic, new DriveInput.Hold("DISARM", 0.4f));
+        RoverDriveOsd.paintLights(g, pic, state(false, false, step == TourRover.S_SWITCHES), false, 0);
+        if (step == TourRover.S_ARM || step == TourRover.S_DISARM) { // the ring alone, at its element's place (round 6)
+            java.awt.geom.Rectangle2D at = RoverOsdItems.boxNow(pic, RoverDriveElements.LOCK), std = RoverDriveElements.lockBox(pic);
+            Graphics2D r = (Graphics2D) g.create();
+            if (at != null) r.translate(at.getX() - std.getX(), at.getY() - std.getY());
+            RoverDriveOsd.paintHold(r, pic, new DriveInput.Hold(step == TourRover.S_ARM ? "ARM" : "DISARM", 0.6f));
+            r.dispose();
+        }
+        if (step == TourRover.S_DRIVE) RoverDriveOsd.paintWarnings(g, warningsBox(pic), RoverDriveElements.sampleWarnings(2), pic);
         RoverInstruments.paint(g, pic, new RoverInstruments.Values(30, 45, 12, -8), de.droiddrone.pc.rover.cam.RoverCamView.tilt());
         g.dispose();
         return img;
     }
 
-    /** Each OSD step's notice over the picture, lit where it points: k-tour-<step>-<width>.png in round4\shots. */
+    /** Each OSD step's notice over the picture, lit where it points: k-tour-<step>-<width>.png in round6\shots. */
     @Test
     void theNoticesDrawnOffscreen() throws Exception {
-        java.io.File dir = new java.io.File(System.getenv().getOrDefault("LOCALAPPDATA", ""), "DraupneRover/round4/shots");
+        java.io.File dir = new java.io.File(System.getenv().getOrDefault("LOCALAPPDATA", ""), "DraupneRover/round6/shots");
         for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
             int w = size[0], h = size[1];
             for (TourRover.OsdStep st : TourRover.OSD_STEPS) {
@@ -141,6 +150,14 @@ class TourRoverSpotsTest {
                 }
             }
         }
+    }
+
+    /** The warnings box's place now (its element's), else its default (the pilot's place). */
+    static java.awt.geom.Rectangle2D warningsBox(Rectangle pic) {
+        java.awt.geom.Rectangle2D b = RoverOsdItems.boxNow(pic, RoverDriveElements.WARNINGS);
+        if (b != null) return b;
+        Rectangle r = TourRover.spot(TourRover.Osd.WARNINGS, pic);
+        return new java.awt.geom.Rectangle2D.Double(r.x, r.y, r.width, r.height);
     }
 
     static Rectangle union(Rectangle a, Rectangle b) {
