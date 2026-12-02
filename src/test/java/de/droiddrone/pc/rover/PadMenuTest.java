@@ -116,6 +116,7 @@ class PadMenuTest {
         RoverDriving d = new RoverDriving(port, new DriveInput(port, DriveInput.Layout.DEFAULT, () -> t[0], 9),
                 new GamepadInput(pads), () -> RoverDriving.Pick.AUTO, () -> t[0]);
         d.drive().onRoverState(DriveModeTest.state(true, false, true));
+        port.mode = de.droiddrone.rover.RoverRules.MODE_HOLD; // MODE not offered: the menu's A has nothing to switch either
         java.util.function.Function<PadState, RoverDriving.Out> poll = s -> {
             pads.state = s;
             t[0] += 4;
@@ -150,7 +151,7 @@ class PadMenuTest {
         long[] t = {5000};
         RoverDriving d = new RoverDriving(port, new DriveInput(port, DriveInput.Layout.DEFAULT, () -> t[0], 9),
                 new GamepadInput(new RoverDrivingTest.FakePads()), () -> RoverDriving.Pick.AUTO, () -> t[0]);
-        PadMenu.Item limit = d.menu().items().get(0);
+        PadMenu.Item limit = d.menu().items().stream().filter(i -> i.label().equals("THROTTLE LIMIT")).findFirst().orElseThrow();
         assertEquals("THROTTLE LIMIT", limit.label());
         assertFalse(limit.enabled(), "no rover state");
         d.drive().onRoverState(DriveModeTest.state(true, false, true)); // 40 %
