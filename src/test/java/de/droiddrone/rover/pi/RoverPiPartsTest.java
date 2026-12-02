@@ -75,7 +75,7 @@ class RoverPiPartsTest {
     @Test
     void theOutputsTheirChannelsAndTheInterlock() throws Exception {
         rover = new FakeArduRover();
-        rover.servo = new int[]{1500, 1500, 1100, 1100, 1100, 1100, 0, 0}; // diffs, gear and lights at their off ends
+        rover.servo = new int[]{1500, 1500, 1100, 1100, 1100, 1100, 0, 0}; // diffs and lights at their off ends (output 6: no gear)
         up(true, OutputsConfig.defaults());
         armed();
         // the interlock's settle time counts from the first reading (and again after any gap past staleMs): on a loaded
@@ -91,18 +91,21 @@ class RoverPiPartsTest {
         // the rear diff is on RC4 = RCMAP_YAW: every output rests at 1500 (ArduRover arms only with yaw centred)
         assertEquals(1500, f[2], "RC3 front diff idle");
         assertEquals(1500, f[3], "RC4 rear diff idle: the yaw channel's centre");
-        assertEquals(1500, f[5], "RC6 gear idle");
+        assertEquals(0xFFFF, f[5], "RC6: no gear since round 4 - never sent");
         assertEquals(1100, f[4], "RC5 lights: off from the first frame (the pass-through output reads 0 until driven)");
         assertEquals(0xFFFF, f[6]);
         assertEquals(0xFFFF, f[7], "RC8, the mode channel: never");
         RoverWire.State s = pi.state();
-        assertArrayEquals(new int[]{RoverWire.POS_OFF, RoverWire.POS_OFF, RoverWire.POS_OFF, RoverWire.POS_OFF}, s.aux);
+        assertArrayEquals(new int[]{RoverWire.POS_OFF, RoverWire.POS_OFF, RoverWire.POS_UNKNOWN, RoverWire.POS_OFF}, s.aux,
+                "aux[2], the gear's: always unknown (round 4)");
         assertFalse(s.has(RoverWire.FLAG_THROTTLE_BLOCKED));
-        // the gear between its ends: throttle neutral, the flag set
-        rover.servo = new int[]{1500, 1500, 1100, 1100, 1100, 1500, 0, 0};
+        // the rear diff between its ends: throttle neutral, the flag set (no gear since round 4)
+        rover.servo = new int[]{1500, 1500, 1100, 1500, 1100, 1100, 0, 0};
         drive(1500, 1600, 1000, 800);
         Waits.waitFor(() -> rover.lastOverride().chan2_raw == 1500 && pi.state().has(RoverWire.FLAG_THROTTLE_BLOCKED), 3000, "blocked");
-        assertEquals(RoverWire.POS_BETWEEN, pi.state().aux[RoverWire.GEAR]);
+        assertEquals(RoverWire.POS_BETWEEN, pi.state().aux[RoverWire.REAR_DIFF]);
+        assertEquals(RoverWire.POS_UNKNOWN, pi.state().aux[RoverWire.GEAR]);
+        rover.servo = new int[]{1500, 1500, 1100, 1100, 1100, 1100, 0, 0};
         // the lights asked: their value in every frame from now on
         pc.set(1, RoverWire.LIGHTS, 1);
         drive(1500, 1600, 1000, 300);

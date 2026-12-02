@@ -440,7 +440,7 @@ ArduRover's (`FS_ACTION 2`, HOLD; c.), and a small Lua script does the rest: `to
 
 - **What it does:** armed, in HOLD, the Pi gone (no RC input - its overrides stopped - and no ground station heard
   for `DRV_GONE_MS` 3 s): it waits `DRV_WAIT` seconds, then SMART_RTL, else RTL - only with a 3D fix and a position,
-  and only when every output in `DRV_OUTS` (default 44 = outputs 3, 4, 6: the diffs and the gear) is at an end
+  and only when every output in `DRV_OUTS` (default 12 = outputs 3, 4: the two diffs; 44 with the gear before round 4) is at an end
   (within 25 us of `DRV_OUT_LO` 1100 / `DRV_OUT_HI` 1900). Once per stop. It never arms, never moves an output, and
   changes no mode but HOLD. `DRV_WAIT 0` (its default) = off; the Pi writes the pilot's wait there (WAIT_NEVER = 0).
 - **Its speed** is the Pixhawk's own WP_SPEED, which the Pi keeps at 80 % of the self-driving limit (see above).

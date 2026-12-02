@@ -103,8 +103,8 @@ MODE6 4
 # SCR_ENABLE 1
 # Seconds in HOLD before driving back; 0 = off. The Pi writes the pilot's link-loss wait here - leave it to the Pi
 # DRV_WAIT 0
-# The outputs that must be at an end (bit 0 = output 1): 44 = 3, 4, 6 (front diff, rear diff, gear)
-# DRV_OUTS 44
+# The outputs that must be at an end (bit 0 = output 1): 12 = 3, 4 (front diff, rear diff; no gear since round 4)
+# DRV_OUTS 12
 # Their two ends, us (the toggle script's SERVOx_MIN / SERVOx_MAX)
 # DRV_OUT_LO 1100
 # DRV_OUT_HI 1900

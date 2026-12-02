@@ -1,7 +1,6 @@
 package de.droiddrone.rover.pi.outputs;
 
 import static de.droiddrone.rover.RoverWire.FRONT_DIFF;
-import static de.droiddrone.rover.RoverWire.GEAR;
 import static de.droiddrone.rover.RoverWire.LIGHTS;
 import static de.droiddrone.rover.RoverWire.REAR_DIFF;
 import static de.droiddrone.rover.RoverWire.RESULT_DONE;
@@ -64,8 +63,8 @@ class PressLeadTest {
         s.runFor(2000);
         assertEquals(2000, s.output[RoverOutputsSim.THROTTLE_OUT]);
         long req = s.t;
-        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
-        assertEquals(RESULT_DONE, s.runUntilResult(GEAR, 5000));
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
+        assertEquals(RESULT_DONE, s.runUntilResult(REAR_DIFF, 5000));
         long press = s.presses.get(0)[0];
         long atTrim = firstFrameAtTrimFrom(s, req);
         assertTrue(atTrim > 0);
@@ -74,7 +73,7 @@ class PressLeadTest {
         System.out.println("PressLeadTest: full throttle, " + hz + " Hz: press " + (press - req) + " ms after the request, output at trim "
                 + (atTrim - req) + " ms after it");
         assertNoPressUnderThrottle(s, LEAD);
-        assertEquals(1, s.toggleCount(6));
+        assertEquals(1, s.toggleCount(4));
     }
 
     @ParameterizedTest
@@ -135,8 +134,8 @@ class PressLeadTest {
         s.pilotThrottleUs = 2000;
         s.runFor(1500);
         long req = s.t;
-        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
-        assertEquals(RESULT_DONE, s.runUntilResult(GEAR, 5000));
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
+        assertEquals(RESULT_DONE, s.runUntilResult(REAR_DIFF, 5000));
         long press = s.presses.get(0)[0];
         assertTrue(press - req >= OutputsConfig.defaults().pressLeadUnknownMs, "pressed " + (press - req) + " ms after the request");
         System.out.println("PressLeadTest: full throttle, read-back unknown, " + hz + " Hz: press " + (press - req) + " ms after the request");

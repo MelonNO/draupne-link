@@ -1,7 +1,6 @@
 package de.droiddrone.rover.pi.outputs;
 
 import static de.droiddrone.rover.RoverWire.FRONT_DIFF;
-import static de.droiddrone.rover.RoverWire.GEAR;
 import static de.droiddrone.rover.RoverWire.LIGHTS;
 import static de.droiddrone.rover.RoverWire.REAR_DIFF;
 import static de.droiddrone.rover.RoverWire.RESULT_DONE;
@@ -50,8 +49,8 @@ class ThrottleInterlockTest {
 
     @Test
     void blockedWhileAnyOfTheThreeIsBetweenOrUnknown() {
-        for (int item : new int[] { FRONT_DIFF, REAR_DIFF, GEAR }) {
-            int out = item == GEAR ? 5 : item + 2; // index into outputs 1..6
+        for (int item : new int[] { FRONT_DIFF, REAR_DIFF }) { // the two diffs (no gear since round 4)
+            int out = item + 2; // index into outputs 1..6
             for (int bad : new int[] { 1500, 1126, 1874, 0 }) {
                 SwitchedOutputs so = outputs();
                 ThrottleInterlock il = new ThrottleInterlock(so);
@@ -124,10 +123,10 @@ class ThrottleInterlockTest {
         s.runFor(2500);
         assertTrue(s.lock.throttleAllowed(s.t));
         long req = s.t;
-        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
         assertEquals(Reason.CHANGING, s.lock.check(s.t).reason(), "held from the request on");
-        assertEquals(GEAR, s.lock.check(s.t).item());
-        assertEquals(RESULT_DONE, s.runUntilResult(GEAR, 3000));
+        assertEquals(REAR_DIFF, s.lock.check(s.t).item());
+        assertEquals(RESULT_DONE, s.runUntilResult(REAR_DIFF, 3000));
         // the reading that showed the change came at most one report period + delay after the flip
         long flip = s.toggles.get(0)[0];
         long seen = s.t; // DONE is decided on the reading that shows the new end

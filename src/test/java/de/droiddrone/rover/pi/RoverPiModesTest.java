@@ -129,10 +129,8 @@ class RoverPiModesTest {
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_ACRO, 2000, "SPEED with the GPS, centred, fresh");
         Waits.waitFor(() -> pi.fcLink().mode() == RoverRules.MODE_ACRO, 2000, "shown");
         drive(1600, 1700, 400);
-        // the hand limit (10 km/h) as a share of SPEED's top speed (4 m/s): 1700 asks that share of 200 us
-        int pct = pi.sticks().acroPct();
-        assertEquals((int) Math.floor(100 * 100 / 36.0 * RoverDrive.CRUISE_SHARE / 4.0), pct);
-        assertEquals(1500 + Math.round(200 * pct / 100f), rover.lastOverride().chan2_raw, "the sticks drive in SPEED");
+        // no hand limit (round 4): the stick through the throttle channel's range (1000..2000, no dead zone), limit 100 %
+        assertEquals(1700, rover.lastOverride().chan2_raw, "the sticks drive in SPEED");
         assertEquals(1600, rover.lastOverride().chan1_raw);
     }
 
@@ -181,7 +179,7 @@ class RoverPiModesTest {
     void theDiffsAndGearAtAnEndOrNoSelfDrivingAndNoChangeWhileInIt() throws Exception {
         rover = new FakeArduRover();
         rover.groundspeed = 0;
-        rover.servo = new int[]{1500, 1500, 1100, 1100, 1100, 1500, 0, 0}; // the gear between its ends
+        rover.servo = new int[]{1500, 1500, 1100, 1500, 1100, 1100, 0, 0}; // the rear diff between its ends (no gear: round 4)
         up(true, OutputsConfig.defaults());
         armedIn(RoverRules.MODE_HOLD);
         gps();
@@ -208,7 +206,7 @@ class RoverPiModesTest {
         assertEquals(RoverWire.RESULT_REFUSED_MODE, pc.last().lastSetResult);
         pc.set(2, RoverWire.GEAR, 1);
         Waits.waitFor(() -> pc.last().lastSetSeq == 2, 3000, "answered");
-        assertEquals(RoverWire.RESULT_REFUSED_MODE, pc.last().lastSetResult);
+        assertEquals(RoverWire.RESULT_UNKNOWN_ITEM, pc.last().lastSetResult, "no gear (round 4)");
         pc.set(3, RoverWire.LIGHTS, 1);
         Waits.waitFor(() -> pc.last().lastSetSeq == 3, 3000, "answered");
         assertNotEquals(RoverWire.RESULT_REFUSED_MODE, pc.last().lastSetResult, "the lights may");

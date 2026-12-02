@@ -5,7 +5,8 @@ import de.droiddrone.rover.RoverWire;
 
 /**
  * Where the rover's four switched outputs live and how they are pressed. The defaults are the real rover's:
- * front diff RC3 / output 3, rear diff RC4 / output 4, gear RC6 / output 6, lights RC5 / output 5, every output
+ * front diff RC3 / output 3, rear diff RC4 / output 4, lights RC5 / output 5 (no gear since round 4: output 6 and
+ * RC6 are not driven at all; RoverWire.GEAR's slot stays empty), every output
  * 1100 us at its "off" end (diff open, low gear, lights off) and 1900 us at its "on" end (SERVOn_MIN / SERVOn_MAX,
  * SERVOn_REVERSED = 0).
  *
@@ -106,7 +107,7 @@ public final class OutputsConfig {
         OutputsConfig c = new OutputsConfig();
         c.outputs[RoverWire.FRONT_DIFF] = new Output(3, 3, 1100, 1900);
         c.outputs[RoverWire.REAR_DIFF] = new Output(4, 4, 1100, 1900);
-        c.outputs[RoverWire.GEAR] = new Output(6, 6, 1100, 1900);
+        c.outputs[RoverWire.GEAR] = null; // the gear servo is removed (round 4)
         c.outputs[RoverWire.LIGHTS] = new Output(5, 5, 1100, 1900);
         // Measured on the real rover (ArduRover 4.7.3, no receiver, 2 Dec): a channel "released" with 0 keeps reading
         // its last override (1900), so the script never re-arms and the next press is ignored. An explicit 1000 works.
@@ -151,6 +152,10 @@ public final class OutputsConfig {
     public OutputsConfig validate() {
         for (int i = 0; i < outputs.length; i++) {
             Output o = outputs[i];
+            if (i == RoverWire.GEAR) {
+                if (o != null) throw new IllegalArgumentException("no gear output (removed in round 4)");
+                continue;
+            }
             if (o == null) throw new IllegalArgumentException("output " + i + " missing");
             // 1..8 only: in RC_CHANNELS_OVERRIDE a 0 releases channels 1-8, but on 9-18 it means "ignore" (keep the last
             // value), so a release there would leave a pressed channel high
@@ -161,6 +166,7 @@ public final class OutputsConfig {
             if (Math.abs(o.onUs - o.offUs) <= 2 * endBandUs)
                 throw new IllegalArgumentException("output " + i + ": ends too close " + o.offUs + "/" + o.onUs);
             for (int j = 0; j < i; j++) {
+                if (outputs[j] == null) continue;
                 if (outputs[j].rcChannel == o.rcChannel) throw new IllegalArgumentException("RC channel " + o.rcChannel + " twice");
                 if (outputs[j].servoOutput == o.servoOutput) throw new IllegalArgumentException("servo output " + o.servoOutput + " twice");
             }
@@ -181,7 +187,7 @@ public final class OutputsConfig {
         if (throttleOutputs == null) throw new IllegalArgumentException("throttleOutputs null (empty = unknown)");
         for (int o : throttleOutputs) {
             if (o < 1 || o > 16) throw new IllegalArgumentException("throttle output " + o);
-            for (Output x : outputs) if (x.servoOutput == o) throw new IllegalArgumentException("throttle output " + o + " is a switched output");
+            for (Output x : outputs) if (x != null && x.servoOutput == o) throw new IllegalArgumentException("throttle output " + o + " is a switched output");
         }
         if (throttleTrimUs < 800 || throttleTrimUs > 2200) throw new IllegalArgumentException("throttleTrimUs " + throttleTrimUs);
         if (throttleRestBandUs < 1 || throttleDriveBandUs < throttleRestBandUs || throttleRestMs < 0 || throttleReturnMs < pressLeadMs)

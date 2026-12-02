@@ -330,69 +330,41 @@ class RoverDriveSitlTest {
         }
     }
     /**
-     * SPEED (ACRO) and the MANUAL governor with the hand limit (10 km/h = 2.78 m/s): what ACRO needs, the stick's
-     * share capping ACRO, the governor easing MANUAL's full throttle off. Numbers printed ("SITL:").
+     * SPEED (ACRO) on ArduRover: what it needs (a position) and the stick through the real throttle range at the
+     * throttle limit (no hand limit since round 4). Numbers printed ("SITL:").
      */
     @Test
-    void theHandLimitInSpeedAndInManual() throws Exception {
+    void speedModeOnArduRover() throws Exception {
         Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
         PcConfig config = PcConfig.defaults();
         RoverSitl sitl = start(List.of());
         de.droiddrone.rover.pi.RoverPi pi = null;
         try (sitl) {
             pi = new de.droiddrone.rover.pi.RoverPi(options(config, sitl), FcWires.open(options(config, sitl).fc)).start();
-            hand(config, sitl, pi);
+            speed(config, sitl, pi);
         } finally {
             if (pi != null) pi.close();
             RoverSpeedExperiments.release(sitl.instance);
         }
     }
 
-    private void hand(PcConfig config, RoverSitl sitl, de.droiddrone.rover.pi.RoverPi pi) throws Exception {
+    private void speed(PcConfig config, RoverSitl sitl, de.droiddrone.rover.pi.RoverPi pi) throws Exception {
         try (Pc pc = new Pc(config, pi)) {
             armAndGps(sitl, pc);
-            double lim = pi.drive().handLimitX10() / 36.0;
-            say(String.format("hand limit %.2f m/s; SPEED's top speed %.2f m/s (SPEED_MAX %s, CRUISE_SPEED %s, CRUISE_THROTTLE %s), stick share %d %%",
-                    lim, pi.acroTopSpeedMs(), pi.fcLink().param("SPEED_MAX"), pi.fcLink().param("CRUISE_SPEED"),
-                    pi.fcLink().param("CRUISE_THROTTLE"), pi.sticks().acroPct()));
-            // SPEED: full stick for 12 s
+            pc.set(RoverWire.SET_THROTTLE_LIMIT, 40, () -> pc.pi.sticks().limitPct() == 40);
             pc.mode(RoverRules.MODE_ACRO);
             until(() -> mode == RoverRules.MODE_ACRO, 3000, "SPEED: " + pi.modeRefused(RoverRules.MODE_ACRO));
             Thread.sleep(300);
             pc.frame = frame(1500, 2000, 2000);
             double acro = maxSpeed(12_000);
-            say(String.format("SPEED, full stick, hand limit 10 km/h: max %.2f m/s", acro));
-            assertTrue(acro > lim * 0.5, "it drove: " + acro);
-            assertTrue(acro <= lim + TOLERANCE_MS, "SPEED " + acro + " over the hand limit " + lim);
-            pc.frame = frame(1500, 1500, 2000);
-            hold(pc);
-            // MANUAL: full throttle for 15 s, the governor eases it off
-            pc.mode(RoverRules.MODE_MANUAL);
-            until(() -> mode == RoverRules.MODE_MANUAL, 3000, "MANUAL");
-            Thread.sleep(300);
-            pc.frame = frame(1500, 2000, 2000);
-            boolean[] gov = {false};
-            Thread watch = new Thread(() -> {
-                while (!Thread.currentThread().isInterrupted()) {
-                    if (pi.sticks().governing()) gov[0] = true;
-                    try {
-                        Thread.sleep(20);
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                }
-            });
-            watch.start();
-            double man = maxSpeed(15_000);
-            watch.interrupt();
-            say(String.format("MANUAL, full throttle (throttle limit 100 %%), hand limit 10 km/h: max %.2f m/s, governor gain now %.2f, flag seen %s",
-                    man, pi.sticks().governorGain(), gov[0]));
-            assertTrue(gov[0], "the governor eased off");
-            assertTrue(man < 20, "far under MANUAL's own full speed here (19.7 m/s)");
+            say(String.format("SPEED, full stick at a 40 %% throttle limit: max %.2f m/s (RC2 %s..%s trim %s dz %s)", acro,
+                    pi.fcLink().param("RC2_MIN"), pi.fcLink().param("RC2_MAX"), pi.fcLink().param("RC2_TRIM"), pi.fcLink().param("RC2_DZ")));
+            assertTrue(acro > 1.0, "it drove in SPEED: " + acro);
             pc.frame = frame(1500, 1500, 2000);
             hold(pc);
         }
     }
+
     /** The Pi's OWN link-loss drive back, SMART_RTL; WP_SPEED / RTL_SPEED changed behind its back while disarmed. */
     @Test
     void theOwnDriveBackStaysUnderTheLimit() throws Exception {
@@ -474,6 +446,69 @@ class RoverDriveSitlTest {
             return sitl.fc.readParam(name, 1500);
         } catch (Exception e) {
             return Float.NaN;
+        }
+    }
+    /**
+     * The pilot's rule (round 4): a link cut while driving puts the rover in HOLD; the link back with the sticks centred
+     * gives it back to the driver (MANUAL) within about a second, the wheels still; with the trigger held through the
+     * cut it stays in HOLD - no motion - until released, and moves only on a fresh press.
+     */
+    @Test
+    void theDriverGetsTheRoverBackAfterALinkCut() throws Exception {
+        Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
+        PcConfig config = PcConfig.defaults();
+        RoverSitl sitl = start(List.of());
+        de.droiddrone.rover.pi.RoverPi pi = null;
+        try (sitl) {
+            pi = new de.droiddrone.rover.pi.RoverPi(options(config, sitl), FcWires.open(options(config, sitl).fc)).start();
+            backToDriver(config, sitl, pi);
+        } finally {
+            if (pi != null) pi.close();
+            RoverSpeedExperiments.release(sitl.instance);
+        }
+    }
+
+    private void backToDriver(PcConfig config, RoverSitl sitl, de.droiddrone.rover.pi.RoverPi pi) throws Exception {
+        try (Pc pc = new Pc(config, pi)) {
+            armAndGps(sitl, pc);
+            until(() -> mode == RoverRules.MODE_MANUAL, 3000, "armed in HOLD, centred: MANUAL by the Pi itself");
+            // 1. driving, the link cut 2 s, back centred
+            pc.frame = frame(1500, 1700, 2000);
+            until(() -> speed > 1.5, 8000, "driving");
+            long cut = now();
+            pc.frame = null; // the frames stop (the PC's link stays: a cut of the stick frames)
+            until(() -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
+            say(String.format("cut while driving: HOLD after %d ms", now() - cut));
+            while (now() - cut < 2000) Thread.sleep(20);
+            until(() -> speed < 0.2, 20_000, "stopped in HOLD");
+            long back = now();
+            pc.frame = frame(1500, 1500, 2000);
+            until(() -> mode == RoverRules.MODE_MANUAL, 3000, "the driver's again");
+            long backMs = now() - back;
+            double still = maxSpeed(2000);
+            say(String.format("link back centred: MANUAL after %d ms, the wheels still (max %.2f m/s over 2 s)", backMs, still));
+            assertTrue(backMs < 1500, "within about a second: " + backMs);
+            assertTrue(still < 0.2, "still: " + still);
+            // 2. the trigger held through the cut: no motion until released and pressed again
+            pc.frame = frame(1500, 1700, 2000);
+            until(() -> speed > 1.5, 8000, "driving again");
+            pc.frame = null;
+            until(() -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
+            Thread.sleep(2000);
+            until(() -> speed < 0.2, 20_000, "stopped");
+            pc.frame = frame(1500, 1700, 2000); // back with the trigger still held
+            double held = maxSpeed(3000);
+            say(String.format("link back with the trigger held: mode %s, max %.2f m/s over 3 s", RoverRules.modeName(mode), held));
+            assertEquals(RoverRules.MODE_HOLD, mode, "stays in HOLD while the trigger is held");
+            assertTrue(held < 0.2, "no motion: " + held);
+            pc.frame = frame(1500, 1500, 2000); // released
+            until(() -> mode == RoverRules.MODE_MANUAL, 3000, "MANUAL once released");
+            double released = maxSpeed(1500);
+            assertTrue(released < 0.2, "still after the release: " + released);
+            pc.frame = frame(1500, 1700, 2000); // pressed again
+            until(() -> speed > 1.0, 8000, "a fresh press drives");
+            say(String.format("released: MANUAL, still (%.2f m/s); a fresh press drives", released));
+            pc.frame = frame(1500, 1500, 2000);
         }
     }
 }

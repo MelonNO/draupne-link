@@ -12,7 +12,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.function.Consumer;
 
 /**
- * The driving settings the Pi keeps for the pilot (RoverDriveWire): the hand and self-driving speed limits and the
+ * The driving settings the Pi keeps for the pilot (RoverDriveWire): the self-driving speed limit and the
  * link-loss wait - each in its own file of the state folder, as the throttle limit is, so they outlive a restart - and
  * "continue without link", which is never kept: it ends with the route it was given for, or with any change to a mode
  * other than AUTO, or a disarm.
@@ -20,23 +20,18 @@ import java.util.function.Consumer;
  * Thread-safe. Files are written by the caller's slow thread ({@link #keep}), never on the session thread.
  */
 public final class RoverDrive {
-    static final String HAND_FILE = "rover-hand-limit", AUTO_FILE = "rover-auto-limit", WAIT_FILE = "rover-linkloss-wait";
+    static final String AUTO_FILE = "rover-auto-limit", WAIT_FILE = "rover-linkloss-wait";
 
     private final Path stateDir;
-    private volatile int handX10, autoX10, waitS;
+    private volatile int autoX10, waitS;
     private volatile boolean continueWithoutLink;
     /** The mode last seen while the flag was set (-1 none): a change to anything but AUTO ends it. */
     private int continueMode = -1;
 
     public RoverDrive(Path stateDir) {
         this.stateDir = stateDir;
-        handX10 = read(HAND_FILE, RoverDriveWire.DEFAULT_HAND_LIMIT_X10, RoverDrive::handOk);
         autoX10 = read(AUTO_FILE, RoverDriveWire.DEFAULT_AUTO_LIMIT_X10, RoverDrive::autoOk);
         waitS = read(WAIT_FILE, RoverDriveWire.DEFAULT_WAIT, RoverDrive::waitOk);
-    }
-
-    static boolean handOk(int v) {
-        return v == 0 || v >= RoverDriveWire.AUTO_LIMIT_MIN_X10 && v <= RoverDriveWire.AUTO_LIMIT_MAX_X10;
     }
 
     static boolean autoOk(int v) {
@@ -61,9 +56,9 @@ public final class RoverDrive {
         return fallback;
     }
 
-    /** The hand limit, km/h x10 (0: none). */
+    /** The hand speed limit is gone (round 4): always 0, the wire's field reserved. */
     public int handLimitX10() {
-        return handX10;
+        return 0;
     }
 
     /** The self-driving limit, km/h x10. */
@@ -105,12 +100,6 @@ public final class RoverDrive {
      */
     public int set(int item, int value, int modeNow, Consumer<Runnable> keep) {
         switch (item) {
-            case RoverDriveWire.SET_SPEED_LIMIT_HAND -> {
-                if (!handOk(value)) return RoverWire.RESULT_BAD_VALUE;
-                handX10 = value;
-                keep(keep, HAND_FILE, value);
-                return RoverWire.RESULT_DONE;
-            }
             case RoverDriveWire.SET_SPEED_LIMIT_AUTO -> {
                 if (!autoOk(value)) return RoverWire.RESULT_BAD_VALUE;
                 autoX10 = value;
@@ -188,7 +177,7 @@ public final class RoverDrive {
         s.leftS = leftS;
         s.flags = flags | (continueWithoutLink ? RoverDriveWire.FLAG_CONTINUE_WITHOUT_LINK : 0);
         s.waitS = waitS;
-        s.handLimitX10 = handX10;
+        s.handLimitX10 = 0; // the hand limit is gone (round 4): reserved, older PCs still decode
         s.autoLimitX10 = autoX10;
         return s;
     }

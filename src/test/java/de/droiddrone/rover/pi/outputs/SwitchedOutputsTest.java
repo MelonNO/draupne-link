@@ -47,7 +47,7 @@ class SwitchedOutputsTest {
         s.runFor(2500);
         assertEquals(POS_OFF, s.so.position(FRONT_DIFF, s.t));
         assertEquals(POS_OFF, s.so.position(REAR_DIFF, s.t));
-        assertEquals(POS_OFF, s.so.position(GEAR, s.t));
+        assertEquals(POS_UNKNOWN, s.so.position(GEAR, s.t), "no gear output (round 4)");
         return s;
     }
 
@@ -95,11 +95,11 @@ class SwitchedOutputsTest {
     @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
     void gearAndRearDiffUseTheirOwnChannels(int hz, int idleUs) {
         RoverOutputsSim s = booted(hz, idleUs);
-        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
-        assertEquals(RESULT_DONE, s.runUntilResult(GEAR, 3000));
+        assertEquals(RESULT_UNKNOWN_ITEM, s.request(GEAR, 1), "no gear (round 4)");
         assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
         assertEquals(RESULT_DONE, s.runUntilResult(REAR_DIFF, 3000));
-        assertEquals(RoverOutputsSim.MAX, s.output[6]);
+        assertEquals(RoverOutputsSim.MIN, s.output[6], "the script's gear output untouched");
+        assertEquals(0, highFrames(s, 6), "channel 6 never pressed");
         assertEquals(RoverOutputsSim.MAX, s.output[4]);
         assertEquals(RoverOutputsSim.MIN, s.output[3]);
         assertEquals(0, highFrames(s, 3));
@@ -109,11 +109,11 @@ class SwitchedOutputsTest {
     @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
     void alreadyThereTouchesNothing(int hz, int idleUs) {
         RoverOutputsSim s = booted(hz, idleUs);
-        assertEquals(RESULT_DONE, s.request(GEAR, 0));
-        assertEquals(RESULT_DONE, s.so.result(GEAR));
+        assertEquals(RESULT_DONE, s.request(REAR_DIFF, 0));
+        assertEquals(RESULT_DONE, s.so.result(REAR_DIFF));
         s.runFor(3000);
-        assertEquals(0, s.pressCount(GEAR));
-        assertEquals(0, highFrames(s, 6));
+        assertEquals(0, s.pressCount(REAR_DIFF));
+        assertEquals(0, highFrames(s, 4));
         assertEquals(0, s.results.size(), "a final answer at once has no callback");
     }
 
@@ -182,13 +182,13 @@ class SwitchedOutputsTest {
     @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
     void readingBetweenMeansNoSecondPress(int hz, int idleUs) {
         RoverOutputsSim s = booted(hz, idleUs);
-        s.losePresses[6] = 1;
-        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
+        s.losePresses[4] = 1;
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
         s.runFor(300);
-        s.reportOverride[6] = 1500;
-        assertEquals(RESULT_DID_NOT_MOVE, s.runUntilResult(GEAR, 5000));
-        assertEquals(1, s.pressCount(GEAR));
-        assertEquals(POS_BETWEEN, s.so.position(GEAR, s.t));
+        s.reportOverride[4] = 1500;
+        assertEquals(RESULT_DID_NOT_MOVE, s.runUntilResult(REAR_DIFF, 5000));
+        assertEquals(1, s.pressCount(REAR_DIFF));
+        assertEquals(POS_BETWEEN, s.so.position(REAR_DIFF, s.t));
     }
 
     /** Runs until the first press of {@code item} is on, plus {@code extraMs}. */
@@ -235,14 +235,14 @@ class SwitchedOutputsTest {
     @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
     void cancelMidPressReleasesInTheNextFrame(int hz, int idleUs) {
         RoverOutputsSim s = booted(hz, idleUs);
-        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
-        intoPress(s, GEAR, 40);
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
+        intoPress(s, REAR_DIFF, 40);
         s.so.cancel(RESULT_NO_FC, s.t);
-        assertEquals(RESULT_NO_FC, s.so.result(GEAR));
+        assertEquals(RESULT_NO_FC, s.so.result(REAR_DIFF));
         long at = s.t + 1;
         s.runFor(5000);
-        assertEquals(s.idleUs, s.firstFrameValueFrom(at, 6));
-        assertEquals(1, s.pressCount(GEAR));
+        assertEquals(s.idleUs, s.firstFrameValueFrom(at, 4));
+        assertEquals(1, s.pressCount(REAR_DIFF));
     }
 
     @ParameterizedTest
@@ -283,14 +283,14 @@ class SwitchedOutputsTest {
     @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
     void aChangeOfMindBeforeThePressPressesNothing(int hz, int idleUs) {
         RoverOutputsSim s = booted(hz, idleUs);
-        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
-        assertEquals(RESULT_DONE, s.request(GEAR, 0), "still off, nothing was pressed");
-        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
-        assertEquals(RESULT_DONE, s.runUntilResult(GEAR, 3000));
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
+        assertEquals(RESULT_DONE, s.request(REAR_DIFF, 0), "still off, nothing was pressed");
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
+        assertEquals(RESULT_DONE, s.runUntilResult(REAR_DIFF, 3000));
         s.runFor(3000);
-        assertEquals(1, s.pressCount(GEAR));
-        assertEquals(1, s.toggleCount(6));
-        assertEquals(1, s.countResults(GEAR), "the replaced one reports nothing");
+        assertEquals(1, s.pressCount(REAR_DIFF));
+        assertEquals(1, s.toggleCount(4));
+        assertEquals(1, s.countResults(REAR_DIFF), "the replaced one reports nothing");
         assertFalse(s.so.busy());
     }
 
@@ -312,13 +312,13 @@ class SwitchedOutputsTest {
     @CsvSource({ "20, 1000", "50, 1000", "20, 0", "50, 0" })
     void aQueuedRequestIsReplacedByANewerOne(int hz, int idleUs) {
         RoverOutputsSim s = booted(hz, idleUs);
-        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1)); // queued behind the gear
         assertEquals(RESULT_DONE, s.request(FRONT_DIFF, 0), "the newest wish: already off; the queued 'on' is dropped");
         s.runFor(6000);
         assertEquals(0, s.pressCount(FRONT_DIFF));
         assertEquals(RoverOutputsSim.MIN, s.output[3]);
-        assertEquals(RoverOutputsSim.MAX, s.output[6]);
+        assertEquals(RoverOutputsSim.MAX, s.output[4]);
     }
 
     /** The script's own loop period: a 200 ms press holds two of its looks 60 ms apart for loops up to 100 ms. */
@@ -330,12 +330,12 @@ class SwitchedOutputsTest {
             s.scriptPeriodMs = scriptPeriodMs;
             s.runFor(2500);
             for (int round = 0; round < 6; round++) {
-                assertEquals(RESULT_WORKING, s.request(GEAR, (round + 1) % 2));
-                assertEquals(RESULT_DONE, s.runUntilResult(GEAR, 4000));
+                assertEquals(RESULT_WORKING, s.request(REAR_DIFF, (round + 1) % 2));
+                assertEquals(RESULT_DONE, s.runUntilResult(REAR_DIFF, 4000));
                 s.runFor(300);
             }
-            assertEquals(6, s.pressCount(GEAR), "one press each at " + hz + " Hz, script every " + scriptPeriodMs + " ms");
-            assertEquals(6, s.toggleCount(6));
+            assertEquals(6, s.pressCount(REAR_DIFF), "one press each at " + hz + " Hz, script every " + scriptPeriodMs + " ms");
+            assertEquals(6, s.toggleCount(4));
         }
     }
 
@@ -351,7 +351,7 @@ class SwitchedOutputsTest {
         int[] last = s.frames.get(s.frames.size() - 1);
         assertEquals(1000, last[3]);
         assertEquals(1000, last[4]);
-        assertEquals(1000, last[6]);
+        assertEquals(0, last[6], "no gear (round 4): channel 6 not ours, never sent");
         assertEquals(1100, last[5], "lights: off from the start");
         assertEquals(0, last[7], "not ours");
     }
@@ -402,8 +402,9 @@ class SwitchedOutputsTest {
         assertEquals(RESULT_REFUSED_SPEED, s.so.request(FRONT_DIFF, 1, fast, true, false, true, s.t));
         assertEquals(RESULT_REFUSED_SPEED, s.so.request(FRONT_DIFF, 1, fast, false, false, true, s.t), "towed fast, disarmed");
         assertEquals(RESULT_REFUSED_SPEED, s.so.request(REAR_DIFF, 1, Double.NaN, true, false, true, s.t), "unknown speed, armed");
-        assertEquals(RESULT_REFUSED_LOCKED, s.so.request(GEAR, 1, 0, false, true, true, s.t));
-        assertEquals(RESULT_NO_FC, s.so.request(GEAR, 1, 0, false, false, false, s.t));
+        assertEquals(RESULT_REFUSED_LOCKED, s.so.request(FRONT_DIFF, 1, 0, false, true, true, s.t));
+        assertEquals(RESULT_NO_FC, s.so.request(FRONT_DIFF, 1, 0, false, false, false, s.t));
+        assertEquals(RESULT_UNKNOWN_ITEM, s.so.request(GEAR, 1, 0, false, false, true, s.t), "no gear (round 4)");
         assertEquals(RESULT_UNKNOWN_ITEM, s.so.request(7, 1, 0, false, false, true, s.t));
         assertEquals(RESULT_UNKNOWN_ITEM, s.so.request(-1, 1, 0, false, false, true, s.t));
         assertEquals(RESULT_UNKNOWN_ITEM, s.so.request(GEAR, 2, 0, false, false, true, s.t));
@@ -430,8 +431,8 @@ class SwitchedOutputsTest {
         s.reportOverride[4] = 0;
         s.reportsOn = false;
         s.runFor(2100);
-        assertEquals(POS_UNKNOWN, s.so.position(GEAR, s.t));
-        assertEquals(RESULT_NO_FC, s.request(GEAR, 1), "stale");
+        assertEquals(POS_UNKNOWN, s.so.position(FRONT_DIFF, s.t));
+        assertEquals(RESULT_NO_FC, s.request(FRONT_DIFF, 1), "stale");
         s.runFor(3000);
         assertEquals(0, s.presses.size());
     }
@@ -440,13 +441,13 @@ class SwitchedOutputsTest {
     void speedOrLockChangedWhileQueuedIsCheckedAgain() {
         RoverOutputsSim s = booted(50);
         assertEquals(RESULT_WORKING, s.request(FRONT_DIFF, 1));
-        assertEquals(RESULT_WORKING, s.request(GEAR, 1));
+        assertEquals(RESULT_WORKING, s.request(REAR_DIFF, 1));
         intoPress(s, FRONT_DIFF, 10);
         s.speedMs = 3; // rolling by the time the gear's turn comes
         s.runFor(4000);
         assertEquals(RESULT_DONE, s.so.result(FRONT_DIFF));
-        assertEquals(RESULT_REFUSED_SPEED, s.so.result(GEAR));
-        assertEquals(0, s.pressCount(GEAR));
+        assertEquals(RESULT_REFUSED_SPEED, s.so.result(REAR_DIFF));
+        assertEquals(0, s.pressCount(REAR_DIFF));
     }
 
     @Test
@@ -553,13 +554,13 @@ class SwitchedOutputsTest {
             OutputsConfig c = OutputsConfig.defaults();
             c.idleUs = idle;
             SwitchedOutputs so = new SwitchedOutputs(c, null);
-            for (int ch : new int[] { 1, 2, 7, 8, 12 }) {
+            for (int ch : new int[] { 1, 2, 6, 7, 8, 12 }) { // 6: no gear (round 4)
                 assertFalse(so.owns(ch));
                 assertEquals(0, so.channelUs(ch, 100), "not ours: released");
             }
-            for (int ch : new int[] { 3, 4, 6 }) {
+            for (int ch : new int[] { 3, 4 }) {
                 assertTrue(so.owns(ch));
-                assertEquals(idle, so.channelUs(ch, 100), "diffs and gear at rest");
+                assertEquals(idle, so.channelUs(ch, 100), "diffs at rest");
             }
             assertTrue(so.owns(5));
             assertEquals(1100, so.channelUs(5, 100), "lights: off from the first frame");
@@ -592,7 +593,7 @@ class SwitchedOutputsTest {
     @Test
     void configIsChecked() {
         OutputsConfig c = OutputsConfig.defaults();
-        c.outputs[GEAR].rcChannel = 3;
+        c.outputs[REAR_DIFF].rcChannel = 3;
         assertThrows(IllegalArgumentException.class, () -> new SwitchedOutputs(c, null));
         OutputsConfig d = OutputsConfig.defaults();
         d.pressMs = 60;
@@ -604,7 +605,7 @@ class SwitchedOutputsTest {
         f.pressUs = 1800;
         assertThrows(IllegalArgumentException.class, f::validate);
         OutputsConfig g = OutputsConfig.defaults();
-        g.outputs[GEAR].rcChannel = 9; // a 0 there means "ignore", not "release"
+        g.outputs[REAR_DIFF].rcChannel = 9; // a 0 there means "ignore", not "release"
         assertThrows(IllegalArgumentException.class, g::validate);
         OutputsConfig h = OutputsConfig.defaults();
         h.idleUs = 1700;
