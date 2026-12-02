@@ -2946,6 +2946,7 @@ public class MainWindow extends JFrame {
         de.droiddrone.pc.rover.RoverDriving rover = watch ? null : roverDriving(connection.getLink());
         roverDriving = rover;
         if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);
+        connection.getLink().setRoverCamSink(roverCamBar::onRoverCam); // Rover: the camera card's files (L)
         ControlLink roverLink = connection.getLink();
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)
         cameraView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its camera's view on the map

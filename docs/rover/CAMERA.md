@@ -241,7 +241,7 @@ gimbal firmware 0.4.0 answered getmedialist with 400 "invalid parameter" for `pa
 `media_type` must come first in the query. The SIYI SDK (UDP 37260) has no file list or card space; 0x48 formats the card
 (never used here). No FTP, SMB or recorded-file RTSP is described.
 
-**What is built (or, until its commit lands, planned):** the Pi lists the card (getmediacount and getmedialist with `path` empty, `media_type` first) and fetches
+**What is built:** FILES in the camera row opens the list (PHOTOS / VIDEOS, 20 a page, MORE) and DOWNLOAD saves into this PC's downloads folder, `rover-camera`. The Pi lists the card (getmediacount and getmedialist with `path` empty, `media_type` first) and fetches
 one file at a time from its `url` (the camera's address put into it, as ArduPilot's tool does) into memory, at most 64 MB;
 the PC asks over ROVER_CAM (0x4B, `RoverCamWire`) and pulls the file in 1000-byte pieces. **NOT PROVEN:** every call
 against the real ZR10 (its firmware may want a directory `path`, the 400 above), the `url` form, whether the server takes
