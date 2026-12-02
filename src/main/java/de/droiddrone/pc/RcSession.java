@@ -307,6 +307,7 @@ public class RcSession {
      * most: then it lets go by itself until the next press.
      */
     public void setBeeper(boolean held) {
+        if (held && !beeperHeld && groundNow()) events.accept(BEEPER_NOT_ON_ROVER); // review A6: said at the press
         if (held && !beeperHeld) {
             beeperHeldAt = clock.getAsLong();
             beeperTimedOut = false;
@@ -344,8 +345,15 @@ public class RcSession {
      * an ArduPilot drone's own ({@link #arduBeeperOff}) once it says it is one.
      */
     public String beeperOff() {
+        if (groundNow()) return BEEPER_NOT_ON_ROVER; // review A6
         return arduGateOn() ? arduBeeperOff : beeperOff;
     }
+
+    /**
+     * Review A6 (rover work): a ground vehicle has no BEEPER channel - the BEEPER never writes into its frame (ArduPilot's
+     * beeper AUX set up for a drone may be the rover's ARM, AUX1: a press would arm it).
+     */
+    public static final String BEEPER_NOT_ON_ROVER = "BEEPER: not on a rover - nothing sent.";
 
     /** What ArduPilot's Drone setup keeps (Q-81): the AUX its Lost Copter Sound is on, 0: none. */
     public static final String ARDU_BEEPER_KEY = "drone.arduBeeperAux";
@@ -382,6 +390,7 @@ public class RcSession {
 
     /** 2026-12-01 (Q-81): the BEEPER's channel for the drone as known now - ArduPilot's own once it says it is one. */
     private int beeperChannelNow() {
+        if (vehicleNow != ArduVehicle.COPTER) return -1; // review A6: never into a rover's frame (nor one not known yet)
         return arduGateOn() ? arduBeeperChannel : beeperChannel;
     }
 
@@ -1147,7 +1156,7 @@ public class RcSession {
         watchLoss(channels, now, unheard, fcArmed, fcDisarmed);
         // only while the radio itself is at rest (throttle low, ARM off): an idle frame can't carry a live switch then
         if (channels != null && passesArmGate(channels) && (idleSentAt == 0 || now - idleSentAt >= IDLE_STICKS_EVERY_MS)) {
-            short[] idle = idleSticks(withBeeper(channels, beeperChannel, false), armSwitch, ground);
+            short[] idle = idleSticks(withBeeper(channels, ground ? -1 : beeperChannel, false), armSwitch, ground);
             if (idle != null && link.sendIdleSticks(idle)) idleSentAt = now;
         }
         if (rcEnabled && frozenHolds(now)) return;
