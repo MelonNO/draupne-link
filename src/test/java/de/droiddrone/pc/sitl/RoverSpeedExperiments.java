@@ -37,14 +37,21 @@ class RoverSpeedExperiments {
     /** Instances this class has given out and not yet closed (two runs side by side must not pick the same one). */
     private static final java.util.Set<Integer> CLAIMED = new java.util.HashSet<>();
 
-    static synchronized int instance() {
-        for (int n = 40; n <= 41; n++) {
-            if (!CLAIMED.contains(n) && !RoverSitl.portTaken(RoverSitl.consolePort(n))) {
-                CLAIMED.add(n);
-                return n;
+    /** Instance 40 or 41, waiting up to 10 minutes for one to come free (runs side by side take turns). */
+    static int instance() throws InterruptedException {
+        long end = System.currentTimeMillis() + 600_000;
+        while (true) {
+            synchronized (RoverSpeedExperiments.class) {
+                for (int n = 40; n <= 41; n++) {
+                    if (!CLAIMED.contains(n) && !RoverSitl.portTaken(RoverSitl.consolePort(n))) {
+                        CLAIMED.add(n);
+                        return n;
+                    }
+                }
             }
+            if (System.currentTimeMillis() > end) throw new IllegalStateException("instances 40 - 41 both busy");
+            Thread.sleep(1000);
         }
-        throw new IllegalStateException("instances 40 - 41 both busy");
     }
 
     static synchronized void release(int n) {
@@ -415,6 +422,39 @@ class RoverSpeedExperiments {
             double back = profile(r, "AUTO backwards, then DO_CHANGE_SPEED at the share " + share, 20_000);
             r.stop();
             org.junit.jupiter.api.Assertions.assertTrue(back <= 6 / 3.6 + 0.03, "backwards over the 6 km/h limit: " + back);
+        }
+    }
+    /** s4: GUIDED and a SET_POSITION_TARGET_GLOBAL_INT with only a yaw RATE (position, velocity, acceleration, yaw ignored). */
+    @Test
+    void s4_yawRateOnlyTarget() throws Exception {
+        try (Run r = new Run("s4-yaw-rate-target", RoverSitlExperiments.RECOMMENDED)) {
+            r.armManual();
+            r.w.await(() -> r.w.texts.stream().anyMatch(t -> t.contains("is using GPS")), 60_000);
+            r.fc.stream(30, 10); // ATTITUDE
+            double[] yaw = {Double.NaN};
+            r.fc.onPacket(p -> {
+                if (p.msgid == 30) yaw[0] = Math.toDegrees(new com.MAVLink.common.msg_attitude(p).yaw);
+            });
+            long end = System.currentTimeMillis() + 30_000;
+            while (r.w.mode != RoverRules.MODE_GUIDED && System.currentTimeMillis() < end) {
+                r.mode(RoverRules.MODE_GUIDED);
+                Thread.sleep(1000);
+            }
+            Thread.sleep(1000);
+            double y0 = yaw[0];
+            int mask = 0x7 | 0x38 | 0x1C0 | 0x400;
+            long t0 = System.currentTimeMillis();
+            double maxSpeed = 0;
+            while (System.currentTimeMillis() - t0 < 6000) {
+                r.fc.send(new msg_set_position_target_global_int(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.5f, mask, (short) r.fc.fcSysId(), (short) 1,
+                        (short) 6, MavSession.GCS_SYSID, MavSession.GCS_COMPID, true).pack());
+                maxSpeed = Math.max(maxSpeed, r.w.speed);
+                Thread.sleep(200);
+            }
+            double turned = ((yaw[0] - y0) % 360 + 540) % 360 - 180;
+            r.w.log(String.format("RESULT yaw-rate-only target 1.5 rad/s for 6 s in GUIDED: heading %.1f -> %.1f deg (turned %.1f), max ground speed %.2f m/s, mode %s",
+                    y0, yaw[0], turned, maxSpeed, RoverRules.modeName(r.w.mode)));
+            r.stop();
         }
     }
 }

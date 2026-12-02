@@ -501,3 +501,11 @@ the EKF used the GPS (once it had its origin) - the Pi's own rule (SPEED needs a
   ArduRover set when it was armed. A home point the pilot sets on the map is kept on the PC only and is NOT used by
   the drive back (neither the Pi's nor the Pixhawk's own when the Pi is dead). It can follow later (RTL to a rally
   point, or the point sent to the Pi); until then the drive back goes to the armed spot.
+
+## A guided target with only a yaw rate (review 3, 8)
+
+What I did (`RoverSpeedExperiments.s4`): armed, GUIDED with the EKF on the GPS, SET_POSITION_TARGET_GLOBAL_INT five
+times a second for 6 s with the position, velocity, acceleration and yaw ignored and a yaw RATE of 1.5 rad/s.
+What it showed: ArduRover 4.7.3 SITL did **not** turn (heading 1.8 -> 1.7 deg, 0.04 m/s, still GUIDED). The Pi lets
+a guided target through only as a position (latitude and longitude, nothing else) all the same: another version may
+take the rate.
