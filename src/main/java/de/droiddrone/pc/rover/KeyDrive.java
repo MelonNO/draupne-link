@@ -35,6 +35,16 @@ public final class KeyDrive {
     public static final long ALIVE_MS = 250;
     /** The word for a stall's let-go. */
     public static final String STALLED = "window stalled";
+    /**
+     * Review R4-9: a key held must be refreshed by Windows' auto-repeat (KEY_PRESSED again and again: after the repeat
+     * delay, 250 ms to 1 s by the Control Panel's setting - this PC: about 500 ms - then up to 30 a second; only the key
+     * pressed last repeats). No key event for this long while a key is held: its release may have been lost - every key
+     * is let go. The price: W held while A was pressed and let go again stops repeating; it is let go and W is pressed again.
+     */
+    public static final long NO_REPEAT_MS = 1500;
+    public static final String NO_REPEAT = "no key repeat - press again";
+    /** The newest key event (a press or Windows' repeat of one). */
+    private volatile long keyEventAt = Long.MIN_VALUE / 2;
 
     /** When the window's thread last proved itself alive (its timer, a key event, KEYS switched on). */
     private volatile long aliveAt = Long.MIN_VALUE / 2;
@@ -95,6 +105,7 @@ public final class KeyDrive {
     public synchronized void press(int code, long now) {
         if (!on || !isDriveKey(code)) return;
         aliveAt = now; // a key event: the window's thread runs - a press is never judged stale (no delay added)
+        keyEventAt = now; // R4-9: a held key's repeats keep every held key
         if (stale.contains(code)) return; // held through a stall: let go first
         if (down.putIfAbsent(code, now) == null) {
             if (code == KeyEvent.VK_ENTER) enters.incrementAndGet();
@@ -155,9 +166,20 @@ public final class KeyDrive {
         }
     }
 
+    /** R4-9: no key event for NO_REPEAT_MS while a key is held: every key let go (watched as the stall rule). */
+    private void repeatRule(long now) {
+        if (!watched || down.isEmpty() || now - keyEventAt <= NO_REPEAT_MS) return;
+        synchronized (this) {
+            if (down.isEmpty() || now - keyEventAt <= NO_REPEAT_MS) return;
+            down.clear();
+            doubt = NO_REPEAT;
+        }
+    }
+
     /** The keys now as the pad's reading (one reader: the joystick thread). */
     public PadReading reading(long now) {
         stallRule(now);
+        repeatRule(now);
         boolean w = held(KeyEvent.VK_W), s = held(KeyEvent.VK_S);
         double throttle = w && s ? 0 : w ? ramp(KeyEvent.VK_W, now, THROTTLE_RAMP_MS) : s ? -ramp(KeyEvent.VK_S, now, THROTTLE_RAMP_MS) : 0;
         boolean a = held(KeyEvent.VK_A), d = held(KeyEvent.VK_D);

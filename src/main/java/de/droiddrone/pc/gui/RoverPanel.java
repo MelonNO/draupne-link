@@ -462,6 +462,17 @@ final class RoverPanel extends JPanel {
      * @return true when the event is the rover's (nothing else gets it)
      */
     static boolean handleKey(KeyDrive k, int id, int code, int modifiersEx, char ch, boolean typing, long now) {
+        boolean space = code == java.awt.event.KeyEvent.VK_SPACE || id == java.awt.event.KeyEvent.KEY_TYPED && ch == ' ';
+        if (space) {
+            // R4-9: Space is STOP whenever KEYS is on and this window has the focus - also in a text field, with Ctrl or Alt
+            if (id == java.awt.event.KeyEvent.KEY_PRESSED) {
+                if (typing) k.clear("typing in a field");
+                k.press(java.awt.event.KeyEvent.VK_SPACE, now);
+            } else if (id == java.awt.event.KeyEvent.KEY_RELEASED) {
+                k.release(java.awt.event.KeyEvent.VK_SPACE);
+            }
+            return true; // never a space in a field, never a focused button pressed
+        }
         switch (id) {
             case java.awt.event.KeyEvent.KEY_PRESSED -> {
                 if (typing) {
