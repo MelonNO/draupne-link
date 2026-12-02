@@ -1,0 +1,234 @@
+package de.droiddrone.rover.pi;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import de.droiddrone.common.FcCommand;
+import de.droiddrone.pc.ControlLink;
+import de.droiddrone.pc.FcTelemetry;
+import de.droiddrone.pc.MonoClock;
+import de.droiddrone.pc.PcConfig;
+import de.droiddrone.pc.RcSession;
+import de.droiddrone.pc.rover.DriveInput;
+import de.droiddrone.pc.rover.PadMapper;
+import de.droiddrone.pc.rover.PadState;
+import de.droiddrone.pc.rover.RoverLinkPort;
+import de.droiddrone.rover.RoverRules;
+import de.droiddrone.testing.Waits;
+
+import java.net.InetAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The PC's driving end to end against the real Pi program on loopback, its Pixhawk a made-up ArduRover with a GPS when
+ * told: the pad's state through PadMapper and DriveInput, the PC's own ControlLink (the port below does what
+ * MainWindow's roverPort does), the Pi's mode rule, the Pixhawk's mode - and back as the screen's words.
+ */
+class PcDrivingLoopbackTest {
+    static final InetAddress LOOP = InetAddress.getLoopbackAddress();
+    @TempDir
+    Path state;
+    FakeArduRover rover;
+    MissionFakeWire wire;
+    RoverPi pi;
+    ControlLink pc;
+    DriveInput drive;
+    final PadMapper mapper = new PadMapper();
+    /** The pad as the pilot holds it; the frame pump reads it every 20 ms. */
+    volatile PadState pad = PadState.rest();
+    /** Set: this throttle goes out instead of the pad's (a frame the PC's own check never saw). */
+    volatile int throttleOnTheWire = -1;
+    private volatile boolean pumping;
+    private Thread pump;
+
+    /** What MainWindow's roverPort does with the link: the same calls. */
+    static RoverLinkPort port(ControlLink link) {
+        return new RoverLinkPort() {
+            @Override
+            public boolean send(byte packetId, byte[] payload) {
+                return link.sendRover(packetId, payload);
+            }
+
+            @Override
+            public boolean stop() {
+                return link.sendFcCommand(FcCommand.mode(RoverRules.MODE_HOLD));
+            }
+
+            @Override
+            public boolean go() {
+                return link.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL));
+            }
+
+            @Override
+            public int mode() {
+                FcTelemetry t = link.getTelemetry();
+                FcTelemetry.Status st = t.getStatus();
+                return st != null && MonoClock.ms() - st.receivedAt() < RcSession.FC_ARMED_FRESH_MS ? t.getArduMode() : -1;
+            }
+
+            @Override
+            public boolean isGroundVehicle() {
+                return link.isGroundVehicle();
+            }
+
+            @Override
+            public boolean stickMode(int mode) {
+                return link.sendRoverStickMode(mode);
+            }
+
+            @Override
+            public ModeAnswer modeAnswer() {
+                FcTelemetry.CommandAck a = link.getTelemetry().getLastCommandAck();
+                return a == null || a.command() != 176 ? null : new ModeAnswer(a.result(), a.receivedAt());
+            }
+
+            @Override
+            public FcTelemetry telemetry() {
+                return link.getTelemetry();
+            }
+        };
+    }
+
+    void up() throws Exception {
+        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
+        Files.writeString(state.resolve(RoverPi.LIMIT_FILE), "100");
+        PcConfig config = PcConfig.defaults();
+        rover = new FakeArduRover();
+        wire = new MissionFakeWire(rover);
+        RoverPi.Options o = new RoverPi.Options();
+        o.bind = LOOP;
+        o.allowAnyNetwork = true;
+        o.port = 0;
+        o.key = config.getKey();
+        o.stateDir = state;
+        o.outputs = null;
+        o.name = "RoverAlpha";
+        pi = new RoverPi(o, wire).start();
+        pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
+        pc.start();
+        Waits.waitFor(() -> pc.getState() == ControlLink.State.READY, 10_000, "the link READY");
+        drive = new DriveInput(port(pc), DriveInput.Layout.DEFAULT, MonoClock::ms, pc::nextRoverSeq);
+        pc.setRoverStateSink(drive::onRoverState);
+        Waits.waitFor(() -> pi.link().roverAware(), 8000, "the PC's own hello taken");
+        Waits.waitFor(() -> pc.isGroundVehicle() && pc.getTelemetry().getPhonePcBuild() == RoverPi.PHONE_LEVEL, 8000, "the PC knows a rover");
+        pumping = true;
+        pump = new Thread(() -> {
+            while (pumping) {
+                short[] f = drive.tick(mapper.next(pad, MonoClock.ms()));
+                if (f != null) {
+                    int t = throttleOnTheWire;
+                    if (t > 0) f[3] = (short) t;
+                    pc.sendRc(f);
+                }
+                try {
+                    Thread.sleep(20);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "testPad");
+        pump.setDaemon(true);
+        pump.start();
+        Waits.waitFor(() -> pi.sticks().frames() > 5, 5000, "the pad's frames at the Pi");
+    }
+
+    @AfterEach
+    void down() throws Exception {
+        pumping = false;
+        if (pump != null) pump.join(2000);
+        if (pc != null) pc.close();
+        if (pi != null) pi.close();
+        if (wire != null) wire.close();
+        if (rover != null) {
+            assertEquals(0, rover.badStickFields.get());
+            rover.close();
+        }
+    }
+
+    /** Armed in MANUAL, as after ARM and GO, the PC knowing it. */
+    void drivingInManual() throws Exception {
+        rover.mode = RoverRules.MODE_MANUAL;
+        rover.armed = true;
+        rover.heartbeat();
+        Waits.waitFor(() -> drive.driveModeOffered() && drive.modeNow() == RoverRules.MODE_MANUAL, 5000, "MANUAL, armed, at the PC");
+    }
+
+    void dpadUp() throws Exception {
+        pad = PadState.rest().press(PadState.DPAD_UP, true);
+        Thread.sleep(80);
+        pad = PadState.rest();
+        Thread.sleep(40);
+    }
+
+    long asks(int mode) {
+        return rover.commands(176).stream().filter(c -> Math.round(c.param2) == mode).count();
+    }
+
+    @Test
+    void speedAndBackByThePadsButtonTheScreenShowingWhatTheRoverReports() throws Exception {
+        up();
+        wire.gps = true;
+        Waits.waitFor(() -> pi.positionOk(), 3000, "a position at the Pi");
+        drivingInManual();
+        Thread.sleep(1100); // past the Pi's guard after a session's HOLD
+        dpadUp();
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_ACRO, 3000, "SPEED at the Pixhawk");
+        Waits.waitFor(() -> drive.modeNow() == RoverRules.MODE_ACRO && drive.modeAsked() < 0, 3000, "SPEED reported at the PC");
+        assertEquals("SPEED", drive.note(MonoClock.ms()));
+        assertNull(drive.modeRefusal(MonoClock.ms()));
+        // the sticks drive in SPEED
+        pad = PadState.rest().with(PadState.RIGHT_TRIGGER, 0.2f);
+        Waits.waitFor(() -> rover.lastOverride() != null && rover.lastOverride().chan2_raw > 1550, 3000, "throttle in SPEED");
+        // off centre: the PC asks nothing
+        long manualAsks = asks(RoverRules.MODE_MANUAL);
+        pad = PadState.rest().with(PadState.RIGHT_TRIGGER, 0.2f).press(PadState.DPAD_UP, true);
+        Thread.sleep(80);
+        pad = PadState.rest().with(PadState.RIGHT_TRIGGER, 0.2f);
+        Thread.sleep(300);
+        assertEquals(manualAsks, asks(RoverRules.MODE_MANUAL), "nothing asked with the throttle on");
+        assertEquals("MANUAL: centre sticks", drive.modeRefusal(MonoClock.ms()));
+        assertEquals(RoverRules.MODE_ACRO, rover.mode);
+        // at rest: back to MANUAL
+        pad = PadState.rest();
+        Thread.sleep(200);
+        dpadUp();
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_MANUAL && drive.modeNow() == RoverRules.MODE_MANUAL, 3000, "MANUAL again");
+    }
+
+    @Test
+    void thePisRefusalReachesTheScreenInWords() throws Exception {
+        up();
+        wire.gps = true;
+        Waits.waitFor(() -> pi.positionOk(), 3000, "a position at the Pi");
+        drivingInManual();
+        Thread.sleep(1100);
+        // the PC's sticks at rest, but the frames on the wire carry throttle: the Pi's own rule refuses
+        throttleOnTheWire = 1650;
+        Thread.sleep(200);
+        assertTrue(drive.askDriveMode(RoverRules.MODE_ACRO, "Screen"));
+        Waits.waitFor(() -> drive.modeRefusal(MonoClock.ms()) != null, 3000, "an answer");
+        assertEquals("SPEED refused: sticks not at rest", drive.modeRefusal(MonoClock.ms()));
+        assertEquals(0, asks(RoverRules.MODE_ACRO), "never reached the Pixhawk");
+        assertEquals(RoverRules.MODE_MANUAL, rover.mode);
+    }
+
+    @Test
+    void noGpsNoSpeedAndTheScreenSaysSo() throws Exception {
+        up();
+        drivingInManual();
+        Thread.sleep(1100);
+        dpadUp();
+        Thread.sleep(300);
+        assertEquals("SPEED: needs GPS", drive.modeRefusal(MonoClock.ms()), "the rover's own word: no position");
+        assertEquals(0, asks(RoverRules.MODE_ACRO));
+        // past the PC (as an older PC would ask): the Pi refuses it as well
+        PcHello.rawCommand(pc, pi, FcCommand.mode(RoverRules.MODE_ACRO));
+        Waits.waitFor(() -> pc.getTelemetry().getLastCommandAck() != null && pc.getTelemetry().getLastCommandAck().result() == 2, 3000, "DENIED");
+        assertEquals(0, asks(RoverRules.MODE_ACRO));
+        assertEquals(RoverRules.MODE_MANUAL, rover.mode);
+    }
+}

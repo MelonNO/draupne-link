@@ -84,7 +84,9 @@ class RoverPanelModeTest {
         RoverWire.State s = new RoverWire.State();
         s.flags = RoverWire.FLAG_ARMED | RoverWire.FLAG_FC_LINK;
         for (int i = 0; i < RoverWire.AUX_COUNT; i++) s.aux[i] = RoverWire.POS_OFF;
-        s.extras.put(de.droiddrone.rover.RoverDriveWire.EXTRA_ID, new de.droiddrone.rover.RoverDriveWire.State().encode());
+        de.droiddrone.rover.RoverDriveWire.State d = new de.droiddrone.rover.RoverDriveWire.State();
+        d.flags = de.droiddrone.rover.RoverDriveWire.FLAG_POSITION_OK;
+        s.extras.put(de.droiddrone.rover.RoverDriveWire.EXTRA_ID, d.encode());
         return s;
     }
 

@@ -88,8 +88,14 @@ class DriveModeTest {
         s.flags = (armed ? RoverWire.FLAG_ARMED : 0) | (locked ? RoverWire.FLAG_LOCKED : 0) | RoverWire.FLAG_FC_LINK;
         s.throttleLimitPct = 40;
         for (int i = 0; i < RoverWire.AUX_COUNT; i++) s.aux[i] = RoverWire.POS_OFF;
-        if (drivingPart) s.extras.put(RoverDriveWire.EXTRA_ID, new RoverDriveWire.State().encode());
+        if (drivingPart) s.extras.put(RoverDriveWire.EXTRA_ID, drivingEntry(RoverDriveWire.FLAG_POSITION_OK).encode());
         return s;
+    }
+
+    static RoverDriveWire.State drivingEntry(int flags) {
+        RoverDriveWire.State d = new RoverDriveWire.State();
+        d.flags = flags;
+        return d;
     }
 
     void tick(PadState p) {
@@ -196,6 +202,27 @@ class DriveModeTest {
         assertTrue(drive.askDriveMode(RoverRules.MODE_ACRO, "Pad"));
         now += 150;
         port.answer = new RoverLinkPort.ModeAnswer(DriveInput.MAV_FAILED, now);
+        drive.service();
+        assertEquals("SPEED refused: needs GPS", drive.modeRefusal(now));
+    }
+
+    @Test
+    void speedNeedsTheRoversPositionManualDoesNot() {
+        RoverWire.State s = state(true, false, false);
+        s.extras.put(RoverDriveWire.EXTRA_ID, drivingEntry(0).encode()); // no FLAG_POSITION_OK
+        drive.onRoverState(s);
+        assertFalse(drive.askDriveMode(RoverRules.MODE_ACRO, "Screen"));
+        assertEquals("SPEED: needs GPS", drive.modeRefusal(now));
+        assertTrue(port.asked.isEmpty());
+        port.mode = RoverRules.MODE_ACRO;
+        assertTrue(drive.askDriveMode(RoverRules.MODE_MANUAL, "Screen"), "back to MANUAL needs no GPS");
+        // the Pi's own refusal for the same reason (its position went in between)
+        port.mode = RoverRules.MODE_MANUAL;
+        drive.onRoverState(state(true, false, true));
+        assertTrue(drive.askDriveMode(RoverRules.MODE_ACRO, "Screen"));
+        drive.onRoverState(s);
+        now += 100;
+        port.answer = new RoverLinkPort.ModeAnswer(DriveInput.MAV_DENIED, now);
         drive.service();
         assertEquals("SPEED refused: needs GPS", drive.modeRefusal(now));
     }

@@ -550,7 +550,17 @@ public final class DriveInput {
         if (!RoverRules.isStickMode(m)) return "GO first";
         if (padActive && !triggersUsable) return TRIGGERS_FIRST;
         if (!sticksCentred()) return "centre sticks";
+        if (mode == RoverRules.MODE_ACRO && !positionOk(s)) return "needs GPS";
         return null;
+    }
+
+    /**
+     * The rover says it has a position good enough for SPEED (its driving entry's FLAG_POSITION_OK); a rover without that
+     * entry is asked all the same - it answers for itself.
+     */
+    private static boolean positionOk(RoverWire.State s) {
+        de.droiddrone.rover.RoverDriveWire.State d = de.droiddrone.rover.RoverDriveWire.State.of(s);
+        return d == null || d.has(de.droiddrone.rover.RoverDriveWire.FLAG_POSITION_OK);
     }
 
     /** The mode asked: reached (said), refused by its answer (in words), or no answer in time. Each tick and state. */
@@ -578,14 +588,16 @@ public final class DriveInput {
     }
 
     /**
-     * A refused mode in plain words. DENIED is the Pi's own refusal (the sticks it gets not at rest, or its lock); FAILED
-     * the Pixhawk's (SPEED needs a GPS speed). A Pi without the driving part (no RoverDriveWire entry) knows no SPEED.
+     * A refused mode in plain words. DENIED is the Pi's own refusal (its lock, SPEED without a GPS position, the sticks it
+     * gets not at rest); FAILED the Pixhawk's (SPEED needs a GPS speed). A Pi without the driving part (no RoverDriveWire
+     * entry) knows no SPEED.
      */
     static String answerWords(int mode, int result, RoverWire.State s) {
         boolean speed = mode == RoverRules.MODE_ACRO;
         return switch (result) {
             case MAV_DENIED -> s != null && s.has(RoverWire.FLAG_LOCKED) ? "locked"
                     : speed && s != null && de.droiddrone.rover.RoverDriveWire.State.of(s) == null ? "not on this rover (update it)"
+                    : speed && s != null && !positionOk(s) ? "needs GPS"
                     : "sticks not at rest";
             case MAV_FAILED -> speed ? "needs GPS" : "the Pixhawk said no";
             case MAV_UNSUPPORTED -> "not on this rover";
