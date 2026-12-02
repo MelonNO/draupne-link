@@ -25,10 +25,17 @@ final class MissionFakeWire implements MavSession.Wire {
     final List<msg_mission_item_int> route = new CopyOnWriteArrayList<>();
     private volatile int expected;
     volatile boolean gps;
+    /** Every PARAM_SET from the Pi, "NAME=value", in order. */
+    final List<String> paramSets = new CopyOnWriteArrayList<>();
     private final Thread gpsThread;
 
     MissionFakeWire(FakeArduRover rover) {
         this.rover = rover;
+        rover.params.putIfAbsent("WP_SPEED", 2.0f); // ArduRover 4.7.3's defaults
+        rover.params.putIfAbsent("RTL_SPEED", 0f);
+        rover.params.putIfAbsent("SPEED_MAX", 0f);
+        rover.params.putIfAbsent("CRUISE_SPEED", 2f);
+        rover.params.putIfAbsent("CRUISE_THROTTLE", 50f); // SPEED's top speed 4 m/s
         gpsThread = new Thread(() -> {
             while (!Thread.currentThread().isInterrupted()) {
                 if (gps) {
@@ -56,6 +63,17 @@ final class MissionFakeWire implements MavSession.Wire {
             if (p == null) continue;
             p = MavSession.pad(p);
             switch (p.msgid) {
+                case com.MAVLink.common.msg_param_set.MAVLINK_MSG_ID_PARAM_SET -> { // as ArduPilot: kept, answered with its PARAM_VALUE
+                    com.MAVLink.common.msg_param_set ps = new com.MAVLink.common.msg_param_set(p);
+                    String id = ps.getParam_Id().trim();
+                    paramSets.add(id + "=" + ps.param_value);
+                    rover.params.put(id, ps.param_value);
+                    byte[] name = new byte[16];
+                    byte[] nb = id.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                    System.arraycopy(nb, 0, name, 0, nb.length);
+                    rover.out(new com.MAVLink.common.msg_param_value(ps.param_value, rover.params.size(), 0, name, (short) 9,
+                            FakeArduRover.SYSID, 1, true).pack());
+                }
                 case msg_mission_count.MAVLINK_MSG_ID_MISSION_COUNT -> {
                     msg_mission_count c = new msg_mission_count(p);
                     route.clear();

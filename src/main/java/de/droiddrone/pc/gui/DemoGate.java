@@ -34,6 +34,14 @@ final class DemoGate {
         return watch ? NO_REAL_WATCH : NO_REAL_FLIGHT;
     }
 
+    /**
+     * Rover work (K): DEMO's vehicles are up - its wedge or its virtual rovers: the same gate for both, no link to a real
+     * vehicle or PC meanwhile ({@link #connectRefusal}).
+     */
+    static boolean vehiclesUp(boolean wedgeUp, boolean roversUp) {
+        return wedgeUp || roversUp;
+    }
+
     /** A phone's address as the fleet logic may have it: none for a real one while the wedge is up. */
     static InetSocketAddress reach(boolean wedgeUp, InetSocketAddress a) {
         if (a == null || !wedgeUp) return a;

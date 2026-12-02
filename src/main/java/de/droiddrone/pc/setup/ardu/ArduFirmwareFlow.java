@@ -83,6 +83,38 @@ public final class ArduFirmwareFlow {
         return any;
     }
 
+    /** Rover work: the manifest's vehicle type for ArduRover. */
+    public static final String VEHICLE_ROVER = "Rover";
+
+    /**
+     * Rover work ("Set up a new rover", step 5): the newest official stable .apj of this vehicle type ("Rover") for the
+     * board id, or null. The drones' {@link #latestCopter} is unchanged.
+     */
+    public static String latest(int boardId, String vehicleType, HttpClient http) throws IOException, InterruptedException {
+        HttpResponse<InputStream> r = http.send(HttpRequest.newBuilder(URI.create(MANIFEST)).timeout(Duration.ofSeconds(60)).build(),
+                HttpResponse.BodyHandlers.ofInputStream());
+        if (r.statusCode() != 200) throw new IOException("firmware list: HTTP " + r.statusCode());
+        try (InputStream in = new GZIPInputStream(r.body())) {
+            return pick(new String(in.readAllBytes(), StandardCharsets.UTF_8), boardId, vehicleType);
+        }
+    }
+
+    /** Rover work: from a manifest, the OFFICIAL apj of this vehicle type for the board, a /stable/ one first. */
+    public static String pick(String manifestJson, int boardId, String vehicleType) {
+        JsonObject m = JsonParser.parseString(manifestJson).getAsJsonObject();
+        String any = null;
+        for (JsonElement e : m.getAsJsonArray("firmware")) {
+            JsonObject f = e.getAsJsonObject();
+            if (!f.has("board_id") || f.get("board_id").getAsInt() != boardId) continue;
+            if (!vehicleType.equalsIgnoreCase(str(f, "vehicletype")) || !"apj".equalsIgnoreCase(str(f, "format"))) continue;
+            if (!"OFFICIAL".equalsIgnoreCase(str(f, "mav-firmware-version-type"))) continue;
+            String url = str(f, "url");
+            if (url.contains("/stable/")) return url;
+            if (any == null) any = url;
+        }
+        return any;
+    }
+
     private static String str(JsonObject o, String k) {
         return o.has(k) && !o.get(k).isJsonNull() ? o.get(k).getAsString() : "";
     }

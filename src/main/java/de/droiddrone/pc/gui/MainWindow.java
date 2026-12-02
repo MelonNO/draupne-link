@@ -805,6 +805,8 @@ public class MainWindow extends JFrame {
     static final String ROVER_CAMERA_STARTING = "Starting the camera...", ROVER_NO_CAMERA = "No camera stream";
     static final long ROVER_NO_CAMERA_MS = 5000;
     private long roverNoCameraSince;
+    /** Rover work (N): the camera flag clear 5 s mid-session - "No camera stream" over a frozen last picture. */
+    private final RoverCameraGone roverCameraGone = new RoverCameraGone();
 
     /** Rover work (c): the idle text for a rover's video from its state now (the camera flag), at now. */
     String roverCameraText(de.droiddrone.rover.RoverWire.State s, long now) {
@@ -863,6 +865,7 @@ public class MainWindow extends JFrame {
     private final RoverPanel roverPanel = new RoverPanel();
     /** Rover round 2: self-driving (GO HERE, HOME, routes, earlier drives, STOP) beside the video, for a rover flown here. */
     final RoverAutoStrip roverAuto = new RoverAutoStrip(this, this::flownLink, () -> this.flownName, () -> this.roverDriving, this::logLine);
+    private final RoverCamBar roverCamBar = new RoverCamBar(() -> this.roverDriving, this::save); // Rover: the camera's row (L)
     private volatile de.droiddrone.pc.rover.RoverDriving roverDriving;
     static final String AUDIO_MUTED_KEY = "audio.muted";
     private boolean audioMuted;
@@ -907,6 +910,17 @@ public class MainWindow extends JFrame {
     private boolean demoWedgeUp() {
         DemoMode d = demo;
         return d != null && d.wedgeUp();
+    }
+
+    /** Rover work (K): DEMO's virtual rovers are up - no link to a real vehicle or PC meanwhile (DemoGate). */
+    private boolean demoRoversUp() {
+        DemoMode d = demo;
+        return d != null && d.roversUp();
+    }
+
+    /** Rover work (K): the rover's controls under the video, for the tour's rover steps. */
+    JComponent tourRoverPanel() {
+        return roverPanel;
     }
 
     /** 2026-11-26 (Q-99, safety): a link to a real (not loopback) drone or PC is open - the wedge doesn't come up then. */
@@ -975,6 +989,22 @@ public class MainWindow extends JFrame {
             @Override
             public boolean isGroundVehicle() {
                 return link.isGroundVehicle();
+            }
+
+            @Override
+            public boolean stickMode(int mode) { // Rover: MANUAL / SPEED
+                return link.sendRoverStickMode(mode);
+            }
+
+            @Override
+            public ModeAnswer modeAnswer() { // Rover: DO_SET_MODE's answer for MANUAL / SPEED's refusal
+                FcTelemetry.CommandAck a = link.getTelemetry().getLastCommandAck();
+                return a == null || a.command() != 176 ? null : new ModeAnswer(a.result(), a.receivedAt());
+            }
+
+            @Override
+            public FcTelemetry telemetry() { // Rover: the warnings (battery, tilt, GPS)
+                return link.getTelemetry();
             }
 
             @Override
@@ -1659,6 +1689,7 @@ public class MainWindow extends JFrame {
         addMenuItem(menu, "Set up a new drone", "Another drone and phone", () -> DroneSetup.openNewDrone(this));
         // fleet PRD area H: an ArduPilot flight controller on USB (a Betaflight board goes through Drone setup as before)
         addMenuItem(menu, "ArduPilot drone setup", "ArduPilot board on USB", () -> ArduSetupPages.open(this));
+        addMenuItem(menu, "Set up a new rover", "Router, Pi, Pixhawk on USB, camera, controls", () -> RoverSetupPages.open(this)); // rover
         addMenuItem(menu, "ArduPilot flight logs", "After landing: the drone's own log", () -> ArduLogsDialog.open(this)); // fleet AP-10
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));
@@ -2386,6 +2417,7 @@ public class MainWindow extends JFrame {
         videoBar.add(Box.createVerticalGlue());
         video.add(videoBar, BorderLayout.EAST);
         video.add(roverPanel, BorderLayout.SOUTH); // Rover: shown only while a ground vehicle is connected
+        roverPanel.add(roverCamBar); // Rover: the camera's row under the rover's two (L)
         videoView.setToolTipText("Double-click: video only    F11: full screen    F2: OSD    M: sound    P: mark    S: still");
         videoView.addMouseListener(new MouseAdapter() {
             @Override
@@ -2837,6 +2869,7 @@ public class MainWindow extends JFrame {
         // 2026-11-26 (Q-99 flyable demo, safety): while DEMO's wedge is up its fleet logic stands on made-up ground - no
         // link to a real drone or pilot PC then (a hand-over comes here too)
         String demoNo = DemoGate.connectRefusal(demoWedgeUp(), target.ip(), watch);
+        if (demoNo == null) demoNo = DemoGate.connectRefusal(DemoGate.vehiclesUp(false, demoRoversUp()), target.ip(), watch); // rover work (K)
         if (demoNo != null) {
             logLine(demoNo);
             Dialogs.message(this, demoNo, "Demo", JOptionPane.INFORMATION_MESSAGE);
@@ -2950,8 +2983,11 @@ public class MainWindow extends JFrame {
         de.droiddrone.pc.rover.RoverDriving rover = watch ? null : roverDriving(connection.getLink());
         roverDriving = rover;
         if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);
+        connection.getLink().setRoverCamSink(roverCamBar::onRoverCam); // Rover: the camera card's files (L)
+        if (rover != null) rover.settings(new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)); // Rover: CONTROLS, the pad's feel, tilt
         ControlLink roverLink = connection.getLink();
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)
+        cameraView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its camera's view on the map
         // Rover: a settings folder with no ARM switch saved (or another one) still gets the ARM gate on the rover's channel
         roverArmGatePending = !watch && roverArmGateMissing(armAux);
         // A6 (review 2026-12-02): a Rover-named target gets it now, before the first frame can go (again when the kind is known)
@@ -3190,6 +3226,7 @@ public class MainWindow extends JFrame {
         session = null;
         roverDriving = null;
         videoView.setRover(null, null);
+        cameraView.setRover(null, null);
         stanagStreams.refresh(); // its STANAG stream lets go of the video before the video ends: back to its page
         // 1.0.64: its end (the recording's, up to 2 s, then its own thread's, up to 1 s) off the Swing thread
         VideoPipeline ended = video;
@@ -4907,6 +4944,16 @@ public class MainWindow extends JFrame {
     private void refreshJoystickCombo(JoystickService.Snapshot snap) {
         // rover work (e): the pad drives - its name in the field (it said "No controller", the frame pulsing red)
         de.droiddrone.pc.rover.RoverDriving pd = roverDriving;
+        if (pd != null && pd.using() == de.droiddrone.pc.rover.RoverDriving.Use.KEYS) { // Rover: the keys drive, not "No controller"
+            joystickCards.show(joystickSlot, "field");
+            if (!"Keyboard (KEYS)".equals(joystickField.getText())) joystickField.setText("Keyboard (KEYS)");
+            joystickField.setForeground(Theme.TEXT);
+            joystickFrame = Theme.LINE;
+            joystickField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.LINE, 1),
+                    BorderFactory.createEmptyBorder(0, 10, 0, 10)));
+            joystickField.setToolTipText("The keys drive the rover");
+            return;
+        }
         if (pd != null && pd.using() == de.droiddrone.pc.rover.RoverDriving.Use.PAD && pd.padPresent() && pd.padName() != null) {
             joystickCards.show(joystickSlot, "field");
             String text = pd.padName() + " (pad)";
@@ -4990,6 +5037,9 @@ public class MainWindow extends JFrame {
             if (!padDrives.padPresent()) setLabel(rcStateLabel, "PAD LOST - PLUG IT IN", Theme.alpha(Theme.BAD, Math.round(110 + 145 * pulse())));
             else if (session.isRcEnabled()) setLabel(rcStateLabel, "RC OUTPUT: LIVE (PAD)", Theme.OK);
             else setLabel(rcStateLabel, "PAD: CENTRE THE STICKS", Theme.WARN);
+        } else if (session != null && padDrives != null && padDrives.using() == de.droiddrone.pc.rover.RoverDriving.Use.KEYS) {
+            // Rover: the keys drive (KEYS) - not NO CONTROLLER in red
+            setLabel(rcStateLabel, session.isRcEnabled() ? "RC OUTPUT: LIVE (KEYS)" : "KEYS: LET GO OF THE KEYS", session.isRcEnabled() ? Theme.OK : Theme.WARN);
         } else if (snap.selected() == null && session != null && session.isRcEnabled() && demoKeySticks() != null) {
             // 2026-11-27 Q-99 demo (the DEMO bench scene): DEMO's keys fly the drone - it blinked NO CONTROLLER - PLUG IN THE
             // RADIO (USB) in red the whole time the keys flew it
@@ -8145,6 +8195,8 @@ public class MainWindow extends JFrame {
             videoView.setIdleText("Waiting for the link...");
         } else if (power.wanted == ControlLink.POWER_STANDBY) {
             videoView.setIdleText("STANDBY - camera off");
+        } else if (link.isGroundVehicle() && roverCameraGone.look(link.getRoverState(), MonoClock.ms(), videoView::clear)) {
+            videoView.setIdleText(ROVER_NO_CAMERA);
         } else if (!video.hasStream()) {
             videoView.setIdleText(link.isGroundVehicle() ? roverCameraText(link.getRoverState(), MonoClock.ms()) : "Starting the phone's camera...");
         } else {

@@ -25,31 +25,67 @@ import java.util.function.DoubleSupplier;
  * Only from the rover-aware pilot's session (the caller), never while the Pi's lock is on (answered FAILED "locked" -
  * the lock would refuse every MISSION_COUNT and MISSION_ITEM_INT anyway). A DO_CHANGE_SPEED item's speed is capped at
  * the self-driving limit before it goes (the read-back compares with the capped item); a speed of -1 (no change) is
- * left alone. A route with an item that sets a servo (DO_SET_SERVO, DO_REPEAT_SERVO) is refused whole: the diffs and the
- * gear stay as the pilot left them while the rover drives itself.
+ * left alone. A route with any item not on {@link #ROUTE_ITEMS} (the allow list) is refused whole, its item's number
+ * in the log and the status; a fence never, a rally list only rally points.
  * <p>
  * Threads: parts on the session thread, the Pixhawk's answers on its reader thread, {@link #tick} on the state thread.
  */
 final class PiMissions {
     /** MAV_CMD_DO_CHANGE_SPEED. */
     static final int DO_CHANGE_SPEED = 178;
-    /** MAV_CMD_DO_SET_SERVO, DO_REPEAT_SERVO: never in a route. */
-    static final int DO_SET_SERVO = 183, DO_REPEAT_SERVO = 184;
+    /**
+     * The ALLOW list: the only items a DRAUPNE rover route (mission list) carries - NAV_WAYPOINT 16, NAV_LOITER_TIME 19
+     * (wait at a point), NAV_RETURN_TO_LAUNCH 20, NAV_DELAY 93 (wait), DO_JUMP 177, DO_CHANGE_SPEED 178 (capped),
+     * DO_SET_REVERSE 194. Anything else never reaches the Pixhawk: DO_AUX_FUNCTION 218 can arm, disarm or run a
+     * script's function from inside a route; relays, servos (the diffs and gear stay as the pilot left them), a gripper,
+     * NAV_SET_YAW_SPEED 213 (its own speed), script items, items for other vehicles.
+     */
+    static final java.util.Set<Integer> ROUTE_ITEMS = java.util.Set.of(16, 19, 20, 93, 177, DO_CHANGE_SPEED, 194);
+    /** The rally list carries NAV_RALLY_POINT only; the fence list nothing (no fence on a rover: the pilot's answer). */
+    static final int NAV_RALLY_POINT = 5100;
+
+    /**
+     * Whether an item of this list may go to the Pixhawk: null, else why not. A DO_CHANGE_SPEED above capMs (or not a
+     * number) is refused here - the MissionBlock path caps it before it asks.
+     */
+    static String itemRefused(int missionType, int command, float param2, double capMs) {
+        switch (missionType) {
+            case MissionUpload.TYPE_MISSION -> {
+                if (!ROUTE_ITEMS.contains(command)) return "route item " + command + " is not one a rover route takes";
+                if (command == DO_CHANGE_SPEED && !(param2 <= capMs + 1e-3)) {
+                    return "a route speed of " + param2 + " m/s, above the self-driving speed " + Math.round(capMs * 36) / 10.0 + " km/h";
+                }
+                return null;
+            }
+            case MissionUpload.TYPE_RALLY -> {
+                return command == NAV_RALLY_POINT ? null : "a rally list takes rally points only (item " + command + ")";
+            }
+            case MissionUpload.TYPE_FENCE -> {
+                return "no fence on a rover (item " + command + ")";
+            }
+            default -> {
+                return "mission list " + missionType;
+            }
+        }
+    }
 
     private final FcLink fc;
     private final PiTelemetry telemetry;
     private final BooleanSupplier locked;
-    private final DoubleSupplier autoLimitMs;
+    private final DoubleSupplier cruiseMs;
     private final MissionBlock.Assembler parts = new MissionBlock.Assembler();
     private final MissionBlockQueue uploads = new MissionBlockQueue(this::make);
     private int saidBlock = -1, saidState = -1;
+    /** The highest DO_CHANGE_SPEED of the route on the Pixhawk (or that may be, while an upload runs), m/s; 0 none. */
+    private volatile double routeSpeedMs;
+    private final java.util.Map<Integer, Double> blockSpeed = new java.util.concurrent.ConcurrentHashMap<>();
     private long saidAt;
 
-    PiMissions(FcLink fc, PiTelemetry telemetry, BooleanSupplier locked, DoubleSupplier autoLimitMs) {
+    PiMissions(FcLink fc, PiTelemetry telemetry, BooleanSupplier locked, DoubleSupplier cruiseMs) {
         this.fc = fc;
         this.telemetry = telemetry;
         this.locked = locked;
-        this.autoLimitMs = autoLimitMs;
+        this.cruiseMs = cruiseMs;
         for (int id : new int[]{msg_mission_request_int.MAVLINK_MSG_ID_MISSION_REQUEST_INT, msg_mission_request.MAVLINK_MSG_ID_MISSION_REQUEST,
                 msg_mission_ack.MAVLINK_MSG_ID_MISSION_ACK, msg_mission_count.MAVLINK_MSG_ID_MISSION_COUNT,
                 msg_mission_item_int.MAVLINK_MSG_ID_MISSION_ITEM_INT}) {
@@ -69,9 +105,10 @@ final class PiMissions {
         MissionBlock b = parts.offer(p);
         if (b != null) {
             for (MissionItem m : b.items) {
-                if (m.command == DO_SET_SERVO || m.command == DO_REPEAT_SERVO) { // the diffs and gear stay as the pilot left them
-                    telemetry.queueRecord(MissionBlock.STATUS_RECORD, MissionBlock.status(b.blockId, MissionUpload.FAILED, 0, "a route item sets a servo"));
-                    RoverPi.logLine("route " + b.blockId + " refused: item " + m.seq + " sets a servo (" + m.command + ")");
+                String why = itemRefused(b.missionType, m.command, m.command == DO_CHANGE_SPEED ? -1 : m.param2, cruiseMs.getAsDouble());
+                if (why != null) { // the speed is capped below, never refused here
+                    telemetry.queueRecord(MissionBlock.STATUS_RECORD, MissionBlock.status(b.blockId, MissionUpload.FAILED, 0, why));
+                    RoverPi.logLine("route " + b.blockId + " refused: item " + m.seq + ": " + why);
                     return;
                 }
             }
@@ -79,6 +116,12 @@ final class PiMissions {
             if (c == null) {
                 telemetry.queueRecord(MissionBlock.STATUS_RECORD, MissionBlock.status(b.blockId, MissionUpload.FAILED, 0, "its speed could not be capped"));
                 return;
+            }
+            if (c.missionType == MissionUpload.TYPE_MISSION) {
+                double max = 0;
+                for (MissionItem m : c.items) if (m.command == DO_CHANGE_SPEED) max = Math.max(max, m.param2);
+                blockSpeed.put(c.blockId, max);
+                routeSpeedMs = Math.max(routeSpeedMs, max); // until it is known which route the Pixhawk keeps
             }
             if (uploads.offer(c, FcLink.now())) say(b.blockId);
         } else {
@@ -88,7 +131,7 @@ final class PiMissions {
 
     /** The block with every DO_CHANGE_SPEED at most the self-driving limit (null: it could not be made). */
     private MissionBlock capped(MissionBlock b) {
-        double cap = autoLimitMs.getAsDouble();
+        double cap = cruiseMs.getAsDouble();
         boolean any = false;
         List<MissionItem> out = new ArrayList<>(b.items.size());
         for (MissionItem m : b.items) {
@@ -100,7 +143,7 @@ final class PiMissions {
             }
         }
         if (!any) return b;
-        RoverPi.logLine("route " + b.blockId + ": a speed above the self-driving limit capped at " + Math.round(cap * 36) / 10.0 + " km/h");
+        RoverPi.logLine("route " + b.blockId + ": a speed above the self-driving speed capped at " + Math.round(cap * 36) / 10.0 + " km/h");
         return rebuild(b, out);
     }
 
@@ -112,11 +155,26 @@ final class PiMissions {
         return whole; // null: never the uncapped one
     }
 
+    /** The highest speed a route on the Pixhawk may ask (its DO_CHANGE_SPEED items), m/s, 0: none known. */
+    double routeSpeedMs() {
+        return routeSpeedMs;
+    }
+
+    /** A DO_CHANGE_SPEED route item that went to the Pixhawk through the tunnel. */
+    void tunnelRouteSpeed(double ms) {
+        if (ms > routeSpeedMs) routeSpeedMs = ms;
+    }
+
     /** Five times a second: the upload's timeouts and its status to the PC. */
     void tick(long now) {
         uploads.tick(now);
         int ended = uploads.lastEnded();
-        if (ended != MissionBlockQueue.OWN) say(ended);
+        if (ended != MissionBlockQueue.OWN) {
+            int[] st = uploads.status(ended);
+            Double sp = blockSpeed.remove(ended);
+            if (st != null && st[0] == MissionUpload.DONE && sp != null) routeSpeedMs = sp; // this route is the Pixhawk's now
+            say(ended);
+        }
         int cur = uploads.currentBlock();
         if (cur == MissionBlockQueue.OWN) return;
         int[] s = uploads.status(cur);

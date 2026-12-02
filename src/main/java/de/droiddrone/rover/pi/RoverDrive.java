@@ -76,6 +76,18 @@ public final class RoverDrive {
         return autoX10 / 36.0;
     }
 
+    /**
+     * The speed the rover is told to drive itself at, a share of the limit: ArduRover's speed controller overshoots
+     * while it speeds up (SITL 4.7.3: +9 to +12 % for 1-3 s, then steady at the speed asked; docs/rover/SITL-FINDINGS.md
+     * "Self-driving speed") - at 85 % its peaks stay under the limit. Every speed the Pi sends or lets through is capped here.
+     */
+    public static final double CRUISE_SHARE = 0.85;
+
+    /** The self-driving cruise speed in m/s: {@link #CRUISE_SHARE} of the limit. */
+    public double autoCruiseMs() {
+        return autoX10 / 36.0 * CRUISE_SHARE;
+    }
+
     /** Seconds the rover holds after a link loss before it drives back, or RoverDriveWire.WAIT_NEVER. */
     public int waitS() {
         return waitS;

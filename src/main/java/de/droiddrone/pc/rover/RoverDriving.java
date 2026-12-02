@@ -30,7 +30,7 @@ public final class RoverDriving {
     }
 
     /** Which controller drives. */
-    public enum Use { PAD, RADIO }
+    public enum Use { PAD, RADIO, KEYS }
 
     /** No frames this long when the controller changes: longer than the RC session's quick resume (2 s). */
     public static final long SWITCH_GAP_MS = 2500;
@@ -54,6 +54,23 @@ public final class RoverDriving {
         this.pad = pad;
         this.pick = pick == null ? () -> Pick.AUTO : pick;
         this.clock = clock;
+        this.cam = new de.droiddrone.pc.rover.cam.RoverCamControl(port, drive.sets(), clock);
+    }
+
+    /** The camera's control of this connection (PHOTO, LOOK BACK, REC): the pad's buttons and the camera row share it. */
+    public de.droiddrone.pc.rover.cam.RoverCamControl cam() {
+        return cam;
+    }
+
+    /**
+     * Pure: who drives, with the keys. The keys only in AUTO, only while KEYS is on and no pad and no radio is there (one
+     * source at a time); and only when KEYS was switched on after the last pad or radio was seen - never handed to by
+     * itself when one goes away.
+     * @param keysUsable KEYS is on, switched on since the last pad or radio was seen
+     */
+    public static Use decide(Pick pick, boolean padPresent, boolean radioPresent, boolean keysUsable) {
+        Use u = decide(pick, padPresent, radioPresent);
+        return keysUsable && (pick == null || pick == Pick.AUTO) && !padPresent && !radioPresent ? Use.KEYS : u;
     }
 
     /** Pure: who drives, by the choice and what is plugged in. */
@@ -83,13 +100,27 @@ public final class RoverDriving {
             using = null;
             return null;
         }
+        RoverSettings st = settings;
+        pad.curves(st.curves());
         PadReading r = pad.poll(selected, now);
         boolean selectedIsPad = selected != null && pad.isPad(selected);
         boolean radioPresent = radioState != null && selected != null && !selectedIsPad;
+        lastRadio = radioPresent ? radioState : null;
+        lastSelected = radioPresent ? selected : null;
+        if (learning) { // CONTROLS learning the radio: its sticks drive nothing (the rover is disarmed for it)
+            drive.tick(null);
+            drive.service();
+            radioMapper.lost();
+            return NO_FRAME;
+        }
         Pick p = pick.get();
         // AUTO keeps the pad once it drove: its loss is the pad's (no frames), never the radio's turn
         boolean padThere = pad.present() || using == Use.PAD && p == Pick.AUTO;
-        Use want = decide(p, padThere, radioPresent);
+        if (padThere || radioPresent) otherSeenAt = now;
+        radioThere = radioPresent;
+        boolean keysUsable = keys.on() && keys.onAt() > otherSeenAt;
+        if (!keysUsable && using == Use.KEYS) keys.clear(null); // not driving: nothing held over for later
+        Use want = decide(p, padThere, radioPresent, keysUsable);
         short[] centredFirst = null;
         if (want != using) {
             if (using != null && hadInput) {
@@ -99,6 +130,29 @@ public final class RoverDriving {
             }
             drive.cancelGo(); // a controller change is no time for the ARM's own GO
             using = want;
+        }
+        if (want == Use.KEYS) {
+            hadInput = true;
+            drive.source("Keys");
+            short[] frame = drive.tick(keys.reading(now));
+            if (centredFirst != null) return new Out(centredFirst);
+            return now < gapUntil ? NO_FRAME : new Out(frame);
+        }
+        RadioControls controls = st.radio();
+        if (want == Use.RADIO && controls.complete() && !selectedIsPad && (radioPresent ? controls.matches(selected) : hadInput && radioMapped)) {
+            // the radio by the pilot's assignment (CONTROLS): the rover's own reading, through DriveInput's rules
+            boolean radioWas = hadInput;
+            hadInput = radioPresent;
+            radioMapped = radioPresent;
+            drive.source("Radio");
+            if (!radioPresent) radioMapper.lost();
+            short[] f = radioPresent || radioWas ? drive.radioTick(radioPresent ? radioMapper.next(radioState, controls) : null) : null;
+            if (!radioPresent) {
+                drive.service();
+                return f != null ? new Out(f) : NO_FRAME; // gone: one centred frame, then none - the rover's link-loss rule stops it
+            }
+            if (centredFirst != null) return new Out(centredFirst);
+            return now < gapUntil ? NO_FRAME : new Out(f);
         }
         if (want == Use.RADIO) {
             boolean radioWas = hadInput;
@@ -113,7 +167,9 @@ public final class RoverDriving {
             return now < gapUntil || selectedIsPad ? NO_FRAME : null;
         }
         hadInput = r != null;
+        drive.source("Pad");
         short[] frame = drive.tick(r);
+        if (r != null) camPad.apply(pad.lastState(), cam); // D-pad RIGHT: PHOTO, D-pad DOWN: LOOK BACK (one press each)
         if (frame != null && r == null) return new Out(frame); // the pad gone: the centred frame goes, gap or not
         if (centredFirst != null) return new Out(centredFirst);
         return now < gapUntil ? NO_FRAME : new Out(frame);
@@ -121,6 +177,21 @@ public final class RoverDriving {
 
     /** The controller in use had input at the last poll. */
     private boolean hadInput;
+    /** The keyboard as a controller (KEYS); when a pad or a radio was last there (the keys never take over from one). */
+    private final KeyDrive keys = new KeyDrive();
+    /** The pad's camera buttons (builder L's), to this connection's camera control. */
+    private final de.droiddrone.pc.rover.cam.RoverCamPad camPad = new de.droiddrone.pc.rover.cam.RoverCamPad();
+    private final de.droiddrone.pc.rover.cam.RoverCamControl cam;
+    private long otherSeenAt = Long.MIN_VALUE + 1;
+    private volatile boolean radioThere;
+    /** This PC's rover settings (the radio's assignment, the pad's curves); none until the window gives them. */
+    private volatile RoverSettings settings = RoverSettings.inMemory();
+    private final RadioMapper radioMapper = new RadioMapper();
+    private volatile Joystick.State lastRadio;
+    private volatile Joystick.Info lastSelected;
+    private volatile boolean learning;
+    /** The radio drove by the pilot's assignment at the last poll (its loss is then this path's: centred once, then none). */
+    private boolean radioMapped;
     /** A5: the link is being closed: one centred frame, then none (finish). */
     private volatile boolean finishing, finished;
 
@@ -136,6 +207,51 @@ public final class RoverDriving {
     /** The centred frame asked by finish has gone to the RC session. */
     public boolean finished() {
         return finished;
+    }
+
+    /** The keys (the window feeds them, the pilot switches them on). */
+    public KeyDrive keys() {
+        return keys;
+    }
+
+    /** KEYS is on but a pad or a radio is there (or was, since it was switched on): the keys do not drive. */
+    public boolean keysBlocked() {
+        return keys.on() && using != Use.KEYS;
+    }
+
+    /** This PC's rover settings (the window's, at connect). */
+    public void settings(RoverSettings s) {
+        if (s != null) settings = s;
+    }
+
+    public RoverSettings settings() {
+        return settings;
+    }
+
+    /** The radio's state at the last poll and its device (null: no radio) - for CONTROLS. */
+    public Joystick.State radioState() {
+        return lastRadio;
+    }
+
+    public Joystick.Info radioDevice() {
+        return lastSelected;
+    }
+
+    /**
+     * CONTROLS is learning the radio's controls: no frames from any controller meanwhile (an armed rover would hold by its
+     * link-loss rule; CONTROLS opens only on a disarmed one).
+     */
+    public void learning(boolean on) {
+        learning = on;
+    }
+
+    public boolean learning() {
+        return learning;
+    }
+
+    /** A radio (a joystick that is not a pad) was there at the last poll. */
+    public boolean radioPresent() {
+        return radioThere;
     }
 
     /** Who drives now (null: not a rover, or not decided yet). */

@@ -194,6 +194,8 @@ public final class RoverSets {
             case RoverWire.RESULT_DID_NOT_MOVE -> "Did not move";
             case RoverWire.RESULT_REFUSED_ARMED -> "Disarm first";
             case RoverWire.RESULT_UNKNOWN_ITEM -> "Not on this rover";
+            case RoverWire.RESULT_REFUSED_MODE -> "Not in this mode";
+            case RoverWire.RESULT_BAD_VALUE -> "Out of range";
             case RoverWire.RESULT_WORKING -> "Working";
             case RESULT_NO_ANSWER -> "No answer";
             default -> "Refused";
@@ -210,6 +212,10 @@ public final class RoverSets {
             case RoverWire.SET_THROTTLE_LIMIT -> "Limit";
             case RoverWire.SET_LOCK -> "Lock";
             case RoverWire.SET_DISARM -> "Disarm";
+            case de.droiddrone.rover.RoverDriveWire.SET_SPEED_LIMIT_HAND -> "Hand limit";
+            case de.droiddrone.rover.RoverDriveWire.SET_SPEED_LIMIT_AUTO -> "Self limit";
+            case de.droiddrone.rover.RoverDriveWire.SET_LINKLOSS_WAIT -> "Drive back";
+            case de.droiddrone.rover.RoverDriveWire.SET_CONTINUE_WITHOUT_LINK -> "Without link";
             default -> "Item " + item;
         };
     }
