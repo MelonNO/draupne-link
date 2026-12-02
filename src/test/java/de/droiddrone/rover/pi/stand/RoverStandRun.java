@@ -594,7 +594,7 @@ public final class RoverStandRun implements AutoCloseable {
             check(false, "refused: at most 10 s");
             return;
         }
-        deadline(ms + 6000);
+        deadline(ms + 10_000);
         boolean drove = throttleSafe() && has(RoverWire.FLAG_ARMED);
         if (drove) pad = PadState.rest().with(PadState.RIGHT_TRIGGER, triggerAxis(10));
         Thread.sleep(1000);
@@ -603,13 +603,28 @@ public final class RoverStandRun implements AutoCloseable {
                 + RoverRules.modeName(mode()));
         relay.cut(true); // nothing from the PC reaches the rover, nothing comes back
         Thread.sleep(ms);
-        padRest();
+        // round 4 (the pilot: no GO): the trigger still held as the link comes back - the rover stays in HOLD, still, until
+        // the sticks are centred; then it is the driver's again by itself (the Pi's rule: 0.5 s of fresh, centred frames)
         relay.cut(false);
         long back = timeUntil(() -> MonoClock.ms() - stateAt < 300, 4000);
         long modeBack = timeUntil(() -> mode() >= 0, 4000); // the PC's telemetry fresh again (its session may have restarted)
         say("  link back after " + ms + " ms; first ROVER_STATE " + back + " ms later, the mode " + modeBack + " ms later: " + stateLine());
-        check(mode() == RoverRules.MODE_HOLD || mode() < 0 && !has(RoverWire.FLAG_ARMED), "the rover in HOLD after the cut");
-        check(state != null && Math.abs(state.servoUs[1] - 1500) <= 15, "throttle output at rest");
+        if (!has(RoverWire.FLAG_ARMED)) {
+            check(false, "still armed after the cut (" + stateLine() + ")");
+            padRest();
+            return;
+        }
+        if (drove) {
+            Thread.sleep(1500);
+            check(mode() == RoverRules.MODE_HOLD, "the trigger held: still in HOLD 1.5 s after the link came back (" + stateLine() + ")");
+            check(state != null && Math.abs(state.servoUs[1] - 1500) <= 15, "and the throttle output at rest");
+        }
+        long centred = MonoClock.ms();
+        padRest();
+        long manual = timeUntil(() -> mode() == RoverRules.MODE_MANUAL, 4000);
+        check(manual >= 0, "sticks centred: MANUAL again by itself after " + (MonoClock.ms() - centred) + " ms (" + stateLine() + ")");
+        long rest = timeUntil(() -> state != null && Math.abs(state.servoUs[1] - 1500) <= 15, 2000);
+        check(rest >= 0, "throttle output at rest (" + stateLine() + ")");
     }
 
     void videoStep(int seconds) throws Exception {
