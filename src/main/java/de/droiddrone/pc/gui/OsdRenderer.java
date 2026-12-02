@@ -166,6 +166,11 @@ final class OsdRenderer {
 
     /** Sticks older than this (the phone's RC write age) are drawn as an alarm. */
     static final int STICKS_AGE_ALARM_MS = 100;
+
+    /** Rover work: the armed timer's word - DRIVE on a ground vehicle's layout, FLY otherwise. */
+    static String timerWord(OsdLayout layout) {
+        return layout != null && layout.ground() ? "DRIVE" : "FLY";
+    }
     /**
      * Sticks live, and the phone's last stick write to the flight controller older than this: NO STICKS AT FC - the
      * one direct measure of "are my sticks arriving" (Betaflight holds the last sticks 300 ms, then fails safe).
@@ -323,7 +328,8 @@ final class OsdRenderer {
             });
             element(OsdElement.FLY_TIME, (ex, ey, a) -> {
                 int fly = t == null ? -1 : t.flySeconds(now);
-                if (fly >= 0) value(String.format(Locale.ROOT, "FLY %02d:%02d", fly / 60, fly % 60), ex, ey, a, WHITE);
+                // rover work: a ground vehicle drives (its layout is OsdLayout.forGround's)
+                if (fly >= 0) value(String.format(Locale.ROOT, "%s %02d:%02d", timerWord(this.layout), fly / 60, fly % 60), ex, ey, a, WHITE);
             });
             element(OsdElement.CORE_TEMP, (ex, ey, a) -> {
                 if (s == null || !s.coreTempKnown()) return;

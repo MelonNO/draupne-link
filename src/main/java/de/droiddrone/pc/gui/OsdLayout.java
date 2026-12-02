@@ -27,6 +27,14 @@ final class OsdLayout {
 
     private final Map<OsdElement, Placement> placements;
 
+    /** Rover work: the layout of a ground vehicle's OSD (forGround) - its timer says DRIVE. */
+    private boolean ground;
+
+    /** Rover work: this is a ground vehicle's layout. */
+    boolean ground() {
+        return ground;
+    }
+
     private OsdLayout(Map<OsdElement, Placement> placements) {
         this.placements = placements;
     }
@@ -100,7 +108,9 @@ final class OsdLayout {
             Placement p = map.get(e);
             if (p != null) map.put(e, new Placement(false, p.x(), p.y()));
         }
-        return new OsdLayout(map);
+        OsdLayout ground = new OsdLayout(map);
+        ground.ground = true;
+        return ground;
     }
 
     /** This layout with one element changed (kept on if it can't be turned off, kept in place if it can't move). */
