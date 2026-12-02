@@ -50,6 +50,10 @@ final class OsdSettingsDialog extends JFrame {
     private OsdLayout layout;
     private OsdItem selected; // round 3: a drone element or a rover's (OsdItem)
     private OsdItem hovered;
+    /** Round 4 (the pilot: "two separate sections for rovers and drones"): the ROVER section lists and previews the rover's. */
+    private boolean roverSection;
+    private JPanel list;
+    private final JButton droneTab = Theme.secondaryButton("DRONE"), roverTab = Theme.secondaryButton("ROVER");
     private final Preview preview = new Preview();
     private final List<Row> rows = new ArrayList<>();
     private final JLabel countLabel = Theme.label(" ", Theme.headingFont(11f), Theme.MUTED);
@@ -150,8 +154,11 @@ final class OsdSettingsDialog extends JFrame {
     }
 
     private void refresh() {
-        long on = java.util.Arrays.stream(OsdElement.values()).filter(layout::isOn).count();
-        countLabel.setText(on + " / " + OsdElement.values().length + " ON");
+        List<OsdItem> shownItems = sectionItems(roverSection);
+        long on = shownItems.stream().filter(i -> layout.get(i).on()).count();
+        countLabel.setText(on + " / " + shownItems.size() + " ON");
+        droneTab.setForeground(roverSection ? Theme.MUTED : Theme.ACCENT);
+        roverTab.setForeground(roverSection ? Theme.ACCENT : Theme.MUTED);
         OsdItem e = selected;
         OsdLayout.Placement p = layout.get(e);
         infoTitle.setText(e.title().toUpperCase());
@@ -204,26 +211,93 @@ final class OsdSettingsDialog extends JFrame {
         return label;
     }
 
+    // ------------------------------------------------------------------ the preview of a section (round 4)
+
+    /**
+     * One section's preview into pw x ph: DRONE - a drone's stand-in picture, the drone's OSD, every element pickable;
+     * ROVER - a rover's stand-in picture (the ground close in front, a track), the OSD as a rover shows it as the
+     * backdrop (not pickable here: those are the DRONE section's), and the rover's movable elements on it, pickable.
+     */
+    static void paintSection(Graphics2D g, int pw, int ph, OsdLayout shown, boolean rover, OsdRenderer renderer, OsdRenderer.Data data,
+                             Map<OsdItem, Rectangle2D> bounds, boolean dragging) {
+        if (rover) roverPicture(g, pw, ph);
+        else Preview.cameraPicture(g, pw, ph, data);
+        if (dragging) Preview.guides(g, pw, ph);
+        Map<OsdElement, Rectangle2D> drawn = new EnumMap<>(OsdElement.class);
+        renderer.paint(g, 0, 0, pw, ph, data, rover ? OsdLayout.forGround(shown) : shown, drawn);
+        if (!rover) {
+            bounds.putAll(drawn);
+            return;
+        }
+        RoverOsdItems.paintPreview(g, new Rectangle(0, 0, pw, ph), shown, bounds);
+    }
+
+    /** A plain stand-in for a rover's camera: sky over the horizon, the ground close in front, a track running ahead. */
+    static void roverPicture(Graphics2D g, int pw, int ph) {
+        int horizon = (int) (ph * 0.42);
+        g.setPaint(new GradientPaint(0, 0, new Color(0x6a7c8c), 0, horizon, new Color(0xa9b6bf)));
+        g.fillRect(0, 0, pw, horizon);
+        g.setPaint(new GradientPaint(0, horizon, new Color(0x56603e), 0, ph, new Color(0x2f3522)));
+        g.fillRect(0, horizon, pw, ph - horizon);
+        java.awt.geom.Path2D track = new java.awt.geom.Path2D.Double();
+        track.moveTo(pw * 0.47, horizon);
+        track.lineTo(pw * 0.53, horizon);
+        track.lineTo(pw * 0.78, ph);
+        track.lineTo(pw * 0.22, ph);
+        track.closePath();
+        g.setColor(new Color(0x6b5d46));
+        g.fill(track);
+    }
+
     // ------------------------------------------------------------------ left: elements
+
+    /** A section's elements, by their names: DRONE the drone's OSD elements, ROVER the rover's movable ones. */
+    static List<OsdItem> sectionItems(boolean rover) {
+        List<OsdItem> items = new ArrayList<>(rover ? RoverOsdItems.all() : List.of(OsdElement.values()));
+        items.sort(Comparator.comparing(OsdItem::title));
+        return items;
+    }
+
+    private void fillList() {
+        list.removeAll();
+        rows.clear();
+        for (OsdItem e : sectionItems(roverSection)) {
+            Row row = new Row(e);
+            rows.add(row);
+            list.add(row);
+        }
+        list.revalidate();
+        list.repaint();
+    }
+
+    /** DRONE or ROVER: the list and the preview of that kind; the first element chosen. */
+    private void setSection(boolean rover) {
+        if (rover == roverSection && !rows.isEmpty()) return;
+        roverSection = rover;
+        fillList();
+        List<OsdItem> items = sectionItems(rover);
+        select(!rover ? OsdElement.BATTERY : items.isEmpty() ? OsdElement.BATTERY : items.get(0));
+    }
 
     private JComponent elementsCard() {
         JPanel card = Theme.card(new BorderLayout(0, 10));
         JPanel head = new JPanel(new BorderLayout());
         head.setOpaque(false);
-        head.add(Theme.sectionTitle("Elements"), BorderLayout.WEST);
+        JPanel tabs = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 4, 0));
+        tabs.setOpaque(false);
+        droneTab.setToolTipText("The drone's OSD elements, over a drone's picture");
+        roverTab.setToolTipText("The rover's OSD elements, over a rover's picture");
+        droneTab.addActionListener(ev -> setSection(false));
+        roverTab.addActionListener(ev -> setSection(true));
+        tabs.add(droneTab);
+        tabs.add(roverTab);
+        head.add(tabs, BorderLayout.WEST);
         head.add(countLabel, BorderLayout.EAST);
         card.add(head, BorderLayout.NORTH);
-        JPanel list = new JPanel();
+        list = new JPanel();
         list.setOpaque(false);
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
-        List<OsdItem> sorted = new ArrayList<>(List.of(OsdElement.values()));
-        sorted.addAll(RoverOsdItems.all()); // round 3: the rover's movable elements beside the drone's
-        sorted.sort(Comparator.comparing(OsdItem::title));
-        for (OsdItem e : sorted) {
-            Row row = new Row(e);
-            rows.add(row);
-            list.add(row);
-        }
+        fillList();
         JScrollPane scroll = new JScrollPane(list);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.setOpaque(false);
@@ -505,15 +579,10 @@ final class OsdSettingsDialog extends JFrame {
                 g.fillRect(0, 0, w, h);
                 Graphics2D pg = (Graphics2D) g.create(picture.x, picture.y, pw, ph);
                 OsdRenderer.Data data = sample.data();
-                cameraPicture(pg, pw, ph, data);
                 OsdLayout shown = dragLayout != null ? dragLayout : layout;
-                if (dragging != null) guides(pg, pw, ph);
                 bounds.clear();
-                Map<OsdElement, Rectangle2D> drawn = new EnumMap<>(OsdElement.class);
-                renderer.paint(pg, 0, 0, pw, ph, data, shown, drawn);
-                bounds.putAll(drawn);
-                RoverOsdItems.paintPreview(pg, new Rectangle(0, 0, pw, ph), shown, bounds); // round 3: the rover's, with sample values
-                fixedBounds(shown, pw, ph);
+                paintSection(pg, pw, ph, shown, roverSection, renderer, data, bounds, dragging != null);
+                if (!roverSection) fixedBounds(shown, pw, ph);
                 highlight(pg, hovered, false);
                 if (selected != hovered) highlight(pg, selected, true);
                 pg.dispose();
@@ -529,7 +598,7 @@ final class OsdSettingsDialog extends JFrame {
         }
 
         /** A plain stand-in for the camera: sky and ground, tilted like the sample's attitude. */
-        private void cameraPicture(Graphics2D g, int pw, int ph, OsdRenderer.Data data) {
+        static void cameraPicture(Graphics2D g, int pw, int ph, OsdRenderer.Data data) {
             g.setPaint(new GradientPaint(0, 0, new Color(0x50606e), 0, ph, new Color(0x8d9aa3)));
             g.fillRect(0, 0, pw, ph);
             var att = data.telemetry().getAttitude();
@@ -544,7 +613,7 @@ final class OsdSettingsDialog extends JFrame {
         }
 
         /** While dragging: a faint grid and the thirds that decide the alignment. */
-        private void guides(Graphics2D g, int pw, int ph) {
+        static void guides(Graphics2D g, int pw, int ph) {
             g.setColor(new Color(255, 255, 255, 22));
             g.setStroke(new BasicStroke(1f));
             for (int i = 1; i < 32; i++) g.drawLine(pw * i / 32, 0, pw * i / 32, ph);

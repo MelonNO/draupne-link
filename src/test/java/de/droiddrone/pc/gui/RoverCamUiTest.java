@@ -101,72 +101,16 @@ class RoverCamUiTest {
         return l;
     }
 
-    @Test
-    void joinedThroughTheHookWithItsThreeItems() {
-        assertTrue(RoverUiPart.all().stream().anyMatch(p -> p instanceof RoverCamUi), "META-INF/services names it");
-        List<PadMenu.Item> items = camera();
-        assertEquals(List.of("LOOK FORWARD", "LOOK BACK", "REC", "REC WHEN ARMED", "BACK WHEN REVERSING"),
-                items.stream().map(PadMenu.Item::label).toList());
-        rover(RoverWire.FLAG_FC_LINK, null);
-        assertFalse(items.get(2).enabled(), "no camera entry: nothing to ask");
-        assertEquals("?", items.get(3).value());
-    }
 
-    @Test
-    void theValuesAreWhatTheRoverSaysAndThePressesAskTheRover() {
-        List<PadMenu.Item> items = camera().subList(2, 5); // REC and the two switches
-        rover(RoverWire.FLAG_FC_LINK, cam(RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORD_WHEN_ARMED, RoverCamWire.UNKNOWN));
-        assertEquals("OFF", items.get(0).value());
-        assertEquals("ON", items.get(1).value());
-        assertEquals("OFF", items.get(2).value());
-        assertTrue(items.get(0).enabled());
-        items.get(0).act(); // REC: start
-        RoverWire.Set rec = sets.get(sets.size() - 1);
-        assertEquals(RoverCamWire.SET_RECORD, rec.item);
-        assertEquals(1, rec.value);
-        assertEquals("...", items.get(0).value(), "on its way");
-        RoverWire.State answer = new RoverWire.State();
-        answer.flags = RoverWire.FLAG_FC_LINK;
-        answer.throttleLimitPct = DriveInput.START_LIMIT_PCT;
-        answer.lastSetSeq = rec.seq;
-        answer.lastSetResult = RoverWire.RESULT_DONE;
-        RoverCamWire.State recording = cam(RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORDING | RoverCamWire.FLAG_RECORD_WHEN_ARMED, 83);
-        answer.extras.put(RoverCamWire.EXTRA_ID, recording.encode());
-        d.drive().onRoverState(answer);
-        assertEquals("01:23", items.get(0).value(), "the camera's own time");
-        assertTrue(items.get(2).right(), "BACK WHEN REVERSING: right turns it on");
-        RoverWire.Set back = sets.get(sets.size() - 1);
-        assertEquals(RoverCamWire.SET_BACK_WHEN_REVERSING, back.item);
-        assertEquals(1, back.value);
-        rover(RoverWire.FLAG_FC_LINK | RoverWire.FLAG_LOCKED, recording);
-        assertFalse(items.get(0).enabled(), "locked: REC is refused by the rover's lock");
-        assertEquals("NO CARD", RoverCamUi.recValue(withNoCard()));
-        assertEquals("?", RoverCamUi.recValue(null));
-    }
 
     /** LOOK FORWARD and LOOK BACK from the menu: the same ROVER_AIM the pad's buttons send; LOOK BACK only where the mount reaches. */
+
+    /** Round 4: no pad menu any more - the part joins through the hook for its OSD elements only. */
     @Test
-    void lookForwardAndBackFromTheMenu() {
-        List<PadMenu.Item> items = camera();
-        PadMenu.Item forward = items.get(0), back = items.get(1);
-        rover(RoverWire.FLAG_FC_LINK, null);
-        assertFalse(forward.enabled(), "no gimbal: nothing to turn");
-        RoverCamWire.State c = cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN);
-        c.yawReachDeg = 80;
-        rover(RoverWire.FLAG_FC_LINK | RoverWire.FLAG_GIMBAL, c);
-        assertTrue(forward.enabled());
-        assertFalse(back.enabled(), "a mount of 80: no look back");
-        assertEquals("MOUNT 80°", back.value());
-        c.flags |= RoverCamWire.FLAG_LOOK_BACK_OK;
-        c.yawReachDeg = 135;
-        rover(RoverWire.FLAG_FC_LINK | RoverWire.FLAG_GIMBAL, c);
-        assertTrue(back.enabled());
-        aims.clear();
-        back.act();
-        assertEquals(1, aims.size());
-        assertTrue(aims.get(0).lookBack);
-        forward.act();
-        assertTrue(aims.stream().anyMatch(a -> a.lookForward), "LOOK FORWARD goes as the pad's stick click");
+    void joinedThroughTheHookWithoutPadMenuItems() {
+        assertTrue(RoverUiPart.all().stream().anyMatch(p -> p instanceof RoverCamUi), "META-INF/services names it");
+        assertTrue(new RoverCamUi().menuItems(d).isEmpty(), "REC WHEN ARMED and BACK WHEN REVERSING are in TOOLS > Rover settings, the rest pad buttons");
+        assertTrue(camera().isEmpty());
     }
 
     private static RoverCamWire.State withNoCard() {

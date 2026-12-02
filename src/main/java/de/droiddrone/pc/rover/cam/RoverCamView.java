@@ -85,6 +85,33 @@ public final class RoverCamView {
         }
     }
 
+    /**
+     * The yaw dial's red zone (round 4, the pilot: "the red zone on the yaw starts on +162 and -159"): from rightDeg
+     * clockwise round the back to -leftDeg. Settings {@link #YAW_RED_RIGHT_KEY}, {@link #YAW_RED_LEFT_KEY}.
+     */
+    public record YawZone(double rightDeg, double leftDeg) {
+        public static final YawZone DEFAULT = new YawZone(162, 159);
+
+        /** From the settings file; each 90..180, else its default. */
+        public static YawZone of(Function<String, String> getString) {
+            if (getString == null) return DEFAULT;
+            return new YawZone(number(getString.apply(YAW_RED_RIGHT_KEY), DEFAULT.rightDeg, 90, 180),
+                    number(getString.apply(YAW_RED_LEFT_KEY), DEFAULT.leftDeg, 90, 180));
+        }
+    }
+
+    public static final String YAW_RED_RIGHT_KEY = "rover.osd.yawRedFromRightDeg", YAW_RED_LEFT_KEY = "rover.osd.yawRedFromLeftDeg";
+
+    private static volatile YawZone yawZone = YawZone.DEFAULT;
+
+    public static YawZone yawZone() {
+        return yawZone;
+    }
+
+    public static void yawZone(YawZone z) {
+        yawZone = z == null ? YawZone.DEFAULT : z;
+    }
+
     public static final String PITCH_AMBER_KEY = "rover.osd.pitchAmberDeg", PITCH_RED_KEY = "rover.osd.pitchRedDeg",
             ROLL_AMBER_KEY = "rover.osd.rollAmberDeg", ROLL_RED_KEY = "rover.osd.rollRedDeg";
 
