@@ -393,4 +393,87 @@ class RoverDriveSitlTest {
             hold(pc);
         }
     }
+    /** The Pi's OWN link-loss drive back, SMART_RTL; WP_SPEED / RTL_SPEED changed behind its back while disarmed. */
+    @Test
+    void theOwnDriveBackStaysUnderTheLimit() throws Exception {
+        ownDriveBack(false);
+    }
+
+    /** The same with SmartRTL off on the Pixhawk (SRTL_POINTS 0): the RTL fall-back. */
+    @Test
+    void theOwnDriveBackFallsBackToRtlUnderTheLimit() throws Exception {
+        ownDriveBack(true);
+    }
+
+    private void ownDriveBack(boolean smartOff) throws Exception {
+        Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
+        PcConfig config = PcConfig.defaults();
+        RoverSitl sitl = start(smartOff ? List.of("SRTL_POINTS 0") : List.of());
+        de.droiddrone.rover.pi.RoverPi pi = null;
+        try (sitl) {
+            pi = new de.droiddrone.rover.pi.RoverPi(options(config, sitl), FcWires.open(options(config, sitl).fc)).start();
+            ownDriveBack(config, sitl, pi, smartOff);
+        } finally {
+            if (pi != null) pi.close();
+            RoverSpeedExperiments.release(sitl.instance);
+        }
+    }
+
+    private void ownDriveBack(PcConfig config, RoverSitl sitl, de.droiddrone.rover.pi.RoverPi pi, boolean smartOff) throws Exception {
+        try (Pc pc = new Pc(config, pi)) {
+            pc.set(RoverWire.SET_LOCK, 0, () -> !pc.pi.lock().locked());
+            pc.set(RoverWire.SET_THROTTLE_LIMIT, 100, () -> pc.pi.sticks().limitPct() == 100);
+            pc.set(RoverDriveWire.SET_LINKLOSS_WAIT, 5, () -> pi.drive().waitS() == 5);
+            sitl.awaitReady(90_000);
+            until(() -> texts.stream().anyMatch(t -> t.contains("is using GPS")), 90_000, "the EKF using the GPS");
+            until(pi::speedOnPixhawk, 10_000, "the limit on the Pixhawk");
+            // behind the Pi's back, disarmed: another ground station sets them high again
+            sitl.fc.setParam("WP_SPEED", 4, 3000);
+            sitl.fc.setParam("RTL_SPEED", 3, 3000);
+            long t0 = now();
+            until(() -> Math.abs(readOr(sitl, "WP_SPEED") - pi.drive().autoCruiseMs()) < 1e-3 && readOr(sitl, "RTL_SPEED") == 0, 15_000,
+                    "written back by the Pi");
+            say(String.format("WP_SPEED 4 / RTL_SPEED 3 set behind the Pi's back: back at %.2f / 0 after %d ms", pi.drive().autoCruiseMs(), now() - t0));
+            assertTrue(sitl.awaitPreArm(60_000), "pre-arm: " + texts);
+            pc.frame = frame(1500, 1500, 1000);
+            Thread.sleep(400);
+            pc.frame = frame(1500, 1500, 2000);
+            until(() -> armed, 5000, "armed");
+            until(() -> pi.positionOk() && pi.speedOnPixhawk(), 10_000, "a position and the limit");
+            pc.mode(RoverRules.MODE_MANUAL);
+            until(() -> mode == RoverRules.MODE_MANUAL, 3000, "MANUAL");
+            Thread.sleep(300);
+            pc.frame = frame(1500, 1800, 2000);
+            Thread.sleep(10_000);
+            pc.frame = frame(1800, 1800, 2000);
+            Thread.sleep(3000);
+            pc.frame = frame(1500, 1800, 2000);
+            Thread.sleep(5000);
+            pc.frame = frame(1500, 1500, 2000);
+            Thread.sleep(500);
+            // the PC's frames stop: HOLD, the wait, then back by itself
+            long cut = now();
+            pc.radio = false;
+            until(() -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
+            long holdMs = now() - cut;
+            int back = smartOff ? RoverRules.MODE_RTL : RoverRules.MODE_SMART_RTL;
+            until(() -> mode == back, 12_000, RoverRules.modeName(back) + " by the Pi: " + pi.driveState(now()).phase);
+            long backMs = now() - cut;
+            say(String.format("link cut: HOLD after %d ms, %s after %d ms (wait 5 s)%s", holdMs, RoverRules.modeName(back), backMs,
+                    smartOff ? " - SMART_RTL refused (SRTL_POINTS 0)" : ""));
+            double max = maxSpeed(15_000);
+            double limit = pi.drive().autoLimitMs();
+            say(String.format("the Pi's own drive back (%s): max %.2f m/s, the limit %.2f", RoverRules.modeName(back), max, limit));
+            assertTrue(max > limit * 0.5, "it drove: " + max);
+            assertTrue(max <= limit + TOLERANCE_MS, "over the limit: " + max);
+        }
+    }
+
+    static float readOr(RoverSitl sitl, String name) {
+        try {
+            return sitl.fc.readParam(name, 1500);
+        } catch (Exception e) {
+            return Float.NaN;
+        }
+    }
 }
