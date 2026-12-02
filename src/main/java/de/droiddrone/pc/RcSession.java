@@ -883,6 +883,9 @@ public class RcSession {
      * the caller logs ARM_KEPT_LOG after its "sticks live" line, as before.
      */
     private boolean latchIfArmOff(short[] ch) {
+        // review A4 (rover work): never on a ground vehicle - on a drone the latch keeps an armed drone taken over (in the
+        // air) armed while the radio's ARM is off; a rover's pad ARM low must reach its Pi (it disarms on it)
+        if (vehicleNow != ArduVehicle.COPTER) return false;
         int[] a = ch == null ? null : armOf(ch);
         if (a == null || a[2] == 1) return false;
         latchIndex = a[0];
@@ -893,6 +896,7 @@ public class RcSession {
 
     /** The frame as it goes out while ARM is kept on; the latch let go once the radio's ARM is on, or the drone disarmed. */
     private short[] withLatch(short[] ch, boolean fcDisarmed) {
+        if (armLatch && vehicleNow != ArduVehicle.COPTER) armLatch = false; // review A4: never on a rover
         if (!armLatch || ch == null) return ch;
         int[] a = armOf(ch);
         if (fcDisarmed || a != null && a[2] == 1) {
@@ -988,7 +992,7 @@ public class RcSession {
         vehicleNow = vehicleKind;
         boolean ground = vehicleKind != null && vehicleKind.ground();
         boolean vehicleUnknown = vehicleKind == null;
-        if (rcEnabled && vehicleKind != kindBefore) {
+        if (rcEnabled && vehicleKind != null && vehicleKind != kindBefore) { // not known any more: the rule below
             // review A3 (rover work): the kind changed while live (COPTER until its FC said it is a rover - a link with no
             // rover hint at connect): stopped, so the start rule runs again under the new kind - the live frame may be a
             // copter's resting throttle, full reverse on a rover. A drone's kind never changes
