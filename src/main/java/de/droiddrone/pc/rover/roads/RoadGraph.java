@@ -19,8 +19,26 @@ import java.util.Set;
  * length) is left out, and each end within {@link #JOIN_M} of a way already there is joined to it - "where ends meet".
  */
 public final class RoadGraph {
-    /** One stretch between two points of a way. a to b is "forward". */
-    record Seg(int a, int b, double lengthM, double factor, int marks, WayKind kind, boolean fwd, boolean bwd) {}
+    /**
+     * One stretch between two points of a way. a to b is "forward"; oneway 1: forward only by its tags, -1: backward
+     * only, 0: both. Both ways are always driven (round 3: the pilot decides); against its one-way it costs
+     * {@link WayRules#AGAINST_FACTOR} more and is marked.
+     */
+    record Seg(int a, int b, double lengthM, double factor, int marks, WayKind kind, int oneway) {
+        boolean against(boolean forward) {
+            return forward ? oneway < 0 : oneway > 0;
+        }
+
+        /** The cost of a metre driven this way. */
+        double factor(boolean forward) {
+            return against(forward) ? factor * WayRules.AGAINST_FACTOR : factor;
+        }
+
+        /** The marks of this stretch driven this way. */
+        int marks(boolean forward) {
+            return against(forward) ? marks | Mark.AGAINST_ONEWAY.bit() : marks;
+        }
+    }
 
     private final Map<Long, Integer> byId = new HashMap<>();
     private final Set<Long> ways = new HashSet<>();
@@ -87,7 +105,7 @@ public final class RoadGraph {
 
     private void addSeg(int a, int b, WayRules.Way w) {
         double len = Geo.distanceM(lat[a], lon[a], lat[b], lon[b]);
-        segs.add(new Seg(a, b, len, w.factor(), w.marks(), w.kind(), w.oneway() >= 0, w.oneway() <= 0));
+        segs.add(new Seg(a, b, len, w.factor(), w.marks(), w.kind(), w.oneway()));
         index(segs.size() - 1);
         dirty = true;
     }
@@ -147,8 +165,8 @@ public final class RoadGraph {
     private int split(int k, double t) {
         Seg s = segs.get(k);
         int x = addPoint(lat[s.a()] + t * (lat[s.b()] - lat[s.a()]), lon[s.a()] + t * (lon[s.b()] - lon[s.a()]));
-        segs.set(k, new Seg(s.a(), x, Geo.distanceM(lat[s.a()], lon[s.a()], lat[x], lon[x]), s.factor(), s.marks(), s.kind(), s.fwd(), s.bwd()));
-        segs.add(new Seg(x, s.b(), Geo.distanceM(lat[x], lon[x], lat[s.b()], lon[s.b()]), s.factor(), s.marks(), s.kind(), s.fwd(), s.bwd()));
+        segs.set(k, new Seg(s.a(), x, Geo.distanceM(lat[s.a()], lon[s.a()], lat[x], lon[x]), s.factor(), s.marks(), s.kind(), s.oneway()));
+        segs.add(new Seg(x, s.b(), Geo.distanceM(lat[x], lon[x], lat[s.b()], lon[s.b()]), s.factor(), s.marks(), s.kind(), s.oneway()));
         index(segs.size() - 1); // the first half lies inside the cells the whole one was put in
         dirty = true;
         return x;
