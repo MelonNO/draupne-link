@@ -53,8 +53,13 @@ class RoverPiSitlTest {
     private final List<long[]> rc2Seen = new CopyOnWriteArrayList<>(); // {time, rc2}
     private int seq = 100;
 
-    /** Instance 40 or 41 (builder H's), waiting for one to come free. */
-    static int freeInstance() throws InterruptedException {
+    static int freeInstance() {
+        for (int n = 44; n <= 47; n++) if (!RoverSitl.portTaken(RoverSitl.consolePort(n))) return n;
+        throw new IllegalStateException("instances 44 - 47 all busy");
+    }
+
+    /** This class's own runs: instance 40 or 41, waiting for one to come free. */
+    static int ownInstance() throws InterruptedException {
         return RoverSpeedExperiments.instance();
     }
 
@@ -195,7 +200,7 @@ class RoverPiSitlTest {
     void thePiOnArduRoverLockArmModesDriveLinkLossReleasedAppDeadPi() throws Exception {
         Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
         PcConfig config = PcConfig.defaults();
-        try (RoverSitl sitl = RoverSitl.start(freeInstance(), RoverSitlExperiments.RECOMMENDED)) {
+        try (RoverSitl sitl = RoverSitl.start(ownInstance(), RoverSitlExperiments.RECOMMENDED)) {
             watch(sitl);
             de.droiddrone.rover.pi.RoverPi.Options o = options(config, sitl);
             MavSession.Wire wire = FcWires.open(o.fc);
@@ -386,7 +391,7 @@ class RoverPiSitlTest {
         List<String> params = RoverSitlExperiments.with(RoverSitlExperiments.RECOMMENDED,
                 "SERVO4_FUNCTION 0", "SERVO6_FUNCTION 0", "SERVO5_FUNCTION 0", "SERVO7_FUNCTION 0", "SERVO8_FUNCTION 0",
                 "SERVO9_FUNCTION 94", "SERVO10_FUNCTION 95", "SERVO11_FUNCTION 96", "SERVO12_FUNCTION 55");
-        try (RoverSitl sitl = RoverSitl.start(freeInstance(), params, 1.0, List.of(), Map.of("toggles.lua", TOGGLES_LUA))) {
+        try (RoverSitl sitl = RoverSitl.start(ownInstance(), params, 1.0, List.of(), Map.of("toggles.lua", TOGGLES_LUA))) {
             watch(sitl);
             de.droiddrone.rover.pi.RoverPi.Options o = options(config, sitl);
             // the real channels (RC 3, 4, 6 toggles, RC 5 lights), read back on outputs 9 - 12 here
