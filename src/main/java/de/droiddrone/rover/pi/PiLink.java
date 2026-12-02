@@ -137,6 +137,8 @@ public final class PiLink implements AutoCloseable {
     private volatile Sticks sticks;
     private volatile NameSource names;
     private volatile Observer observer;
+    /** The parked part's packets from outside the session (overwatch COMMAND, SLEEP_ANSWER): carry no key. */
+    private volatile Observer park;
     private Thread receiver, sessionThread;
 
     /**
@@ -182,6 +184,16 @@ public final class PiLink implements AutoCloseable {
      */
     public PiLink observe(Observer o) {
         observer = o;
+        return this;
+    }
+
+    /**
+     * Where the parked rover's packets from outside the session go: the PC's overwatch COMMAND and SLEEP_ANSWER (the
+     * phone's protocol: no key). Past the Tailscale-only filter only; the part takes them only from the address of the PC
+     * that asked for the watch or the sleep (N's ParkPart). They never reach the session. Null: dropped.
+     */
+    public PiLink park(Observer o) {
+        park = o;
         return this;
     }
 
@@ -396,6 +408,11 @@ public final class PiLink implements AutoCloseable {
                     Observer o = observer;
                     String k = de.droiddrone.common.Observe.keyOf(d, len);
                     if (o != null && key.equals(k)) o.onPacket(d, len, new InetSocketAddress(from, p.getPort()));
+                    continue; // never a session's
+                }
+                if (d[0] == de.droiddrone.common.OverwatchProtocol.COMMAND || d[0] == PacketIds.SLEEP_ANSWER) {
+                    Observer pk = park;
+                    if (pk != null) pk.onPacket(d, len, new InetSocketAddress(from, p.getPort()));
                     continue; // never a session's
                 }
                 if (d[0] == PacketIds.NAME_QUERY || d[0] == PacketIds.NAME_ASSIGN) {
