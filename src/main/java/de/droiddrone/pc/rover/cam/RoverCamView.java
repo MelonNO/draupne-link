@@ -27,7 +27,7 @@ public final class RoverCamView {
      * The ZR10 at 1x (wide end, 5.15 mm - its own CAMERA_INFORMATION on the rover), degrees across the picture. Where the
      * figure is from: docs/rover/CAMERA.md. A setting ({@link #HFOV_KEY}) when a rover's camera differs.
      */
-    public static final double DEFAULT_HFOV = 62.0;
+    public static final double DEFAULT_HFOV = 61.5; // SIYI's ZR10 spec: 61.5 across at 1x, 7 at 10x
     /** The view is drawn this far at 1x; zoomed, as far times the zoom, never past CameraFootprint.MAX_RANGE_M. */
     public static final double RANGE_1X_M = 300;
     /** A ROVER_STATE older than this: no view (the rover went quiet). */
