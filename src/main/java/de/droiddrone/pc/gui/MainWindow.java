@@ -2946,6 +2946,7 @@ public class MainWindow extends JFrame {
         if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);
         ControlLink roverLink = connection.getLink();
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)
+        cameraView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its camera's view on the map
         // Rover: a settings folder with no ARM switch saved (or another one) still gets the ARM gate on the rover's channel
         roverArmGatePending = !watch && roverArmGateMissing(armAux);
         // A6 (review 2026-12-02): a Rover-named target gets it now, before the first frame can go (again when the kind is known)
@@ -3184,6 +3185,7 @@ public class MainWindow extends JFrame {
         session = null;
         roverDriving = null;
         videoView.setRover(null, null);
+        cameraView.setRover(null, null);
         stanagStreams.refresh(); // its STANAG stream lets go of the video before the video ends: back to its page
         // 1.0.64: its end (the recording's, up to 2 s, then its own thread's, up to 1 s) off the Swing thread
         VideoPipeline ended = video;
