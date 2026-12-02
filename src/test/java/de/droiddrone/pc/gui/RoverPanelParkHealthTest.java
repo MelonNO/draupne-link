@@ -49,7 +49,7 @@ class RoverPanelParkHealthTest {
             assertNotNull(h);
             String warn = String.format("#%06x", Theme.WARN.getRGB() & 0xFFFFFF);
             assertTrue(h.contains("<font color='" + warn + "'><b>PI UNDER-VOLTAGE</b></font>"), h);
-            assertTrue(h.contains("<font color='" + warn + "'><b>4G DOWN</b></font>"), h);
+            assertTrue(h.contains("<font color='" + warn + "'><b>MOBILE NETWORK DOWN</b></font>"), h); // builder N's words
             assertTrue(h.contains("Pi 52"), h);
             assertFalse(h.contains("<b>Pi 52"), "the rest in plain colour");
             RoverWire.State none = new RoverWire.State();
