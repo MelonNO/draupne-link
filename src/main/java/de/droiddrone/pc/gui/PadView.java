@@ -28,8 +28,9 @@ class PadView extends JComponent {
     static final String[][] WORDS = {
             {"RT", "forward"}, {"LT", "reverse"}, {"LS", "steer"}, {"RS", "camera"}, {"LB / RB", "zoom"},
             {"A", "lights"}, {"X", "front diff"}, {"B", "rear diff"}, {"Y", "gear"},
-            {"MENU", "hold 1 s: unlock, arm, GO"}, {"VIEW", "STOP; hold 2 s: disarm"},
-            {"D-PAD", "up MANUAL / SPEED, right PHOTO, down LOOK BACK, left menu"}};
+            {"MENU", "hold 1 s: unlock / arm / GO"}, {"VIEW", "STOP; hold 2 s: disarm / lock"},
+            {"D-PAD UP", "MANUAL / SPEED"}, {"D-PAD RIGHT", "PHOTO"}, {"D-PAD DOWN", "LOOK BACK"}, {"D-PAD LEFT", "menu"},
+            {"RS CLICK", "look forward"}};
 
     private volatile PadState state;
     private volatile PadModel model;
@@ -228,23 +229,31 @@ class PadView extends JComponent {
     private static void paintWords(Graphics2D g, int x, int y, int w, int h, PadState s) {
         if (h < 20) return;
         int rows = (WORDS.length + 1) / 2;
-        float size = (float) Math.max(10, Math.min(13, h / (rows + 0.5) * 0.62));
-        g.setFont(Theme.font(Font.PLAIN, size));
-        int lineH = (int) (size * 1.5), colW = w / 2;
+        int colW = w / 2;
+        // every assignment in full (round 3): the font as large as the rows allow and every line fits its column
+        float size = (float) Math.max(8, Math.min(13, h / (rows + 0.5) * 0.62));
+        int off;
+        while (true) {
+            g.setFont(Theme.headingFont(size));
+            int labelW = 0;
+            for (String[] wd : WORDS) labelW = Math.max(labelW, g.getFontMetrics().stringWidth(wd[0]));
+            off = labelW + 8;
+            g.setFont(Theme.font(Font.PLAIN, size));
+            int textW = 0;
+            for (String[] wd : WORDS) textW = Math.max(textW, g.getFontMetrics().stringWidth(wd[1]));
+            if (off + textW + 8 <= colW || size <= 8) break;
+            size -= 0.5f;
+        }
+        int lineH = (int) (size * 1.5);
         for (int i = 0; i < WORDS.length; i++) {
             int cx = x + (i < rows ? 4 : colW + 4), cy = y + (i % rows + 1) * lineH;
             boolean lit = active(WORDS[i][0], s);
             g.setColor(lit ? LIT : Theme.MUTED);
             g.setFont(Theme.headingFont(size));
             g.drawString(WORDS[i][0], cx, cy);
-            int off = g.getFontMetrics().stringWidth("D-PAD ") + 6;
             g.setFont(Theme.font(Font.PLAIN, size));
             g.setColor(lit ? LIT : Theme.TEXT);
-            String t = WORDS[i][1];
-            int room = colW - off - 8;
-            while (t.length() > 4 && g.getFontMetrics().stringWidth(t) > room) t = t.substring(0, t.length() - 2);
-            if (!t.equals(WORDS[i][1])) t = t.substring(0, t.length() - 1) + "…";
-            g.drawString(t, cx + off, cy);
+            g.drawString(WORDS[i][1], cx + off, cy);
         }
     }
 
@@ -263,7 +272,11 @@ class PadView extends JComponent {
             case "Y" -> s.button(PadState.Y);
             case "MENU" -> s.button(PadState.MENU);
             case "VIEW" -> s.button(PadState.VIEW);
-            case "D-PAD" -> s.button(PadState.DPAD_UP) || s.button(PadState.DPAD_DOWN) || s.button(PadState.DPAD_LEFT) || s.button(PadState.DPAD_RIGHT);
+            case "D-PAD UP" -> s.button(PadState.DPAD_UP);
+            case "D-PAD RIGHT" -> s.button(PadState.DPAD_RIGHT);
+            case "D-PAD DOWN" -> s.button(PadState.DPAD_DOWN);
+            case "D-PAD LEFT" -> s.button(PadState.DPAD_LEFT);
+            case "RS CLICK" -> s.button(PadState.RIGHT_THUMB);
             default -> false;
         };
     }
