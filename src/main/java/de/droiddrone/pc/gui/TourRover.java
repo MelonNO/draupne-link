@@ -134,6 +134,8 @@ final class TourRover implements AutoCloseable {
                         .live(main::tourVideo).skip(none).of(FEATURE),
                 new Tour.Step(S_CAMERA.title(), S_CAMERA.text(), osd(S_CAMERA.osd()))
                         .live(main::tourVideo).skip(none).of(FEATURE),
+                new Tour.Step(S_TILT.title(), S_TILT.text(), osd(S_TILT.osd()))
+                        .live(main::tourVideo).skip(none).of(FEATURE),
                 new Tour.Step(S_MENU.title(), S_MENU.text(), osd(S_MENU.osd()))
                         .live(main::tourVideo).skip(none).of(FEATURE),
                 new Tour.Step("DISCONNECT", "Ends the link. Press it.", main::tourConnectButton).skip(none)
@@ -151,13 +153,14 @@ final class TourRover implements AutoCloseable {
             + "After a STOP, hold Menu: GO.", Osd.HOLD);
     static final OsdStep S_SWITCHES = new OsdStep("SWITCHES", "X front diff, B rear diff, Y gear, A lights. A locked diff lights here. Diffs and gear "
             + "move only when almost stopped.", Osd.LIGHTS);
-    static final OsdStep S_CAMERA = new OsdStep("ROVER CAMERA", "Right stick aims, LB / RB zoom, stick click looks forward. D-pad down looks back, "
-            + "right takes a photo.", Osd.CAMERA);
+    static final OsdStep S_CAMERA = new OsdStep("ROVER CAMERA", "Where it looks, 12 = ahead. Right stick aims, LB / RB zoom, stick "
+            + "click looks forward. D-pad down looks back, right takes a photo.", Osd.CAMERA);
+    static final OsdStep S_TILT = new OsdStep("TILT", "The rover's pitch and roll. Amber and red warn; they never stop it.", Osd.TILT);
     static final OsdStep S_MENU = new OsdStep("PAD MENU", "D-pad left (keys: M): limits, DRIVE BACK, recording, HOME. Up / down moves, left / "
             + "right changes, B closes.", Osd.MENU);
 
     /** The OSD steps in their order. */
-    static final List<OsdStep> OSD_STEPS = List.of(S_UNLOCK, S_ARM, S_DRIVE, S_STOP, S_SWITCHES, S_CAMERA, S_MENU);
+    static final List<OsdStep> OSD_STEPS = List.of(S_UNLOCK, S_ARM, S_DRIVE, S_STOP, S_SWITCHES, S_CAMERA, S_TILT, S_MENU);
 
     /** STOP shows: armed in HOLD, or disarmed (View held). */
     boolean stoppedOrDisarmed() {
@@ -170,13 +173,13 @@ final class TourRover implements AutoCloseable {
     // ------------------------------------------------------------------ the OSD's places (round 3: no buttons, the pad)
 
     /** The OSD elements the rover steps point at. */
-    enum Osd { LOCKED, LIGHTS, WORDS, HOLD, MENU, CAMERA }
+    enum Osd { LOCKED, LIGHTS, WORDS, HOLD, MENU, CAMERA, TILT }
 
     /**
      * Where an OSD element is drawn on the picture (RoverDriveOsd / RoverOsd draw them in these proportions; they scale
      * with the picture): LOCKED large, top right of the middle; the lights (diff, gear, lamp) top right; the words (mode,
-     * limit, refusals) under them; the hold ring lower right; the pad menu on the left third; the camera's dial at the
-     * top middle (builder L's three instruments replace it; then only this place changes).
+     * limit, refusals) under them; the hold ring lower right; the pad menu on the left third; builder L's instruments
+     * lower right: the yaw ring (the camera), pitch and roll (the tilt).
      */
     static java.awt.Rectangle spot(Osd what, java.awt.Rectangle picture) {
         double w = picture.width, h = picture.height, x0 = picture.x, y0 = picture.y;
@@ -214,11 +217,14 @@ final class TourRover implements AutoCloseable {
                 sw = w * 0.24; // its width follows its words, at most a third: about this with every part's items
                 sh = h * 0.55;
             }
-            default -> { // CAMERA
-                x = x0 + w * 0.35;
-                y = y0;
-                sw = w * 0.3;
-                sh = h * 0.12;
+            default -> { // CAMERA: L's yaw instrument; TILT: its pitch and roll beside it (RoverInstruments.layout)
+                double[][] at = RoverInstruments.layout(picture);
+                double bh = at[0][2], bw = bh * RoverInstruments.BOX_W / RoverInstruments.BOX_H;
+                boolean camera = what == Osd.CAMERA;
+                x = camera ? at[0][0] : at[1][0];
+                y = at[0][1];
+                sw = camera ? bw : 2 * bw;
+                sh = bh;
             }
         }
         double m = 0.15 * u; // a margin: the strokes, the edges' smoothing and the dark halos are the element's too

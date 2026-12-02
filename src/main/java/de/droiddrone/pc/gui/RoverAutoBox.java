@@ -107,6 +107,10 @@ final class RoverAutoBox extends JDialog {
 
     /** A row of the caller's under the facts. */
     void addMore(java.awt.Component c) {
+        if (c instanceof javax.swing.JComponent j) {
+            j.setAlignmentX(LEFT_ALIGNMENT); // round 3 (offscreen look): every row flush left under the facts
+            for (java.awt.Component k : j.getComponents()) if (k instanceof javax.swing.JComponent jk) jk.setAlignmentX(LEFT_ALIGNMENT);
+        }
         more.add(c);
         pack();
     }
@@ -126,8 +130,9 @@ final class RoverAutoBox extends JDialog {
         } else {
             int r = 0;
             row(r++, "ROVER", p.rover() == null ? "?" : p.rover(), Theme.TEXT);
-            row(r++, "TO", Double.isNaN(p.lat()) ? "not known here" : place(p.lat(), p.lon()), Theme.TEXT);
-            row(r++, "DISTANCE", Double.isNaN(p.distanceM()) ? "?" : AutoCheck.distance(p.distanceM()) + " straight", Theme.TEXT);
+            boolean route = p.kind() == RoverAuto.Kind.ROUTE; // round 3 (offscreen look): a route's words
+            row(r++, route ? "FIRST POINT" : "TO", Double.isNaN(p.lat()) ? "not known here" : place(p.lat(), p.lon()), Theme.TEXT);
+            row(r++, "DISTANCE", Double.isNaN(p.distanceM()) ? "?" : AutoCheck.distance(p.distanceM()) + (route ? " along the route" : " straight"), Theme.TEXT);
             row(r++, "SPEED", "up to " + AutoCheck.kmh(p.speedKmh()) + " (self-driving limit)", Theme.TEXT);
             row(r++, "DIFFS, GEAR", p.outputs(), Theme.TEXT);
             for (String line : p.lines()) row(r++, "", line, Theme.MUTED);
