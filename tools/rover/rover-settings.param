@@ -91,3 +91,25 @@ MODE6 4
 # BRD_SAFETY_DEFLT
 # BRD_SAFETYOPTION
 # The Pi's port: SERIALn_PROTOCOL 2 (MAVLink 2) on the port the Pi uses (USB = SERIAL0); telemetry rates are asked by the Pi with SET_MESSAGE_INTERVAL, MAVn_* defaults 1 Hz [h]
+
+# ============================================================================================================
+# LIST 3 - THE PI DEAD: DRIVE BACK BY THE PIXHAWK ALONE (round 3). NOT WRITTEN BY LOADING THIS FILE: every line is
+# commented out. Needs tools/rover/draupne-driveback.lua on the SD card (APM/scripts) and a restart first; the DRV_
+# parameters exist only while that script runs. Proof: docs/rover/SITL-FINDINGS.md "The Pi dead".
+# ============================================================================================================
+
+# The stop stays ArduRover's own: RC failsafe -> HOLD (LIST 1: FS_THR_ENABLE 1, FS_ACTION 2, RC_FS_TIMEOUT 0.5, FS_TIMEOUT 1.0)
+# Scripting on (unchanged: the pilot's toggle_servos.lua needs it too)
+# SCR_ENABLE 1
+# Seconds in HOLD before driving back; 0 = off. The Pi writes the pilot's link-loss wait here - leave it to the Pi
+# DRV_WAIT 0
+# The outputs that must be at an end (bit 0 = output 1): 44 = 3, 4, 6 (front diff, rear diff, gear)
+# DRV_OUTS 44
+# Their two ends, us (the toggle script's SERVOx_MIN / SERVOx_MAX)
+# DRV_OUT_LO 1100
+# DRV_OUT_HI 1900
+# No ground station heard this long (and no RC input): the Pi counts as gone, ms
+# DRV_GONE_MS 3000
+# The speed it drives back at: WP_SPEED (RTL_SPEED 0) - the Pi keeps WP_SPEED at 85 % of the self-driving limit
+# WP_SPEED 1.42
+# RTL_SPEED 0

@@ -125,7 +125,6 @@ class RoverPiOnVirtualArduRoverTest {
      * lets a disarmed rover be asked RTL today (selfDrivingRefused has no "armed" condition): this test fails until it
      * refuses that. For builder H (the core's owner); disabled here so the suite stays green - enable it with the fix.
      */
-    @Disabled("for builder H: the core must refuse RTL while disarmed (see the comment) - enable with that fix")
     @Test
     void rtlAskedWhileDisarmedNeverReachesThePixhawk() throws Exception {
         up();
