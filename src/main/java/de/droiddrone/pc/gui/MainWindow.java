@@ -1755,7 +1755,6 @@ public class MainWindow extends JFrame {
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));
             // fleet PRD TO-5: the tour's ArduPilot and fleet steps on their own
             addMenuItem(menu, "Fleet demo", "ArduPilot drones, routes, groups, reserves: virtual", () -> Tour.fleetDemo(this));
-            addMenuItem(menu, "Mission Planner bridge", mpBridge.menuLine(), mpBridge::toggle); // fleet AP-11
         }
         menu.addSeparator();
         addMenuItem(menu, "Tour", "Buttons and map, one by one", () -> Tour.start(this));
@@ -7135,21 +7134,6 @@ public class MainWindow extends JFrame {
         tourGroup = g;
     }
 
-    /** Fleet AP-11: Mission Planner / QGroundControl over the link, while on (off by itself when its link ends). */
-    private final MpBridgeSwitch mpBridge = new MpBridgeSwitch(new MpBridgeSwitch.Host() {
-        public de.droiddrone.pc.ControlLink flownLink() {
-            return MainWindow.this.flownLink();
-        }
-
-        public void message(String text) {
-            Dialogs.message(MainWindow.this, text);
-        }
-
-        public void log(String line) {
-            logLine(line);
-        }
-    });
-
     // ------------------------------------------------------------------ the map's hover views (2026-11-24)
 
     /** The one unpinned hover view, and the pinned ones (kept until their X). */
@@ -8229,12 +8213,10 @@ public class MainWindow extends JFrame {
             roverCalibration.follow(null, false); // round 3 (M): the rover's calibration ends with its link
             if (sleepButtonsRow != null && !sleepButtonsRow.isVisible()) sleepButtonsRow.setVisible(true); // a rover's link over
             if (checkEveryRow != null && !checkEveryRow.isVisible()) checkEveryRow.setVisible(true);
-            mpBridge.follow(null); // fleet AP-11: no link, no bridge
             return;
         }
         ControlLink link = connection.getLink();
         ControlLink.State state = link.getState();
-        mpBridge.follow(flownLink()); // fleet AP-11: the bridge goes with the link it was started on
         // fleet AP-6: the mode buttons of this PC's own ArduPilot drone (not a spectator's or a watcher's)
         FcTelemetry modeT = link.getTelemetry();
         arduModes.update(modeT.getStatus(), modeT.getArduMode(), modeT.getLastCommandAck(), MonoClock.ms(),

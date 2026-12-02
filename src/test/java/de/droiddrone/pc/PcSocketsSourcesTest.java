@@ -55,7 +55,7 @@ class PcSocketsSourcesTest {
         for (String f : found) {
             if (f.startsWith("LinkPlace.java: ")) rule.add(f);
             else if (f.startsWith("fleet/") || f.startsWith("air/virt/")) fleet.add(f);
-            else if (f.startsWith("video/Encoder") || f.startsWith("setup/ardu/MavBridge.java: ")) loopback.add(f);
+            else if (f.startsWith("video/Encoder")) loopback.add(f);
             else other.add(f);
         }
         assertEquals(2, rule.size(), "the rule's two binds: " + rule);

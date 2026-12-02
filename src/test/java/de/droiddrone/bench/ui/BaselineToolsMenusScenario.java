@@ -236,16 +236,7 @@ class BaselineToolsMenusScenario {
             ui.click(in(ui, names, "CLOSE"));
             ui.until("NAME MAP closed", 5000, () -> !names.isShowing());
 
-            // SETUP: MISSION PLANNER BRIDGE - no ArduPilot drone (round 4: ARDUPILOT FLIGHT LOGS removed, the pilot's order)
-            JMenuItem bridge = row(rig, "SETUP", "MISSION PLANNER BRIDGE");
-            rig.check(Ui.textOf(bridge).contains("Off: tune ArduPilot over the link"), "MISSION PLANNER BRIDGE says it is off: " + Ui.edt(() -> Ui.textOf(bridge)));
-            ui.click(bridge);
-            rig.check(within(5000, () -> ui.sees("Connect to an ArduPilot drone first.")), "pressed with no ArduPilot link: \"Connect to an ArduPilot drone first.\"");
-            ui.shot("MISSION PLANNER BRIDGE with no ArduPilot drone");
-            ui.click("OK");
-            rig.check(row(rig, "SETUP", "MISSION PLANNER BRIDGE") != null && Ui.textOf(row(rig, "SETUP", "MISSION PLANNER BRIDGE")).contains("Off:"),
-                    "and it stays off");
-            ui.key(KeyEvent.VK_ESCAPE);
+            // round 4: ARDUPILOT FLIGHT LOGS and MISSION PLANNER BRIDGE removed (the pilot's order)
 
             // RC CHECK before and after PILOT UAV; RESET SETUP refused while the link is up
             ui.click(row(rig, "TOOLS", "RC CHECK"));

@@ -2218,7 +2218,7 @@ public class ControlLink {
     /** Fleet: where the FC's answers through the phone's tunnel go (MavTunnel); null: nobody listens. */
     private final java.util.List<java.util.function.Consumer<byte[]>> tunnelListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-    /** Fleet: one more listener of the tunnel (a MavSession's TunnelWire, the Mission Planner bridge). */
+    /** Fleet: one more listener of the tunnel (a MavSession's TunnelWire). */
     public void addTunnelListener(java.util.function.Consumer<byte[]> listener) {
         if (listener != null) tunnelListeners.add(listener);
     }
