@@ -97,7 +97,8 @@ class PadLadderOnVirtualRoverTest {
         VirtualRover.Options o = new VirtualRover.Options();
         o.key = config.getKey();
         o.name = "RoverVictor";
-        rover = VirtualRover.start(o); // LOCKED, as DEMO's
+        o.unlocked = true; // round 6: no lock - until builder H's Pi change, the virtual rover's lock file says unlocked (ignored after it)
+        rover = VirtualRover.start(o);
         pc = new ControlLink(config, rover.address(), rover.port(), 0);
         pc.start();
         Waits.waitFor(() -> pc.getState() == ControlLink.State.READY, 10_000, "the link READY");
