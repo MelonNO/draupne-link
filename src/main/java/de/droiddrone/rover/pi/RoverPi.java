@@ -279,6 +279,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         addStateFiller(st -> {
             if (mountThere()) gimbal.fill(st);
         });
+        add(new de.droiddrone.rover.pi.cam.CamPart(gimbal)); // the camera's part (L): look back while reversing, photo, recording
         // the video (agent D): from the camera's RTSP stream to every session, a watcher's too
         if (o.camera != null) {
             de.droiddrone.rover.pi.video.RtspSource.Options v = new de.droiddrone.rover.pi.video.RtspSource.Options();

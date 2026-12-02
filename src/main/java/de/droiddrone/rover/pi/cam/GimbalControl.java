@@ -11,6 +11,7 @@ import com.MAVLink.enums.GIMBAL_DEVICE_FLAGS;
 import com.MAVLink.enums.GIMBAL_MANAGER_FLAGS;
 import com.MAVLink.enums.MAV_CMD;
 import com.MAVLink.enums.MAV_RESULT;
+import de.droiddrone.rover.RoverCamWire;
 import de.droiddrone.rover.RoverWire;
 
 import java.util.concurrent.Executors;
@@ -119,6 +120,9 @@ public final class GimbalControl implements AutoCloseable {
     private long lastAimMs;
     private boolean lookForwardHeld, lookBackHeld;
     private int watchdogStops, lookBackRefused, fcLinkUps;
+    /** Aims that turned the camera or pressed a look button (the reversing rule leaves the camera to the pilot then). */
+    private volatile int pilotMoves;
+    private int autoLooks;
     private ScheduledExecutorService ticker;
     private volatile double yawMin, yawMax, pitchMin, pitchMax;
 
@@ -156,9 +160,61 @@ public final class GimbalControl implements AutoCloseable {
         pitchMax = pitchMaxDeg;
     }
 
-    /** Yaw 180 (straight back) is inside the mount's known yaw limits. */
+    /** The mount turns far enough to look back: its yaw limits reach {@link RoverCamWire#LOOK_BACK_MIN_DEG} one way. */
     public boolean lookBackAvailable() {
-        return yawMax >= 179.5 || yawMin <= -179.5;
+        return !Double.isNaN(lookBackYaw());
+    }
+
+    /**
+     * Where LOOK BACK aims (MAVLink yaw, degrees against the nose): straight back if the mount turns that far, else as
+     * far as it turns, the way it turns further; NaN when neither way reaches {@link RoverCamWire#LOOK_BACK_MIN_DEG}
+     * (the rover's mount as set on 2 Dec: +/-80 - no look back).
+     */
+    public double lookBackYaw() {
+        double hi = yawMax, lo = yawMin;
+        boolean right = hi >= RoverCamWire.LOOK_BACK_MIN_DEG, left = lo <= -RoverCamWire.LOOK_BACK_MIN_DEG;
+        if (!right && !left) return Double.NaN;
+        if (right && (!left || hi >= -lo)) return Math.min(180, hi);
+        return Math.max(-180, lo);
+    }
+
+    /** How far the mount turns its farther way, whole degrees (0..180); 0 when its limits are not known. */
+    public int yawReachDeg() {
+        return reachDeg(yawMin, yawMax);
+    }
+
+    static int reachDeg(double lo, double hi) {
+        double r = Math.max(Double.isNaN(hi) ? 0 : hi, Double.isNaN(lo) ? 0 : -lo);
+        return (int) Math.round(Math.max(0, Math.min(180, r)));
+    }
+
+    /**
+     * The reversing rule's own look (round 2): back (as {@link #lookBackYaw}) or ahead, level, as one look command - the
+     * angle target replaces any rate on ArduPilot's side. Not counted as the pilot's move.
+     * @return false: not sent (back, and the mount does not turn far enough)
+     */
+    public synchronized boolean autoLook(boolean back) {
+        double yaw = back ? lookBackYaw() : 0;
+        if (Double.isNaN(yaw)) return false;
+        lookCommand(0, o.yawSign * yaw);
+        ratesActive = false;
+        sentPitch = sentYaw = 0;
+        pendingRate = false;
+        autoLooks++;
+        return true;
+    }
+
+    /** The reversing rule's looks sent so far (diagnostics). */
+    public synchronized int autoLooks() {
+        return autoLooks;
+    }
+
+    /**
+     * Counts the pilot's camera moves: every aim with a turning rate, and every press of LOOK FORWARD or LOOK BACK (not
+     * zoom). A rising count says the pilot moved the camera; any thread.
+     */
+    public int pilotMoves() {
+        return pilotMoves;
     }
 
     /** Look-back presses not done because the mount can't turn that far. */
@@ -186,7 +242,10 @@ public final class GimbalControl implements AutoCloseable {
 
     public synchronized void onAim(RoverWire.Aim a, long nowMs) {
         if (a == null) return;
+        // a button "held" across a pause (no aim for the watchdog's time) was let go: the screen's button sends one aim a press
+        if (nowMs - lastAimMs > o.watchdogMs) lookForwardHeld = lookBackHeld = false;
         lastAimMs = nowMs;
+        if (a.yawRate != 0 || a.pitchRate != 0 || a.lookForward && !lookForwardHeld || a.lookBack && !lookBackHeld) pilotMoves++;
         boolean fwd = a.lookForward, back = a.lookBack && !a.lookForward;
         if (back && !lookBackAvailable()) {
             if (!lookBackHeld) lookBackRefused++; // the mount can't turn that far: the press does nothing
@@ -194,7 +253,7 @@ public final class GimbalControl implements AutoCloseable {
         }
         if ((fwd && !lookForwardHeld) || (back && !lookBackHeld)) {
             // the angle target replaces any rate on ArduPilot's side: no zero rate after it (that would stop the move)
-            lookCommand(0, fwd ? 0 : 180);
+            lookCommand(0, fwd ? 0 : o.yawSign * lookBackYaw()); // back: as far as the mount turns (yawSign undone inside)
             ratesActive = false;
             sentPitch = sentYaw = 0;
             pendingRate = false;
