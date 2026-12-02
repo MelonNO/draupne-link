@@ -261,7 +261,7 @@ class VirtualArduRoverTest {
         run(100, new int[]{1500, 1500, 1000, 1000, 0, 1000});
         run(200, new int[]{1500, 1500, 1000, 1900, 0, 1900});
         assertEquals(1900, s().servo()[3], "rear diff");
-        assertEquals(1900, s().servo()[5], "gear");
+        assertEquals(0, s().servo()[5], "round 4: no gear servo - RC6 high does nothing, output 6 unused");
         run(100, new int[]{1500, 1500, 1000, 1000, 1900, 1000});
         assertEquals(1900, s().servo()[4], "lights follow RC5");
         run(3000);

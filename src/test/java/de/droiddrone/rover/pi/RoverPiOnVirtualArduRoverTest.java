@@ -85,7 +85,7 @@ class RoverPiOnVirtualArduRoverTest {
     }
 
     @Test
-    void armDriveStopAndGuidedThroughTheRealCore() throws Exception {
+    void armDriveCancelSelfDrivingAndTheDriverHasItAgain() throws Exception {
         up();
         int before = s().mode();
         arm();
@@ -95,12 +95,25 @@ class RoverPiOnVirtualArduRoverTest {
         radio = new short[]{1500, 1500, 1500, 2000, 2000, 1500, 1500, 1500};
         Waits.waitFor(() -> s().speedMs() > 1.5, 5000, "the wheels turn (full trigger at the 40 % limit)");
         assertTrue(s().speedMs() < 0.6 * VirtualArduRover.TOP_SPEED_MS, "the Pi's limit holds it back: " + s().speedMs());
+        // round 4 (the pilot: "either disarmed or not giving any throttle"): let go and it stands, still the driver's
         radio = new short[]{1500, 1500, 1500, 1500, 2000, 1500, 1500, 1500};
-        assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_HOLD)));
-        Waits.waitFor(() -> s().mode() == RoverRules.MODE_HOLD && s().speedMs() < 0.05, 6000, "STOP: HOLD, standing");
-        Thread.sleep(1100); // the core's guard after a STOP
+        Waits.waitFor(() -> s().speedMs() < 0.05, 6000, "let go: it stands");
+        assertEquals(RoverRules.MODE_MANUAL, s().mode(), "still in the driver's stick mode");
         PcHello.rawCommand(pc, rover.pi(), FcCommand.mode(RoverRules.MODE_GUIDED)); // past the PC's own list (not this test's)
-        Waits.waitFor(() -> s().mode() == RoverRules.MODE_GUIDED, 3000, "GUIDED: unlocked, frames fresh, a position, the diffs and gear at an end");
+        Waits.waitFor(() -> s().mode() == RoverRules.MODE_GUIDED, 3000, "GUIDED: unlocked, frames fresh, a position, the diffs at an end");
+        // the one cancel of self-driving (View's tap, Space, the map's STOP): HOLD - then, the driver's frames centred, the
+        // Pi hands it back to the driver's stick mode by itself, the wheels still
+        PcHello.rawCommand(pc, rover.pi(), FcCommand.mode(RoverRules.MODE_HOLD));
+        boolean sawHold = false;
+        long end = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < end && !(sawHold && s().mode() == RoverRules.MODE_MANUAL)) {
+            if (s().mode() == RoverRules.MODE_HOLD) sawHold = true;
+            Thread.sleep(5);
+        }
+        assertTrue(sawHold, "the cancel: HOLD");
+        assertEquals(RoverRules.MODE_MANUAL, s().mode(), "then the driver's stick mode again, by the Pi: " + rover.fc().texts());
+        assertTrue(s().armed());
+        assertTrue(s().speedMs() < 0.1, "standing: " + s().speedMs());
     }
 
     @Test
@@ -117,6 +130,8 @@ class RoverPiOnVirtualArduRoverTest {
         Waits.waitFor(() -> s().mode() == RoverRules.MODE_HOLD, 3000, "HOLD by the Pi's link-loss rule");
         assertTrue(System.currentTimeMillis() - cut < 1600, "within 1.5 s");
         Waits.waitFor(() -> s().speedMs() < 0.05, 6000, "standing");
+        Thread.sleep(2000);
+        assertEquals(RoverRules.MODE_HOLD, s().mode(), "with no driver's frames it stays in HOLD");
     }
 
     /**
