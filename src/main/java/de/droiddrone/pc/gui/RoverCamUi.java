@@ -41,6 +41,7 @@ public final class RoverCamUi implements RoverUiPart {
     public List<de.droiddrone.pc.rover.RoverOsdElement> osdElements() {
         List<de.droiddrone.pc.rover.RoverOsdElement> l = new java.util.ArrayList<>(RoverInstruments.elements());
         l.add(LIGHTS);
+        l.add(RoverCrosshair.ELEMENT); // round 4: the crosshair
         return l;
     }
 
