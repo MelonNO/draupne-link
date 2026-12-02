@@ -124,6 +124,47 @@ class RoverAutoUiPartTest {
         assertFalse(ui.padHome().isOpen());
     }
 
+    /**
+     * The whole rover OSD as the window draws it (G's RoverOsd.paintOverlay: every part, then the pad menu) with the menu
+     * open on HOME and its approval up, A half held: the menu at the left, the approval at the right, the line at the top,
+     * the middle free. With DRAUPNE_ROUND3_SHOTS set: i-osd-menu-home-*.png.
+     */
+    @Test
+    void theWholeOverlayWithTheMenuAndTheApproval() throws Exception {
+        up();
+        toHome();
+        press(PadState.A);
+        pad(PadState.rest().press(PadState.A, true), 20);
+        pad(PadState.rest().press(PadState.A, true), 500);
+        assertTrue(ui.padHome().isOpen());
+        assertTrue(d.menu().isOpen());
+        String shots = System.getenv("DRAUPNE_ROUND3_SHOTS");
+        java.nio.file.Path out = shots == null ? null : java.nio.file.Path.of(System.getenv("LOCALAPPDATA"), "DraupneRover", "round3", "shots");
+        RoverDriving was = RoverOsd.current;
+        RoverOsd.current = d;
+        try {
+            for (int[] size : RoverAutoOsdTest.SIZES) {
+                for (boolean busy : new boolean[]{false, true}) {
+                    java.awt.image.BufferedImage plain = RoverAutoOsdTest.background(size[0], size[1], busy);
+                    java.awt.image.BufferedImage img = RoverAutoOsdTest.background(size[0], size[1], busy);
+                    java.awt.Graphics2D g = img.createGraphics();
+                    SwingUtilities.invokeAndWait(() -> RoverOsd.paintOverlay(g, new java.awt.Rectangle(0, 0, size[0], size[1]),
+                            RoverAutoGoHereTest.Port.ready()));
+                    g.dispose();
+                    int cx = size[0] / 2, cy = size[1] / 2;
+                    for (int x = cx - 80; x < cx + 80; x += 4)
+                        for (int y = cy - 80; y < cy + 80; y += 4) assertEquals(plain.getRGB(x, y), img.getRGB(x, y), "the middle left alone");
+                    if (out != null) {
+                        java.nio.file.Files.createDirectories(out);
+                        javax.imageio.ImageIO.write(img, "png", out.resolve("i-osd-menu-home-" + size[0] + "x" + size[1] + (busy ? "-busy" : "-grey") + ".png").toFile());
+                    }
+                }
+            }
+        } finally {
+            RoverOsd.current = was;
+        }
+    }
+
     @Test
     void bClosesTheMenuAndCancels() throws Exception {
         up();
