@@ -49,6 +49,37 @@ class RoverAutoRoadsTest {
         assertTrue(RoadRoute.notes(none).isEmpty());
     }
 
+    /**
+     * Round 3 (J: nothing left out for legal reasons, everything marked): motorway, motor road, no access - and every
+     * other stretch mark - with the same weight as a public road; every point mark counted for the pilot's eye.
+     */
+    @Test
+    void everyMarkWithTheSameWeight() {
+        List<double[]> pts = new ArrayList<>();
+        for (int i = 0; i <= 30; i++) pts.add(new double[]{LAT + i * 10 * M, LON});
+        List<RoadPath.Stretch> marks = new ArrayList<>();
+        int at = 0;
+        for (Mark m : Mark.values()) {
+            if (m.point) marks.add(new RoadPath.Stretch(m, at, at, at * 10, at * 10, m.word));
+            else marks.add(new RoadPath.Stretch(m, at, at + 1, at * 10, at * 10 + 100, ""));
+            at++;
+        }
+        List<String> n = RoadRoute.notes(new RoadPath(RoadPath.Status.FOUND, "", pts, 300, 200, marks));
+        for (Mark m : Mark.values()) {
+            if (m.point) {
+                assertTrue(n.get(0).contains("1 " + m.word), m + ": " + n.get(0));
+            } else if (m != Mark.OFF_WAY && m != Mark.UNKNOWN_SURFACE) {
+                assertTrue(n.contains("100 m " + m.word + ": your risk assessment."), m + ": " + n);
+            }
+        }
+        assertTrue(n.get(0).endsWith("on the way: look at them on the map before START."), n.get(0));
+        for (String w : new String[]{"motorway", "motor road", "no access", "public road"}) {
+            assertTrue(n.contains("100 m " + w + ": your risk assessment."), w + ": " + n);
+        }
+        assertTrue(n.contains("100 m off any way (a straight line)."));
+        assertTrue(n.contains("100 m of unknown surface."));
+    }
+
     @Test
     void approvedInJsBoxThenTheRoversOwnBoxThenStart() throws Exception {
         RoverAutoRoutesTest.Port port = new RoverAutoRoutesTest.Port();

@@ -34,6 +34,9 @@ final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
     private double speedKmh = Double.NaN;
     private boolean backwards;
     private boolean keepGoing;
+    /** The route came from the map's route tools (they edit it); false: a road path or an earlier drive. */
+    private boolean fromMap = true;
+
     /** The pilot's notes for this route (a road path's marked stretches); empty: none. */
     private List<String> notes = List.of();
 
@@ -54,6 +57,7 @@ final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
         points = p;
         name = r == null ? "Route" : r.name();
         notes = List.of();
+        fromMap = true;
         open();
     }
 
@@ -63,6 +67,7 @@ final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
         name = r.name();
         backwards = false;
         notes = marks == null ? List.of() : List.copyOf(marks);
+        fromMap = false;
         open();
     }
 
@@ -77,6 +82,7 @@ final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
         name = r.name();
         backwards = r.backwards();
         notes = List.of();
+        fromMap = false;
         open();
     }
 
@@ -129,9 +135,11 @@ final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
         keep.addActionListener(e -> keepGoing = keep.isSelected());
         c.add(keep);
         for (String n : notes) c.add(Theme.label(n, Theme.font(Font.BOLD, 12.5f), Theme.WARN)); // gates, fords, public road ...
-        JLabel note = Theme.label("Draw or edit on the map: ROUTE, then click points.", Theme.font(Font.PLAIN, 12f), Theme.MUTED);
-        note.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
-        c.add(note);
+        if (fromMap) { // a road path's or an earlier drive's points are not edited on the map
+            JLabel note = Theme.label("Draw or edit on the map: ROUTE, then click points.", Theme.font(Font.PLAIN, 12f), Theme.MUTED);
+            note.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
+            c.add(note);
+        }
         return c;
     }
 
