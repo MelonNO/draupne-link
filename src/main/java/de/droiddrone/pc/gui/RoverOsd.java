@@ -116,6 +116,43 @@ final class RoverOsd extends JComponent {
         return true;
     }
 
+    /**
+     * Builder N's health line (RoverHealth.line: Pi, 4G, video) small in the picture's lower left corner, under the rover's
+     * line and away from the centre; its faults (PI UNDER-VOLTAGE, 4G down ...) in the warning colour - warn only. Nothing
+     * from an older Pi. For VideoView, beside paintRoverLine.
+     * @return true if drawn
+     */
+    static boolean paintHealth(Graphics2D g, java.awt.Rectangle picture, RoverWire.State s) {
+        String line = de.droiddrone.pc.rover.park.RoverHealth.line(s);
+        if (line.isEmpty() || picture == null || picture.width <= 0) return false;
+        Graphics2D r = Theme.smooth((Graphics2D) g.create());
+        try {
+            float size = Math.max(10f, Math.min(14f, picture.height / 50f));
+            r.setFont(Theme.font(java.awt.Font.PLAIN, size));
+            FontMetrics fm = r.getFontMetrics();
+            String[] parts = line.split(" · ");
+            int x = picture.x + 8, y = picture.y + picture.height - 8 - fm.getDescent();
+            int w = 0;
+            for (int i = 0; i < parts.length; i++) w += fm.stringWidth(parts[i]) + (i > 0 ? fm.stringWidth(" · ") : 0);
+            r.setColor(new Color(0, 0, 0, 140));
+            r.fillRoundRect(x - 4, y - fm.getAscent() - 2, Math.min(w + 8, picture.width - 8), fm.getHeight() + 4, 6, 6);
+            r.setClip(picture);
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) {
+                    r.setColor(Theme.MUTED);
+                    r.drawString(" · ", x, y);
+                    x += fm.stringWidth(" · ");
+                }
+                r.setColor(RoverPanel.healthWarns(parts[i]) ? Theme.WARN : Theme.TEXT);
+                r.drawString(parts[i], x, y);
+                x += fm.stringWidth(parts[i]);
+            }
+        } finally {
+            r.dispose();
+        }
+        return true;
+    }
+
     /** Colour of a mark: on lit, between yellow, off dim, unknown muted. */
     static Color markColor(int pos) {
         return switch (pos) {

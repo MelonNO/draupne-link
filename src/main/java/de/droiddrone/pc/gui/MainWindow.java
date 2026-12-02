@@ -818,6 +818,15 @@ public class MainWindow extends JFrame {
         return now - roverNoCameraSince > ROVER_NO_CAMERA_MS ? ROVER_NO_CAMERA : ROVER_CAMERA_STARTING;
     }
 
+    /**
+     * Rover work (round 2): DEEP SLEEP, OVERWATCH and CHECK EVERY hidden - for a ground vehicle whose rover program does
+     * not report the parked part (no RoverParkWire.EXTRA_PARK in its ROVER_STATE: an older program, or none yet). A drone:
+     * never hidden, as before.
+     */
+    static boolean roverParkedHidden(boolean ground, de.droiddrone.rover.RoverWire.State s) {
+        return ground && (s == null || s.extra(de.droiddrone.rover.RoverParkWire.EXTRA_PARK) == null);
+    }
+
     /** Rover work (A1): this mode command is HOLD for a ground vehicle (the mode bar's STP), which goes as STOP. */
     static boolean isRoverHold(byte[] command, boolean ground) {
         de.droiddrone.common.FcCommand k = command == null ? null : de.droiddrone.common.FcCommand.read(command, command.length);
@@ -8134,8 +8143,9 @@ public class MainWindow extends JFrame {
             lastStateText = stateText;
         }
         if (!link.isSpectator()) refreshPower(link);
-        // rover work (the rover walk, 2026-12-02): a rover has no phone's DEEP SLEEP, OVERWATCH or CHECK EVERY
-        boolean roverLink = link.isGroundVehicle();
+        // rover work (the rover walk, 2026-12-02): a rover has no phone's DEEP SLEEP, OVERWATCH or CHECK EVERY - unless it
+        // reports the parked part (round 2: builder N's, the phone's own packets)
+        boolean roverLink = roverParkedHidden(link.isGroundVehicle(), link.getRoverState());
         if (sleepButtonsRow != null && sleepButtonsRow.isVisible() == roverLink) sleepButtonsRow.setVisible(!roverLink);
         if (checkEveryRow != null && checkEveryRow.isVisible() == roverLink) checkEveryRow.setVisible(!roverLink);
         if (!link.isSpectator() && link.getSpectatorCount() > 0) sharePilotView(link);
