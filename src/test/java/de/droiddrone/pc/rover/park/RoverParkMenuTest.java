@@ -82,7 +82,7 @@ class RoverParkMenuTest {
         assertEquals("watching", RoverParkText.osdLine(park(RoverParkWire.Park.OVERWATCH, RoverParkWire.OVERWATCH_HOLD, 0, 3, 0, 1, false)));
         assertEquals("sweeping 2 of 4 · 1 alert",
                 RoverParkText.osdLine(park(RoverParkWire.Park.OVERWATCH, RoverParkWire.OVERWATCH_SWEEP, 1, 4, 1, 2, false)));
-        assertEquals("deep sleep soon", RoverParkText.osdLine(park(RoverParkWire.Park.SLEEP_SOON, 0, 0, 0, 0, 1, false)));
+        assertEquals("", RoverParkText.osdLine(park(RoverParkWire.Park.SLEEP_SOON, 0, 0, 0, 0, 1, false)), "a rover has no deep sleep (round 4)");
     }
 
     @Test

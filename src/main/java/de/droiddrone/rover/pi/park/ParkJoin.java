@@ -19,22 +19,22 @@ import java.nio.file.Path;
  * parkPart = de.droiddrone.rover.pi.park.ParkJoin.join(this, video, gimbal, tiles);
  * if (parkPart != null) link.park(parkPart.wired()::onPacket); // PiLink: COMMAND (0x7B) and SLEEP_ANSWER (0x70) from outside the session
  * </pre>
- * - the Pi's health, the router's mobile network, and with a camera (video not null) the video extra, standby,
- * overwatch and deep sleep. The observer tiles' power rule reads {@code parkPart.normalPower()} and
+ * - the Pi's health, the router's mobile network, and with a camera (video not null) the video extra, standby and
+ * overwatch (a rover has no deep sleep, round 4). The observer tiles' power rule reads {@code parkPart.normalPower()} and
  * {@code parkPart.overwatching()}. A virtual rover joins with {@link #join(RoverPi, PiVideo, GimbalControl, ObserverTiles,
- * CommandRunner, boolean)} and {@link CommandRunner#NONE}, no router: it runs no system command (no halt, no
- * vcgencmd) and asks no router; only its own ffmpeg (the overwatch's clip).
+ * CommandRunner, boolean)} and {@link CommandRunner#NONE}, no router: it runs no system command (no vcgencmd) and asks
+ * no router; only its own ffmpeg (the overwatch's clip).
  */
 public final class ParkJoin {
     private ParkJoin() {}
 
-    /** The rover's Pi: the system's runner (the sleep helper, vcgencmd), the router read. Null: no camera, no park part. */
+    /** The rover's Pi: the system's runner (vcgencmd), the router read. Null: no camera, no park part. */
     public static ParkPart join(RoverPi pi, PiVideo video, GimbalControl gimbal, ObserverTiles tiles) {
         return join(pi, video, gimbal, tiles, CommandRunner.SYSTEM, true);
     }
 
     /**
-     * @param runner the system commands' runner (CommandRunner.SYSTEM on the Pi, CommandRunner.NONE on a virtual rover)
+     * @param runner the system commands' runner (vcgencmd: CommandRunner.SYSTEM on the Pi, CommandRunner.NONE on a virtual rover)
      * @param router read the router's mobile network (never on a virtual rover)
      * @return the park part (null without a camera)
      */
@@ -94,7 +94,7 @@ public final class ParkJoin {
             public long pilotSilentMs() {
                 return pi.link().pilotSilentMs();
             }
-        }, system);
+        });
         pi.add(part);
         return part;
     }
