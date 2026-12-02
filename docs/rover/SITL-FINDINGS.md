@@ -422,7 +422,7 @@ What it showed:
 - **ArduRover's speed controller overshoots while it speeds up**: asked 1.67 m/s, GUIDED peaked at 1.81 and AUTO at
   1.86 m/s for 1-3 s, then held 1.64-1.66 (+9 to +12 %).
 
-So the Pi (`RoverPi.keepSelfDrivingSpeed`): keeps **WP_SPEED = 85 % of the pilot's self-driving limit** and RTL_SPEED
+So the Pi (`RoverPi.keepSelfDrivingSpeed`): keeps **WP_SPEED = 80 % of the pilot's self-driving limit** (85 % before the reverse finding below) and RTL_SPEED
 at 0 when it is above that (written while unlocked, read back before any self-driving is allowed), sends a
 DO_CHANGE_SPEED to the same on every change into a self-driving mode and every change of the limit, caps every speed
 from the PC (route items, DO_CHANGE_SPEED, DO_REPOSITION) and refuses a route whose speed item is above a lowered limit.
@@ -443,7 +443,7 @@ ArduRover's (`FS_ACTION 2`, HOLD; c.), and a small Lua script does the rest: `to
   and only when every output in `DRV_OUTS` (default 44 = outputs 3, 4, 6: the diffs and the gear) is at an end
   (within 25 us of `DRV_OUT_LO` 1100 / `DRV_OUT_HI` 1900). Once per stop. It never arms, never moves an output, and
   changes no mode but HOLD. `DRV_WAIT 0` (its default) = off; the Pi writes the pilot's wait there (WAIT_NEVER = 0).
-- **Its speed** is the Pixhawk's own WP_SPEED, which the Pi keeps at 85 % of the self-driving limit (see above).
+- **Its speed** is the Pixhawk's own WP_SPEED, which the Pi keeps at 80 % of the self-driving limit (see above).
 - **The Pi alive but the PC gone:** the Pi still sends overrides, so the script does nothing; the Pi's own rule
   drives back (RoverLinkLoss).
 
@@ -483,3 +483,21 @@ the EKF used the GPS; ARM tried after each round.
 reproduce in this order on this boot (RTL disarmed was even accepted here); the difference is not found (K's run may
 differ in home or timing). The Pi's "arm first" rule stands either way. Note: SPEED (ACRO) armed was accepted before
 the EKF used the GPS (once it had its origin) - the Pi's own rule (SPEED needs a 3D fix and a position) is stricter.
+
+## Backwards and the Pi's own drive back (round 3, later the same day)
+
+- **Backwards overshoots more.** A route driven in reverse (DO_SET_REVERSE 1) at WP_SPEED 1.42 m/s (85 % of 6 km/h)
+  peaked at 1.66 - 1.67 m/s, +17 % (forwards +9 to +12 %); builder I saw 6.1 km/h with a 6 km/h limit. The cause is the
+  speed controller (ATC_SPEED_P 0.1, I 0.2, no FF on this simulated rover) reaching the speed harder in reverse; no
+  separate reverse setting exists. So the Pi's share is now **80 %**: backwards then peaked at 1.57 - 1.58 m/s (5.7 km/h),
+  steady 1.33 (`RoverSpeedExperiments.s3`, asserts the peak). Forwards the rover now drives at 4.8 km/h with a 6 km/h
+  limit. Check the real rover's peaks on its first self-driving run; the share is one constant (`RoverDrive.CRUISE_SHARE`).
+- **The Pi's own link-loss drive back** (`RoverDriveSitlTest.theOwnDriveBack*`, the Pi program on SITL, limit 6 km/h,
+  share 85 % at the time): WP_SPEED 4 and RTL_SPEED 3 set by another ground station while disarmed were written back
+  in 0.2 s (the Pi also reads them again every 5 s, for a change nobody announces); link cut: HOLD after 1.0 s,
+  SMART_RTL after 6.1 s (wait 5 s), peak 1.51 m/s; with SmartRTL off (`SRTL_POINTS 0`) SMART_RTL is refused and RTL
+  follows after 7.6 s, peak 1.54 m/s.
+- **Where driving back ends:** where ArduRover's SMART_RTL or RTL ends - the start of the recorded track, or the home
+  ArduRover set when it was armed. A home point the pilot sets on the map is kept on the PC only and is NOT used by
+  the drive back (neither the Pi's nor the Pixhawk's own when the Pi is dead). It can follow later (RTL to a rally
+  point, or the point sent to the Pi); until then the drive back goes to the armed spot.

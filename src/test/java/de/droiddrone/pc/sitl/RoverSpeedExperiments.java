@@ -359,4 +359,62 @@ class RoverSpeedExperiments {
             r.stop();
         }
     }
+    /** The speed's profile over ms: printed every 0.5 s with its max and the mean of the last 5 s. */
+    static double profile(Run r, String what, long ms) throws InterruptedException {
+        long t0 = System.currentTimeMillis(), next = t0;
+        double max = 0, sum = 0;
+        int n = 0;
+        StringBuilder b = new StringBuilder();
+        while (System.currentTimeMillis() - t0 < ms) {
+            double v = r.w.speed;
+            max = Math.max(max, v);
+            if (System.currentTimeMillis() - t0 >= ms - 5000) {
+                sum += v;
+                n++;
+            }
+            if (System.currentTimeMillis() >= next) {
+                b.append(String.format(" %.2f", v));
+                next += 500;
+            }
+            Thread.sleep(50);
+        }
+        r.w.log(String.format("RESULT %s: max %.2f m/s (%.1f km/h), last 5 s %.2f | %s", what, max, max * 3.6, n == 0 ? 0 : sum / n, b));
+        return max;
+    }
+
+    /**
+     * s3: a route BACKWARDS (DO_SET_REVERSE 1) at WP_SPEED = the self-driving speed of 6 km/h (RoverDrive.CRUISE_SHARE):
+     * reverse overshoots more than forwards. -Dshare=0.85 for the old share.
+     */
+    @Test
+    void s3_reverseRoute() throws Exception {
+        double share = Double.parseDouble(System.getProperty("share", String.valueOf(de.droiddrone.rover.pi.RoverDrive.CRUISE_SHARE)));
+        java.util.List<String> d = new java.util.ArrayList<>(RoverSitlExperiments.RECOMMENDED);
+        d.add("WP_SPEED " + (float) (6 / 3.6 * share));
+        try (Run r = new Run("s3-reverse-route", d)) {
+            for (String p : List.of("ATC_SPEED_P", "ATC_SPEED_I", "ATC_SPEED_D", "ATC_SPEED_FF", "ATC_ACCEL_MAX", "ATC_DECEL_MAX", "CRUISE_SPEED",
+                    "CRUISE_THROTTLE", "MOT_THR_MAX", "WP_ACCEL")) {
+                r.param(p);
+            }
+            r.armManual();
+            r.w.await(() -> r.w.texts.stream().anyMatch(t -> t.contains("is using GPS")), 60_000);
+            r.upload(r.route(new double[][]{{60, 0}}));
+            r.mode(RoverRules.MODE_AUTO);
+            profile(r, "AUTO forwards", 20_000);
+            r.stop();
+            Thread.sleep(1000);
+            r.upload(r.route(new double[][]{{-60, 0}}, new MissionItem(0, 2, 194, true, 1, 0, 0, 0, 0, 0, 0)));
+            r.mode(RoverRules.MODE_AUTO);
+            profile(r, "AUTO backwards (DO_SET_REVERSE 1)", 20_000);
+            r.stop();
+            Thread.sleep(1000);
+            r.upload(r.route(new double[][]{{-60, 0}}, new MissionItem(0, 2, 194, true, 1, 0, 0, 0, 0, 0, 0)));
+            r.mode(RoverRules.MODE_AUTO);
+            Thread.sleep(300);
+            r.speed((float) (6 / 3.6 * share));
+            double back = profile(r, "AUTO backwards, then DO_CHANGE_SPEED at the share " + share, 20_000);
+            r.stop();
+            org.junit.jupiter.api.Assertions.assertTrue(back <= 6 / 3.6 + 0.03, "backwards over the 6 km/h limit: " + back);
+        }
+    }
 }

@@ -116,7 +116,7 @@ class RoverHandLimitTest {
         long t = FcLink.now() + 1000;
         sticks.manualGranted(t); // asked by the Pi with the sticks centred
         throttle(t, 1500);
-        // 2.78 m/s x 0.85 / 16.7 m/s = 14 % of the travel
+        // 2.78 m/s x CRUISE_SHARE / 16.7 m/s of the travel
         int pct = (int) Math.floor(100 * 100 / 36.0 * RoverDrive.CRUISE_SHARE / 16.7);
         assertEquals(pct, sticks.acroPct());
         assertEquals(1500 + pct * 5, throttle(t + 20, 2000), "full stick: the limit's share");

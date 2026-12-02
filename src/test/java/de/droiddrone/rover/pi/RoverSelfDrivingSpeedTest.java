@@ -126,7 +126,7 @@ class RoverSelfDrivingSpeedTest {
         Waits.waitFor(() -> pi.positionOk() && pi.speedOnPixhawk(), 5000, "a position and the limit");
         armedIn(RoverRules.MODE_HOLD);
         List<MissionItem> items = List.of(MissionItem.at(0, MissionItem.NAV_WAYPOINT, 60.0, 10.0, 0),
-                new MissionItem(1, 2, 178, true, 1, 1.5f, -1, 0, 0, 0, 0), // 5.4 km/h: capped at 5.1 (85 % of 6)
+                new MissionItem(1, 2, 178, true, 1, 1.5f, -1, 0, 0, 0, 0), // 5.4 km/h: capped at the self-driving speed (CRUISE_SHARE of 6)
                 MissionItem.at(2, MissionItem.NAV_WAYPOINT, 60.0001, 10.0001, 0));
         for (byte[] part : MissionBlock.packets(4, 0, items)) pc.raw(part);
         Waits.waitFor(() -> wire.route.size() == 3, 5000, "the route");

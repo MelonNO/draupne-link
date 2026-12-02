@@ -32,7 +32,7 @@ class RoverPiDeadSitlTest {
         }
         throw new IllegalStateException("tools/rover/draupne-driveback.lua not found from " + System.getProperty("user.dir"));
     }
-    /** The self-driving cruise of 6 km/h at 85 % (RoverDrive.CRUISE_SHARE): what the Pi keeps in WP_SPEED. */
+    /** The self-driving cruise of 6 km/h at RoverDrive.CRUISE_SHARE: what the Pi keeps in WP_SPEED. */
     static final float WP = (float) (6 / 3.6 * de.droiddrone.rover.pi.RoverDrive.CRUISE_SHARE);
 
     static long now() {

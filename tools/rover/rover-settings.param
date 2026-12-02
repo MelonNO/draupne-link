@@ -110,6 +110,6 @@ MODE6 4
 # DRV_OUT_HI 1900
 # No ground station heard this long (and no RC input): the Pi counts as gone, ms
 # DRV_GONE_MS 3000
-# The speed it drives back at: WP_SPEED (RTL_SPEED 0) - the Pi keeps WP_SPEED at 85 % of the self-driving limit
-# WP_SPEED 1.42
+# The speed it drives back at: WP_SPEED (RTL_SPEED 0) - the Pi keeps WP_SPEED at 80 % of the self-driving limit
+# WP_SPEED 1.33
 # RTL_SPEED 0
