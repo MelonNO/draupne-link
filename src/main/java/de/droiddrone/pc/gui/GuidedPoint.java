@@ -21,7 +21,7 @@ final class GuidedPoint {
     static final long SETTLE_MS = 3000;
 
     static final String ITEM = "GUIDED POINT HERE";
-    /** Rover round 2: a rover's GUIDED POINT is click-to-go - the approval box first (RoverAutoStrip.goHere). */
+    /** Rover round 2: a rover's GUIDED POINT is click-to-go - the approval box first (RoverAutoUi.goHere). */
     static final String ROVER_ITEM = "GO HERE";
 
     /** Rover round 2: a rover's name (Rover..., Names.Kind.ROVER): its point is GO HERE, no height. */

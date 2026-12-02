@@ -9,19 +9,12 @@ import de.droiddrone.pc.rover.auto.LinkAutoPort;
 import de.droiddrone.pc.rover.auto.RoverAuto;
 import de.droiddrone.rover.RoverWire;
 
-import javax.swing.BorderFactory;
-import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
-import javax.swing.JButton;
-import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
-import java.awt.Color;
-import java.awt.Component;
-import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Window;
 import java.util.List;
@@ -29,65 +22,39 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * The rover's self-driving controls (rover round 2), a narrow strip beside the video under the mode bar, shown only while
- * this PC pilots a rover: HOME (where it was armed, the home point set on the map, or the way it came), ROUTE, DRIVES,
- * CONTINUE (a paused route), STOP - and the word for what it is doing. GO HERE comes from the map's right-click. Every
- * start opens the approval box first; STOP is one click and always wins. Window thread only.
+ * The rover's self-driving controls (rover round 2; round 3: no buttons under the video any more): GO HERE, ROUTE TO HERE,
+ * HOME (where it was armed, the home point set on the map, or the way it came), SET HOME POINT HERE, DRIVES and CONTINUE
+ * on the map's right-click ({@link #menuItems}), HOME also from the pad menu with its approval on the OSD
+ * ({@link RoverAutoPadHome}); what it is doing and every refusal on the OSD ({@link RoverAutoOsd}). STOP is the pad's
+ * View and the mode bar's (they reach {@link RoverAuto#pilotActed}). Every start from a menu opens the approval box first;
+ * nothing self-driving is offered to a rover that is not armed. Window thread only (its timer ticks the watching).
  */
-final class RoverAutoStrip extends JPanel {
-    static final int W = 84;
-
+final class RoverAutoUi {
     private final Window owner;
     private final AutoPort port;
     private final RoverAuto auto;
-    private final JButton home = button("HOME", "HOME: back to where it was armed, to your home point, or the way it came");
-    private final JButton route = button("ROUTE", "ROUTE: the route drawn on the map (ROUTE, then click points), START from its box");
-    private final JButton pause = button("PAUSE", "PAUSE the route: HOLD where it is; CONTINUE goes on");
-    private final JButton drives = button("DRIVES", "Earlier drives of this rover and others: drive one again, forwards or backwards");
-    private final JButton cont = button("CONTINUE", "CONTINUE the paused route from where it was");
-    private final JButton stop = button("STOP", "STOP: hold where it is. Always wins; nothing goes on by itself");
-    private final JLabel words = Theme.label(" ", Theme.font(Font.BOLD, 11f), Theme.TEXT);
-    /** The approval box open now; null: none (one at a time). */
-    private RoverAutoBox box;
     private final Timer timer;
 
-    RoverAutoStrip(Window owner, Supplier<ControlLink> link, Supplier<String> name, Supplier<RoverDriving> driving, Consumer<String> log) {
+    RoverAutoUi(Window owner, Supplier<ControlLink> link, Supplier<String> name, Supplier<RoverDriving> driving, Consumer<String> log) {
         this(owner, new LinkAutoPort(link, name, driving, log));
     }
 
-    RoverAutoStrip(Window owner, AutoPort port) {
+    RoverAutoUi(Window owner, AutoPort port) {
+        this(owner, port, MonoClock::ms);
+    }
+
+    /** Tests: a clock of their own (the watching, the pad's A hold, the OSD's 4 s). */
+    RoverAutoUi(Window owner, AutoPort port, java.util.function.LongSupplier clock) {
         this.owner = owner;
         this.port = port;
-        this.auto = new RoverAuto(port, MonoClock::ms);
-        setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
-        setOpaque(false);
-        setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
-        JLabel title = Theme.label("SELF", Theme.headingFont(10.5f), Theme.MUTED);
-        title.setAlignmentX(CENTER_ALIGNMENT);
-        add(title);
-        for (Component c : new Component[]{home, route, drives, pause, cont, stop}) {
-            add(Box.createVerticalStrut(3));
-            add(c);
-        }
-        add(Box.createVerticalStrut(4));
-        words.setAlignmentX(CENTER_ALIGNMENT);
-        words.setPreferredSize(new Dimension(W, 46));
-        words.setMaximumSize(new Dimension(W, 46));
-        add(words);
-        home.addActionListener(e -> openHome());
-        cont.addActionListener(e -> continueRoute());
-        route.addActionListener(e -> routes.open());
-        drives.addActionListener(e -> openDrives());
-        pause.addActionListener(e -> auto.pause("Screen"));
-        pause.setVisible(false);
-        stop.addActionListener(e -> auto.stop("Screen"));
-        cont.setVisible(false);
-        setVisible(false);
+        this.clock = clock;
+        this.auto = new RoverAuto(port, clock);
+        this.padHome = new RoverAutoPadHome(this, clock);
         timer = new Timer(250, e -> tick());
         timer.start();
     }
 
-    private static final String TIP = "rover.tip";
+    private final java.util.function.LongSupplier clock;
 
     /** The rover flown here is armed, by its telemetry and its Pi's own word: self-driving may be offered. */
     boolean armed() {
@@ -100,20 +67,15 @@ final class RoverAutoStrip extends JPanel {
         return port.pilotOfRover() && !armed() ? "arm first" : null;
     }
 
-    private static JButton button(String text, String tip) {
-        JButton b = Theme.secondaryButton(text);
-        b.putClientProperty(TIP, tip);
-        b.setFont(Theme.headingFont(11f));
-        b.setFocusable(false);
-        b.setToolTipText(tip);
-        b.setAlignmentX(CENTER_ALIGNMENT);
-        b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.ACCENT, 1),
-                BorderFactory.createEmptyBorder(5, 4, 5, 4)));
-        Dimension d = new Dimension(W, 30);
-        b.setPreferredSize(d);
-        b.setMaximumSize(d);
-        return b;
+    /** HOME from the pad menu, its approval on the OSD. */
+    private final RoverAutoPadHome padHome;
+
+    RoverAutoPadHome padHome() {
+        return padHome;
     }
+
+    /** The approval box open now; null: none (one at a time). */
+    private RoverAutoBox box;
 
     /** The rover's routes (the map's route tools for a rover). */
     private final RoverAutoRoutes routes = new RoverAutoRoutes(this);
@@ -146,38 +108,16 @@ final class RoverAutoStrip extends JPanel {
         return port;
     }
 
-    /** A rover is flown from here: the strip shows, and the map's right-click offers GO HERE. */
+    /** A rover is flown from here: the map's right-click offers its self-driving items. */
     boolean ground() {
         return port.pilotOfRover();
     }
 
     void tick() {
-        boolean show = port.pilotOfRover();
-        if (show != isVisible()) {
-            setVisible(show);
-            revalidate();
-        }
         auto.tick();
-        if (!show) {
-            RoverAutoBox b = box();
-            if (b != null) b.refresh();
-            return;
-        }
-        String s = auto.status();
-        words.setText("<html><div style='text-align:center;width:" + (W - 6) + "px'>" + (s.isEmpty() ? "&nbsp;" : esc(s)) + "</div></html>");
-        words.setForeground(s.startsWith("REFUSED") || s.startsWith("NOT") ? Theme.BAD : s.startsWith("STOP") ? Theme.WARN : Theme.TEXT);
-        words.setToolTipText(s.isEmpty() ? null : s);
-        cont.setVisible(auto.paused() != null && auto.running() == null);
-        pause.setVisible(auto.running() == RoverAuto.Kind.ROUTE);
-        boolean armed = armed(); // a disarmed rover is asked nothing self-driving: the buttons say so
-        for (JButton b : new JButton[]{home, route, cont}) {
-            b.setEnabled(armed);
-            b.setToolTipText(armed ? (String) b.getClientProperty(TIP) : "ARM first");
-        }
-    }
-
-    private static String esc(String s) {
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        RoverAutoBox b = box();
+        if (b != null && !port.pilotOfRover()) b.refresh();
+        padHome.tick();
     }
 
     // ------------------------------------------------------------------ GO HERE (the map's right-click)
@@ -263,6 +203,78 @@ final class RoverAutoStrip extends JPanel {
 
     void setHomeWay(HomeWay way) {
         homeWay = way;
+    }
+
+    HomeWay homeWay() {
+        return homeWay;
+    }
+
+    // ------------------------------------------------------------------ the map's right-click (round 3)
+
+    /**
+     * The rover's items on the map's right-click at (lat, lon), under GO HERE: ROUTE TO HERE, the three ways HOME, SET
+     * HOME POINT HERE, DRIVES, and CONTINUE ROUTE while a route is paused. Each start opens its approval box; disarmed,
+     * they are greyed "(arm first)" (SET HOME POINT HERE and DRIVES start nothing: offered). Empty: no rover flown here.
+     */
+    List<javax.swing.JMenuItem> menuItems(double lat, double lon) {
+        List<javax.swing.JMenuItem> out = new java.util.ArrayList<>();
+        if (!port.pilotOfRover()) return out;
+        String name = port.name();
+        boolean armed = armed();
+        String on = ": " + name + (armed ? "" : " (arm first)");
+        out.add(item("ROUTE TO HERE" + on, armed, () -> routes.show(de.droiddrone.pc.route.Route.flyToHere(lat, lon))));
+        out.add(item("HOME - WHERE ARMED" + on, armed, () -> openHome(HomeWay.ARMED)));
+        boolean point = auto.homePoint() != null;
+        out.add(item("HOME - MY POINT" + (point ? on : ": none set"), armed && point, () -> openHome(HomeWay.POINT)));
+        out.add(item("HOME (TRACK)" + on, armed, () -> openHome(HomeWay.TRACK)));
+        out.add(item("SET HOME POINT HERE: " + name, true, () -> {
+            auto.setHomePoint(lat, lon);
+            port.log("Home point set for " + name + ": " + RoverAutoBox.place(lat, lon) + ".");
+        }));
+        out.add(item("DRIVES...", true, this::openDrives));
+        if (auto.paused() != null && auto.running() == null) out.add(item("CONTINUE ROUTE" + on, armed, this::continueRoute));
+        return out;
+    }
+
+    private static javax.swing.JMenuItem item(String text, boolean enabled, Runnable act) {
+        javax.swing.JMenuItem i = new javax.swing.JMenuItem(text);
+        i.setEnabled(enabled);
+        i.addActionListener(e -> act.run());
+        return i;
+    }
+
+    /** HOME's box with this way chosen. */
+    void openHome(HomeWay way) {
+        homeWay = way;
+        openHome();
+    }
+
+    // ------------------------------------------------------------------ the OSD (round 3)
+
+    private String note;
+    private long noteAt = Long.MIN_VALUE / 2;
+
+    /** A plain-words line on the OSD for RoverAutoOsd.SAY_MS (a refusal from the pad's HOME, "arm first"). */
+    void osdSay(String words) {
+        note = words;
+        noteAt = clock.getAsLong();
+        port.log(words);
+    }
+
+    /** What the OSD shows now: the lines, and the pad's HOME approval (null: none). */
+    List<RoverAutoOsd.Line> osdLines() {
+        if (!port.pilotOfRover()) return List.of();
+        return RoverAutoOsd.lines(auto.status(), auto.statusAt(), auto.busy(), note, noteAt, clock.getAsLong());
+    }
+
+    RoverAutoOsd.Approval osdApproval() {
+        if (!port.pilotOfRover()) return null;
+        return RoverAutoOsd.approval(padHome.shown(), padHome.wayWord(), padHome.holdShare());
+    }
+
+    /** The OSD painter (the video's rover OSD calls it with the picture's size). */
+    void paintOsd(java.awt.Graphics2D g, int w, int h) {
+        RoverAutoOsd.paint(g, w, h, osdLines(), osdApproval());
     }
 
     // ------------------------------------------------------------------ earlier drives
@@ -384,19 +396,9 @@ final class RoverAutoStrip extends JPanel {
         return x == null ? null : new double[]{x.lat(), x.lon()};
     }
 
-    /** The colour of the strip's word (tests). */
-    Color wordsColour() {
-        return words.getForeground();
-    }
-
-    /** The strip's word (tests). */
+    /** What the self-driving part says now (tests; the OSD shows it). */
     String words() {
         return auto.status();
-    }
-
-    /** STOP pressed (tests). */
-    void clickStop() {
-        stop.doClick();
     }
 
     /** Distance words for the map's label. */

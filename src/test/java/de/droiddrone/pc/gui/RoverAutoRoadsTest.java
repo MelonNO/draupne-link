@@ -52,10 +52,10 @@ class RoverAutoRoadsTest {
     @Test
     void approvedInJsBoxThenTheRoversOwnBoxThenStart() throws Exception {
         RoverAutoRoutesTest.Port port = new RoverAutoRoutesTest.Port();
-        RoverAutoStrip[] strip = {null};
+        RoverAutoUi[] strip = {null};
         List<double[][]> asked = new ArrayList<>();
         SwingUtilities.invokeAndWait(() -> {
-            strip[0] = new RoverAutoStrip(null, port);
+            strip[0] = new RoverAutoUi(null, port);
             strip[0].showBoxes = false;
             strip[0].roads().boxes = (approve, cancel) -> new RoverRoadsBox((f, t) -> {
                 asked.add(new double[][]{f, t});

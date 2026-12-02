@@ -27,7 +27,7 @@ import java.util.List;
  * the strip. Window thread only.
  */
 final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
-    private final RoverAutoStrip strip;
+    private final RoverAutoUi strip;
     /** The route drawn now (null: none) as the rover drives it. */
     private List<RoverRoute.Point> points = List.of();
     private String name = "Route";
@@ -37,7 +37,7 @@ final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
     /** The pilot's notes for this route (a road path's marked stretches); empty: none. */
     private List<String> notes = List.of();
 
-    RoverAutoRoutes(RoverAutoStrip strip) {
+    RoverAutoRoutes(RoverAutoUi strip) {
         this.strip = strip;
     }
 
