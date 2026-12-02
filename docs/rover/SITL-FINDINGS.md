@@ -431,3 +431,33 @@ Because the limit lives in WP_SPEED, it also holds when the Pi is dead.
 **Proof** (`RoverDriveSitlTest`, limit 6 km/h = 1.67 m/s, cruise 1.42): GUIDED peak 1.54, AUTO with a 5 m/s route
 item 1.54, RTL 1.64, SMART_RTL 1.54 m/s; steady 1.37-1.43; the limit lowered to 3 km/h on the way: 0.71 m/s 4 s later.
 The real rover's controller may overshoot differently: check the peak on its first self-driving run.
+
+## The Pi dead: stop, wait, drive back by the Pixhawk alone (round 3, 2026-12-02)
+
+ArduRover has no "wait, then drive back" of its own: `FS_ACTION` 1 (RTL), 3 (SmartRTL or RTL) and 4 (SmartRTL or
+Hold) act at once, with no wait, and they cannot be switched on and off by the pilot per rover. So the stop stays
+ArduRover's (`FS_ACTION 2`, HOLD; c.), and a small Lua script does the rest: `tools/rover/draupne-driveback.lua`.
+
+- **What it does:** armed, in HOLD, the Pi gone (no RC input - its overrides stopped - and no ground station heard
+  for `DRV_GONE_MS` 3 s): it waits `DRV_WAIT` seconds, then SMART_RTL, else RTL - only with a 3D fix and a position,
+  and only when every output in `DRV_OUTS` (default 44 = outputs 3, 4, 6: the diffs and the gear) is at an end
+  (within 25 us of `DRV_OUT_LO` 1100 / `DRV_OUT_HI` 1900). Once per stop. It never arms, never moves an output, and
+  changes no mode but HOLD. `DRV_WAIT 0` (its default) = off; the Pi writes the pilot's wait there (WAIT_NEVER = 0).
+- **Its speed** is the Pixhawk's own WP_SPEED, which the Pi keeps at 85 % of the self-driving limit (see above).
+- **The Pi alive but the PC gone:** the Pi still sends overrides, so the script does nothing; the Pi's own rule
+  drives back (RoverLinkLoss).
+
+Proof (`RoverPiDeadSitlTest`, the recommended failsafe values, WP_SPEED 1.42, the stand-in Pi driving at ~9 m/s):
+
+| case | what happened |
+|---|---|
+| `DRV_WAIT 0` (off) | throttle output neutral 1.01 s, HOLD 1.53 s after the Pi died; still HOLD 12 s later |
+| `DRV_WAIT 8` | HOLD 1.58 s; "Pi gone: holding" 1.6 s later (the 3 s without a ground station); SMART_RTL **9.7 s after HOLD**; peak 1.52 m/s (limit 1.67) |
+| the Pi back 4 s into the wait | stays in HOLD (the Pi's own rule from there) |
+| `DRV_OUTS 8`, output 4 at 0 (not at an end) | "Pi gone: output 4 not at an end, staying in HOLD" |
+
+**What it costs:** `SCR_ENABLE 1` (already on: the pilot's toggle script); one more script at 5 Hz (the real board
+has `SCR_HEAP_SIZE` 204800); a parameter table (key 72, prefix `DRV_`) - not used by `toggle_servos.lua`; the script
+must be copied to the SD card's `APM/scripts` and the board restarted. The wait counts from about 1.6 s after HOLD.
+A route ticked "continue without link" does NOT go on when the Pi dies: the RC failsafe stops AUTO
+(`FS_THR_ENABLE 2` would let every AUTO route go on - not per route, not set). Not tried on the real Pixhawk.
