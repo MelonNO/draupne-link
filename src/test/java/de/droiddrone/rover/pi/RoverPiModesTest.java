@@ -222,7 +222,7 @@ class RoverPiModesTest {
         Waits.waitFor(() -> wire.route.size() == 3, 5000, "the route on the Pixhawk");
         msg_mission_item_int speed = wire.route.get(1);
         assertEquals(178, speed.command);
-        assertEquals(6 / 3.6, speed.param2, 1e-3, "capped at the self-driving limit");
+        assertEquals(6 / 3.6 * RoverDrive.CRUISE_SHARE, speed.param2, 1e-3, "capped at the self-driving speed (85 % of the limit)");
         // START: from the first item, AUTO
         drive(1500, 1500, 300);
         pc.raw(FcCommand.simple(FcCommand.MISSION_START));
@@ -273,17 +273,18 @@ class RoverPiModesTest {
         List<msg_set_position_target_global_int> t = rover.sent(86).stream().map(msg_set_position_target_global_int::new).toList();
         assertEquals(1, t.size(), "only the position target");
         assertEquals(600_001_000, t.get(0).lat_int);
-        // DO_CHANGE_SPEED 10 m/s: capped
+        // DO_CHANGE_SPEED 10 m/s: capped (the Pi sends its own at the limit on every change into self-driving too)
+        int speedsBefore = rover.commands(178).size();
         tunnel(new msg_command_long(0, 10f, -1, 0, 0, 0, 0, 178, (short) 1, (short) 1, (short) 0, 255, 190, true).pack().encodePacket());
         // DO_REPOSITION at 8 m/s: capped
         tunnel(new msg_command_long(8f, 1, 0, 0, 60.0002f, 10.0002f, 0, 192, (short) 1, (short) 1, (short) 0, 255, 190, true).pack().encodePacket());
         drive(1500, 1500, 400);
         List<msg_command_long> speeds = rover.commands(178);
-        assertEquals(1, speeds.size());
-        assertEquals(6 / 3.6, speeds.get(0).param2, 1e-3);
+        assertTrue(speeds.size() > speedsBefore, "the tunnel's went");
+        for (msg_command_long c : speeds) assertEquals(6 / 3.6 * RoverDrive.CRUISE_SHARE, c.param2, 1e-3, "every speed at the self-driving speed");
         List<msg_command_long> repo = rover.commands(192);
         assertEquals(1, repo.size());
-        assertEquals(6 / 3.6, repo.get(0).param1, 1e-3);
+        assertEquals(6 / 3.6 * RoverDrive.CRUISE_SHARE, repo.get(0).param1, 1e-3);
         // a route item with a servo through the tunnel: never
         tunnel(new msg_mission_item_int(3, 1900, 0, 0, 0, 0, 0, 1, 183, (short) 1, (short) 1, (short) 2, (short) 0, (short) 1, (short) 0,
                 255, 190, true).pack().encodePacket());

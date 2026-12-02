@@ -353,6 +353,19 @@ public final class FcLink implements FcPort, AutoCloseable {
         }
     }
 
+    /**
+     * PARAM_SET of a float parameter (MAV_PARAM_TYPE_REAL32) through the lock; the Pixhawk's PARAM_VALUE answer updates
+     * {@link #param}. False: refused by the lock, or not written.
+     */
+    public boolean setParam(String name, float value) {
+        if (name == null || name.isEmpty() || name.length() > 16) return false;
+        byte[] id = new byte[16];
+        byte[] b = name.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(b, 0, id, 0, b.length);
+        paramsWanted.add(name);
+        return send(new com.MAVLink.common.msg_param_set(value, target(), (short) TARGET_COMPONENT, id, (short) 9, GCS_SYSID, GCS_COMPID, true).pack());
+    }
+
     private void askParam(String name) {
         byte[] id = new byte[16];
         byte[] b = name.getBytes(StandardCharsets.US_ASCII);

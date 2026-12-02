@@ -210,7 +210,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         sticks = new RoverSticks(fc, linkLoss, o.armIndex);
         telemetry = new PiTelemetry(fc, VERSION);
         drive = new RoverDrive(o.stateDir);
-        missions = new PiMissions(fc, telemetry, lock::locked, drive::autoLimitMs);
+        missions = new PiMissions(fc, telemetry, lock::locked, drive::autoCruiseMs);
         InetAddress bind = o.bind;
         boolean tailscaleOnly = false;
         if (bind == null) {
@@ -740,6 +740,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         int mode = fc.mode();
         drive.watch(fc.alive() ? mode : -1, fc.armed(), fc.disarmedKnown());
         missions.tick(now);
+        keepSelfDrivingSpeed(now);
         if (outputsRunning() && fc.alive() && RoverRules.isSelfDriving(mode) && outputs.busy()) {
             logLine("a diff or gear request ended: the rover drives itself (" + RoverRules.modeName(mode) + ")");
             outputs.cancel(RoverWire.RESULT_REFUSED_MODE, now);
@@ -784,7 +785,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     }
 
     /** The driving part's entry (RoverDriveWire, extras 1): the settings, what the rover does about a lost link, its flags. */
-    de.droiddrone.rover.RoverDriveWire.State driveState(long now) {
+    public de.droiddrone.rover.RoverDriveWire.State driveState(long now) {
         int flags = 0;
         if (positionOk()) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_POSITION_OK;
         if (outputsAtEnds(now)) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_OUTPUTS_OK;
@@ -936,7 +937,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     }
 
     /** A 3D GPS fix and a position from it within the last 3 s: the rover may drive itself, and SPEED (ACRO) has its speed. */
-    boolean positionOk() {
+    public boolean positionOk() {
         double[] p = telemetry.position();
         return fc.alive() && p != null && p[2] <= 3000;
     }
@@ -1008,7 +1009,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      *   <li>Nothing else (LOITER, FOLLOW, STEERING, ...).</li>
      * </ul>
      */
-    String modeRefused(int mode) {
+    public String modeRefused(int mode) {
         if (mode == RoverRules.MODE_HOLD) return null;
         if (!RoverRules.pilotMayAsk(mode)) return RoverRules.modeName(mode) + " is not a mode the rover takes";
         long now = FcLink.now();
@@ -1018,20 +1019,100 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             if (mode == RoverRules.MODE_ACRO && !positionOk()) return "SPEED needs the GPS";
             return null;
         }
-        return selfDrivingRefused(now);
+        return selfDrivingRefused(now, mode);
     }
 
     /** A mode asked within this of the session's HOLD is refused: every command goes twice, unnumbered. */
     static final long HOLD_GUARD_MS = 1000;
 
     /** The rule for anything that makes the Pixhawk drive itself (a mode, a route's start, a guided target). Null: allowed. */
-    String selfDrivingRefused(long now) {
+    String selfDrivingRefused(long now, int mode) {
         if (lock.locked()) return "the rover is LOCKED";
         if (!link.roverAware()) return "not from the rover-aware pilot";
         if (!pilotFresh(now) || linkLoss.active()) return "no fresh frame from the pilot";
         if (!positionOk()) return "no GPS position";
         if (!outputsAtEnds(now)) return "a diff or the gear is not at an end, or is moving (" + throttleWhy() + ")";
+        if (!speedOnPixhawk()) return "the self-driving speed limit is not on the Pixhawk yet (WP_SPEED, RTL_SPEED)";
+        double route = missions.routeSpeedMs();
+        if (mode == RoverRules.MODE_AUTO && route > drive.autoCruiseMs() + 0.005) {
+            return "the route asks " + Math.round(route * 36) / 10.0 + " km/h, above the self-driving speed: send it again";
+        }
         return null;
+    }
+
+    // ------------------------------------------------------------------ the self-driving speed limit
+
+    /**
+     * ArduRover 4.7.3 (SITL, docs/rover/SITL-FINDINGS.md "Self-driving speed"): GUIDED, AUTO and SMART_RTL drive at
+     * WP_SPEED from the moment they are entered, RTL at RTL_SPEED (0: WP_SPEED); a DO_CHANGE_SPEED holds only until the
+     * next change of mode and is refused in HOLD and in GUIDED before its first target. So the limit lives in the
+     * Pixhawk's own WP_SPEED (and RTL_SPEED not above it) - true also when the Pi is gone - at RoverDrive.CRUISE_SHARE
+     * of the limit (the speed controller's overshoot), and a DO_CHANGE_SPEED to it follows every change into a
+     * self-driving mode (a route's own speed item) and every change of the limit.
+     */
+    static final String WP_SPEED = "WP_SPEED", RTL_SPEED = "RTL_SPEED", SPEED_MAX = "SPEED_MAX", CRUISE_SPEED = "CRUISE_SPEED",
+            CRUISE_THROTTLE = "CRUISE_THROTTLE";
+
+    /**
+     * SPEED (ACRO)'s top speed as ArduRover 4.7 makes it (Mode::calc_speed_max): CRUISE_THROTTLE outside 5..100 %:
+     * CRUISE_SPEED; else SPEED_MAX when above 0; else CRUISE_SPEED / CRUISE_THROTTLE; at most 30 m/s. NaN: not read.
+     */
+    public double acroTopSpeedMs() {
+        Float max = fc.param(SPEED_MAX), cs = fc.param(CRUISE_SPEED), ct = fc.param(CRUISE_THROTTLE);
+        if (max == null || cs == null || ct == null) return Double.NaN;
+        double thr = ct / 100.0, top;
+        if (thr > 1 || thr < 0.05) top = cs;
+        else if (max > 0) top = max;
+        else top = cs / thr;
+        return Math.max(0, Math.min(30, top));
+    }
+    static final int CMD_DO_CHANGE_SPEED_ = 178;
+    private long speedWrittenAt;
+    private int selfModeSeen = -1, limitSentX10 = -1;
+
+    /** WP_SPEED read back at the self-driving limit, RTL_SPEED 0 (= WP_SPEED) or not above it. */
+    public boolean speedOnPixhawk() {
+        Float wp = fc.param(WP_SPEED), rtl = fc.param(RTL_SPEED);
+        double want = drive.autoCruiseMs();
+        return wp != null && rtl != null && Math.abs(wp - want) <= 0.005 && rtl <= want + 0.005;
+    }
+
+    /** The state round: WP_SPEED / RTL_SPEED kept (unlocked, every 2 s at most), the speed sent on a change into self-driving. */
+    private void keepSelfDrivingSpeed(long now) {
+        if (!fc.alive()) {
+            selfModeSeen = -1;
+            return;
+        }
+        fc.requestParam(WP_SPEED);
+        fc.requestParam(RTL_SPEED);
+        float want = (float) drive.autoCruiseMs();
+        Float wp = fc.param(WP_SPEED), rtl = fc.param(RTL_SPEED);
+        if (!lock.locked() && now - speedWrittenAt >= 2000 && wp != null && rtl != null) {
+            boolean wrote = false;
+            if (Math.abs(wp - want) > 0.005f) {
+                logLine("WP_SPEED " + wp + " -> " + want + " m/s (" + Math.round(RoverDrive.CRUISE_SHARE * 100) + " % of the self-driving limit "
+                        + drive.autoLimitX10() / 10.0 + " km/h)");
+                wrote = fc.setParam(WP_SPEED, want);
+            }
+            if (rtl > want + 0.005f) {
+                logLine("RTL_SPEED " + rtl + " -> 0 (= WP_SPEED, the self-driving limit)");
+                wrote |= fc.setParam(RTL_SPEED, 0f);
+            }
+            if (wrote) speedWrittenAt = now;
+        }
+        int mode = fc.mode();
+        if (RoverRules.isSelfDriving(mode) && fc.armed()) {
+            if (mode != selfModeSeen || drive.autoLimitX10() != limitSentX10) selfDrivingSpeedNow();
+            selfModeSeen = mode;
+        } else {
+            selfModeSeen = -1;
+        }
+    }
+
+    /** DO_CHANGE_SPEED to the self-driving limit (ground speed, throttle unchanged); its answer is nobody's. */
+    private void selfDrivingSpeedNow() {
+        limitSentX10 = drive.autoLimitX10();
+        fc.commandNoWait(CMD_DO_CHANGE_SPEED_, 1, (float) drive.autoCruiseMs(), -1, 0, 0, 0, 0);
     }
 
     /**
@@ -1064,7 +1145,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
         if (id == 73) { // MISSION_ITEM_INT
             com.MAVLink.common.msg_mission_item_int m = new com.MAVLink.common.msg_mission_item_int(p);
-            return PiMissions.itemRefused(m.mission_type, m.command, m.param2, drive.autoLimitMs());
+            String why = PiMissions.itemRefused(m.mission_type, m.command, m.param2, drive.autoCruiseMs());
+            if (why == null && m.mission_type == 0 && m.command == CMD_DO_CHANGE_SPEED) missions.tunnelRouteSpeed(m.param2);
+            return why;
         }
         if (id == 23 || id == 323) { // PARAM_SET, PARAM_EXT_SET
             String name = id == 23 ? new com.MAVLink.common.msg_param_set(p).getParam_Id()
@@ -1130,7 +1213,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         for (int i = off; i < off + len && p == null; i++) p = parser.mavlink_parse_char(f[i] & 0xff);
         if (p == null) return null;
         p = FcLink.padded(p);
-        float cap = (float) drive.autoLimitMs();
+        float cap = (float) drive.autoCruiseMs();
         if (id == 76) {
             com.MAVLink.common.msg_command_long c = new com.MAVLink.common.msg_command_long(p);
             if (c.command == CMD_DO_CHANGE_SPEED && (c.param2 > cap || Float.isNaN(c.param2))) c.param2 = cap;
@@ -1219,7 +1302,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             if (tunnelHold(f, o, l)) heldByPilot(FcLink.now());
             com.MAVLink.MAVLinkPacket capped = tunnelCapped(f, o, l);
             if (capped != null) {
-                log("a speed from the PC capped at the self-driving limit " + drive.autoLimitX10() / 10.0 + " km/h");
+                log("a speed from the PC capped at the self-driving speed " + Math.round(drive.autoCruiseMs() * 36) / 10.0 + " km/h");
                 fc.send(capped);
             } else {
                 fc.sendFrame(f, o, l);
