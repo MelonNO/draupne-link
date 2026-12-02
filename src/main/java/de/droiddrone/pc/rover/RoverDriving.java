@@ -166,6 +166,7 @@ public final class RoverDriving {
                 return f != null ? new Out(f) : NO_FRAME; // gone: one centred frame, then none - the rover's link-loss rule stops it
             }
             if (centredFirst != null) return new Out(centredFirst);
+            if (frozenHolds(radioState, now, st.frozenStopMs())) return NO_FRAME; // R4-7: the rover holds by its link-loss rule
             return now < gapUntil ? NO_FRAME : new Out(f);
         }
         if (want == Use.RADIO) {
@@ -204,6 +205,39 @@ public final class RoverDriving {
     private volatile Joystick.State lastRadio;
     private volatile Joystick.Info lastSelected;
     private volatile boolean learning;
+    /** R4-7: the radio's raw state when it last changed by a bit, and whether its frames are held back now. */
+    private float[] frozenAxes;
+    private boolean[] frozenButtons;
+    private long frozenSince;
+    private boolean frozenStopped;
+
+    /**
+     * R4-7: an armed rover whose radio input has not changed by a single bit for the limit (radio.frozenStopS; 0: off)
+     * gets no frames - its link-loss rule holds it - until the input moves again; said once each way. A live radio's
+     * gimbals always jitter; a hung USB repeats the same state forever.
+     */
+    private boolean frozenHolds(Joystick.State s, long now, long limitMs) {
+        boolean changed = frozenAxes == null || !java.util.Arrays.equals(s.axes(), frozenAxes)
+                || !java.util.Arrays.equals(s.buttons(), frozenButtons);
+        if (changed) {
+            frozenAxes = s.axes() == null ? null : s.axes().clone();
+            frozenButtons = s.buttons() == null ? null : s.buttons().clone();
+            frozenSince = now;
+        }
+        de.droiddrone.rover.RoverWire.State rs = drive.freshState(now);
+        boolean armed = rs != null && rs.has(de.droiddrone.rover.RoverWire.FLAG_ARMED);
+        boolean frozen = limitMs > 0 && armed && now - frozenSince > limitMs;
+        if (frozen && !frozenStopped) port.event("RADIO FROZEN " + limitMs / 1000 + " s while armed - sticks stopped, the rover holds until the radio moves.");
+        else if (!frozen && frozenStopped) port.event("Radio moves again - sticks resumed.");
+        frozenStopped = frozen;
+        return frozen;
+    }
+
+    /** R4-7: the radio's frames are held back now (frozen). */
+    public boolean radioFrozen() {
+        return frozenStopped;
+    }
+
     /** R4-10: the radio's STOP and ARM switch at the last poll (1 on, 0 off, -1 not seen yet: a first look only notes). */
     private int guardArmWas = -1, guardStopWas = -1;
 

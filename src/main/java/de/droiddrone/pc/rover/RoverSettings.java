@@ -48,6 +48,16 @@ public final class RoverSettings {
         }
     }
 
+    /**
+     * Review R4-7: the drone side's frozen-radio stop (radio.frozenStopS, 0 = off, as PcConfig reads it), for a radio
+     * driving a rover by its CONTROLS assignment - whose frames reach the RC session as stand-ins, which it never judges
+     * frozen. Milliseconds; read each time (rarely).
+     */
+    public long frozenStopMs() {
+        double s = number("radio.frozenStopS", 0);
+        return Math.round(Math.max(0, Math.min(600, s)) * 1000);
+    }
+
     public RadioControls radio() {
         return radio;
     }
