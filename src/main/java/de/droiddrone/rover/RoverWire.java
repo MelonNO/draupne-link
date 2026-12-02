@@ -20,7 +20,19 @@ public final class RoverWire {
     public static final byte ROVER_AIM = 0x49;
     /** PC to Pi: set one thing. Repeated until {@link State#lastSetSeq} names its {@link Set#seq}. */
     public static final byte ROVER_SET = 0x4A;
-    // reserved for later: 0x4B ROVER_CAM (photo, record, files), 0x4C CRUMBS (column follow)
+    /** Both ways: the camera's photo, recording and files (package rover.pi.cam / pc.rover.cam own its payload). */
+    public static final byte ROVER_CAM = 0x4B;
+    /** Both ways: self-driving beyond what the mission packets carry - home point, track points for a column follower. */
+    public static final byte ROVER_ROUTE = 0x4C;
+    /** Both ways: the parked rover - standby, sleep, overwatch (package rover.pi.park owns its payload). */
+    public static final byte ROVER_PARK = 0x4D;
+    // free: 0x4E, 0x4F
+    //
+    // Who owns which numbers (so parts built side by side never meet):
+    //   ROVER_SET items    0-3 switched outputs | 16-31 driving (limits, speed) | 32 lock | 48 disarm | 64 hello
+    //                      80-95 link loss | 96-111 camera | 112-127 parked | 128-143 self-driving | 144-159 video
+    //   State extras ids   1-15 Pi core and link loss | 16-31 camera | 32-47 parked, router, health
+    //                      48-63 self-driving | 64-79 driving | 80-95 video
 
     public static final int VERSION = 1;
 
@@ -85,11 +97,21 @@ public final class RoverWire {
         public int stickAgeMs = 0xFFFF;
         /** The rover software's own number (the M of "-rover.M"). */
         public int roverSw;
+        /**
+         * More state after the fixed fields, one entry per part: id (see the table at the top) to its bytes, at most
+         * {@link #EXTRA_MAX} each. On the wire (id, length, bytes) one after another; a reader skips the ids it does
+         * not know, and a PC older than a part never sees a difference. Each part keeps its own layout in its own class.
+         */
+        public final java.util.Map<Integer, byte[]> extras = new java.util.TreeMap<>();
+        public static final int EXTRA_MAX = 64, EXTRAS_TOTAL_MAX = 400;
+
+        /** A part's bytes, or null when the rover sent none. */
+        public byte[] extra(int id) { return extras.get(id); }
 
         public boolean has(int flag) { return (flags & flag) != 0; }
 
         public byte[] encode() {
-            ByteBuffer b = ByteBuffer.allocate(32);
+            ByteBuffer b = ByteBuffer.allocate(32 + EXTRAS_TOTAL_MAX);
             b.put((byte) VERSION).put((byte) flags);
             b.put((byte) ((aux[0] & 3) | (aux[1] & 3) << 2 | (aux[2] & 3) << 4 | (aux[3] & 3) << 6));
             b.putShort((short) gimbalYawCd).putShort((short) gimbalPitchCd).putShort((short) zoomX10);
@@ -97,6 +119,14 @@ public final class RoverWire {
             for (int us : servoUs) b.putShort((short) us);
             b.putShort((short) lastSetSeq).put((byte) lastSetResult).put((byte) piTempC);
             b.putShort((short) stickAgeMs).putShort((short) roverSw);
+            int fixed = b.position();
+            for (java.util.Map.Entry<Integer, byte[]> e : extras.entrySet()) {
+                byte[] v = e.getValue();
+                int id = e.getKey();
+                if (v == null || id < 1 || id > 255 || v.length > EXTRA_MAX) continue;
+                if (b.position() - fixed + 2 + v.length > EXTRAS_TOTAL_MAX) break;
+                b.put((byte) id).put((byte) v.length).put(v);
+            }
             byte[] out = new byte[b.position()];
             b.flip();
             b.get(out);
@@ -122,6 +152,13 @@ public final class RoverWire {
             s.piTempC = b.get();
             s.stickAgeMs = b.getShort() & 0xFFFF;
             s.roverSw = b.getShort() & 0xFFFF;
+            while (b.remaining() >= 2) {
+                int id = b.get() & 0xFF, n = b.get() & 0xFF;
+                if (n > b.remaining()) break;
+                byte[] v = new byte[n];
+                b.get(v);
+                if (id != 0 && n <= EXTRA_MAX) s.extras.put(id, v);
+            }
             return s;
         }
     }

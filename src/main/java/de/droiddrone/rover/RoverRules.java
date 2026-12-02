@@ -31,6 +31,25 @@ public final class RoverRules {
     /** Diff locks and gear are only moved below this speed. */
     public static final double AUX_MAX_SPEED_MS = 2.0 / 3.6;
 
+    /** The pilot's hands drive: the sticks go to the Pixhawk in these (MANUAL, and SPEED = ArduRover's ACRO). */
+    public static boolean isStickMode(int mode) {
+        return mode == MODE_MANUAL || mode == MODE_ACRO;
+    }
+
+    /**
+     * The Pixhawk drives by itself and gives its own throttle: the Pi's throttle interlock cannot hold it back. So
+     * these are entered only with both diffs and the gear at an end, and no diff or gear is moved while in one (the
+     * rover is put in HOLD first).
+     */
+    public static boolean isSelfDriving(int mode) {
+        return mode == MODE_GUIDED || mode == MODE_AUTO || mode == MODE_RTL || mode == MODE_SMART_RTL;
+    }
+
+    /** Every mode a PC may ever ask the rover for; each has its own conditions on the Pi. Nothing else is taken. */
+    public static boolean pilotMayAsk(int mode) {
+        return mode == MODE_HOLD || isStickMode(mode) || isSelfDriving(mode);
+    }
+
     public static boolean isGround(int mavType) {
         return mavType == MAV_TYPE_GROUND_ROVER || mavType == MAV_TYPE_SURFACE_BOAT;
     }
