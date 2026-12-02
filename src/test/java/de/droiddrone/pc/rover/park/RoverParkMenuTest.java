@@ -4,8 +4,11 @@ import de.droiddrone.rover.RoverParkWire;
 import de.droiddrone.rover.RoverWire;
 import org.junit.jupiter.api.Test;
 
+import de.droiddrone.pc.rover.PadMenu;
+
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -18,38 +21,52 @@ class RoverParkMenuTest {
         return s;
     }
 
-    static List<String> labels(List<RoverParkMenu.Item> items) {
+    /** label: value of each enabled item, "label (off)" for a disabled one. */
+    static List<String> shown(RoverParkMenu m) {
         List<String> l = new ArrayList<>();
-        for (RoverParkMenu.Item i : items) l.add(i.label() + (i.value().isEmpty() ? "" : ": " + i.value()));
+        for (PadMenu.Item i : m.items()) {
+            assertEquals(RoverParkMenu.PARKED, i.section());
+            l.add(i.enabled() ? i.label() + (i.value().isEmpty() ? "" : ": " + i.value()) : i.label() + " (off)");
+        }
         return l;
     }
 
     @Test
-    void onlyWhileDisarmedAndFromAPiWithTheParkedPart() {
-        RoverParkMenu m = new RoverParkMenu((i, v) -> fail("nothing sent"));
-        assertTrue(m.items(null).isEmpty());
-        assertTrue(m.items(new RoverWire.State()).isEmpty(), "an older Pi");
-        assertTrue(m.items(park(0, 0, 0, 3, 0, 1, true)).isEmpty(), "armed: no parked items");
-        assertEquals(List.of("OVERWATCH: HOLD (SWEEP: save 2 views)", "SAVE VIEW: none saved"), labels(m.items(park(0, 0, 0, 0, 0, 1, false))));
-        assertEquals(List.of("OVERWATCH: HOLD", "SAVE VIEW: 3 saved", "CLEAR VIEWS"), labels(m.items(park(0, 0, 0, 3, 0, 1, false))));
-        assertEquals(List.of("OVERWATCH: SWEEP", "SAVE VIEW: 3 saved", "CLEAR VIEWS"), labels(m.items(park(0, 0, 0, 3, 0, 2, false))),
-                "the mode chosen for the next watch, as the rover reports it");
-        assertEquals("SAVE VIEW: 8 saved (full: replaces the last)", labels(m.items(park(0, 0, 0, 8, 0, 1, false))).get(1));
+    void enabledOnlyWhileDisarmedAndFromAPiWithTheParkedPart() {
+        AtomicReference<RoverWire.State> now = new AtomicReference<>();
+        RoverParkMenu m = new RoverParkMenu(now::get, (i, v) -> fail("nothing sent"));
+        assertEquals(List.of("OVERWATCH (off)", "SAVE VIEW (off)", "CLEAR VIEWS (off)"), shown(m), "no state");
+        now.set(new RoverWire.State());
+        assertEquals(List.of("OVERWATCH (off)", "SAVE VIEW (off)", "CLEAR VIEWS (off)"), shown(m), "an older Pi");
+        now.set(park(0, 0, 0, 3, 0, 1, true));
+        assertEquals(List.of("OVERWATCH (off)", "SAVE VIEW (off)", "CLEAR VIEWS (off)"), shown(m), "armed: no parked items");
+        now.set(park(0, 0, 0, 0, 0, 1, false));
+        assertEquals(List.of("OVERWATCH: HOLD (SWEEP: 2 views)", "SAVE VIEW: none saved", "CLEAR VIEWS (off)"), shown(m));
+        now.set(park(0, 0, 0, 3, 0, 1, false));
+        assertEquals(List.of("OVERWATCH: HOLD", "SAVE VIEW: 3 saved", "CLEAR VIEWS"), shown(m));
+        now.set(park(0, 0, 0, 3, 0, 2, false));
+        assertEquals(List.of("OVERWATCH: SWEEP", "SAVE VIEW: 3 saved", "CLEAR VIEWS"), shown(m), "the mode chosen for the next watch, as the rover reports it");
+        now.set(park(0, 0, 0, 8, 0, 1, false));
+        assertEquals("SAVE VIEW: 8 saved (full)", shown(m).get(1));
     }
 
     @Test
     void theButtonsSendTheItems() {
         List<String> sent = new ArrayList<>();
-        RoverParkMenu m = new RoverParkMenu((i, v) -> sent.add(i + "=" + v));
-        List<RoverParkMenu.Item> one = m.items(park(0, 0, 0, 1, 0, 1, false));
-        assertFalse(one.get(0).right(), "SWEEP with one view: nothing");
-        assertTrue(one.get(1).act(), "SAVE VIEW");
-        List<RoverParkMenu.Item> two = m.items(park(0, 0, 0, 2, 0, 1, false));
-        assertFalse(two.get(0).left(), "HOLD already");
-        assertTrue(two.get(0).right(), "to SWEEP");
-        List<RoverParkMenu.Item> sweeping = m.items(park(0, 0, 0, 2, 0, 2, false));
-        assertTrue(sweeping.get(0).left(), "back to HOLD");
-        assertTrue(sweeping.get(2).act(), "CLEAR VIEWS");
+        AtomicReference<RoverWire.State> now = new AtomicReference<>(park(0, 0, 0, 1, 0, 1, false));
+        RoverParkMenu m = new RoverParkMenu(now::get, (i, v) -> sent.add(i + "=" + v));
+        List<PadMenu.Item> items = m.items();
+        assertFalse(items.get(0).right(), "SWEEP with one view: nothing");
+        items.get(1).act(); // SAVE VIEW into slot 1
+        now.set(park(0, 0, 0, 2, 0, 1, false));
+        assertFalse(items.get(0).left(), "HOLD already: left has nothing to turn (the menu closes)");
+        assertTrue(items.get(0).right(), "to SWEEP");
+        now.set(park(0, 0, 0, 2, 0, 2, false));
+        assertTrue(items.get(0).left(), "back to HOLD");
+        items.get(2).act(); // CLEAR VIEWS
+        now.set(park(0, 0, 0, 2, 0, 1, true));
+        items.get(1).act(); // armed: nothing
+        items.get(2).act();
         assertEquals(List.of(RoverParkWire.SET_SAVE_VIEW + "=1", RoverParkWire.SET_OVERWATCH + "=2", RoverParkWire.SET_OVERWATCH + "=1",
                 RoverParkWire.SET_CLEAR_VIEWS + "=1"), sent);
     }
