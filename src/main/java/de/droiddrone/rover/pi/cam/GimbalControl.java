@@ -148,6 +148,8 @@ public final class GimbalControl implements AutoCloseable {
     private volatile int zoomX10;
     private volatile int lastZoomResult = NO_RESULT, lastLookResult = NO_RESULT;
     private volatile int zoomRefused;
+    /** CAMERA_SETTINGS' 100 % as the camera's model has it ({@link #zoomMaxX(double)}); NaN: the options'. */
+    private volatile double zoomMaxX = Double.NaN;
     private volatile long zoomRefusedAtMs = Long.MIN_VALUE / 2;
     // ---- a dead gimbal (port thread writes)
     private float[] lastSig;
@@ -522,7 +524,8 @@ public final class GimbalControl implements AutoCloseable {
 
     private void onCameraSettings(MAVLinkMessage msg) {
         if (!(msg instanceof msg_camera_settings m)) return;
-        int x10 = zoomX10FromPercent(m.zoomLevel, o.zoomMaxX);
+        double max = zoomMaxX;
+        int x10 = zoomX10FromPercent(m.zoomLevel, Double.isNaN(max) ? o.zoomMaxX : max);
         if (x10 > 0) zoomX10 = x10;
     }
 
@@ -584,6 +587,16 @@ public final class GimbalControl implements AutoCloseable {
     /** Pitch, hundredths of a degree, + = up; 0 when unknown. */
     public int getPitchCd() {
         return hasGimbal() ? pitchCd : 0;
+    }
+
+    /**
+     * The zoom at CAMERA_SETTINGS' 100 %, from the camera's model (round 2): ArduRover 4.7's SIYI driver reports
+     * zoomLevel = (zoom - 1) / (max - 1) * 100 with max 30 for the ZR10, ZR30 and ZT30 ("30x hybrid zoom", optical and
+     * digital) and 6 for the A8, A2 and ZT6 (AP_Mount_Siyi::get_zoom_mult_max, send_camera_settings). Not 10 (the ZR10's
+     * optical end) as first thought.
+     */
+    public void zoomMaxX(double max) {
+        if (max >= 1) zoomMaxX = max;
     }
 
     /** Zoom times ten (10 = 1.0x): the last CAMERA_SETTINGS answer; 0 = none yet. */

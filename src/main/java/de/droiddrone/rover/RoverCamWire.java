@@ -76,7 +76,7 @@ public final class RoverCamWire {
         public int flags, flags2;
         /** Seconds since the camera first said it records (its own report, to a second); {@link #UNKNOWN} while it does not. */
         public int recordS = UNKNOWN;
-        /** Photos the Pixhawk has triggered since it started (CAMERA_FEEDBACK's image index); {@link #UNKNOWN}. */
+        /** Photos the Pixhawk accepted since the Pi started, less those the camera said failed; {@link #UNKNOWN}: none yet. */
         public int images = UNKNOWN;
         /** The last photo command's MAV_RESULT, or {@link #RESULT_NONE} / {@link #RESULT_NOT_SENT} / {@link #RESULT_NO_ANSWER}. */
         public int photoResult = RESULT_NONE;
