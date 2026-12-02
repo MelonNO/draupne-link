@@ -1,0 +1,86 @@
+package de.droiddrone.pc.rover.roads;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * A path along roads and trails for the pilot to look at before anything drives: its points ({lat, lon} each, in
+ * driving order, from the clicked start to the clicked end), its length, the time at the self-driving limit, and the
+ * marked stretches. When none was found, {@link #status} says why and {@link #message} says it in plain words.
+ * @param points    the path's points; the first and last legs are {@link Mark#OFF_WAY} when the clicked points lie off
+ *                  the ways
+ * @param stretches the marks, in order along the path; a point mark has from == to
+ */
+public record RoadPath(Status status, String message, List<double[]> points, double lengthM, double timeS, List<Stretch> stretches) {
+
+    public enum Status { FOUND, NO_ROADS, START_FAR, END_FAR, NO_PATH }
+
+    /**
+     * One marked stretch: what it is, from which point to which (indices into {@link #points}), from which metre along
+     * the path to which, and a note for a point ("lift gate").
+     */
+    public record Stretch(Mark mark, int from, int to, double fromM, double toM, String note) {
+        public double lengthM() {
+            return toM - fromM;
+        }
+    }
+
+    public RoadPath {
+        points = List.copyOf(points);
+        stretches = List.copyOf(stretches);
+    }
+
+    static RoadPath failed(Status status, String message) {
+        return new RoadPath(status, message, List.of(), 0, 0, List.of());
+    }
+
+    public boolean found() {
+        return status == Status.FOUND;
+    }
+
+    /** How many stretches carry this mark (gates, fords: how many on the path). */
+    public int count(Mark m) {
+        int c = 0;
+        for (Stretch s : stretches) if (s.mark() == m) c++;
+        return c;
+    }
+
+    /** Metres of the path under this mark. */
+    public double metres(Mark m) {
+        double sum = 0;
+        for (Stretch s : stretches) if (s.mark() == m) sum += s.lengthM();
+        return sum;
+    }
+
+    /** The short list for the pilot: "2.3 km, 14 min, 1 gate, 300 m public road"; the message when none was found. */
+    public String summary() {
+        if (!found()) return message;
+        List<String> parts = new ArrayList<>();
+        parts.add(distance(lengthM));
+        parts.add(duration(timeS));
+        for (Mark m : new Mark[]{Mark.GATE, Mark.BARRIER, Mark.FORD}) {
+            int c = count(m);
+            if (c > 0) parts.add(c + " " + m.word + (c > 1 ? "s" : ""));
+        }
+        for (Mark m : new Mark[]{Mark.PUBLIC_ROAD, Mark.OFF_WAY, Mark.PRIVATE, Mark.UNKNOWN_SURFACE}) {
+            double d = metres(m);
+            if (d >= 1) parts.add(distance(d) + " " + m.word);
+        }
+        return String.join(", ", parts);
+    }
+
+    /** "850 m", "2.3 km" (metres to the nearest ten below a kilometre). */
+    public static String distance(double m) {
+        if (m >= 999.5) return String.format(Locale.ROOT, "%.1f km", m / 1000);
+        if (m < 10) return Math.round(m) + " m";
+        return Math.round(m / 10) * 10 + " m";
+    }
+
+    /** "14 min", "1 h 20 min"; never under a minute. */
+    public static String duration(double s) {
+        long min = Math.max(1, Math.round(s / 60));
+        if (min < 60) return min + " min";
+        return min / 60 + " h " + min % 60 + " min";
+    }
+}
