@@ -82,24 +82,21 @@ class RoverAutoMenuTest {
         RoverAutoUi ui = u[0];
         SwingUtilities.invokeAndWait(() -> {
             List<String> t = texts(map[0].menu(200, 150));
-            assertEquals(List.of("GO HERE: RoverAlpha", "ROUTE TO HERE: RoverAlpha", "HOME - WHERE ARMED: RoverAlpha",
-                    "HOME - MY POINT: none set", "HOME (TRACK): RoverAlpha", "SET HOME POINT HERE: RoverAlpha", "DRIVES..."),
-                    t.subList(0, 7), t.toString());
-            List<JMenuItem> items = ui.menuItems(59.9005, 10.7);
-            assertFalse(find(items, "HOME - MY POINT").isEnabled(), "none set");
-            find(items, "ROUTE TO HERE").doClick();
-            assertTrue(ui.box().texts().contains("1 point, FORWARDS."), ui.box().texts().toString());
-            find(items, "HOME - WHERE ARMED").doClick();
-            assertTrue(ui.box().texts().contains("59.89900, 10.70000"), "the armed spot: " + ui.box().texts());
-            find(items, "SET HOME POINT HERE").doClick();
+            // round 5 (the pilot): no ROUTE TO HERE; the ways home and the home point under "Home options"
+            assertEquals(List.of("GO HERE: RoverAlpha", "Home options", "DRIVES..."), t.subList(0, 3), t.toString());
+            assertFalse(t.stream().anyMatch(x -> x.startsWith("ROUTE TO HERE") || x.startsWith("HOME -")), t.toString());
+            javax.swing.JMenu home = (javax.swing.JMenu) find(ui.menuItems(59.9005, 10.7), "Home options");
+            List<JMenuItem> sub = java.util.Arrays.stream(home.getMenuComponents()).map(c -> (JMenuItem) c).toList();
+            assertEquals(List.of("Home routes...", "Set home point here"), sub.stream().map(JMenuItem::getText).toList());
+            sub.get(1).doClick();
             assertArrayEquals(new double[]{59.9005, 10.7}, ui.auto().homePoint(), 1e-9);
-            items = ui.menuItems(59.9, 10.7);
-            assertTrue(find(items, "HOME - MY POINT").isEnabled());
-            find(items, "HOME - MY POINT").doClick();
-            assertTrue(ui.box().texts().contains("59.90050, 10.70000"), ui.box().texts().toString());
-            find(items, "HOME (TRACK)").doClick();
+            sub.get(0).doClick(); // HOME ROUTES: the three ways, the speed, the diffs
+            assertTrue(ui.box().texts().contains("RoverAlpha"), ui.box().texts().toString());
+            ui.setHomeWay(RoverAutoUi.HomeWay.TRACK);
+            ui.box().refresh();
             ui.box().clickGo();
-            find(items, "DRIVES").doClick();
+            ui.tick(); // the diffs as they are: the start at once
+            find(ui.menuItems(59.9, 10.7), "DRIVES").doClick();
             assertNotNull(ui.drivesBox());
             ui.drivesBox().dispose();
         });

@@ -58,9 +58,17 @@ class RoverPiSitlTest {
         throw new IllegalStateException("instances 44 - 47 all busy");
     }
 
-    /** This class's own runs: instance 40 or 41, waiting for one to come free. */
-    static int ownInstance() throws InterruptedException {
-        return RoverSpeedExperiments.instance();
+    /** This class's own runs: instance 40 or 41, waiting for one to come free; given back after each test. */
+    private int ownInstance() throws InterruptedException {
+        return claimed = RoverSpeedExperiments.instance();
+    }
+
+    private int claimed = -1;
+
+    @org.junit.jupiter.api.AfterEach
+    void giveBack() {
+        if (claimed >= 0) RoverSpeedExperiments.release(claimed);
+        claimed = -1;
     }
 
     private void watch(RoverSitl sitl) throws Exception {
@@ -367,6 +375,86 @@ class RoverPiSitlTest {
             } finally {
                 radioOn = false;
                 if (released != null) released.close();
+                pc.close();
+                pi.close();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ h. a long route at the limit's speed
+
+    /** n points on a circle of radius m starting where the rover stands. */
+    private static de.droiddrone.pc.rover.auto.RoverRoute circle(double lat, double lon, int n, double m) {
+        List<de.droiddrone.pc.rover.auto.RoverRoute.Point> pts = new java.util.ArrayList<>();
+        double kLat = 1 / 111_320.0, kLon = 1 / (111_320.0 * Math.cos(Math.toRadians(lat)));
+        for (int i = 0; i < n; i++) {
+            double a = 2 * Math.PI * i / n;
+            pts.add(new de.droiddrone.pc.rover.auto.RoverRoute.Point(lat + m * Math.sin(a) * kLat, lon + m * (1 - Math.cos(a)) * kLon));
+        }
+        return new de.droiddrone.pc.rover.auto.RoverRoute("Long", pts, 6, false); // 6 km/h: the limit's speed, as the PC asks
+    }
+
+    /**
+     * The pilot's DEMO (round 4): a route of 59 points at the limit's speed (capped by the Pi), read back, and its START
+     * 0.1 s later refused - "read back" was said before the Pi took the route as its own, and for a second, other route
+     * the Pixhawk's route id (MISSION_CURRENT, once a second) still named the old one. Here: the PC repeats the block's
+     * head every 10 ms and STARTs the moment it hears "read back"; two different routes in a row.
+     */
+    @Test
+    void longCappedRoutesStartTheMomentTheyAreReadBack() throws Exception {
+        Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
+        PcConfig config = PcConfig.defaults();
+        try (RoverSitl sitl = RoverSitl.start(ownInstance(), RoverSitlExperiments.RECOMMENDED)) {
+            watch(sitl);
+            sitl.fc.stream(33, 5);
+            de.droiddrone.rover.pi.RoverPi.Options o = options(config, sitl);
+            Files.writeString(state.resolve("rover-lock"), "unlocked");
+            de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o, FcWires.open(o.fc)).start();
+            ControlLink pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
+            try {
+                pc.start();
+                until(() -> pc.getState() == ControlLink.State.READY && pc.getFcInfo() != null, 20_000, "READY");
+                for (int i = 0; i < 30 && !pi.link().roverAware(); i++) {
+                    fromPc(pc, pi.link().localPort(), RoverWire.ROVER_SET, new RoverWire.Set(seq++, RoverWire.SET_HELLO, RoverWire.VERSION).encode());
+                    Thread.sleep(100);
+                }
+                radio = frame(1500, 1500, 1000);
+                Thread t = radio(pc);
+                assertTrue(sitl.awaitPreArm(90_000), "pre-arm: " + texts);
+                radio = frame(1500, 1500, 2000);
+                until(() -> armed && pi.positionOk() && sitl.fc.position() != null, 15_000, "armed, a position");
+                // ArduRover takes AUTO only once its EKF uses the GPS (~40 s after a boot: SITL-FINDINGS)
+                until(() -> texts.stream().anyMatch(x -> x.contains("is using GPS")), 90_000, "the EKF on the GPS");
+                for (int round = 0; round < 2; round++) {
+                    double[] here = sitl.fc.position();
+                    de.droiddrone.pc.rover.auto.RoverRoute r = circle(here[0], here[1], round == 0 ? 59 : 60, round == 0 ? 10 : 8);
+                    List<de.droiddrone.common.MissionItem> items = r.mission(here[0], here[1], 6);
+                    int block = de.droiddrone.pc.route.RouteSender.randomId();
+                    List<byte[]> parts = de.droiddrone.common.MissionBlock.packets(block, 0, items);
+                    for (byte[] d : parts) pc.sendRoverMissionBlock(d);
+                    long sent = now(), end = sent + 30_000;
+                    while (true) {
+                        de.droiddrone.pc.FcTelemetry.RouteUpload u = pc.getTelemetry().getRouteUpload(block);
+                        if (u != null && u.done()) break;
+                        if (u != null && u.failed()) fail("upload failed: " + u.reason());
+                        if (now() > end) fail("no read back: " + u);
+                        pc.sendRoverMissionBlock(parts.get(0)); // the PC's repeat
+                        Thread.sleep(10);
+                    }
+                    long readBack = now();
+                    pc.sendRoverAuto(FcCommand.simple(FcCommand.MISSION_START)); // the moment "read back" is heard
+                    int n = round;
+                    long autoMs = timeUntil(readBack, () -> mode == RoverRules.MODE_AUTO, 3000, "route " + n + ": AUTO");
+                    say("h. route " + round + " (" + r.size() + " points, 6 km/h capped): read back after " + (readBack - sent)
+                            + " ms, AUTO " + autoMs + " ms after START");
+                    Thread.sleep(2000);
+                    pc.sendRoverAuto(FcCommand.mode(RoverRules.MODE_HOLD));
+                    until(() -> mode != RoverRules.MODE_AUTO, 3000, "stopped");
+                    Thread.sleep(1200);
+                }
+                radioOn = false;
+                t.join(1000);
+            } finally {
                 pc.close();
                 pi.close();
             }

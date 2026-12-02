@@ -16,8 +16,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Rover round 2, item 5: what only flies is not offered for a rover flown here - on the map's right-click no FLY HERE
- * (AUTO), no GUIDED HEIGHT, no route point's own height, no "Fly to here" (round 3: the rover's own ROUTE TO HERE among
- * its items instead); for a drone all of it as before. (The mode bar's MAN / STP only: ArduModeBarRoverTest; AUTOLAUNCH, reserves and group flying off a rover:
+ * (AUTO), no GUIDED HEIGHT, no route point's own height, no "Fly to here" (round 5: no ROUTE TO HERE either - GO HERE
+ * covers it); for a drone all of it as before. (The mode bar's MAN / STP only: ArduModeBarRoverTest; AUTOLAUNCH, reserves and group flying off a rover:
  * FleetOps' review B2.)
  */
 class RoverAutoFliesOnlyTest {
@@ -57,7 +57,7 @@ class RoverAutoFliesOnlyTest {
             }
 
             public List<JMenuItem> moreItems(double lat, double lon) {
-                return rover[0] ? List.of(new JMenuItem("ROUTE TO HERE: RoverAlpha")) : List.of();
+                return rover[0] ? List.of(new JMenuItem("Home options")) : List.of();
             }
         });
         map.setRouteHost(new MapView.RouteHost() {
@@ -82,7 +82,7 @@ class RoverAutoFliesOnlyTest {
         map.setRoute(r, null);
         List<String> t = texts(map.menu(200, 150));
         assertTrue(t.contains("GO HERE: RoverAlpha"), t.toString());
-        assertTrue(t.contains("ROUTE TO HERE: RoverAlpha"), "round 3: the rover's own items, under GO HERE: " + t);
+        assertTrue(t.contains("Home options"), "the rover's own items, under GO HERE (round 5: no ROUTE TO HERE): " + t);
         assertFalse(t.contains("Route to here"), "round 3: one way to it, the rover's own: " + t);
         assertTrue(t.contains("Route point 1: delete"), t.toString());
         for (String s : t) {

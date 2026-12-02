@@ -11,6 +11,7 @@ import de.droiddrone.rover.RoverWire;
 
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.SwingUtilities;
@@ -51,12 +52,15 @@ final class RoverAutoUi {
         this.port = port;
         this.clock = clock;
         this.auto = new RoverAuto(port, clock);
+        this.homePrep = new de.droiddrone.pc.rover.auto.HomePrep(auto, port, clock);
         timer = new Timer(250, e -> tick());
         timer.start();
     }
 
     private final java.util.function.LongSupplier clock;
     private static volatile RoverAutoUi current;
+    /** Round 5: HOME's diffs first, then its start (Home routes). */
+    private final de.droiddrone.pc.rover.auto.HomePrep homePrep;
 
     /** The window's self-driving controls (the last made); null: none. */
     static RoverAutoUi current() {
@@ -114,6 +118,7 @@ final class RoverAutoUi {
     }
 
     void tick() {
+        homePrep.tick();
         auto.tick();
         RoverAutoBox b = box();
         if (b != null && !port.pilotOfRover()) b.refresh();
@@ -157,20 +162,109 @@ final class RoverAutoUi {
 
     private HomeWay homeWay = HomeWay.ARMED;
 
+    /** Round 5: the speed asked for the drive home (km/h; NaN: the self-driving limit) and the diffs it is to have. */
+    private double homeKmh = Double.NaN;
+    private boolean homeFront, homeRear;
+
+    /**
+     * HOME ROUTES (round 5): one box for the three ways home, the speed (up to the self-driving limit) and the diffs for
+     * the drive (front and rear, open or locked), then the approval as before; its GO sets the diffs first (HomePrep) and
+     * says what it waits for. Also TOOLS > Rover settings' HOME... Armed only.
+     */
     void openHome() {
         if (!port.pilotOfRover() || !armed()) return;
         if (homeWay == HomeWay.POINT && auto.homePoint() == null) homeWay = HomeWay.ARMED;
-        RoverAutoBox b = open("HOME", this::homePlan, auto::start, List.of());
+        double limit = AutoCheck.autoLimitKmh(port.state());
+        if (Double.isNaN(homeKmh) || homeKmh > limit) homeKmh = limit;
+        RoverWire.State s = port.state();
+        homeFront = s != null && s.aux[RoverWire.FRONT_DIFF] == RoverWire.POS_ON; // as the rover is now
+        homeRear = s != null && s.aux[RoverWire.REAR_DIFF] == RoverWire.POS_ON;
+        RoverAutoBox b = open("HOME ROUTES", this::homeRoutesPlan, p -> homePrep.begin(p, homeFront, homeRear), List.of());
         if (b == null) return;
+        b.setProgress(new RoverAutoBox.Progress() {
+            public boolean working() {
+                return homePrep.phase() == de.droiddrone.pc.rover.auto.HomePrep.Phase.DIFFS;
+            }
+
+            public boolean started() {
+                return homePrep.phase() == de.droiddrone.pc.rover.auto.HomePrep.Phase.STARTED;
+            }
+
+            public String words() {
+                return homePrep.words();
+            }
+        }, homePrep::cancel);
+        b.setLimit(() -> AutoCheck.autoLimitKmh(port.state()));
         JPanel choice = new JPanel();
         choice.setOpaque(false);
         choice.setLayout(new BoxLayout(choice, BoxLayout.Y_AXIS));
         ButtonGroup g = new ButtonGroup();
         radio(choice, g, "Where it was armed", HomeWay.ARMED, true);
-        radio(choice, g, auto.homePoint() == null ? "My home point (none set: GO HERE, SET AS HOME)" : "My home point", HomeWay.POINT,
+        radio(choice, g, auto.homePoint() == null ? "My home point (none set: Home options, Set home point here)" : "My home point", HomeWay.POINT,
                 auto.homePoint() != null);
-        radio(choice, g, "The way I came (HOME TRACK)", HomeWay.TRACK, true);
+        radio(choice, g, "The way it came (HOME TRACK)", HomeWay.TRACK, true);
         b.addMore(choice);
+        b.addMore(homeControls(limit));
+    }
+
+    /** The plan shown in HOME ROUTES: the way chosen at the speed chosen (never above the limit). */
+    RoverAuto.Plan homeRoutesPlan() {
+        RoverAuto.Plan p = homePlan();
+        double kmh = Double.isNaN(homeKmh) ? p.speedKmh() : Math.min(homeKmh, p.speedKmh());
+        return p.withSpeed(kmh);
+    }
+
+    private JPanel homeControls(double limit) {
+        JPanel c = new JPanel();
+        c.setOpaque(false);
+        c.setLayout(new BoxLayout(c, BoxLayout.Y_AXIS));
+        JPanel speed = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 6, 0));
+        speed.setOpaque(false);
+        speed.add(Theme.label("SPEED", Theme.headingFont(12f), Theme.MUTED));
+        double max = Math.max(de.droiddrone.pc.rover.auto.RoverRoute.MIN_KMH, limit);
+        javax.swing.JSpinner sp = new javax.swing.JSpinner(new javax.swing.SpinnerNumberModel(Math.min(max, homeKmh),
+                de.droiddrone.pc.rover.auto.RoverRoute.MIN_KMH, max, 0.5));
+        sp.setName("homeSpeed");
+        sp.addChangeListener(e -> homeKmh = ((Number) sp.getValue()).doubleValue());
+        speed.add(sp);
+        speed.add(Theme.label("km/h (most " + AutoCheck.kmh(limit) + ")", Theme.font(Font.PLAIN, 12f), Theme.MUTED));
+        c.add(speed);
+        c.add(diffRow("FRONT DIFF", homeFront, on -> homeFront = on));
+        c.add(diffRow("REAR DIFF", homeRear, on -> homeRear = on));
+        c.add(Theme.label("The diffs are set first, while the rover stands; then HOME starts.", Theme.font(Font.PLAIN, 12f), Theme.MUTED));
+        return c;
+    }
+
+    private JPanel diffRow(String name, boolean locked, java.util.function.Consumer<Boolean> set) {
+        JPanel r = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 6, 0));
+        r.setOpaque(false);
+        JLabel l = Theme.label(name, Theme.headingFont(12f), Theme.MUTED);
+        l.setPreferredSize(new java.awt.Dimension(90, l.getPreferredSize().height));
+        r.add(l);
+        ButtonGroup g = new ButtonGroup();
+        for (boolean lock : new boolean[]{false, true}) {
+            JRadioButton b = new JRadioButton(lock ? "LOCKED" : "OPEN", locked == lock);
+            b.setName(name + (lock ? " LOCKED" : " OPEN"));
+            b.setOpaque(false);
+            b.setForeground(Theme.TEXT);
+            b.setFont(Theme.font(Font.PLAIN, 13f));
+            b.setFocusable(false);
+            b.addActionListener(e -> set.accept(lock));
+            g.add(b);
+            r.add(b);
+        }
+        return r;
+    }
+
+    /** Tests: the speed and diffs HOME ROUTES will ask. */
+    void setHomeAsk(double kmh, boolean frontLocked, boolean rearLocked) {
+        homeKmh = kmh;
+        homeFront = frontLocked;
+        homeRear = rearLocked;
+    }
+
+    de.droiddrone.pc.rover.auto.HomePrep homePrep() {
+        return homePrep;
     }
 
     private void radio(JPanel into, ButtonGroup g, String text, HomeWay way, boolean enabled) {
@@ -221,15 +315,14 @@ final class RoverAutoUi {
         String name = port.name();
         boolean armed = armed();
         String on = ": " + name + (armed ? "" : " (arm first)");
-        out.add(item("ROUTE TO HERE" + on, armed, () -> routes.show(de.droiddrone.pc.route.Route.flyToHere(lat, lon))));
-        out.add(item("HOME - WHERE ARMED" + on, armed, () -> openHome(HomeWay.ARMED)));
-        boolean point = auto.homePoint() != null;
-        out.add(item("HOME - MY POINT" + (point ? on : ": none set"), armed && point, () -> openHome(HomeWay.POINT)));
-        out.add(item("HOME (TRACK)" + on, armed, () -> openHome(HomeWay.TRACK)));
-        out.add(item("SET HOME POINT HERE: " + name, true, () -> {
+        // round 5 (the pilot): no ROUTE TO HERE (GO HERE covers it); the ways home and the home point under one entry
+        javax.swing.JMenu home = new javax.swing.JMenu("Home options");
+        home.add(item("Home routes..." + (armed ? "" : " (arm first)"), armed, () -> openHome(homeWay)));
+        home.add(item("Set home point here", true, () -> {
             auto.setHomePoint(lat, lon);
             port.log("Home point set for " + name + ": " + RoverAutoBox.place(lat, lon) + ".");
         }));
+        out.add(home);
         out.add(item("DRIVES...", true, this::openDrives));
         if (auto.busy() || de.droiddrone.rover.RoverRules.isSelfDriving(port.mode())) { // round 4: the one fast cancel on the map
             out.add(0, item("STOP: " + name + " (cancel " + selfWord() + ")", true, () -> cancel("Map")));
@@ -256,7 +349,7 @@ final class RoverAutoUi {
         auto.stop(who);
     }
 
-    /** HOME's box with this way chosen. */
+    /** HOME ROUTES with this way chosen. */
     void openHome(HomeWay way) {
         homeWay = way;
         openHome();
