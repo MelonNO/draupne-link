@@ -17,9 +17,18 @@ public final class PiVideo implements AutoCloseable {
     private final PiVideoSender sender;
     private final RtspSource source;
 
+    /** ROVER_STATE's FLAG_CAMERA: a picture from the camera came within this long. */
+    public static final long CAMERA_FRESH_MS = 2000;
+
     public PiVideo(RtspSource.Options options, PiVideoSender.PacketOut out) {
         sender = new PiVideoSender(out);
         source = new RtspSource(options, sender::accessUnit, sender::sourceRestarted);
+    }
+
+    /** Tests: ffmpeg made up. */
+    PiVideo(RtspSource.Options options, PiVideoSender.PacketOut out, RtspSource.Starter starter) {
+        sender = new PiVideoSender(out);
+        source = new RtspSource(options, sender::accessUnit, sender::sourceRestarted, starter);
     }
 
     public void start() {
@@ -36,9 +45,21 @@ public final class PiVideo implements AutoCloseable {
         sender.stop();
     }
 
-    /** Pictures come from the camera now. */
+    /**
+     * A picture from the camera came within {@link #CAMERA_FRESH_MS} (2 s). Not "ffmpeg runs": with the camera off
+     * ffmpeg starts again and again and delivers nothing.
+     */
     public boolean cameraStreaming() {
-        return source.state() == RtspSource.State.STREAMING;
+        return source.pictureWithin(CAMERA_FRESH_MS);
+    }
+
+    /**
+     * ROVER_STATE's FLAG_CAMERA, set or CLEARED here: the video part has the last word (the gimbal's part may have set
+     * it for a zoom the Pixhawk once took, which says nothing about pictures). Wired after the gimbal's filler.
+     */
+    public void fill(de.droiddrone.rover.RoverWire.State s) {
+        if (cameraStreaming()) s.flags |= de.droiddrone.rover.RoverWire.FLAG_CAMERA;
+        else s.flags &= ~de.droiddrone.rover.RoverWire.FLAG_CAMERA;
     }
 
     public RtspSource source() {
