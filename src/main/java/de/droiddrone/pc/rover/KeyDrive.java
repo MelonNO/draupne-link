@@ -1,0 +1,137 @@
+package de.droiddrone.pc.rover;
+
+import de.droiddrone.rover.RoverRules;
+
+import java.awt.event.KeyEvent;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The keyboard as a controller, the pattern of the DEMO wedge's keys (gui/WedgeDemo: a set of keys held, cleared the
+ * moment the window loses the focus, nothing while a text field takes the typing) turned into the pad's reading, so
+ * DriveInput's rules for the pad hold for the keys word for word:
+ * <ul>
+ * <li>W forward, S reverse: the throttle rises to full over {@link #THROTTLE_RAMP_MS} while held and is at the centre
+ * the moment the key is let go; both held: the centre.</li>
+ * <li>A left, D right: the steering, over {@link #STEER_RAMP_MS}; let go: straight at once.</li>
+ * <li>Arrows aim the camera, Page Up / Page Down zoom in / out, Home looks forward.</li>
+ * <li>Space: STOP at once; held 2 s: disarm (the pad's View). Enter held 1 s: ARM, then GO (the pad's Menu).</li>
+ * </ul>
+ * In doubt - the window loses the focus, a key comes with Ctrl, Alt or the Windows key (its release may come as another
+ * key), the typing goes to a text field, KEYS switched off - every key is let go at once ({@link #clear}): neutral.
+ * The keys only drive while the pilot has switched them on ({@link #on}); which source drives is RoverDriving's.
+ * <p>
+ * Threads: press / release / clear on the window's; {@link #reading} on the joystick thread (one reader).
+ */
+public final class KeyDrive {
+    public static final long THROTTLE_RAMP_MS = 800, STEER_RAMP_MS = 300;
+    /** The camera's rate while an arrow is held, percent. */
+    public static final int AIM_RATE = 60;
+    static final int[] KEYS = {KeyEvent.VK_W, KeyEvent.VK_S, KeyEvent.VK_A, KeyEvent.VK_D, KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT,
+            KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_SPACE, KeyEvent.VK_ENTER, KeyEvent.VK_PAGE_UP, KeyEvent.VK_PAGE_DOWN,
+            KeyEvent.VK_HOME};
+
+    private volatile boolean on;
+    private volatile long onAt = Long.MIN_VALUE;
+    /** The keys held, each with when it went down (the window's clock = DriveInput's). */
+    private final Map<Integer, Long> down = new ConcurrentHashMap<>();
+    private volatile String doubt;
+    /** Presses of Enter, Space and Home so far: a tap shorter than a poll still counts (a STOP is never missed). */
+    private final java.util.concurrent.atomic.AtomicInteger enters = new java.util.concurrent.atomic.AtomicInteger(),
+            spaces = new java.util.concurrent.atomic.AtomicInteger(), homes = new java.util.concurrent.atomic.AtomicInteger();
+    // the reader's own (the joystick thread): the counts at its last reading
+    private int lastEnters, lastSpaces, lastHomes;
+
+    /** A key the keys drive with (the window takes these from everything else while KEYS is on). */
+    public static boolean isDriveKey(int code) {
+        for (int k : KEYS) if (k == code) return true;
+        return false;
+    }
+
+    /** KEYS switched on or off by the pilot (every key let go either way). */
+    public void on(boolean on, long now) {
+        down.clear();
+        this.on = on;
+        if (on) onAt = now;
+    }
+
+    public boolean on() {
+        return on;
+    }
+
+    /** When KEYS was last switched on (Long.MIN_VALUE: never). */
+    public long onAt() {
+        return onAt;
+    }
+
+    /** A key went down (a held key's repeats change nothing: its first press counts). Only while KEYS is on. */
+    public void press(int code, long now) {
+        if (!on || !isDriveKey(code)) return;
+        if (down.putIfAbsent(code, now) == null) {
+            if (code == KeyEvent.VK_ENTER) enters.incrementAndGet();
+            if (code == KeyEvent.VK_SPACE) spaces.incrementAndGet();
+            if (code == KeyEvent.VK_HOME) homes.incrementAndGet();
+        }
+        doubt = null;
+    }
+
+    public void release(int code) {
+        down.remove(code);
+    }
+
+    /** In doubt: every key let go at once (neutral); why, for the screen (null: no word). */
+    public void clear(String why) {
+        boolean any = !down.isEmpty();
+        down.clear();
+        if (why != null && any) doubt = why;
+    }
+
+    /** Why the keys were last let go by themselves (focus lost ...), until the next press; null: none. */
+    public String doubt() {
+        return doubt;
+    }
+
+    public boolean anyDown() {
+        return !down.isEmpty();
+    }
+
+    boolean held(int code) {
+        return down.containsKey(code);
+    }
+
+    /** 0..1: how far a held key has ramped up (0 not held). */
+    private double ramp(int code, long now, long rampMs) {
+        Long at = down.get(code);
+        if (at == null) return 0;
+        return Math.max(0, Math.min(1, (now - at) / (double) rampMs));
+    }
+
+    private long heldMs(int code, long now) {
+        Long at = down.get(code);
+        return at == null ? 0 : Math.max(0, now - at);
+    }
+
+    /** The keys now as the pad's reading (one reader: the joystick thread). */
+    public PadReading reading(long now) {
+        boolean w = held(KeyEvent.VK_W), s = held(KeyEvent.VK_S);
+        double throttle = w && s ? 0 : w ? ramp(KeyEvent.VK_W, now, THROTTLE_RAMP_MS) : s ? -ramp(KeyEvent.VK_S, now, THROTTLE_RAMP_MS) : 0;
+        boolean a = held(KeyEvent.VK_A), d = held(KeyEvent.VK_D);
+        double steer = a && d ? 0 : d ? ramp(KeyEvent.VK_D, now, STEER_RAMP_MS) : a ? -ramp(KeyEvent.VK_A, now, STEER_RAMP_MS) : 0;
+        int yaw = (held(KeyEvent.VK_RIGHT) ? AIM_RATE : 0) - (held(KeyEvent.VK_LEFT) ? AIM_RATE : 0);
+        int pitch = (held(KeyEvent.VK_UP) ? AIM_RATE : 0) - (held(KeyEvent.VK_DOWN) ? AIM_RATE : 0);
+        boolean in = held(KeyEvent.VK_PAGE_UP), out = held(KeyEvent.VK_PAGE_DOWN);
+        int zoom = in == out ? 0 : in ? 100 : -100;
+        boolean enter = held(KeyEvent.VK_ENTER), space = held(KeyEvent.VK_SPACE);
+        int e = enters.get(), sp = spaces.get(), h = homes.get();
+        boolean enterPressed = e != lastEnters, spacePressed = sp != lastSpaces, homePressed = h != lastHomes;
+        lastEnters = e;
+        lastSpaces = sp;
+        lastHomes = h;
+        return new PadReading(us(steer), us(throttle), !w && !s, yaw, pitch, zoom, homePressed, false, false, false, false,
+                enterPressed, enter, heldMs(KeyEvent.VK_ENTER, now), spacePressed, space, heldMs(KeyEvent.VK_SPACE, now), true, false);
+    }
+
+    private static int us(double v) {
+        return RoverRules.NEUTRAL_US + (int) Math.round(500 * Math.max(-1, Math.min(1, v)));
+    }
+}

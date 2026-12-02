@@ -2,6 +2,7 @@ package de.droiddrone.pc.gui;
 
 import de.droiddrone.pc.rover.DriveInput;
 import de.droiddrone.pc.rover.DriveSettings;
+import de.droiddrone.pc.rover.KeyDrive;
 import de.droiddrone.pc.rover.RoverDriving;
 import de.droiddrone.pc.rover.RoverWarnings;
 import de.droiddrone.rover.RoverDriveWire;
@@ -72,6 +73,17 @@ final class RoverPanel extends JPanel {
     private RoverWarnings warnings;
     private final JLabel warningsLabel = Theme.label(" ", Theme.headingFont(13f), Theme.BG);
     private final JLabel batteryLabel = Theme.label(" ", Theme.headingFont(12f), Theme.TEXT);
+    /** KEYS: the keyboard drives - only when switched on here, and never while a pad or a radio is there. */
+    private final JButton keysButton = small("KEYS: OFF");
+    /** Every key event of the app passes here first: while KEYS is on, the driving keys of this window are the rover's. */
+    private final java.awt.KeyEventDispatcher keyDispatcher = this::dispatchKey;
+    private final java.awt.event.WindowFocusListener focusLost = new java.awt.event.WindowAdapter() {
+        @Override
+        public void windowLostFocus(java.awt.event.WindowEvent e) {
+            clearKeys("the window lost the focus"); // a key let go in another window never comes here: it would drive on
+        }
+    };
+    private java.awt.Window keyWindow;
 
     RoverPanel() {
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
@@ -134,6 +146,17 @@ final class RoverPanel extends JPanel {
         third.add(driveBack);
         third.add(waitShorter);
         third.add(waitLonger);
+        third.add(Box.createHorizontalStrut(6));
+        keysButton.setToolTipText("KEYS: W/S throttle, A/D steer, arrows camera, PgUp/PgDn zoom, Home forward, Space STOP"
+                + " (held 2 s: disarm), Enter held 1 s: ARM / GO. Not with a pad or radio plugged in");
+        keysButton.addActionListener(e -> {
+            RoverDriving d = driving;
+            if (d == null) return;
+            KeyDrive k = d.keys();
+            k.on(!k.on(), d.drive().now());
+            refresh();
+        });
+        third.add(keysButton);
         top.add(stateWords);
         warningsLabel.setOpaque(true);
         warningsLabel.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
@@ -256,8 +279,94 @@ final class RoverPanel extends JPanel {
         return b;
     }
 
+    @Override
+    public void addNotify() {
+        super.addNotify();
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keyDispatcher);
+    }
+
+    @Override
+    public void removeNotify() {
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keyDispatcher);
+        watchFocus(null);
+        clearKeys(null);
+        super.removeNotify();
+    }
+
+    /** Let go of every key (in doubt). */
+    private void clearKeys(String why) {
+        RoverDriving d = driving;
+        if (d != null) d.keys().clear(why);
+    }
+
+    /** The window whose focus the keys follow (the panel's own). */
+    private void watchFocus(java.awt.Window w) {
+        if (w == keyWindow) return;
+        if (keyWindow != null) keyWindow.removeWindowFocusListener(focusLost);
+        keyWindow = w;
+        if (w != null) w.addWindowFocusListener(focusLost);
+    }
+
+    /**
+     * A key event of the app, before anything else sees it. While KEYS is on and this panel shows: the driving keys of
+     * this panel's window go to the keys and nowhere else (S never saves a still, Space never presses a focused button);
+     * typing in a text field is not driving (every key let go); a key with Ctrl, Alt or the Windows key lets every key go
+     * (its release may come as another key).
+     * @return true when the event was the rover's
+     */
+    boolean dispatchKey(java.awt.event.KeyEvent e) {
+        RoverDriving d = driving;
+        if (d == null || !d.keys().on() || !isShowing()) return false;
+        KeyDrive k = d.keys();
+        java.awt.Window w = javax.swing.SwingUtilities.getWindowAncestor(this);
+        java.awt.Component src = e.getComponent();
+        java.awt.Window from = src instanceof java.awt.Window sw ? sw : src == null ? null : javax.swing.SwingUtilities.getWindowAncestor(src);
+        if (w == null || from != w) return false;
+        watchFocus(w);
+        java.awt.Component f = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        boolean typing = f instanceof javax.swing.text.JTextComponent t && t.isEditable();
+        return handleKey(k, e.getID(), e.getKeyCode(), e.getModifiersEx(), e.getKeyChar(), typing, d.drive().now());
+    }
+
+    /**
+     * One key event for the keys (KEYS on, this window's): pressed, released or typed. Pure but for the keys it feeds.
+     * @param typing an editable text field has the focus
+     * @return true when the event is the rover's (nothing else gets it)
+     */
+    static boolean handleKey(KeyDrive k, int id, int code, int modifiersEx, char ch, boolean typing, long now) {
+        switch (id) {
+            case java.awt.event.KeyEvent.KEY_PRESSED -> {
+                if (typing) {
+                    k.clear("typing in a field");
+                    return false;
+                }
+                int chord = java.awt.event.InputEvent.CTRL_DOWN_MASK | java.awt.event.InputEvent.ALT_DOWN_MASK
+                        | java.awt.event.InputEvent.META_DOWN_MASK | java.awt.event.InputEvent.ALT_GRAPH_DOWN_MASK;
+                if ((modifiersEx & chord) != 0 || code == java.awt.event.KeyEvent.VK_WINDOWS) {
+                    k.clear("a key with Ctrl, Alt or Windows");
+                    return false;
+                }
+                if (!KeyDrive.isDriveKey(code)) return false;
+                k.press(code, now);
+                return true;
+            }
+            case java.awt.event.KeyEvent.KEY_RELEASED -> {
+                k.release(code); // also while typing: a release is never wrong
+                return !typing && KeyDrive.isDriveKey(code);
+            }
+            case java.awt.event.KeyEvent.KEY_TYPED -> {
+                char c = Character.toLowerCase(ch);
+                return !typing && (c == 'w' || c == 's' || c == 'a' || c == 'd' || c == ' ' || c == '\n');
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
     /** Each tick of the window: this connection's rover (null: none); shown only for a ground vehicle. */
     void follow(RoverDriving d) {
+        if (d != driving && driving != null) driving.keys().on(false, driving.drive().now()); // a new connection: KEYS off
         driving = d;
         if (d != settingsFor) {
             settingsFor = d;
@@ -268,6 +377,7 @@ final class RoverPanel extends JPanel {
         if (ground != isVisible()) setVisible(ground);
         if (!ground) {
             shown = null;
+            if (d != null && d.keys().on()) d.keys().on(false, d.drive().now()); // hidden: the keys never drive unseen
             return;
         }
         d.drive().service(); // repeats and the camera's stop also when no joystick thread runs
@@ -328,6 +438,11 @@ final class RoverPanel extends JPanel {
         if (text == null) text = who(d);
         refreshSettings(in, s, now);
         refreshWarnings(d, now);
+        KeyDrive k = d.keys();
+        keysButton.setText(keysWords(k.on(), d.using() == RoverDriving.Use.KEYS, d.padPresent(), d.radioPresent()));
+        keysButton.setForeground(k.on() && d.using() != RoverDriving.Use.KEYS ? Theme.WARN : k.on() ? Theme.OK : Theme.TEXT);
+        if (d.using() == RoverDriving.Use.KEYS && k.doubt() != null && alarm == null && refused == null && !k.anyDown()
+                && in.note(now) == null) text = "Keys let go: " + k.doubt();
         status.setText(text);
         status.setForeground(alarm != null || refused != null ? Theme.BAD : PAD_TRIGGERS_FIRST.equals(text) ? Theme.WARN : Theme.MUTED);
     }
@@ -408,11 +523,19 @@ final class RoverPanel extends JPanel {
     /** A2: the pad's triggers not trusted yet (some drivers say 0 until first used). */
     static final String PAD_TRIGGERS_FIRST = "PAD: PRESS AND RELEASE BOTH TRIGGERS";
 
+    /** The KEYS button's words: off, on and driving, or on and not driving (and why: one source at a time). */
+    static String keysWords(boolean on, boolean driving, boolean pad, boolean radio) {
+        if (!on) return "KEYS: OFF";
+        if (driving) return "KEYS: ON";
+        return pad ? "KEYS: PAD IN USE" : radio ? "KEYS: RADIO IN USE" : "KEYS: SWITCH ON AGAIN";
+    }
+
     /** Who drives: the pad, the radio, or nothing yet. */
     static String who(RoverDriving d) {
         RoverDriving.Use u = d.using();
         if (u == RoverDriving.Use.PAD) return d.padPresent() ? "Pad drives" : "Pad lost";
         if (u == RoverDriving.Use.RADIO) return "Radio drives";
+        if (u == RoverDriving.Use.KEYS) return "Keys drive";
         return d.padPresent() ? "Pad ready" : " ";
     }
 
@@ -494,6 +617,14 @@ final class RoverPanel extends JPanel {
 
     boolean modeEnabled(int which) {
         return (which == 0 ? manualButton : speedButton).isEnabled();
+    }
+
+    String keysText() {
+        return keysButton.getText();
+    }
+
+    void pressKeys() {
+        keysButton.doClick(0);
     }
 
     String warningsText() {
