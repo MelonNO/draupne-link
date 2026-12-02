@@ -48,7 +48,7 @@ public final class RoverCamView {
         }
     }
 
-    /** The settings in use on this PC: set from the settings file (CameraView.configure) and the camera row's MAST; the map's view and the video's mark read them. */
+    /** The settings in use on this PC: set from the settings file (CameraView.configure) and the camera row's MAST; the map's view reads them. */
     private static volatile Settings current = Settings.DEFAULT;
 
     public static Settings settings() {
@@ -57,6 +57,45 @@ public final class RoverCamView {
 
     public static void settings(Settings s) {
         current = s == null ? Settings.DEFAULT : s;
+    }
+
+    /**
+     * The tilt instruments' colours on the rover's OSD (round 3, the pilot's placeholders): pitch green below 25 degrees,
+     * amber from 25 to 30, red above 30; roll 10 less (15 / 20). Settings: {@link #PITCH_AMBER_KEY} and the others.
+     */
+    public record Tilt(double pitchAmberDeg, double pitchRedDeg, double rollAmberDeg, double rollRedDeg) {
+        public static final Tilt DEFAULT = new Tilt(25, 30, 15, 20);
+
+        /** From the settings file; a value out of 1..89, or a red below its amber, falls back to the default pair. */
+        public static Tilt of(Function<String, String> getString) {
+            if (getString == null) return DEFAULT;
+            double pa = number(getString.apply(PITCH_AMBER_KEY), DEFAULT.pitchAmberDeg, 1, 89);
+            double pr = number(getString.apply(PITCH_RED_KEY), DEFAULT.pitchRedDeg, 1, 89);
+            double ra = number(getString.apply(ROLL_AMBER_KEY), DEFAULT.rollAmberDeg, 1, 89);
+            double rr = number(getString.apply(ROLL_RED_KEY), DEFAULT.rollRedDeg, 1, 89);
+            if (pr < pa) {
+                pa = DEFAULT.pitchAmberDeg;
+                pr = DEFAULT.pitchRedDeg;
+            }
+            if (rr < ra) {
+                ra = DEFAULT.rollAmberDeg;
+                rr = DEFAULT.rollRedDeg;
+            }
+            return new Tilt(pa, pr, ra, rr);
+        }
+    }
+
+    public static final String PITCH_AMBER_KEY = "rover.osd.pitchAmberDeg", PITCH_RED_KEY = "rover.osd.pitchRedDeg",
+            ROLL_AMBER_KEY = "rover.osd.rollAmberDeg", ROLL_RED_KEY = "rover.osd.rollRedDeg";
+
+    private static volatile Tilt tilt = Tilt.DEFAULT;
+
+    public static Tilt tilt() {
+        return tilt;
+    }
+
+    public static void tilt(Tilt t) {
+        tilt = t == null ? Tilt.DEFAULT : t;
     }
 
     static double number(String s, double fallback, double min, double max) {

@@ -78,14 +78,9 @@ final class RoverOsd extends JComponent {
         g.setColor(s == null || s.zoomX10 <= 0 ? Theme.MUTED : Theme.TEXT);
         g.drawString(zoom, cx, base);
         cx += fm.stringWidth("00.0x") + 6;
-        for (int i = 0; i < RoverWire.AUX_COUNT; i++) {
-            int pos = s == null ? RoverWire.POS_UNKNOWN : s.aux[i];
-            String w = pos == RoverWire.POS_UNKNOWN ? WORDS[i][2] + "?" : pos == RoverWire.POS_ON ? WORDS[i][1]
-                    : pos == RoverWire.POS_BETWEEN ? WORDS[i][2] : WORDS[i][0];
-            cx += mark(g, w, cx, y + 4, h - 8, base, pos);
-        }
+        // round 3: the diffs, gear and lights are RoverDriveOsd's lights now, LOCKED its large word; the dial stays until
+        // builder L's three instruments replace it (TODO(L))
         if (s != null && s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) cx += flag(g, "THROTTLE BLOCKED", cx, y + 3, h - 6, base, Theme.BAD);
-        if (s != null && s.has(RoverWire.FLAG_LOCKED)) cx += flag(g, "LOCKED", cx, y + 3, h - 6, base, Theme.ACCENT);
         return cx - x;
     }
 

@@ -39,6 +39,16 @@ final class RoverCamFilesDialog extends JDialog {
     private List<String> shownNames = List.of();
     private final Timer timer;
 
+    /** The VIDEO menu's line for it (round 3: the camera row went). */
+    static final String MENU_TITLE = "Rover camera files", MENU_LINE = "Photos and videos on the rover camera's card";
+
+    /** Opens it for this connection's rover (the VIDEO menu). */
+    static RoverCamFilesDialog open(Window owner, Supplier<de.droiddrone.pc.rover.RoverDriving> driving) {
+        RoverCamFilesDialog d = new RoverCamFilesDialog(owner, () -> RoverCamFiles.of(driving == null ? null : driving.get()));
+        d.setVisible(true);
+        return d;
+    }
+
     RoverCamFilesDialog(Window owner, Supplier<RoverCamFiles> files) {
         super(owner, "Rover camera files", ModalityType.MODELESS);
         this.files = files;

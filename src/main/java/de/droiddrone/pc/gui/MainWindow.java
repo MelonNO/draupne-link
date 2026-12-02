@@ -874,7 +874,6 @@ public class MainWindow extends JFrame {
     private final RoverPanel roverPanel = new RoverPanel();
     /** Rover round 2: self-driving (GO HERE, HOME, routes, earlier drives, STOP) beside the video, for a rover flown here. */
     final RoverAutoStrip roverAuto = new RoverAutoStrip(this, this::flownLink, () -> this.flownName, () -> this.roverDriving, this::logLine);
-    private final RoverCamBar roverCamBar = new RoverCamBar(() -> this.roverDriving, this::save); // Rover: the camera's row (L)
     private volatile de.droiddrone.pc.rover.RoverDriving roverDriving;
     static final String AUDIO_MUTED_KEY = "audio.muted";
     private boolean audioMuted;
@@ -1699,6 +1698,12 @@ public class MainWindow extends JFrame {
         // fleet PRD area H: an ArduPilot flight controller on USB (a Betaflight board goes through Drone setup as before)
         addMenuItem(menu, "ArduPilot drone setup", "ArduPilot board on USB", () -> ArduSetupPages.open(this));
         addMenuItem(menu, "Set up a new rover", "Router, Pi, Pixhawk on USB, camera, controls", () -> RoverSetupPages.open(this)); // rover
+        de.droiddrone.pc.rover.RoverDriving rd = roverDriving; // round 3: the rover's window things from the menu, not buttons
+        if (rd != null && rd.port().isGroundVehicle()) {
+            addMenuItem(menu, "Rover controls", "Radio, pad feel, tilt - on a disarmed rover", roverPanel::openControls); // TODO(calibration owner): into CALIBRATE > ROVER
+            addMenuItem(menu, "Rover keys: " + (rd.keys().on() ? "ON" : "OFF"), "Drive with the keyboard (W/S, A/D, M the menu)",
+                    () -> rd.keys().on(!rd.keys().on(), rd.drive().now()));
+        }
         addMenuItem(menu, "ArduPilot flight logs", "After landing: the drone's own log", () -> ArduLogsDialog.open(this)); // fleet AP-10
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));
@@ -1782,6 +1787,9 @@ public class MainWindow extends JFrame {
                         logLine("Recording stopped.");
                     }
                 }));
+        // Rover (round 3): the camera card's photos and videos - the camera row went; only while a rover is connected
+        if (roverDriving != null) menu.add(new MenuRows.WindowRow(RoverCamFilesDialog.MENU_TITLE, RoverCamFilesDialog.MENU_LINE,
+                () -> RoverCamFilesDialog.open(this, () -> this.roverDriving)));
         if (!advanced) return menu; // the rest: TOOLS > Advanced (POP OUT VIDEO and FULL SCREEN are on the video card)
         menu.add(new MenuRows.SwitchRow("Hardware video decoding", "GPU, from the next connection",
                 hardwareDecode, on -> {
@@ -2422,11 +2430,10 @@ public class MainWindow extends JFrame {
         videoBar.add(Box.createVerticalStrut(8));
         arduModes.setAlignmentX(CENTER_ALIGNMENT);
         videoBar.add(arduModes); // shown only while an ArduPilot drone is connected
-        videoBar.add(roverAuto); // rover round 2: shown only while a rover is flown from here
+        videoBar.add(roverAuto); // rover round 2: shown only while a rover is flown from here - TODO(builder I): the strip goes when the map's right-click menu and the pad's HOME have it (round 3, D; G removes this line)
         videoBar.add(Box.createVerticalGlue());
         video.add(videoBar, BorderLayout.EAST);
         video.add(roverPanel, BorderLayout.SOUTH); // Rover: shown only while a ground vehicle is connected
-        roverPanel.add(roverCamBar); // Rover: the camera's row under the rover's two (L)
         videoView.setToolTipText("Double-click: video only    F11: full screen    F2: OSD    M: sound    P: mark    S: still");
         videoView.addMouseListener(new MouseAdapter() {
             @Override
@@ -2992,7 +2999,7 @@ public class MainWindow extends JFrame {
         de.droiddrone.pc.rover.RoverDriving rover = watch ? null : roverDriving(connection.getLink());
         roverDriving = rover;
         if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);
-        connection.getLink().setRoverCamSink(roverCamBar::onRoverCam); // Rover: the camera card's files (L)
+        connection.getLink().setRoverCamSink(de.droiddrone.pc.rover.cam.RoverCamFiles.sink(() -> this.roverDriving)); // Rover: the camera card's files (L)
         if (rover != null) rover.settings(new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)); // Rover: CONTROLS, the pad's feel, tilt
         ControlLink roverLink = connection.getLink();
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)

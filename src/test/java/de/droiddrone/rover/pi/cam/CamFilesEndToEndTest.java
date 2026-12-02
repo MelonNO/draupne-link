@@ -81,17 +81,9 @@ class CamFilesEndToEndTest {
         host = new FakeCamHost(dir);
         byte[] photo = new byte[45_678];
         new java.util.Random(4).nextBytes(photo);
-        Map<String, byte[]> server = new HashMap<>();
-        String base = "http://192.0.2.25:82/cgi-bin/media.cgi/api/v1/";
-        server.put(base + "getmediacount?media_type=0&path=", "{\"code\":200,\"data\":{\"media_type\":0,\"count\":1,\"path\":\"\"},\"success\":true}".getBytes(StandardCharsets.UTF_8));
-        server.put(base + "getmedialist?media_type=0&path=&start=0&count=20", ("{\"code\":200,\"data\":{\"media_type\":0,\"path\":\"\",\"list\":["
-                + "{\"name\":\"IMG_0001.jpg\",\"url\":\"http://198.51.100.7:82/photo/IMG_0001.jpg\"}]},\"success\":true}").getBytes(StandardCharsets.UTF_8));
-        server.put("http://192.0.2.25:82/photo/IMG_0001.jpg", photo);
-        CamPart part = new CamPart(null, "rtsp://192.0.2.25:8554/main.264", now::get, (url, max) -> {
-            byte[] b = server.get(url);
-            if (b == null) throw new IOException("HTTP 404");
-            return b;
-        });
+        FakeZr10 cam = new FakeZr10(); // as the real ZR10 answers: a folder's path needed
+        cam.folder(0, "101SIYI_IMG").put("IMG_0001.jpg", photo);
+        CamPart part = new CamPart(null, "rtsp://192.0.2.25:8554/main.264", now::get, cam);
         part.start(host);
         RoverCamFiles pc = new RoverCamFiles(port, now::get);
         pc.askList(RoverCamWire.MEDIA_PHOTO, 0);
@@ -109,6 +101,18 @@ class CamFilesEndToEndTest {
         assertTrue(pc.done(), pc.downloadWords());
         assertArrayEquals(photo, Files.readAllBytes(target));
         assertEquals("IMG_0001.jpg SAVED", pc.downloadWords());
+    }
+
+    @Test
+    void anEmptyCardSaysNoFiles() {
+        host = new FakeCamHost(dir);
+        new CamPart(null, "rtsp://192.0.2.25:8554/main.264", now::get, new FakeZr10()).start(host);
+        RoverCamFiles pc = new RoverCamFiles(port, now::get);
+        pc.askList(RoverCamWire.MEDIA_VIDEO, 0);
+        assertEquals("ASKING THE CAMERA...", pc.listWords());
+        pump(pc, 0);
+        assertEquals(RoverCamFiles.NO_FILES, pc.listWords());
+        assertTrue(pc.names().isEmpty());
     }
 
     @Test

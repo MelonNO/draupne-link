@@ -277,12 +277,31 @@ gimbal firmware 0.4.0 answered getmedialist with 400 "invalid parameter" for `pa
 `media_type` must come first in the query. The SIYI SDK (UDP 37260) has no file list or card space; 0x48 formats the card
 (never used here). No FTP, SMB or recorded-file RTSP is described.
 
-**What is built:** FILES in the camera row opens the list (PHOTOS / VIDEOS, 20 a page, MORE) and DOWNLOAD saves into this PC's downloads folder, `rover-camera`. The Pi lists the card (getmediacount and getmedialist with `path` empty, `media_type` first) and fetches
-one file at a time from its `url` (the camera's address put into it, as ArduPilot's tool does) into memory, at most 64 MB;
-the PC asks over ROVER_CAM (0x4B, `RoverCamWire`) and pulls the file in 1000-byte pieces. **NOT PROVEN:** every call
-against the real ZR10 (its firmware may want a directory `path`, the 400 above), the `url` form, whether the server takes
-HTTP Range, the speed. Videos over 64 MB are refused (take the card out, or SIYI's own app); a file goes over the same 4G
-link as the picture.
+**Probed on the real ZR10 (2 Dec, round 3, read only from the rover's Pi; PROVEN):**
+
+| Call | The real camera's answer |
+|---|---|
+| `getdirectories?media_type=0` | HTTP 200, `[{"name":"101SIYI_IMG","path":"101SIYI_IMG"}]` |
+| `getdirectories?media_type=1` | HTTP 200, `[{"name":"100SIYI_VID","path":"100SIYI_VID"}]` |
+| `getmediacount?media_type=0&path=` (empty), and without `path` | delivered, but `{"code":401,"success":false,"message":"Invalid parameter"}` |
+| `getmedialist?media_type=0&path=&start=0&count=3` | delivered, but `{"code":400,"success":false,"message":"Invalid parameter"}` |
+| `getmediacount?media_type=0&path=101SIYI_IMG` | 200, `"count":-1` (no file on the card) |
+| `getmedialist?media_type=0&path=101SIYI_IMG&start=0&count=3` | 200, `"list":[]`; the same for videos with `100SIYI_VID` |
+
+So this firmware NEEDS a folder's path: the manual's "empty path = all files" does not hold. An error comes inside a
+delivered answer (judge by `success` and the body's `code`, which differs: 401 / 400). A folder without files says count
+-1 and an empty list.
+
+**What is built:** FILES (round 3: in the VIDEO menu, "Rover camera files") opens the list (PHOTOS / VIDEOS, 20 a page,
+MORE) and DOWNLOAD saves into this PC's downloads folder, `rover-camera`. The Pi asks `getdirectories` first, then each
+folder's count by its path (a count below 0 is none), and pages across the folders in the camera's order with
+`getmedialist` per folder - never an empty path, `media_type` first. A card with no file is said as "No files on the
+camera's card"; NO CARD only when the camera itself says so in its texts. It fetches one file at a time from its `url`
+(the camera's address put into it, as ArduPilot's tool does) into memory, at most 64 MB; the PC asks over ROVER_CAM
+(0x4B, `RoverCamWire`) and pulls the file in 1000-byte pieces. The tests' made-up camera (`FakeZr10`) answers exactly as
+the table above. **NOT PROVEN:** the list's `url` form and the download itself (no file on the card when probed), whether
+the server takes HTTP Range, the speed; a card with more than one folder of a kind (built and tested made-up, not seen).
+Videos over 64 MB are refused (take the card out, or SIYI's own app); a file goes over the same 4G link as the picture.
 
 ### Probe plan for the coordinator (read only, from the Pi, the camera powered)
 
