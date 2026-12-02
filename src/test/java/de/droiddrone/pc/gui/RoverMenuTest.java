@@ -312,4 +312,72 @@ class RoverMenuTest {
             }
         });
     }
+
+    String flown = "RoverAlpha";
+
+    @Test
+    void warningsArePerRoverByItsNameAndANewRoverTakesTheDefaults() throws Exception {
+        de.droiddrone.pc.rover.cam.RoverCamView.Tilt tiltBefore = de.droiddrone.pc.rover.cam.RoverCamView.tilt();
+        de.droiddrone.pc.rover.cam.RoverCamView.YawZone zoneBefore = de.droiddrone.pc.rover.cam.RoverCamView.yawZone();
+        try {
+            chosen = "RoverAlpha"; // chosen, not connected: its own rows
+            menu(null);
+            SwingUtilities.invokeAndWait(() -> {
+                assertEquals("WARNINGS: RoverAlpha", ((JMenuItem) menu.menu().getComponent(4)).getText());
+                assertEquals("Pitch amber from: 25 deg", find(menu.menu(), "Pitch amber").getText(), "never seen: the defaults");
+                find(find(menu.menu(), "Pitch amber"), "35 deg").doClick();
+                find(find(menu.menu(), "Yaw red zone from +"), "150 deg").doClick();
+            });
+            assertEquals("35", saved.get(RoverMenu.key("RoverAlpha", "pitchAmberDeg")), "kept in this PC's settings by its name");
+            assertEquals("36", saved.get(RoverMenu.key("RoverAlpha", "pitchRedDeg")), "red stays above amber");
+            menu.stop();
+            menu(null); // a new run reads them back
+            assertEquals(new RoverMenu.Warnings(35, 36, 15, 20, 150, 159), menu.warnings("RoverAlpha"));
+            assertEquals(RoverMenu.Warnings.DEFAULT, menu.warnings("RoverBravo"), "a rover never seen: the defaults");
+            menu.stop();
+
+            d = rover(); // RoverAlpha connects: its own warnings in force - the tilt warning and the dials
+            de.droiddrone.pc.rover.auto.AutoPort port = (de.droiddrone.pc.rover.auto.AutoPort) java.lang.reflect.Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class<?>[]{de.droiddrone.pc.rover.auto.AutoPort.class}, (o, m, a) -> switch (m.getName()) {
+                        case "name" -> flown; // only its name matters here
+                        case "pilotOfRover" -> true;
+                        case "hashCode" -> 1;
+                        case "equals" -> o == a[0];
+                        case "toString" -> "port";
+                        default -> m.getReturnType() == boolean.class ? false : m.getReturnType().isPrimitive() && m.getReturnType() != void.class ? 0 : null;
+                    });
+            RoverAutoUi[] u = {null};
+            SwingUtilities.invokeAndWait(() -> u[0] = new RoverAutoUi(null, port));
+            menu(u[0]);
+            SwingUtilities.invokeAndWait(() -> menu.tick());
+            assertEquals(35, d.settings().tilt().pitchWarnDeg());
+            assertEquals(36, d.settings().tilt().pitchAlarmDeg());
+            assertEquals(35, de.droiddrone.pc.rover.cam.RoverCamView.tilt().pitchAmberDeg(), 1e-9);
+            assertEquals(150, de.droiddrone.pc.rover.cam.RoverCamView.yawZone().rightDeg(), 1e-9);
+            flown = "RoverBravo"; // another rover, never seen: the defaults
+            SwingUtilities.invokeAndWait(() -> menu.tick());
+            assertEquals(25, d.settings().tilt().pitchWarnDeg());
+            assertEquals(162, de.droiddrone.pc.rover.cam.RoverCamView.yawZone().rightDeg(), 1e-9);
+            SwingUtilities.invokeAndWait(() -> {
+                assertEquals("WARNINGS: RoverBravo", ((JMenuItem) menu.menu().getComponent(4)).getText(), "the connected rover's");
+                find(find(menu.menu(), "Roll red from"), "30 deg").doClick();
+            });
+            assertEquals(30, d.settings().tilt().rollAlarmDeg(), "set for the rover connected: in force at once");
+            assertEquals(new RoverMenu.Warnings(35, 36, 15, 20, 150, 159), menu.warnings("RoverAlpha"), "RoverAlpha's untouched");
+        } finally {
+            de.droiddrone.pc.rover.cam.RoverCamView.tilt(tiltBefore);
+            de.droiddrone.pc.rover.cam.RoverCamView.yawZone(zoneBefore);
+        }
+    }
+
+    @Test
+    void noRoverChosenNoWarningsRows() throws Exception {
+        chosen = "MobileWhiskey";
+        menu(null);
+        SwingUtilities.invokeAndWait(() -> {
+            JMenuItem w = (JMenuItem) menu.menu().getComponent(4);
+            assertEquals("WARNINGS (choose a rover)", w.getText());
+            assertFalse(w.isEnabled());
+        });
+    }
 }

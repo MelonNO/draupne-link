@@ -364,13 +364,13 @@ final class RoverMenu {
         if (rover == null) return m;
         Warnings w = warnings(rover);
         m.add(choice("Pitch amber from", w.pitchAmber(), new int[]{10, 15, 20, 25, 30, 35, 40},
-                v -> new Warnings(v, Math.max(v, w.pitchRed()), w.rollAmber(), w.rollRed(), w.yawRight(), w.yawLeft()), rover, " deg"));
+                v -> new Warnings(v, Math.max(v + 1, w.pitchRed()), w.rollAmber(), w.rollRed(), w.yawRight(), w.yawLeft()), rover, " deg"));
         m.add(choice("Pitch red from", w.pitchRed(), new int[]{15, 20, 25, 30, 35, 40, 45},
-                v -> new Warnings(Math.min(v, w.pitchAmber()), v, w.rollAmber(), w.rollRed(), w.yawRight(), w.yawLeft()), rover, " deg"));
+                v -> new Warnings(Math.min(v - 1, w.pitchAmber()), v, w.rollAmber(), w.rollRed(), w.yawRight(), w.yawLeft()), rover, " deg"));
         m.add(choice("Roll amber from", w.rollAmber(), new int[]{5, 10, 15, 20, 25, 30, 35},
-                v -> new Warnings(w.pitchAmber(), w.pitchRed(), v, Math.max(v, w.rollRed()), w.yawRight(), w.yawLeft()), rover, " deg"));
+                v -> new Warnings(w.pitchAmber(), w.pitchRed(), v, Math.max(v + 1, w.rollRed()), w.yawRight(), w.yawLeft()), rover, " deg"));
         m.add(choice("Roll red from", w.rollRed(), new int[]{10, 15, 20, 25, 30, 35, 40},
-                v -> new Warnings(w.pitchAmber(), w.pitchRed(), Math.min(v, w.rollAmber()), v, w.yawRight(), w.yawLeft()), rover, " deg"));
+                v -> new Warnings(w.pitchAmber(), w.pitchRed(), Math.min(v - 1, w.rollAmber()), v, w.yawRight(), w.yawLeft()), rover, " deg"));
         m.add(choice("Yaw red zone from +", w.yawRight(), new int[]{120, 135, 150, 162, 170, 180},
                 v -> new Warnings(w.pitchAmber(), w.pitchRed(), w.rollAmber(), w.rollRed(), v, w.yawLeft()), rover, " deg"));
         m.add(choice("Yaw red zone from -", w.yawLeft(), new int[]{120, 135, 150, 159, 170, 180},
