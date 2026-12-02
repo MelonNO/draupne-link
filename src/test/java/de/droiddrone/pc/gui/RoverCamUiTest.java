@@ -207,14 +207,14 @@ class RoverCamUiTest {
         RoverCamControl c = d.cam();
         rover(RoverWire.FLAG_FC_LINK, cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN));
         BufferedImage img = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_ARGB);
-        new RoverCamUi().paintOsd(img.createGraphics(), new Rectangle(0, 0, 1280, 720), d, null);
+        RoverCamUi.paintLightsElement(img.createGraphics(), RoverCamUi.lightsStandardBox(new Rectangle(0, 0, 1280, 720)), new de.droiddrone.pc.rover.RoverOsdElement.Context(d, null, null, false, false, now, new Rectangle(0, 0, 1280, 720))); // the lights' element
         c.photo();
         RoverCamWire.State took = cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN);
         took.photoAnswers = 1;
         took.photoResult = 0;
         took.images = 5;
         rover(RoverWire.FLAG_FC_LINK, took);
-        new RoverCamUi().paintOsd(img.createGraphics(), new Rectangle(0, 0, 1280, 720), d, null);
+        RoverCamUi.paintLightsElement(img.createGraphics(), RoverCamUi.lightsStandardBox(new Rectangle(0, 0, 1280, 720)), new de.droiddrone.pc.rover.RoverOsdElement.Context(d, null, null, false, false, now, new Rectangle(0, 0, 1280, 720))); // the lights' element
         assertEquals(new RoverCamControl.Flash(true, 5), c.photoFlash(now));
         now += RoverCamControl.PHOTO_FLASH_MS + 1;
         assertNull(c.photoFlash(now), "a short flash");

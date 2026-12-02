@@ -3,6 +3,7 @@ package de.droiddrone.pc.gui;
 import de.droiddrone.pc.FcTelemetry;
 import de.droiddrone.pc.LiveHeading;
 import de.droiddrone.pc.MonoClock;
+import de.droiddrone.pc.rover.RoverOsdElement;
 import de.droiddrone.pc.rover.cam.RoverCamView;
 import de.droiddrone.rover.RoverWire;
 
@@ -43,6 +44,8 @@ final class RoverInstruments {
     /** The SVGs' halo: the shapes' outline grown by 0.9 on each side, black at 0.7. */
     static final Color HALO = new Color(0, 0, 0, 179);
     static final float HALO_GROW = 1.8f;
+    /** The label's and the ring figures' smallest size on the screen, px (round 3, the pilot: readable at 1280 x 720). */
+    static final double LABEL_MIN_PX = 11, FIGURE_MIN_PX = 7.5;
     /** ... and never thinner than this many screen pixels (drawn smaller than the SVG, its 1.8 would shrink to nothing). */
     static final double HALO_MIN_PX = 2.2;
     /** The SVGs' box: viewBox -16 -16 232 272. */
@@ -136,7 +139,56 @@ final class RoverInstruments {
         return new double[][]{{x, y, h}, {x + w, y, h}, {x + 2 * w, y, h}};
     }
 
-    /** The three over the picture, from the rover's state and the link's telemetry. */
+    // ------------------------------------------------------------------ the dials as movable OSD elements (round 3)
+
+    /** The dials' keys in the OSD layout (osd.roverYaw ...), in the order of {@link #layout(Rectangle)}. */
+    static final String[] KEYS = {"roverYaw", "roverPitch", "roverRoll"};
+    static final String[] TITLES = {"Rover: camera yaw", "Rover: pitch", "Rover: roll"};
+    static final String[] HELP = {
+            "Where the camera points against the rover's nose, the clock round it, and north outside the ring.",
+            "The rover's pitch, side view: green, amber and red by the settings (25 / 30 to start).",
+            "The rover's roll, rear view: green, amber and red by the settings (15 / 20 to start)."};
+    /** Where they stood before they could be moved (the boxes' right edges and top on a 16:9 picture), as layout() puts them. */
+    static final double[] DEFAULT_X = {0.754485, 0.874430, 0.994375};
+    static final double DEFAULT_Y = 0.71;
+
+    /** The three dials as the rover's movable OSD elements (RoverCamUi declares them; the layout system draws them). */
+    static List<RoverOsdElement> elements() {
+        List<RoverOsdElement> out = new ArrayList<>();
+        for (int k = 0; k < 3; k++) {
+            int i = k;
+            out.add(new RoverOsdElement(KEYS[i], TITLES[i], HELP[i], true, DEFAULT_X[i], DEFAULT_Y, 0.25, BOX_W / BOX_H, true,
+                    picture -> {
+                        double[] b = layout(picture)[i]; // today's place, exactly, at every picture size
+                        return new Rectangle2D.Double(b[0], b[1], b[2] * BOX_W / BOX_H, b[2]);
+                    },
+                    (g, box, c) -> paintDial(g, i, box.getX(), box.getY(), box.getHeight(),
+                            c.preview() ? SAMPLE : values(c.state(), c.telemetry(), c.fcLost(), c.nowMs()), RoverCamView.tilt())));
+        }
+        return out;
+    }
+
+    /** The editor's preview: the camera 30 right, heading 40, 12 nose up, 8 left side down. */
+    static final Values SAMPLE = new Values(30, 40, 12, -8);
+
+    /** Dial i (0 yaw, 1 pitch, 2 roll) into its box. */
+    static void paintDial(Graphics2D g, int i, double x, double y, double height, Values v, RoverCamView.Tilt tilt) {
+        if (i == 1) paintPitch(g, x, y, height, v.pitchDeg(), tilt);
+        else if (i == 2) paintRoll(g, x, y, height, v.rollDeg(), tilt);
+        else paintYaw(g, x, y, height, v);
+    }
+
+    /** Where each dial is now on the rover's video (the driver may have moved, sized or hidden it): {x, y, height}; null: hidden. */
+    static double[][] layoutNow(Rectangle picture) {
+        double[][] out = new double[3][];
+        for (int i = 0; i < 3; i++) {
+            Rectangle2D b = RoverOsdItems.boxNow(picture, KEYS[i]);
+            out[i] = b == null ? null : new double[]{b.getX(), b.getY(), b.getHeight()};
+        }
+        return out;
+    }
+
+    /** The three at their standard places, from the rover's state and the link's telemetry (tests, shots). */
     static void paint(Graphics2D g, Rectangle picture, RoverWire.State s, FcTelemetry t, boolean fcLost) {
         if (picture == null || picture.width < 200 || picture.height < 150) return;
         paint(g, picture, values(s, t, fcLost, MonoClock.ms()), RoverCamView.tilt());
@@ -438,6 +490,10 @@ final class RoverInstruments {
         private static Shape outline(Graphics2D g, Object[] t) {
             String text = (String) t[0];
             float size = (Float) t[3];
+            // readable at 720p: the label never under LABEL_MIN_PX on the screen, the ring's figures never under
+            // FIGURE_MIN_PX - drawn smaller than the SVG, its 13 and 11 shrink below that
+            double scale = Math.abs(g.getTransform().getScaleY());
+            if (scale > 0) size = (float) Math.max(size, (size >= 13 ? LABEL_MIN_PX : FIGURE_MIN_PX) / scale);
             Font f = Theme.monoFont((Boolean) t[4] ? Font.BOLD : Font.PLAIN, size);
             GlyphVector gv = f.createGlyphVector(g.getFontRenderContext(), text);
             Rectangle2D logical = gv.getLogicalBounds();
