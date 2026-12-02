@@ -805,6 +805,8 @@ public class MainWindow extends JFrame {
     static final String ROVER_CAMERA_STARTING = "Starting the camera...", ROVER_NO_CAMERA = "No camera stream";
     static final long ROVER_NO_CAMERA_MS = 5000;
     private long roverNoCameraSince;
+    /** Rover work (N): the camera flag clear 5 s mid-session - "No camera stream" over a frozen last picture. */
+    private final RoverCameraGone roverCameraGone = new RoverCameraGone();
 
     /** Rover work (c): the idle text for a rover's video from its state now (the camera flag), at now. */
     String roverCameraText(de.droiddrone.rover.RoverWire.State s, long now) {
@@ -8120,6 +8122,8 @@ public class MainWindow extends JFrame {
             videoView.setIdleText("Waiting for the link...");
         } else if (power.wanted == ControlLink.POWER_STANDBY) {
             videoView.setIdleText("STANDBY - camera off");
+        } else if (link.isGroundVehicle() && roverCameraGone.look(link.getRoverState(), MonoClock.ms(), videoView::clear)) {
+            videoView.setIdleText(ROVER_NO_CAMERA);
         } else if (!video.hasStream()) {
             videoView.setIdleText(link.isGroundVehicle() ? roverCameraText(link.getRoverState(), MonoClock.ms()) : "Starting the phone's camera...");
         } else {
