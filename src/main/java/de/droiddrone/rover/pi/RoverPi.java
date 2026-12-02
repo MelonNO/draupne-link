@@ -240,6 +240,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             @Override
             public void frame(short[] channels, int count, long nowMs) {
                 sticks.frame(channels, count, nowMs);
+                if (link.roverAware()) pilotFrameAt = nowMs; // kept across sessions: the left-in-HOLD clock
             }
 
             @Override
@@ -861,6 +862,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     private long fcFirstAliveAt, leftDisarmAt;
     private boolean startJudged, armedAtFirst;
     private final long startedAt = FcLink.now();
+    /** The newest frame of a rover-aware pilot, any session (0: none since start). */
+    private volatile long pilotFrameAt;
 
     /**
      * The two disarms of the Pi's own (on the tick thread, never on the stick thread), both plain (never forced), both
@@ -882,7 +885,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 fc.armDisarm(false);
             }
         }
-        long last = sticks.lastFrameAt();
+        // from the pilot's last frame (a rover-aware pilot's survives a new session: a link cut starts one, and before its
+        // first frame the clock counted from the program's start - round 4, G's stand pass); never a frame: from the start
+        long last = Math.max(sticks.lastFrameAt(), pilotFrameAt);
         long lostSince = Math.max((last == 0 ? startedAt : last) + RoverRules.LINK_LOST_MS, linkLoss.backAt());
         // never while a drive back counts down or runs (or a route goes on without the link); after one, from its end
         if (fc.armed() && linkLoss.active() && !linkLoss.driveBackPending() && !pilotFresh(now) && fc.mode() == RoverRules.MODE_HOLD
