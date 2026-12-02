@@ -23,6 +23,11 @@ public final class DriveSettings {
 
     private final DriveInput drive;
     private volatile long confirmUntil;
+    /**
+     * Review R4-8: DRIVE BACK switched OFF and not yet taken by the rover: asked again (service) until the rover reports
+     * it off - also after a link outage, which drops what was asked (DriveInput.repeats) - and shown as not yet taken.
+     */
+    private volatile boolean offWanted;
 
     public DriveSettings(DriveInput drive) {
         this.drive = drive;
@@ -66,6 +71,7 @@ public final class DriveSettings {
         }
         if (driveBackOn(d)) {
             confirmUntil = 0;
+            offWanted = true;
             return ask(RoverDriveWire.SET_LINKLOSS_WAIT, RoverDriveWire.WAIT_NEVER);
         }
         if (now >= confirmUntil) {
@@ -75,6 +81,26 @@ public final class DriveSettings {
         }
         confirmUntil = 0;
         return ask(RoverDriveWire.SET_LINKLOSS_WAIT, RoverDriveWire.OFFERED_WAIT_S);
+    }
+
+    /**
+     * R4-8, each tick of the window: an OFF not yet taken is asked again whenever the rover's state is there and still
+     * says driving back is on and nothing is on its way; done once the rover says OFF.
+     */
+    public void service() {
+        if (!offWanted) return;
+        RoverDriveWire.State d = reported();
+        if (d == null) return; // no word from the rover: kept for when it comes back
+        if (!driveBackOn(d)) {
+            offWanted = false;
+            return;
+        }
+        if (!drive.sets().pending(RoverDriveWire.SET_LINKLOSS_WAIT)) ask(RoverDriveWire.SET_LINKLOSS_WAIT, RoverDriveWire.WAIT_NEVER);
+    }
+
+    /** An OFF asked and not yet taken (the screen shows it so). */
+    public boolean offWanted() {
+        return offWanted;
     }
 
     /** DRIVE BACK waits for its confirming press now. */

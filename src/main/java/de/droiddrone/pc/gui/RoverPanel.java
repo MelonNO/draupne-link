@@ -622,8 +622,9 @@ final class RoverPanel extends JPanel {
             handText.setText("HAND -");
             autoText.setText("SELF -");
         }
+        if (st != null) st.service(); // R4-8: an OFF asked again until the rover takes it
         boolean on = DriveSettings.driveBackOn(d);
-        boolean asking = in.sets().pending(RoverDriveWire.SET_LINKLOSS_WAIT);
+        boolean asking = in.sets().pending(RoverDriveWire.SET_LINKLOSS_WAIT) || st != null && st.offWanted();
         boolean confirm = st != null && st.confirming();
         driveBack.setEnabled(known);
         String words = !known ? "DRIVE BACK: -" : confirm ? "PRESS AGAIN: ON"
