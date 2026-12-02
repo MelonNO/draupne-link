@@ -118,7 +118,6 @@ final class RoverControlsDialog extends JDialog {
     private final JButton learn = Theme.secondaryButton("LEARN"), next = Theme.secondaryButton("NEXT"),
             skip = Theme.secondaryButton("SKIP"), save = Theme.primaryButton("SAVE"), cancel = Theme.secondaryButton("CANCEL");
     private final JSlider triggerCurve = percent(0), steerExpo = percent(0);
-    private final JSlider tilt = new JSlider(10, 45, 25);
     /** Round 3: the pad's picture (lights up as it is used), the OSD's pitch / roll thresholds, the camera's mast height. */
     final PadView padView = new PadView();
     final javax.swing.JSpinner pitchWarn = degrees(), pitchAlarm = degrees(), rollWarn = degrees(), rollAlarm = degrees();
@@ -127,7 +126,6 @@ final class RoverControlsDialog extends JDialog {
             de.droiddrone.pc.rover.cam.RoverCamView.MAX_MAST_M, 0.1));
     private final JLabel triggerText = Theme.label(" ", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
     private final JLabel steerText = Theme.label(" ", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
-    private final JLabel tiltText = Theme.label(" ", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
     private final Timer timer = new Timer(50, e -> tick());
 
     RoverControlsDialog(Window owner, RoverDriving driving) {
@@ -183,7 +181,6 @@ final class RoverControlsDialog extends JDialog {
         body.add(left(Theme.label("Switches on the pad: A lights, X front diff, B rear diff, Y gear (they light up on the picture)",
                 Theme.font(Font.PLAIN, 12f), Theme.MUTED)));
         body.add(heading("WARNINGS"));
-        body.add(left(row(Theme.label("Tilt", Theme.font(Font.PLAIN, 12f), Theme.TEXT), tilt, tiltText)));
         body.add(left(row(Theme.label("Pitch: amber from", Theme.font(Font.PLAIN, 12f), Theme.TEXT), pitchWarn,
                 Theme.label("red from", Theme.font(Font.PLAIN, 12f), Theme.TEXT), pitchAlarm, Theme.label("deg", Theme.font(Font.PLAIN, 12f), Theme.MUTED))));
         body.add(left(row(Theme.label("Roll: amber from", Theme.font(Font.PLAIN, 12f), Theme.TEXT), rollWarn,
@@ -203,7 +200,6 @@ final class RoverControlsDialog extends JDialog {
         PadMapper.Curves c = settings.curves();
         triggerCurve.setValue((int) Math.round(c.trigger() * 100));
         steerExpo.setValue((int) Math.round(c.steer() * 100));
-        tilt.setValue(Math.max(10, Math.min(45, settings.tiltDeg())));
         RoverSettings.Tilt t = settings.tilt();
         pitchWarn.setValue(t.pitchWarnDeg());
         pitchAlarm.setValue(t.pitchAlarmDeg());
@@ -211,10 +207,8 @@ final class RoverControlsDialog extends JDialog {
         rollAlarm.setValue(t.rollAlarmDeg());
         triggerCurve.setToolTipText("0 %: straight, as the first drive. Higher: finer near the middle of the triggers");
         steerExpo.setToolTipText("0 %: straight. Higher: finer near the middle of the steering stick");
-        tilt.setToolTipText("TILT warns from this lean, degrees");
         triggerCurve.addChangeListener(e -> texts());
         steerExpo.addChangeListener(e -> texts());
-        tilt.addChangeListener(e -> texts());
         learn.addActionListener(e -> startLearning());
         next.addActionListener(e -> nextStep(true));
         skip.addActionListener(e -> nextStep(false));
@@ -274,7 +268,6 @@ final class RoverControlsDialog extends JDialog {
     private void texts() {
         triggerText.setText(triggerCurve.getValue() == 0 ? "0 % (straight)" : triggerCurve.getValue() + " %");
         steerText.setText(steerExpo.getValue() == 0 ? "0 % (straight)" : steerExpo.getValue() + " %");
-        tiltText.setText(tilt.getValue() + "°");
     }
 
     private void refreshRows() {
@@ -427,7 +420,6 @@ final class RoverControlsDialog extends JDialog {
         if (working.complete()) settings.radio(d == null ? working : working.withDevice(d.name()));
         else if (working.equals(RadioControls.NONE)) settings.radio(RadioControls.NONE);
         settings.curves(new PadMapper.Curves(triggerCurve.getValue() / 100.0, steerExpo.getValue() / 100.0));
-        settings.tiltDeg(tilt.getValue());
         settings.tilt(new RoverSettings.Tilt((Integer) pitchWarn.getValue(), (Integer) pitchAlarm.getValue(), (Integer) rollWarn.getValue(),
                 (Integer) rollAlarm.getValue()));
         double m = ((Number) mast.getValue()).doubleValue();

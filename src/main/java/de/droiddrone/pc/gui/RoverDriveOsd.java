@@ -230,8 +230,9 @@ public final class RoverDriveOsd implements RoverUiPart {
             if (now - autoChangedAt < LIMIT_SHOWN_MS) l.add(new Line("SELF " + DriveSettings.kmh(dw.autoLimitX10), AMBER));
             l.add(new Line("DRIVE BACK " + DriveSettings.waitWords(dw.waitS), DriveSettings.driveBackOn(dw) ? AMBER : Theme.MUTED));
         }
-        for (RoverWarnings.Warning w : d.warnings().now(d.port().telemetry(), now))
-            l.add(new Line(w.text(), w.level() == RoverWarnings.Level.ALARM ? Theme.BAD : Theme.WARN));
+        boolean beat = (System.currentTimeMillis() / BLINK_MS) % 2 == 0;
+        for (RoverWarnings.Warning w : d.warnings().now(d.port().telemetry(), now)) // TILT past red: red and blinking
+            l.add(new Line(w.text(), w.blink() && !beat ? new Color(110, 30, 30) : w.level() == RoverWarnings.Level.ALARM ? Theme.BAD : Theme.WARN));
         String alarm = in.alarm();
         if (alarm != null) l.add(new Line(alarm, Theme.BAD));
         String refused = in.modeRefusal(now);

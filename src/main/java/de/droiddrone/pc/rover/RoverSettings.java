@@ -10,14 +10,12 @@ import java.util.function.Function;
  * written through on a change. Thread-safe.
  */
 public final class RoverSettings {
-    public static final String TRIGGER_CURVE_KEY = "rover.pad.triggerCurve", STEER_EXPO_KEY = "rover.pad.steerExpo",
-            TILT_KEY = "rover.tiltWarnDeg";
+    public static final String TRIGGER_CURVE_KEY = "rover.pad.triggerCurve", STEER_EXPO_KEY = "rover.pad.steerExpo";
 
     private final Function<String, String> get;
     private final Consumer<Map<String, String>> save;
     private volatile RadioControls radio;
     private volatile PadMapper.Curves curves;
-    private volatile int tiltDeg;
     private volatile Tilt tilt;
 
     /**
@@ -54,7 +52,6 @@ public final class RoverSettings {
         this.save = save == null ? m -> { } : save;
         radio = RadioControls.parse(this.get.apply(RadioControls.KEY));
         curves = new PadMapper.Curves(number(TRIGGER_CURVE_KEY, 0), number(STEER_EXPO_KEY, 0));
-        tiltDeg = (int) Math.round(number(TILT_KEY, RoverWarnings.TILT_DEFAULT_DEG));
         Tilt d = Tilt.DEFAULT;
         tilt = new Tilt((int) Math.round(number(PITCH_WARN_KEY, d.pitchWarnDeg())), (int) Math.round(number(PITCH_ALARM_KEY, d.pitchAlarmDeg())),
                 (int) Math.round(number(ROLL_WARN_KEY, d.rollWarnDeg())), (int) Math.round(number(ROLL_ALARM_KEY, d.rollAlarmDeg())));
@@ -123,12 +120,4 @@ public final class RoverSettings {
         if (values != null && !values.isEmpty()) save.accept(values);
     }
 
-    public int tiltDeg() {
-        return tiltDeg;
-    }
-
-    public void tiltDeg(int deg) {
-        tiltDeg = Math.max(5, Math.min(80, deg));
-        save.accept(Map.of(TILT_KEY, Integer.toString(tiltDeg)));
-    }
 }

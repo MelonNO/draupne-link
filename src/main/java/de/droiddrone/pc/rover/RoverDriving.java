@@ -75,7 +75,7 @@ public final class RoverDriving {
 
     /** This connection's warnings (battery LOW / CRITICAL by its pack's count, TILT, NO GPS) - warn only. */
     public RoverWarnings warnings() {
-        warnings.tiltDeg(settings.tiltDeg());
+        warnings.tilt(settings.tilt());
         return warnings;
     }
 
