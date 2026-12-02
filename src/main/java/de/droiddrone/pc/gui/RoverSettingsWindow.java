@@ -43,7 +43,7 @@ import java.util.function.Supplier;
  * speed limit and DRIVE BACK (DriveSettings, ROVER_SET 18 / 80), KEYS (KeyDrive), REC WHEN ARMED and BACK WHEN REVERSING
  * (the camera control), overwatch HOLD / SWEEP, SAVE VIEW, CLEAR VIEWS (RoverParkControls, disarmed only), LOCK / UNLOCK
  * (DriveInput, disarmed only), HOME (the self-driving box, armed only); and this PC's own: the tilt warning's thresholds
- * (RoverSettings), the camera's mast height (RoverCamView). Rover rows are enabled only while a rover is connected and
+ * (RoverSettings), the camera's mast height and the yaw dial's red zone (RoverCamView). Rover rows are enabled only while a rover is connected and
  * the rover says what they need; the PC's rows always. Looked at again 3 times a second. Window thread only.
  */
 final class RoverSettingsWindow extends JDialog {
@@ -233,6 +233,24 @@ final class RoverSettingsWindow extends JDialog {
             return t.rollWarnDeg() + " / " + t.rollAlarmDeg() + " deg";
         }, tiltButtons(false), () -> true, () -> null);
         note("Amber from the first angle, red from the second.");
+        row("YAW RED ZONE", () -> {
+            RoverCamView.YawZone z = RoverCamView.yawZone();
+            return String.format(Locale.ROOT, "+%.0f / -%.0f deg", z.rightDeg(), z.leftDeg());
+        }, List.of(button("RIGHT -", "The red zone starts 1 deg sooner on the right", () -> stepYaw(-1, 0)),
+                button("RIGHT +", "1 deg later on the right", () -> stepYaw(1, 0)),
+                button("LEFT -", "1 deg sooner on the left", () -> stepYaw(0, -1)),
+                button("LEFT +", "1 deg later on the left", () -> stepYaw(0, 1))), () -> true, () -> null);
+        note("The camera's yaw dial: red beyond these angles (the gimbal's limits).");
+    }
+
+    /** The yaw dial's red zone (builder L's two settings, 90 - 180 deg each), this PC's. */
+    private void stepYaw(int right, int left) {
+        RoverCamView.YawZone z = RoverCamView.yawZone();
+        double r = Math.max(90, Math.min(180, Math.round(z.rightDeg()) + right));
+        double l = Math.max(90, Math.min(180, Math.round(z.leftDeg()) + left));
+        RoverCamView.yawZone(new RoverCamView.YawZone(r, l));
+        save.accept(Map.of(RoverCamView.YAW_RED_RIGHT_KEY, String.format(Locale.ROOT, "%.0f", r),
+                RoverCamView.YAW_RED_LEFT_KEY, String.format(Locale.ROOT, "%.0f", l)));
     }
 
     private String parkWhyNot() {

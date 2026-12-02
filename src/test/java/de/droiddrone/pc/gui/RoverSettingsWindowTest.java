@@ -186,6 +186,38 @@ class RoverSettingsWindowTest {
         });
     }
 
+    /** Builder L's two settings: the yaw dial's red zone, +162 / -159 by default, 1 deg a press, 90 - 180 each, kept. */
+    @Test
+    void theYawDialsRedZone() throws Exception {
+        RoverCamView.YawZone before = RoverCamView.yawZone();
+        RoverCamView.yawZone(RoverCamView.YawZone.DEFAULT);
+        try {
+            RoverSettingsWindow w = window(null);
+            SwingUtilities.invokeAndWait(() -> {
+                assertEquals("+162 / -159 deg", w.shown().get("YAW RED ZONE")[0]);
+                assertTrue(w.press("YAW RED ZONE", "RIGHT +"), "this PC's: always");
+                assertTrue(w.press("YAW RED ZONE", "LEFT -"));
+                w.refresh();
+                assertEquals("+163 / -158 deg", w.shown().get("YAW RED ZONE")[0]);
+                w.dispose();
+            });
+            assertEquals("163", saved.get(RoverCamView.YAW_RED_RIGHT_KEY));
+            assertEquals("158", saved.get(RoverCamView.YAW_RED_LEFT_KEY));
+            assertEquals(new RoverCamView.YawZone(163, 158), RoverCamView.YawZone.of(saved::get), "as L reads them back");
+            RoverCamView.yawZone(new RoverCamView.YawZone(180, 90));
+            RoverSettingsWindow e = window(null);
+            SwingUtilities.invokeAndWait(() -> {
+                e.press("YAW RED ZONE", "RIGHT +");
+                e.press("YAW RED ZONE", "LEFT -");
+                e.refresh();
+                assertEquals("+180 / -90 deg", e.shown().get("YAW RED ZONE")[0], "held to 90 - 180");
+                e.dispose();
+            });
+        } finally {
+            RoverCamView.yawZone(before);
+        }
+    }
+
     @Test
     void pictures() throws Exception {
         String shots = System.getenv("DRAUPNE_ROUND4_SHOTS");
