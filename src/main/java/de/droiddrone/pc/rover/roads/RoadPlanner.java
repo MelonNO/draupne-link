@@ -60,22 +60,10 @@ public final class RoadPlanner {
     /** The nearest point on a way: its segment, the fraction along it, where, and how far from the click. */
     record Snap(int seg, double t, double lat, double lon, double distM) {}
 
+    /** The nearest point on a way within the snap distance; null when there is none. */
     Snap snap(double lat, double lon) {
-        Snap best = null;
-        // a quick bound: a segment with an end farther (north-south alone) than the best by more than its length cannot win
-        for (int k = 0; k < g.segs.size(); k++) {
-            RoadGraph.Seg s = g.segs.get(k);
-            double aLat = g.lat(s.a()), aLon = g.lon(s.a()), bLat = g.lat(s.b()), bLon = g.lon(s.b());
-            if (best != null) {
-                double near = Math.max(Math.abs(aLat - lat), Math.abs(bLat - lat)) * Geo.M_PER_DEG;
-                if (near - s.lengthM() > best.distM) continue;
-            }
-            double t = Geo.closestT(lat, lon, aLat, aLon, bLat, bLon);
-            double pLat = aLat + t * (bLat - aLat), pLon = aLon + t * (bLon - aLon);
-            double d = Geo.distanceM(lat, lon, pLat, pLon);
-            if (best == null || d < best.distM) best = new Snap(k, t, pLat, pLon, d);
-        }
-        return best;
+        RoadGraph.Near n = g.nearest(lat, lon, snapM);
+        return n == null ? null : new Snap(n.seg(), n.t(), n.lat(), n.lon(), n.distM());
     }
 
     // ---- A*: nodes 0..n-1 are the graph's, n the start's point on its way, n+1 the end's
