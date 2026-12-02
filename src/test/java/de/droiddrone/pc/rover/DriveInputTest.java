@@ -72,6 +72,12 @@ class DriveInputTest {
     final DriveInput drive = new DriveInput(port, DriveInput.Layout.DEFAULT, () -> now, 500);
     final PadMapper mapper = new PadMapper();
 
+    /** The pad as it comes: at rest first, so its triggers are trusted (A2 has its own test). */
+    @org.junit.jupiter.api.BeforeEach
+    void rested() {
+        mapper.next(PadState.rest(), now);
+    }
+
     static RoverWire.State state(boolean armed, boolean locked) {
         RoverWire.State s = new RoverWire.State();
         s.flags = (armed ? RoverWire.FLAG_ARMED : 0) | (locked ? RoverWire.FLAG_LOCKED : 0) | RoverWire.FLAG_FC_LINK;

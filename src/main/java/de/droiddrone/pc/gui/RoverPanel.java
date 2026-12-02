@@ -207,12 +207,19 @@ final class RoverPanel extends JPanel {
         stateWords.setForeground(locked ? Theme.ACCENT : armed ? (words.endsWith("HOLD") ? Theme.WARN : Theme.OK) : Theme.MUTED);
         noPad.setVisible(!d.padPresent());
         goButton.setEnabled(in.goOffered()); // armed, stopped, the sticks in use at rest
-        String text = in.refusal(now);
+        // red first: STOP NOT CONFIRMED (A4), a refused request; then the pad's untrusted triggers (A2), a note, who drives
+        String alarm = in.alarm();
+        String refused = in.refusal(now);
+        String text = alarm != null ? alarm : refused;
+        if (text == null && !in.triggersUsable()) text = PAD_TRIGGERS_FIRST;
         if (text == null) text = in.note(now);
         if (text == null) text = who(d);
         status.setText(text);
-        status.setForeground(in.refusal(now) != null ? Theme.BAD : Theme.MUTED);
+        status.setForeground(alarm != null || refused != null ? Theme.BAD : PAD_TRIGGERS_FIRST.equals(text) ? Theme.WARN : Theme.MUTED);
     }
+
+    /** A2: the pad's triggers not trusted yet (some drivers say 0 until first used). */
+    static final String PAD_TRIGGERS_FIRST = "PAD: PRESS AND RELEASE BOTH TRIGGERS";
 
     /** Who drives: the pad, the radio, or nothing yet. */
     static String who(RoverDriving d) {

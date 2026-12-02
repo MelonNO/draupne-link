@@ -225,9 +225,21 @@ public final class Names {
         return s == null ? "" : s;
     }
 
-    /** MobileAlpha -> PHONE, PCAlpha -> PC, anything else null. */
+    /**
+     * Rover work (review 2026-12-02): what a rover with no name configured or stored answers - a rover's name like any
+     * Rover* (filed, connectable, renamed to a lettered one), with no letter of its own.
+     */
+    public static final String ROVER_NEW = "RoverNew";
+
+    /** The rover has no name of its own yet (it answers {@link #ROVER_NEW}): the master names it. */
+    public static boolean unnamedRover(String name) {
+        return ROVER_NEW.equalsIgnoreCase(name);
+    }
+
+    /** MobileAlpha -> PHONE, PCAlpha -> PC, RoverAlpha and RoverNew -> ROVER, anything else null. */
     public static Kind kindOf(String name) {
         if (name == null) return null;
+        if (unnamedRover(name)) return Kind.ROVER;
         for (Kind k : Kind.values()) {
             if (name.startsWith(k.prefix) && letterOf(name) >= 0) return k;
         }
@@ -243,7 +255,7 @@ public final class Names {
      * longest is 14); anything else in a NAME_REPLY or NAME_ASSIGN is dropped.
      */
     public static boolean isValidName(String name, Kind kind) {
-        return name != null && kind != null && name.length() <= 16 && kindOf(name) == kind && letterOf(name) >= 0
+        return name != null && kind != null && name.length() <= 16 && kindOf(name) == kind && (letterOf(name) >= 0 || unnamedRover(name))
                 && name.chars().allMatch(c -> c > 0x20 && c < 0x7f);
     }
 

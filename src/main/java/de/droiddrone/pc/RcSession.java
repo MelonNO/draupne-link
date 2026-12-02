@@ -307,6 +307,7 @@ public class RcSession {
      * most: then it lets go by itself until the next press.
      */
     public void setBeeper(boolean held) {
+        if (held && !beeperHeld && groundNow()) events.accept(BEEPER_NOT_ON_ROVER); // review A6: said at the press
         if (held && !beeperHeld) {
             beeperHeldAt = clock.getAsLong();
             beeperTimedOut = false;
@@ -344,8 +345,15 @@ public class RcSession {
      * an ArduPilot drone's own ({@link #arduBeeperOff}) once it says it is one.
      */
     public String beeperOff() {
+        if (groundNow()) return BEEPER_NOT_ON_ROVER; // review A6
         return arduGateOn() ? arduBeeperOff : beeperOff;
     }
+
+    /**
+     * Review A6 (rover work): a ground vehicle has no BEEPER channel - the BEEPER never writes into its frame (ArduPilot's
+     * beeper AUX set up for a drone may be the rover's ARM, AUX1: a press would arm it).
+     */
+    public static final String BEEPER_NOT_ON_ROVER = "BEEPER: not on a rover - nothing sent.";
 
     /** What ArduPilot's Drone setup keeps (Q-81): the AUX its Lost Copter Sound is on, 0: none. */
     public static final String ARDU_BEEPER_KEY = "drone.arduBeeperAux";
@@ -382,6 +390,7 @@ public class RcSession {
 
     /** 2026-12-01 (Q-81): the BEEPER's channel for the drone as known now - ArduPilot's own once it says it is one. */
     private int beeperChannelNow() {
+        if (vehicleNow != ArduVehicle.COPTER) return -1; // review A6: never into a rover's frame (nor one not known yet)
         return arduGateOn() ? arduBeeperChannel : beeperChannel;
     }
 
@@ -883,6 +892,9 @@ public class RcSession {
      * the caller logs ARM_KEPT_LOG after its "sticks live" line, as before.
      */
     private boolean latchIfArmOff(short[] ch) {
+        // review A4 (rover work): never on a ground vehicle - on a drone the latch keeps an armed drone taken over (in the
+        // air) armed while the radio's ARM is off; a rover's pad ARM low must reach its Pi (it disarms on it)
+        if (vehicleNow != ArduVehicle.COPTER) return false;
         int[] a = ch == null ? null : armOf(ch);
         if (a == null || a[2] == 1) return false;
         latchIndex = a[0];
@@ -893,6 +905,7 @@ public class RcSession {
 
     /** The frame as it goes out while ARM is kept on; the latch let go once the radio's ARM is on, or the drone disarmed. */
     private short[] withLatch(short[] ch, boolean fcDisarmed) {
+        if (armLatch && vehicleNow != ArduVehicle.COPTER) armLatch = false; // review A4: never on a rover
         if (!armLatch || ch == null) return ch;
         int[] a = armOf(ch);
         if (fcDisarmed || a != null && a[2] == 1) {
@@ -984,9 +997,18 @@ public class RcSession {
         long now = clock.getAsLong();
         // rover work: what the link drives or flies, judged once a frame (null: a rover's link, its FC not known yet)
         ArduVehicle vehicleKind = vehicle.get();
+        ArduVehicle kindBefore = vehicleNow;
         vehicleNow = vehicleKind;
         boolean ground = vehicleKind != null && vehicleKind.ground();
         boolean vehicleUnknown = vehicleKind == null;
+        if (rcEnabled && vehicleKind != null && vehicleKind != kindBefore) { // not known any more: the rule below
+            // review A3 (rover work): the kind changed while live (COPTER until its FC said it is a rover - a link with no
+            // rover hint at connect): stopped, so the start rule runs again under the new kind - the live frame may be a
+            // copter's resting throttle, full reverse on a rover. A drone's kind never changes
+            events.accept("Vehicle kind changed - RC output off until the sticks are at rest.");
+            rcEnabled = false;
+            lostAt = 0;
+        }
         int beeperAt = beeperChannelNow(); // 2026-12-01 (Q-81): an ArduPilot drone's Lost Copter Sound AUX, else AUX14
         boolean beep = channels != null && beepNow(now, beeperAt);
         beeping = beep;
@@ -1079,7 +1101,9 @@ public class RcSession {
                 // rover work: a link that says it is a rover, its FC not known yet - which stick is safe isn't known
                 // either: nothing goes out until it is (READING FC)
                 reading = true;
-            } else if (blip) {
+            } else if (blip && (!ground || sticksSafe(channels, true))) {
+                // review A2 (rover work): a ground vehicle's quick resume too only centred - a pad back within 2 s with
+                // the stick held back would drive it at once (its Pi may not have held it yet); a drone's as before
                 rcEnabled = true;
                 events.accept("Joystick back after " + (now - lostAt) + " ms - RC output resumed.");
             } else if (fcArmed && ground && !sticksSafe(channels, true)) {
@@ -1099,7 +1123,8 @@ public class RcSession {
                 linkLost = false; // said: a later start with no loss in between is no LINK BACK
                 if (kept) events.accept(ARM_KEPT_LOG);
                 keepModeAtStart(true);
-            } else if (leadArmed && leadArmOn(channels)) {
+            } else if (leadArmed && leadArmOn(channels) && (!ground || sticksSafe(channels, true))) {
+                // review A2 (rover work): a ground vehicle as a new lead only centred
                 // the same for the group's new lead (FL-6): its fleet report said armed and flying a moment ago, and
                 // its own telemetry (ArduPilot's heartbeat, once a second, twice) would keep the sticks 1 - 2 s. Not
                 // with the radio's ARM off: that frame would disarm it in the air - its own telemetry decides then
@@ -1131,7 +1156,7 @@ public class RcSession {
         watchLoss(channels, now, unheard, fcArmed, fcDisarmed);
         // only while the radio itself is at rest (throttle low, ARM off): an idle frame can't carry a live switch then
         if (channels != null && passesArmGate(channels) && (idleSentAt == 0 || now - idleSentAt >= IDLE_STICKS_EVERY_MS)) {
-            short[] idle = idleSticks(withBeeper(channels, beeperChannel, false), armSwitch, ground);
+            short[] idle = idleSticks(withBeeper(channels, ground ? -1 : beeperChannel, false), armSwitch, ground);
             if (idle != null && link.sendIdleSticks(idle)) idleSentAt = now;
         }
         if (rcEnabled && frozenHolds(now)) return;

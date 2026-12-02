@@ -25,6 +25,34 @@ class RoverScreenTest {
         assertFalse(MainWindow.isRoverManual(null, true));
     }
 
+    /** Review A1: the bar's STP goes as STOP (the pad's GO to come ends, HOLD sent until read) - for a rover only. */
+    @Test
+    void reviewA1_theBarsStopGoesThroughTheRoversStop() {
+        assertTrue(MainWindow.isRoverHold(FcCommand.mode(RoverRules.MODE_HOLD), true));
+        assertFalse(MainWindow.isRoverHold(FcCommand.mode(RoverRules.MODE_HOLD), false), "a copter's mode 4 as before");
+        assertFalse(MainWindow.isRoverHold(FcCommand.mode(RoverRules.MODE_MANUAL), true));
+    }
+
+    /** Review A6: a Rover-named target gets the rover's ARM gate at connect, before its first frame. */
+    @Test
+    void reviewA6_theGateAtConnectForARoverName() {
+        assertTrue(MainWindow.roverGateAtConnect("RoverAlpha", 2, false), "another ARM AUX saved: moved at connect");
+        assertTrue(MainWindow.roverGateAtConnect("RoverAlpha", 0, false), "none saved: put at connect");
+        assertFalse(MainWindow.roverGateAtConnect("RoverAlpha", 1, false), "AUX1 already: as it is");
+        assertFalse(MainWindow.roverGateAtConnect("MobileAlpha", 2, false), "a drone: as before");
+        assertFalse(MainWindow.roverGateAtConnect("RoverAlpha", 2, true), "a watcher sends nothing");
+    }
+
+    /** Review B1, B2, B3: a rover is never a drone in the air, and gets no fleet items. */
+    @Test
+    void reviewB_aRoverIsNoDroneInTheAir() {
+        assertTrue(MainWindow.isRoverName("RoverAlpha"));
+        assertFalse(MainWindow.isRoverName("MobileAlpha"));
+        assertTrue(FleetOps.isRover("RoverBravo"));
+        assertFalse(FleetOps.isRover("MobileBravo"));
+        assertFalse(FleetOps.isRover(null));
+    }
+
     /** 8: in a fresh settings folder no ARM AUX is saved - the default AUX1 is the rover's channel already. */
     @Test
     void theArmGateSitsOnTheRoversChannel() {

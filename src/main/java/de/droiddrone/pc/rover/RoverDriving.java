@@ -73,6 +73,11 @@ public final class RoverDriving {
      */
     public Out poll(Joystick.State radioState, Joystick.Info selected) {
         long now = clock.getAsLong();
+        if (finishing) { // A5: the link ends (DISCONNECT): one centred frame, then none
+            if (finished) return port.isGroundVehicle() ? NO_FRAME : null;
+            finished = true;
+            return port.isGroundVehicle() ? new Out(drive.centredFrame()) : null;
+        }
         if (!port.isGroundVehicle()) {
             drive.service();
             using = null;
@@ -85,26 +90,53 @@ public final class RoverDriving {
         // AUTO keeps the pad once it drove: its loss is the pad's (no frames), never the radio's turn
         boolean padThere = pad.present() || using == Use.PAD && p == Pick.AUTO;
         Use want = decide(p, padThere, radioPresent);
+        short[] centredFirst = null;
         if (want != using) {
-            if (using != null && hadInput) gapUntil = now + SWITCH_GAP_MS; // the old one may have had sticks going out
+            if (using != null && hadInput) {
+                gapUntil = now + SWITCH_GAP_MS; // the old one may have had sticks going out
+                // A5: and its last word is a centred frame (ARM as it went) - the rover never keeps its last throttle
+                centredFirst = drive.centredFrame();
+            }
+            drive.cancelGo(); // a controller change is no time for the ARM's own GO
             using = want;
         }
         if (want == Use.RADIO) {
+            boolean radioWas = hadInput;
             hadInput = radioPresent;
             short[] last = drive.tick(null); // the pad not driving: its last aim stops, its sticks centred once if it was
             drive.service();
             if (last != null) return new Out(last);
+            if (centredFirst != null) return new Out(centredFirst);
+            // A5: the radio unplugged while it drove: one centred frame (its ARM as it went) before the sticks stop
+            if (radioWas && !radioPresent && using == Use.RADIO) return new Out(drive.centredFrame());
             // a pad selected as the radio is never read as one for a rover: its raw axes through a radio's mapping
             return now < gapUntil || selectedIsPad ? NO_FRAME : null;
         }
         hadInput = r != null;
         short[] frame = drive.tick(r);
         if (frame != null && r == null) return new Out(frame); // the pad gone: the centred frame goes, gap or not
+        if (centredFirst != null) return new Out(centredFirst);
         return now < gapUntil ? NO_FRAME : new Out(frame);
     }
 
     /** The controller in use had input at the last poll. */
     private boolean hadInput;
+    /** A5: the link is being closed: one centred frame, then none (finish). */
+    private volatile boolean finishing, finished;
+
+    /**
+     * A5: the link is about to be closed (DISCONNECT): the next poll sends one centred frame (ARM as it went), then none;
+     * no GO by itself any more. Returns at once; finished() says when the frame has gone.
+     */
+    public void finish() {
+        drive.cancelGo();
+        finishing = true;
+    }
+
+    /** The centred frame asked by finish has gone to the RC session. */
+    public boolean finished() {
+        return finished;
+    }
 
     /** Who drives now (null: not a rover, or not decided yet). */
     public Use using() {

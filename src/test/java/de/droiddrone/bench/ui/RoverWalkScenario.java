@@ -168,7 +168,18 @@ class RoverWalkScenario {
                 Ui.pause(400);
                 step(rig, "Menu 1 s with a trigger pressed: refused (\"" + said + "\")");
 
-                // 5. ARM, then GO by itself
+                // 5a. review A1: ARM, then STP on the mode bar before Menu is let go - no GO may follow
+                pad.state = PadState.rest().press(PadState.MENU, true);
+                Ui.pause(1300);
+                until(ui, "the rover armed (Menu still held)", 5000, r::armed);
+                ui.click("STP");
+                pad.state = PadState.rest();
+                Ui.pause(2000);
+                rig.check(r.mode() == 4, "STP between ARM and the automatic GO: still HOLD, no GO followed (mode " + r.mode() + ")");
+                until(ui, "ARMED - HOLD", 4000, () -> "ARMED - HOLD".equals(Ui.edt(() -> RoverWalkAccess.state(main))));
+                step(rig, "Menu 1 s (ARM), STP on the mode bar before Menu let go: ARMED - HOLD, no GO by itself");
+
+                // 5. GO: Menu 1 s at rest
                 pad.state = PadState.rest().press(PadState.MENU, true);
                 Ui.pause(1300);
                 pad.state = PadState.rest();
@@ -176,7 +187,7 @@ class RoverWalkScenario {
                 rig.check(r.armed() && r.mode() == 0, "the Pixhawk armed and in MANUAL: armed " + r.armed() + " mode " + r.mode());
                 rig.check(ui.sees("RC OUTPUT: LIVE (PAD)"), "the controller card says the pad drives");
                 ui.shot("ARMED - MANUAL");
-                step(rig, "Menu 1 s at rest: ARM, then GO by itself -> ARMED - MANUAL");
+                step(rig, "Menu 1 s at rest: GO -> ARMED - MANUAL");
 
                 // 6. drive: right trigger 30 %, left stick right
                 pad.state = PadState.rest().with(PadState.RIGHT_TRIGGER, triggerFor(0.30)).with(PadState.LEFT_X, 0.5f);

@@ -71,6 +71,7 @@ class RoverDrivingTest {
 
     @Test
     void theOnlyPadDrivesARoverEvenWhenSelectedAsTheRadio() {
+        driving.poll(new Joystick.State(new float[6], new boolean[14]), PAD); // its triggers seen released once (A2)
         pads.state = PadState.rest().with(PadState.RIGHT_TRIGGER, 1f);
         RoverDriving.Out out = driving.poll(new Joystick.State(new float[6], new boolean[14]), PAD);
         assertNotNull(out);
@@ -94,7 +95,10 @@ class RoverDrivingTest {
         pick = RoverDriving.Pick.PAD;
         RoverDriving.Out out = driving.poll(RADIO_STATE, RADIO);
         assertNotNull(out);
-        assertNull(out.frame(), "the radio had input: no frames for a while first");
+        assertEquals(1500, out.frame()[3], "A5: the radio had input - one centred frame first");
+        now += 4;
+        out = driving.poll(RADIO_STATE, RADIO);
+        assertNull(out.frame(), "then no frames for a while");
         now += RoverDriving.SWITCH_GAP_MS;
         out = driving.poll(RADIO_STATE, RADIO);
         assertNotNull(out.frame());
@@ -103,6 +107,8 @@ class RoverDrivingTest {
 
     @Test
     void aLostPadCentresOnceThenNoFramesAndComesBackAtOnce() {
+        driving.poll(null, null); // its triggers seen released once (A2)
+        now += 4;
         pads.state = PadState.rest().with(PadState.RIGHT_TRIGGER, 1f);
         assertEquals(2000, driving.poll(null, null).frame()[3]);
         pads.there = false;
