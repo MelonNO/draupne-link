@@ -13,7 +13,6 @@ import java.io.PipedOutputStream;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -47,7 +46,6 @@ class CameraFlagTest {
         @Override public InputStream getInputStream() { return out; }
         @Override public InputStream getErrorStream() { return new ByteArrayInputStream(new byte[0]); }
         @Override public int waitFor() throws InterruptedException { dead.await(); return 1; }
-        @Override public boolean waitFor(long t, TimeUnit u) throws InterruptedException { return dead.await(t, u); }
         @Override public int exitValue() { if (dead.getCount() > 0) throw new IllegalThreadStateException(); return 1; }
         @Override public boolean isAlive() { return dead.getCount() > 0; }
         @Override public Stream<ProcessHandle> descendants() { return Stream.empty(); }
