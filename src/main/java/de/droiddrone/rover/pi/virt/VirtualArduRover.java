@@ -83,7 +83,8 @@ import java.util.function.LongSupplier;
  *       RTL (to home: the armed spot or DO_SET_HOME), SMART_RTL (back along the path driven while armed, a point every
  *       SRTL_ACCURACY metres) - each needing a position as ArduRover's does, refused with result 4 and a text. LOITER
  *       holds the spot. DO_SET_MODE and SET_MODE (acknowledged with command 11).</li>
- *   <li>The pilot's Lua script toggle_servos.lua: RC3 / RC4 / RC6 above 1800 for 60 ms flips output 3 / 4 / 6
+ *   <li>The switch script (tools/rover/draupne_switches.lua, which replaces the pilot's toggle_servos.lua, the same rule):
+ *       RC3 / RC4 / RC6 above 1800 for 60 ms flips output 3 / 4 / 6
  *       between SERVOn_MIN (off) and SERVOn_MAX (on), once per press; below 1600 re-arms it; it starts off.
  *       Output 5 (lights) is RC5 passed through (no pulses until RC5 was sent); 7 and 8 pass RC6 through
  *       (SERVO7/8_FUNCTION 56). DO_SET_SERVO is refused on a script output ("ServoRelayEvent: Channel n is already in
@@ -390,7 +391,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
             text(6, "ArduPilot Ready");
             text(6, "Rover V4.7.3 (7881f752)");
             if (iparam("SCR_ENABLE", 0) == 1) {
-                text(6, "toggle_servos.lua loaded");
+                text(6, "draupne_switches ready"); // tools/rover/draupne_switches.lua (replaces the pilot's toggle_servos.lua)
                 text(6, "draupne-driveback.lua loaded");
             }
             if (iparam("MNT1_TYPE", 0) == 8 && o.gimbal) text(6, "Mount: Siyi ZR10");
@@ -1235,7 +1236,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
         }
     }
 
-    /** toggle_servos.lua, once a tick (it runs at 50 Hz). */
+    /** tools/rover/draupne_switches.lua (the pilot's toggle_servos.lua's rule, our words), once a tick (it runs at 50 Hz). */
     private void script(long now) {
         if (iparam("SCR_ENABLE", 0) != 1) return;
         for (int k = 0; k < SCRIPT.length; k++) {
@@ -1247,7 +1248,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                     else if (now - scriptHighSince[ch] >= 60) {
                         scriptLatched[ch] = true;
                         scriptOn[ch] = !scriptOn[ch];
-                        text(6, SCRIPT_NAMES[k] + ": " + (scriptOn[ch] ? "ON (MAX)" : "OFF (MIN)"));
+                        text(6, SCRIPT_NAMES[k] + " " + (scriptOn[ch] ? "ON" : "OFF"));
                     }
                 } else {
                     scriptHighSince[ch] = 0;
