@@ -505,6 +505,7 @@ final class RoverPanel extends JPanel {
 
     /** Each tick of the window: this connection's rover (null: none); shown only for a ground vehicle. */
     void follow(RoverDriving d) {
+        RoverOsd.current = d != null && d.port().isGroundVehicle() ? d : null; // round 3: the OSD's connection
         if (d != driving && driving != null) driving.keys().on(false, driving.drive().now()); // a new connection: KEYS off
         if (controls != null && controls.driving() != d) closeControls(); // R4-6: never outlives its connection
         if (d != null && d != driving) {
