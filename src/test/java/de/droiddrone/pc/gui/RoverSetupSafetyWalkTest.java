@@ -263,4 +263,48 @@ class RoverSetupSafetyWalkTest {
         Thread.sleep(500);
         assertTrue(onUsb.overrides.size() <= frames + 1, "neutral sticks stopped with the page");
     }
+
+    // ------------------------------------------------------------------ 4. the script's start moves the diffs and gear
+
+    @Test
+    void theScriptPageSaysTheDiffsAndGearMoveAndAsksFirst() throws Exception {
+        onUsb = setUpRover();
+        onUsb.files.clear(); // no script on the card yet
+        open();
+        ArduUsb.Found f = ArduUsb.find();
+        state.use(f);
+        state.params = f.session().readAllParams(10_000);
+        RoverSetupPixhawkPages.ScriptPage script = page(RoverSetupPixhawkPages.ScriptPage.class);
+        SwingUtilities.invokeAndWait(() -> {
+            script.view();
+            script.onShow();
+        });
+        waitForOnSwing(() -> text(script).contains("Then the scripts restart"), 10_000, "the card read");
+        assertTrue(script.hint().contains("the diffs and gear move to OFF"), script.hint());
+        assertTrue(text(script).contains("The diffs and gear will move to OFF"), text(script));
+        // CONFIRM asks first; CANCEL writes nothing
+        answer = javax.swing.JOptionPane.CANCEL_OPTION;
+        click(button(script.view(), "CONFIRM"));
+        assertTrue(asked.contains("Diffs and gear"), asked.toString());
+        Thread.sleep(300);
+        assertTrue(onUsb.ftpOps.stream().noneMatch(op -> op == 6 || op == 7), "nothing written: " + onUsb.ftpOps);
+        int restarts = onUsb.restarts;
+        click(button(script.view(), "RESTART PIXHAWK"));
+        Thread.sleep(300);
+        assertEquals(restarts, onUsb.restarts, "CANCEL: no restart");
+        assertEquals(2, asked.stream().filter("Diffs and gear"::equals).count());
+        // OK: written, and the script starts
+        answer = javax.swing.JOptionPane.OK_OPTION;
+        click(button(script.view(), "CONFIRM"));
+        waitForOnSwing(() -> script.running, 10_000, "the script runs: " + text(script));
+        // SETTINGS' RESTART PIXHAWK starts the script again: it asks too
+        RoverSetupPixhawkPages.SettingsPage settings = page(RoverSetupPixhawkPages.SettingsPage.class);
+        SwingUtilities.invokeAndWait(settings::view);
+        answer = javax.swing.JOptionPane.CANCEL_OPTION;
+        restarts = onUsb.restarts;
+        click(button(settings.view(), "RESTART PIXHAWK"));
+        Thread.sleep(300);
+        assertEquals(restarts, onUsb.restarts, "CANCEL: no restart");
+        assertEquals(4, asked.stream().filter("Diffs and gear"::equals).count(), "CONFIRM, RESTART, CONFIRM, SETTINGS' RESTART: each asked");
+    }
 }
