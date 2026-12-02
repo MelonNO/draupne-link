@@ -103,6 +103,20 @@ final class TierPolicy {
         return tier;
     }
 
+    /**
+     * Rover work (N, 2 Dec): a ground vehicle's tiers. A rover on mobile data sits behind the operator's address
+     * translation, so Tailscale's relay is its normal path (it carried the camera's 720p H.265 at full rate with nothing
+     * lost): for it the path's kind alone never means bad coverage mode, nor holds it there. What is measured still does
+     * - stalls (no pong for STALL_EVENT_MS, STALLS_FOR_ROBUST of them in STALLS_WINDOW_MS), lost or damaged frames
+     * (LOSSY_FRAMES for LOSSY_AFTER_MS), a low bitrate when the vehicle reports one (LOW_RES_BPS) - and the way back is
+     * the same calm as from any spell. Drones: unchanged (false).
+     */
+    private volatile boolean groundVehicle;
+
+    void groundVehicle(boolean ground) {
+        groundVehicle = ground;
+    }
+
     /** Tests: AUTO's wait before the sharp tier. */
     void setSharpAfterMs(long ms) {
         sharpHoldMs = ms;
@@ -171,7 +185,7 @@ final class TierPolicy {
         boolean lossyNow = l.frameLoss() > LOSSY_FRAMES;
         lossySince = lossyNow ? (lossySince < 0 ? now : lossySince) : -1;
         if (lossyNow) lastLossyAt = now;
-        boolean relayed = l.relayed();
+        boolean relayed = l.relayed() && !groundVehicle; // rover work (N): a rover's relay is its normal path
         Tier want;
         String why;
         Tier forced = mode.forced();

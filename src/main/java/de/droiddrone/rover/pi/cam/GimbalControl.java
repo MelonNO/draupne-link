@@ -138,6 +138,14 @@ public final class GimbalControl implements AutoCloseable {
     private int watchdogStops, lookBackRefused, fcLinkUps;
     /** Aims that turned the camera or pressed a look button (the reversing rule leaves the camera to the pilot then). */
     private volatile int pilotMoves;
+    /** When the pilot last moved the camera (this clock); {@link #lookAt} waits {@link #PILOT_HOLDS_LOOK_AT_MS} after it. */
+    private long pilotMovedAtMs = Long.MIN_VALUE / 2;
+    /**
+     * A look button was pressed while the camera stick was off centre: that stick's rates are not sent until it is
+     * centred or rests (no aim for the watchdog's time) - the press would else be undone 50 ms later by the stick's next
+     * aim (the pad's aims come 20 a second beside the button's own). A new move after that is the stick's again.
+     */
+    private boolean stickHeldOverLook;
     private int autoLooks;
     private ScheduledExecutorService ticker;
     private volatile double yawMin, yawMax, pitchMin, pitchMax;
@@ -227,6 +235,32 @@ public final class GimbalControl implements AutoCloseable {
         return true;
     }
 
+    /** A pilot's camera move holds off {@link #lookAt} this long (the overwatch's SWEEP never turns over the pilot's aim). */
+    public static final long PILOT_HOLDS_LOOK_AT_MS = 30_000;
+
+    /**
+     * An absolute aim (round 2, the overwatch's SWEEP): yaw against the nose (+ right, -180..180 taken round), pitch (+ up),
+     * as one look command inside the mount's limits - the same MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW path as LOOK FORWARD.
+     * Not the pilot's move. Refused while the pilot's stick turns the camera or the pilot moved it within
+     * {@link #PILOT_HOLDS_LOOK_AT_MS}.
+     * @return false: refused (the pilot's move, not a number) or not sent (the Pi's lock, no Pixhawk wire)
+     */
+    public boolean lookAt(double yawDeg, double pitchDeg) {
+        return lookAt(yawDeg, pitchDeg, clock.getAsLong());
+    }
+
+    public synchronized boolean lookAt(double yawDeg, double pitchDeg, long nowMs) {
+        if (!Double.isFinite(yawDeg) || !Double.isFinite(pitchDeg)) return false;
+        if (ratesActive || nowMs - pilotMovedAtMs < PILOT_HOLDS_LOOK_AT_MS) return false; // the pilot's aim wins
+        double yaw = yawDeg - 360 * Math.floor((yawDeg + 180) / 360); // -180..180
+        java.util.concurrent.CompletableFuture<Integer> f = lookCommand(pitchDeg, yaw);
+        ratesActive = false;
+        sentPitch = sentYaw = 0;
+        pendingRate = false;
+        // FcMavPort completes at once with -1 when the lock (or no wire) kept it back; a late timeout is not known here
+        return !(f.isDone() && Integer.valueOf(-1).equals(f.getNow(0)));
+    }
+
     /** The reversing rule's looks sent so far (diagnostics). */
     public synchronized int autoLooks() {
         return autoLooks;
@@ -266,9 +300,15 @@ public final class GimbalControl implements AutoCloseable {
     public synchronized void onAim(RoverWire.Aim a, long nowMs) {
         if (a == null) return;
         // a button "held" across a pause (no aim for the watchdog's time) was let go: the screen's button sends one aim a press
-        if (nowMs - lastAimMs > o.watchdogMs) lookForwardHeld = lookBackHeld = false;
+        if (nowMs - lastAimMs > o.watchdogMs) {
+            lookForwardHeld = lookBackHeld = false;
+            stickHeldOverLook = false; // the stick rested: its next move is a new one
+        }
         lastAimMs = nowMs;
-        if (a.yawRate != 0 || a.pitchRate != 0 || a.lookForward && !lookForwardHeld || a.lookBack && !lookBackHeld) pilotMoves++;
+        if (a.yawRate != 0 || a.pitchRate != 0 || a.lookForward && !lookForwardHeld || a.lookBack && !lookBackHeld) {
+            pilotMoves++;
+            pilotMovedAtMs = nowMs;
+        }
         boolean fwd = a.lookForward, back = a.lookBack && !a.lookForward;
         if (back && !lookBackAvailable()) {
             if (!lookBackHeld) lookBackRefused++; // the mount can't turn that far: the press does nothing
@@ -280,14 +320,20 @@ public final class GimbalControl implements AutoCloseable {
             ratesActive = false;
             sentPitch = sentYaw = 0;
             pendingRate = false;
+            stickHeldOverLook = true; // until the stick is centred or rests: the look wins over the move from before it
         }
         lookForwardHeld = a.lookForward;
         lookBackHeld = a.lookBack;
         if (fwd || back) {
             wantPitch = wantYaw = 0; // the button wins over the stick while held
         } else {
-            wantYaw = a.yawRate / 100.0 * o.yawFullRateDegS;
-            wantPitch = a.pitchRate / 100.0 * o.pitchFullRateDegS;
+            int yawRate = a.yawRate, pitchRate = a.pitchRate;
+            if (stickHeldOverLook) {
+                if (yawRate == 0 && pitchRate == 0) stickHeldOverLook = false; // centred: the next move is new
+                else yawRate = pitchRate = 0; // still the move from before the press: not sent
+            }
+            wantYaw = yawRate / 100.0 * o.yawFullRateDegS;
+            wantPitch = pitchRate / 100.0 * o.pitchFullRateDegS;
             if (wantYaw == 0 && wantPitch == 0) {
                 if (ratesActive) sendRate(0, 0, nowMs); // released: once, at once
                 pendingRate = false;
@@ -408,11 +454,13 @@ public final class GimbalControl implements AutoCloseable {
     }
 
     /** The one-shot angle target, clamped to the limits, flags 0 (yaw against the nose); its ack kept. */
-    private void lookCommand(double pitchDeg, double yawDeg) {
+    private java.util.concurrent.CompletableFuture<Integer> lookCommand(double pitchDeg, double yawDeg) {
         float p = (float) clamp(pitchDeg, pitchMin, pitchMax);
         float y = (float) clamp(o.yawSign * yawDeg, yawMin, yawMax);
-        port.command(commandLong(MAV_CMD.MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW, p, y, Float.NaN, Float.NaN, 0, 0, o.gimbalDeviceId))
-                .thenAccept(r -> lastLookResult = r == null ? -1 : r);
+        java.util.concurrent.CompletableFuture<Integer> f = port.command(commandLong(MAV_CMD.MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW,
+                p, y, Float.NaN, Float.NaN, 0, 0, o.gimbalDeviceId));
+        f.thenAccept(r -> lastLookResult = r == null ? -1 : r);
+        return f;
     }
 
     /** v into lo..hi; a NaN bound is no bound. */

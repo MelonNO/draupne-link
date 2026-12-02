@@ -1873,6 +1873,7 @@ public class ControlLink {
         TierPolicy.Link link = new TierPolicy.Link(msSinceLastPong(), telemetry.getPhoneTargetBitRate(),
                 de.droiddrone.pc.video.BitrateControl.STEPS_BPS[stepFor(config.getBitrateLimitMbps())], relayed, watched(),
                 v == null ? 0 : v.decodeLoad(), sharpAvailable(), v == null ? 0 : v.frameLossRatio());
+        tierPolicy.groundVehicle(isGroundVehicle()); // rover work (N): a rover goes weak on what is measured, not on the relay
         TierPolicy.Change change = tierPolicy.tick(now, videoMode(), link);
         if (change != null) {
             events.accept(tierMessage(change.to(), change.from(), change.why()));

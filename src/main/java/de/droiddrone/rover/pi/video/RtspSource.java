@@ -98,11 +98,39 @@ public final class RtspSource implements AutoCloseable {
     }
 
     RtspSource(Options opt, AnnexB.Sink sink, Runnable restarted, Starter starter) {
-        if (opt.url == null || opt.url.isBlank()) throw new IllegalArgumentException("no camera URL configured");
+        if (starter != null && (opt.url == null || opt.url.isBlank())) throw new IllegalArgumentException("no camera URL configured");
         this.opt = opt;
         this.sink = sink;
         this.restarted = restarted == null ? () -> {} : restarted;
         this.starter = starter;
+    }
+
+    /**
+     * A source whose pictures are handed in by {@link #offer} (the virtual rover's drawn camera): no ffmpeg, {@link #start}
+     * does nothing; the picture age, the rate, the taps and the sink as for the camera's own.
+     */
+    public static RtspSource external(AnnexB.Sink sink) {
+        Options o = new Options();
+        o.url = "";
+        return new RtspSource(o, sink, null, null);
+    }
+
+    /** A picture from outside ({@link #external}): as one ffmpeg gave. */
+    public void offer(AnnexB.AccessUnit au) {
+        if (starter != null || au == null) return;
+        pictures++;
+        if (au.keyFrame) keyFrames++;
+        countRate(au);
+        lastPictureNs = au.closedNs;
+        state = State.STREAMING;
+        sink.accessUnit(au);
+        for (Consumer<AnnexB.AccessUnit> l : listeners) {
+            try {
+                l.accept(au);
+            } catch (RuntimeException ignored) {
+                // its own problem
+            }
+        }
     }
 
     /**
@@ -151,7 +179,7 @@ public final class RtspSource implements AutoCloseable {
     }
 
     public synchronized void start() {
-        if (running) return;
+        if (running || starter == null) return; // an external source has no ffmpeg
         running = true;
         thread = new Thread(this::run, "rtspSource");
         thread.setDaemon(true);

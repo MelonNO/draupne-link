@@ -1,0 +1,699 @@
+package de.droiddrone.rover.pi.park;
+
+import de.droiddrone.common.MotionDetector;
+import de.droiddrone.common.OverwatchEvent;
+import de.droiddrone.common.OverwatchProtocol;
+import de.droiddrone.common.PacketIds;
+import de.droiddrone.rover.RoverParkWire;
+import de.droiddrone.rover.RoverWire;
+import de.droiddrone.rover.pi.PiPart;
+import de.droiddrone.rover.pi.health.CommandRunner;
+import de.droiddrone.rover.pi.video.AnnexB;
+import de.droiddrone.rover.pi.video.RtspSource;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
+
+/**
+ * OVERWATCH on the parked rover, as the phone's (DRAUPNE Flight pc.36 on) and with its packets (OverwatchProtocol),
+ * so the PC's OVERWATCH card and its clip store take a rover as they take a phone. The PC asks it with POWER_MODE mode
+ * 3 and its token (the phone's request; {@link ParkPart} hands it here); refused while the rover isn't known DISARMED,
+ * and it ends the moment the rover is armed. The camera's stream stays open; a few small grey pictures a second
+ * ({@link MotionFeed}) go through Common's MotionDetector; a detection that travels opens an event (OverwatchEvent's
+ * rules): the ALERT to the PC that asked (again every second until its ACK), the camera's own pictures recorded from
+ * {@link #PRE_ROLL_GOPS} key frames back (the pre-roll) until the event ends, made into an MP4 by ffmpeg (copied, not
+ * re-encoded) and handed to the PC in chunks when it asks, checked by its SHA-256. Check-ins (SLEEP_HELLO with
+ * HELLO_OVERWATCH) as a sleeping phone's; the PC's "wake" or CONNECT ends it.
+ *
+ * <p>HOLD: the camera stays where it is. SWEEP: it turns between the views the pilot saved (2 to 8,
+ * {@link RoverParkWire#DEFAULT_SWEEP_S} s each), the detection paused while it moves and settles. The views are kept
+ * in the state folder.
+ *
+ * <p>Not built (the phone has them): the live preview (CMD_PREVIEW) and the pre-roll JPEGs (CMD_PREROLL) - the card
+ * shows the alert and gets the clip. No battery floor here (the rover's battery is the pilot's to watch).
+ *
+ * <p>Threads: commands on its socket's thread; pictures on the motion feed's; the camera's pictures on the camera's;
+ * {@link #tick} on the Pi's state thread; the clip's file on a thread of its own. Never the stick thread.
+ */
+public final class Overwatch implements AutoCloseable {
+    /** The ZR10's widest view across the picture, degrees (the alert's bearing). */
+    public static final float HFOV_DEG = 70f;
+    /** After the camera moved to a view, the detection waits this long (the gimbal settles, the background learns). */
+    public static final long SETTLE_MS = 3000;
+    /** The pre-roll: the camera's pictures from this many key frames back (2 s apart on the ZR10: 2 to 4 s before). */
+    public static final int PRE_ROLL_GOPS = 2;
+    /** A clip ends here at the latest. */
+    public static final long CLIP_MAX_MS = 120_000;
+    static final String VIEWS_FILE = "overwatch-views";
+
+    /** What the core gives the overwatch beyond the PiPart host. */
+    public interface Env {
+        /** The pilot PC's link address now (where the request came from); null: none. */
+        InetSocketAddress pilot();
+
+        /** {lat, lon} degrees, or null. */
+        double[] position();
+
+        String name();
+
+        /** The camera's stream (its pictures are tapped while watching). */
+        RtspSource camera();
+
+        /** ffmpeg (the analysis pictures and the clip's MP4). */
+        String ffmpeg();
+    }
+
+    private final Env env;
+    private final ViewAim aim;
+    private final CommandRunner runner;
+    private final Consumer<AnnexB.AccessUnit> tap = this::fromCamera;
+    private PiPart.Host host;
+    private final Object lock = new Object();
+
+    // set by the pilot (under lock)
+    private int mode = RoverParkWire.OVERWATCH_HOLD;
+    private final List<double[]> views = new ArrayList<>();
+    private int sweepS = RoverParkWire.DEFAULT_SWEEP_S;
+    private int sensitivity = 2;
+
+    // a run (under lock)
+    private volatile boolean running;
+    private int token, checkMin;
+    private InetSocketAddress pc;
+    private DatagramSocket socket;
+    private MotionFeed feed;
+    private MotionDetector detector;
+    private final OverwatchEvent event = new OverwatchEvent();
+    private int view = -1;
+    private long viewSince, settleUntil, helloAt = Long.MIN_VALUE / 2;
+    private volatile int alerts;
+    private volatile long picturesSeen, lastPictureAt;
+
+    // the event
+    private OverwatchProtocol.Alert alert;
+    private boolean alertAcked;
+    private long alertSentAt;
+    private int endedEvent = -1, endedSends;
+    private long endedAtWall, endedSentAt;
+    private boolean endedAcked, endedClip;
+
+    // the camera's pictures: the pre-roll and the clip being recorded (under clipLock)
+    private final Object clipLock = new Object();
+    private final ArrayDeque<ArrayDeque<AnnexB.AccessUnit>> gops = new ArrayDeque<>();
+    private List<AnnexB.AccessUnit> recording;
+    private long recordingBytes, recordingStartWall;
+    private volatile boolean recordingFull;
+    private Clip waiting;
+    private long infoSentAt = Long.MIN_VALUE / 2;
+
+    record Clip(Path file, int event, long size, byte[] sha256, long durationMs, long startedAt, int width, int height) {}
+
+    public Overwatch(Env env, ViewAim aim, CommandRunner runner) {
+        this.env = env;
+        this.aim = aim == null ? ViewAim.NONE : aim;
+        this.runner = runner;
+    }
+
+    public void start(PiPart.Host host) {
+        this.host = host;
+        loadViews();
+    }
+
+    // ------------------------------------------------------------------ the pilot's settings (ROVER_SET)
+
+    public int set(int item, int value, long nowMs) {
+        synchronized (lock) {
+            switch (item) {
+                case RoverParkWire.SET_OVERWATCH -> {
+                    if (value == RoverParkWire.OVERWATCH_OFF) {
+                        if (running) stop("the pilot");
+                        return RoverWire.RESULT_DONE;
+                    }
+                    if (value != RoverParkWire.OVERWATCH_HOLD && value != RoverParkWire.OVERWATCH_SWEEP) return RoverWire.RESULT_BAD_VALUE;
+                    if (value == RoverParkWire.OVERWATCH_SWEEP && views.size() < RoverParkWire.MIN_SWEEP_VIEWS) return RoverWire.RESULT_REFUSED_MODE;
+                    mode = value;
+                    view = -1;
+                    return RoverWire.RESULT_DONE;
+                }
+                case RoverParkWire.SET_SAVE_VIEW -> {
+                    if (value < 0 || value >= RoverParkWire.MAX_VIEWS) return RoverWire.RESULT_BAD_VALUE;
+                    double[] now = aim.now();
+                    if (now == null) return RoverWire.RESULT_NO_FC;
+                    while (views.size() <= value) views.add(null);
+                    views.set(value, now.clone());
+                    views.removeIf(v -> v == null);
+                    saveViews();
+                    return RoverWire.RESULT_DONE;
+                }
+                case RoverParkWire.SET_CLEAR_VIEWS -> {
+                    views.clear();
+                    if (mode == RoverParkWire.OVERWATCH_SWEEP) mode = RoverParkWire.OVERWATCH_HOLD;
+                    saveViews();
+                    return RoverWire.RESULT_DONE;
+                }
+                case RoverParkWire.SET_SWEEP_SECONDS -> {
+                    if (value < 5 || value > 600) return RoverWire.RESULT_BAD_VALUE;
+                    sweepS = value;
+                    return RoverWire.RESULT_DONE;
+                }
+                case RoverParkWire.SET_DETECTION -> {
+                    if (value < 1 || value > 3) return RoverWire.RESULT_BAD_VALUE;
+                    sensitivity = value;
+                    if (detector != null) detector.setSensitivity(value);
+                    return RoverWire.RESULT_DONE;
+                }
+                default -> {
+                    return PiPart.NOT_MINE;
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ on and off
+
+    /**
+     * The PC's OVERWATCH request (POWER_MODE mode 3): its token, sensitivity, flags, check interval.
+     * @return false: refused (the rover isn't known DISARMED, or there is no camera)
+     */
+    public boolean begin(int tok, int sens, int fl, int intervalMin, long nowMs) {
+        boolean disarmed = host != null && host.fc() != null && host.fc().disarmedKnown();
+        if (!disarmed) {
+            log("OVERWATCH refused: the rover is not known DISARMED");
+            return false;
+        }
+        synchronized (lock) {
+            token = tok;
+            sensitivity = Math.max(1, Math.min(3, sens));
+            checkMin = intervalMin;
+            pc = env.pilot();
+            if (running) return true; // a repeat of the request
+            try {
+                socket = new DatagramSocket();
+                socket.setSendBufferSize(256 * 1024);
+                DatagramSocket s = socket;
+                Thread t = new Thread(() -> receive(s), "overwatchCmd");
+                t.setDaemon(true);
+                t.start();
+            } catch (IOException e) {
+                log("OVERWATCH: no socket: " + e.getMessage());
+                return false;
+            }
+            detector = new MotionDetector(sensitivity);
+            feed = new MotionFeed(env.ffmpeg(), cameraFps(), this::picture);
+            view = -1;
+            viewSince = nowMs;
+            settleUntil = nowMs + SETTLE_MS;
+            helloAt = Long.MIN_VALUE / 2;
+            running = true;
+        }
+        synchronized (clipLock) {
+            gops.clear();
+        }
+        env.camera().addPictureListener(tap);
+        log("OVERWATCH: watching (" + (mode == RoverParkWire.OVERWATCH_SWEEP ? "SWEEP " + views.size() + " views " + sweepS + " s" : "HOLD")
+                + ", sensitivity " + sensitivity + ")" + (pc == null ? ", no PC to call" : ""));
+        return true;
+    }
+
+    /** Ends it (the pilot, the PC's wake, armed): a running event's clip is finished and kept for the PC. */
+    public void stop(String why) {
+        MotionFeed f;
+        synchronized (lock) {
+            if (!running) return;
+            running = false;
+            if (event.isActive()) {
+                endEvent();
+                event.abandon();
+            }
+            f = feed;
+            feed = null;
+        }
+        env.camera().removePictureListener(tap);
+        if (f != null) f.close();
+        log("OVERWATCH: stopped (" + why + ")");
+    }
+
+    public boolean running() {
+        return running;
+    }
+
+    public int mode() {
+        synchronized (lock) {
+            return running ? mode : RoverParkWire.OVERWATCH_OFF;
+        }
+    }
+
+    public int view() {
+        synchronized (lock) {
+            return Math.max(0, view);
+        }
+    }
+
+    public int views() {
+        synchronized (lock) {
+            return views.size();
+        }
+    }
+
+    public int sweepS() {
+        synchronized (lock) {
+            return sweepS;
+        }
+    }
+
+    public int alerts() {
+        return alerts;
+    }
+
+    public long picturesSeen() {
+        return picturesSeen;
+    }
+
+    /** The views as saved, {yaw, pitch} each (tests, the log). */
+    public List<double[]> savedViews() {
+        synchronized (lock) {
+            return new ArrayList<>(views);
+        }
+    }
+
+    // ------------------------------------------------------------------ the tick (the Pi's state thread)
+
+    public void tick(long now) {
+        if (running && host != null && host.fc() != null && !host.fc().disarmedKnown()) stop("the rover is not known DISARMED");
+        synchronized (lock) {
+            if (running) {
+                // SWEEP: the next view when this one's time is over
+                if (mode == RoverParkWire.OVERWATCH_SWEEP && views.size() >= RoverParkWire.MIN_SWEEP_VIEWS
+                        && (view < 0 || now - viewSince >= sweepS * 1000L)) {
+                    view = (view + 1) % views.size();
+                    double[] v = views.get(view);
+                    aim.aim(v[0], v[1]);
+                    viewSince = now;
+                    settleUntil = now + SETTLE_MS;
+                    if (detector != null) detector.reset();
+                }
+                if (event.tick(now) == OverwatchEvent.Action.ENDED || recordingFull && event.isActive()) {
+                    if (recordingFull) event.abandon();
+                    endEvent();
+                }
+                if (event.isActive() && !event.isSilenced(now) && !alertAcked && now - alertSentAt >= OverwatchProtocol.ALERT_RESEND_MS) sendAlert(now);
+                // the check-in, as a sleeping phone's: every check interval (always listening: every minute)
+                long every = de.droiddrone.common.SleepCheck.checkInMinutes(checkMin) * 60_000L;
+                if (now - helloAt >= every) {
+                    helloAt = now;
+                    send(hello(now));
+                }
+            }
+            // after the watch too: the event's end until acknowledged, the clip's INFO until the PC has it
+            if (endedEvent >= 0 && !endedAcked && now - endedSentAt >= 1000 && endedSends < 120) {
+                endedSends++;
+                endedSentAt = now;
+                send(OverwatchProtocol.clipEnded(token, endedEvent, endedAtWall, endedClip));
+            }
+            Clip c;
+            synchronized (clipLock) {
+                c = waiting;
+            }
+            if (c != null && now - infoSentAt >= OverwatchProtocol.INFO_EVERY_MS) {
+                infoSentAt = now;
+                send(OverwatchProtocol.clipInfo(new OverwatchProtocol.ClipInfo(token, c.event, c.size, c.sha256, c.durationMs, c.startedAt,
+                        false, c.width, c.height, 1, c.startedAt)));
+            }
+        }
+    }
+
+    /** SLEEP_HELLO [0x6F][battery 255][charging 0][nextCheckMin][mV u16 0][owFlags][floorReason 0]. */
+    private byte[] hello(long now) {
+        int fl = OverwatchProtocol.HELLO_OVERWATCH | (event.isActive() ? OverwatchProtocol.HELLO_EVENT : 0) | OverwatchProtocol.HELLO_PICTURES
+                | (now - lastPictureAt < OverwatchProtocol.ANALYSING_MS ? OverwatchProtocol.HELLO_ANALYSING : 0);
+        return new byte[]{PacketIds.SLEEP_HELLO, (byte) 255, 0, (byte) Math.max(1, Math.min(255, checkMin)), 0, 0, (byte) fl, 0};
+    }
+
+    // ------------------------------------------------------------------ pictures and detections
+
+    /** An analysis picture (the motion feed's thread). */
+    private void picture(byte[] y, int w, int h, long t) {
+        MotionDetector d;
+        synchronized (lock) {
+            if (!running || detector == null) return;
+            picturesSeen++;
+            lastPictureAt = t;
+            if (t < settleUntil) {
+                detector.process(y, w, h, null, null, t); // the background learns while it settles
+                return;
+            }
+            d = detector;
+        }
+        MotionDetector.Result r = d.process(y, w, h, null, null, t);
+        if (r.settling || r.detections.isEmpty()) return;
+        onDetection(r.detections.get(0), r.night, t);
+    }
+
+    private void onDetection(MotionDetector.Detection b, boolean night, long now) {
+        synchronized (lock) {
+            if (!running) return;
+            OverwatchEvent.Action a = event.onDetection(now);
+            if (a == OverwatchEvent.Action.START) {
+                alert = makeAlert(b, night, System.currentTimeMillis());
+                alertAcked = false;
+                alerts++;
+                sendAlert(now);
+                startRecording();
+                log("OVERWATCH: MOTION - event " + event.event() + (pc == null ? "" : ", calling the PC"));
+            } else if (a == OverwatchEvent.Action.ALERT_AGAIN) {
+                alert = makeAlert(b, night, alert == null ? System.currentTimeMillis() : alert.startedAt);
+                alertAcked = false;
+                alerts++;
+                sendAlert(now);
+            }
+        }
+    }
+
+    private OverwatchProtocol.Alert makeAlert(MotionDetector.Detection b, boolean night, long startedAt) {
+        int fl = (b.light ? OverwatchProtocol.ALERT_LIGHT : 0) | (night ? OverwatchProtocol.ALERT_NIGHT : 0)
+                | (event.alertNo() > 0 ? OverwatchProtocol.ALERT_AGAIN : 0);
+        double[] p = env.position();
+        float angle = (b.centreX() - 0.5f) * HFOV_DEG;
+        return new OverwatchProtocol.Alert(token, event.event(), event.alertNo(), fl, startedAt, b.x, b.y, b.w, b.h, angle, HFOV_DEG,
+                p == null ? 0 : (int) Math.round(p[0] * 1e7), p == null ? 0 : (int) Math.round(p[1] * 1e7), p == null ? 65535 : 0, 255,
+                env.name() == null ? "" : env.name());
+    }
+
+    private void sendAlert(long now) {
+        alertSentAt = now;
+        if (alert != null) send(OverwatchProtocol.alert(alert));
+    }
+
+    // ------------------------------------------------------------------ the camera's pictures: pre-roll and clip
+
+    private void fromCamera(AnnexB.AccessUnit au) {
+        MotionFeed f = feed;
+        if (f != null) f.feed(au);
+        synchronized (clipLock) {
+            if (au.keyFrame || gops.isEmpty()) {
+                gops.addLast(new ArrayDeque<>());
+                while (gops.size() > PRE_ROLL_GOPS + 1) gops.pollFirst();
+            }
+            gops.peekLast().addLast(au);
+            if (recording != null) {
+                recording.add(au);
+                recordingBytes += au.data.length;
+                if (System.currentTimeMillis() - recordingStartWall > CLIP_MAX_MS || recordingBytes > 64L << 20) {
+                    recordingFull = true; // the tick ends the event (never the event's lock under this one)
+                }
+            }
+        }
+    }
+
+    /** Under lock: the clip from the pre-roll on. */
+    private void startRecording() {
+        synchronized (clipLock) {
+            List<AnnexB.AccessUnit> r = new ArrayList<>();
+            // from the oldest whole group of pictures kept (it starts at a key frame)
+            boolean first = true;
+            for (ArrayDeque<AnnexB.AccessUnit> g : gops) {
+                if (first && (g.isEmpty() || !g.peekFirst().keyFrame)) {
+                    first = false;
+                    continue;
+                }
+                first = false;
+                r.addAll(g);
+            }
+            recording = r;
+            recordingFull = false;
+            recordingBytes = 0;
+            for (AnnexB.AccessUnit a : r) recordingBytes += a.data.length;
+            recordingStartWall = System.currentTimeMillis();
+        }
+    }
+
+    /** Under lock: the event is over - ENDED to the PC, the clip made on a thread of its own. */
+    private void endEvent() {
+        List<AnnexB.AccessUnit> r;
+        long startedWall;
+        synchronized (clipLock) {
+            r = recording;
+            recording = null;
+            recordingFull = false;
+            startedWall = recordingStartWall;
+        }
+        int ev = event.event();
+        endedEvent = ev;
+        endedAtWall = System.currentTimeMillis();
+        endedAcked = false;
+        endedSends = 0;
+        endedSentAt = Long.MIN_VALUE / 2;
+        endedClip = r != null && !r.isEmpty();
+        if (!endedClip) return;
+        int fps = cameraFps();
+        long durationMs = r.size() * 1000L / fps;
+        Thread t = new Thread(() -> makeClip(r, ev, startedWall, durationMs, fps), "overwatchClip");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
+    /** The recorded pictures to an MP4 (copied by ffmpeg), its SHA-256: waiting for the PC. */
+    private void makeClip(List<AnnexB.AccessUnit> r, int ev, long startedWall, long durationMs, int fps) {
+        Path dir = clipDir();
+        Path raw = null, mp4 = null;
+        try {
+            Files.createDirectories(dir);
+            AnnexB.Codec codec = r.get(0).codec;
+            raw = Files.createTempFile(dir, "clip-", codec == AnnexB.Codec.H265 ? ".hevc" : ".h264");
+            try (OutputStream o = Files.newOutputStream(raw)) {
+                for (AnnexB.AccessUnit a : r) o.write(a.data);
+            }
+            mp4 = dir.resolve(String.format(Locale.ROOT, "event-%d-%d.mp4", ev, startedWall));
+            CommandRunner.Result res = runner.run(List.of(env.ffmpeg(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+                    "-f", codec == AnnexB.Codec.H265 ? "hevc" : "h264", "-framerate", String.valueOf(fps), "-i", raw.toString(),
+                    "-c", "copy", "-movflags", "+faststart", mp4.toString()), 60_000);
+            if (!res.ok() || !Files.exists(mp4)) throw new IOException("ffmpeg: " + res.out().trim());
+            byte[] sha = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(mp4));
+            int[] size = sizeOf(r);
+            Clip c = new Clip(mp4, ev, Files.size(mp4), sha, durationMs, startedWall, size[0], size[1]);
+            Clip old;
+            synchronized (clipLock) {
+                old = waiting;
+                waiting = c;
+                infoSentAt = Long.MIN_VALUE / 2;
+            }
+            if (old != null) Files.deleteIfExists(old.file);
+            log("OVERWATCH: clip of event " + ev + " ready (" + c.size / 1024 + " KB, " + durationMs / 1000 + " s)");
+        } catch (Exception e) {
+            log("OVERWATCH: no clip of event " + ev + ": " + e.getMessage());
+            send(OverwatchProtocol.clipNone(token, ev, "no clip: " + e.getMessage()));
+            try {
+                if (mp4 != null) Files.deleteIfExists(mp4);
+            } catch (IOException ignored) {
+                // left
+            }
+        } finally {
+            try {
+                if (raw != null) Files.deleteIfExists(raw);
+            } catch (IOException ignored) {
+                // left
+            }
+        }
+    }
+
+    private static int[] sizeOf(List<AnnexB.AccessUnit> r) {
+        for (AnnexB.AccessUnit a : r) {
+            if (!a.keyFrame) continue;
+            for (byte[] nal : nalsOf(a.data)) {
+                boolean sps = a.codec == AnnexB.Codec.H265 ? ((nal[0] >> 1) & 0x3F) == 33 : (nal[0] & 0x1F) == 7;
+                if (!sps) continue;
+                de.droiddrone.rover.pi.video.SpsInfo s = de.droiddrone.rover.pi.video.SpsInfo.parse(a.codec, nal);
+                if (s != null) return new int[]{s.width, s.height};
+            }
+        }
+        return new int[]{0, 0};
+    }
+
+    private static List<byte[]> nalsOf(byte[] au) {
+        List<byte[]> list = new ArrayList<>();
+        int start = -1;
+        for (int i = 0; i + 3 < au.length; i++) {
+            if (au[i] == 0 && au[i + 1] == 0 && au[i + 2] == 0 && au[i + 3] == 1) {
+                if (start >= 0 && i > start) list.add(java.util.Arrays.copyOfRange(au, start, i));
+                start = i + 4;
+                i += 3;
+            }
+        }
+        if (start >= 0 && start < au.length) list.add(java.util.Arrays.copyOfRange(au, start, au.length));
+        return list;
+    }
+
+    /** The camera's measured frame rate; 30 (the ZR10's) until it is known. */
+    private int cameraFps() {
+        int f = env.camera().fps();
+        return f > 0 ? f : 30;
+    }
+
+    private Path clipDir() {
+        Path s = host == null ? null : host.stateDir();
+        return (s == null ? Path.of(System.getProperty("java.io.tmpdir")) : s).resolve("overwatch-clips");
+    }
+
+    // ------------------------------------------------------------------ the PC's commands
+
+    private void receive(DatagramSocket s) {
+        byte[] buf = new byte[1500];
+        DatagramPacket p = new DatagramPacket(buf, buf.length);
+        while (!s.isClosed()) {
+            try {
+                p.setLength(buf.length);
+                s.receive(p);
+                if (p.getLength() >= 2 && buf[0] == PacketIds.SLEEP_ANSWER) {
+                    if (buf[1] != 0) stop("the PC wakes it");
+                    continue;
+                }
+                OverwatchProtocol.Command c = OverwatchProtocol.readCommand(p.getData(), p.getLength());
+                if (c == null || c.token != token || token == 0) continue;
+                onCommand(c);
+            } catch (IOException e) {
+                return;
+            } catch (RuntimeException e) {
+                log("OVERWATCH: " + e);
+            }
+        }
+    }
+
+    void onCommand(OverwatchProtocol.Command c) {
+        long now = System.nanoTime() / 1_000_000L;
+        switch (c.cmd) {
+            case OverwatchProtocol.CMD_ACK -> {
+                synchronized (lock) {
+                    if (c.event == event.event()) alertAcked = true;
+                }
+            }
+            case OverwatchProtocol.CMD_DISMISS -> {
+                synchronized (lock) {
+                    if (c.event == event.event()) event.dismiss(now);
+                }
+            }
+            case OverwatchProtocol.CMD_CONNECT -> stop("the PC connects");
+            case OverwatchProtocol.CMD_ENDED_ACK -> {
+                synchronized (lock) {
+                    if (c.event == endedEvent) endedAcked = true;
+                }
+            }
+            case OverwatchProtocol.CMD_CLIP_GET -> sendChunks(c);
+            case OverwatchProtocol.CMD_CLIP_DONE -> {
+                Clip w;
+                synchronized (clipLock) {
+                    w = waiting;
+                    if (w != null && w.event == c.event && c.offset == 1) waiting = null;
+                    else w = null;
+                }
+                if (w != null) {
+                    try {
+                        Files.deleteIfExists(w.file);
+                    } catch (IOException ignored) {
+                        // left
+                    }
+                    log("OVERWATCH: the PC has the clip of event " + c.event);
+                }
+            }
+            default -> {
+                // CMD_PREVIEW, CMD_PREROLL: not built here (no live preview, no pre-roll pictures); CMD_STATUS_ACK: no STATUS sent
+            }
+        }
+    }
+
+    private void sendChunks(OverwatchProtocol.Command c) {
+        Clip w;
+        synchronized (clipLock) {
+            w = waiting;
+            infoSentAt = System.nanoTime() / 1_000_000L; // the PC is fetching: the INFO waits
+        }
+        if (w == null || w.event != c.event) return;
+        try {
+            byte[] all = Files.readAllBytes(w.file);
+            long off = c.offset;
+            for (int i = 0; i < c.count && off < all.length; i++) {
+                int n = (int) Math.min(OverwatchProtocol.FRAGMENT, all.length - off);
+                send(OverwatchProtocol.clipChunk(token, w.event, off, all, (int) off, n));
+                off += n;
+            }
+        } catch (IOException e) {
+            log("OVERWATCH: clip read: " + e.getMessage());
+        }
+    }
+
+    // ------------------------------------------------------------------ sending, views, log
+
+    private void send(byte[] data) {
+        DatagramSocket s = socket;
+        InetSocketAddress to = pc;
+        if (s == null || to == null || data == null) return;
+        try {
+            s.send(new DatagramPacket(data, data.length, to));
+        } catch (IOException ignored) {
+            // again with the next resend
+        }
+    }
+
+    private void loadViews() {
+        Path f = host == null || host.stateDir() == null ? null : host.stateDir().resolve(VIEWS_FILE);
+        if (f == null || !Files.isReadable(f)) return;
+        try {
+            List<double[]> l = new ArrayList<>();
+            for (String line : Files.readAllLines(f, StandardCharsets.UTF_8)) {
+                String[] p = line.trim().split("\\s+");
+                if (p.length == 2) l.add(new double[]{Double.parseDouble(p[0]), Double.parseDouble(p[1])});
+            }
+            synchronized (lock) {
+                views.clear();
+                views.addAll(l.subList(0, Math.min(l.size(), RoverParkWire.MAX_VIEWS)));
+            }
+        } catch (IOException | RuntimeException e) {
+            log("OVERWATCH: the saved views could not be read: " + e.getMessage());
+        }
+    }
+
+    /** Under lock; the file off the caller's thread. */
+    private void saveViews() {
+        StringBuilder b = new StringBuilder();
+        for (double[] v : views) b.append(String.format(Locale.ROOT, "%.2f %.2f%n", v[0], v[1]));
+        String text = b.toString();
+        PiPart.Host h = host;
+        if (h == null || h.stateDir() == null) return;
+        h.slow(() -> {
+            try {
+                Files.createDirectories(h.stateDir());
+                Files.writeString(h.stateDir().resolve(VIEWS_FILE), text, StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                log("OVERWATCH: the views not kept: " + e.getMessage());
+            }
+        });
+    }
+
+    private void log(String line) {
+        PiPart.Host h = host;
+        if (h != null) h.log(line);
+    }
+
+    @Override
+    public void close() {
+        stop("the program ends");
+        DatagramSocket s;
+        synchronized (lock) {
+            s = socket;
+            socket = null;
+        }
+        if (s != null) s.close();
+    }
+}

@@ -1,0 +1,19 @@
+{
+  "success": true,
+  "data": [
+    {
+      "id": "1-1",
+      "primary": true,
+      "conntype": "LTE",
+      "data_conn_state": "Disconnected",
+      "data_conn_state_id": 0,
+      "operator": "N/A",
+      "rssi": "N/A",
+      "rsrp": "N/A",
+      "rsrq": "N/A",
+      "sinr": "N/A",
+      "txbytes": "N/A",
+      "rxbytes": "N/A"
+    }
+  ]
+}

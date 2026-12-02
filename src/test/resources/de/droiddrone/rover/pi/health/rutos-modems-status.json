@@ -1,0 +1,38 @@
+{
+  "success": true,
+  "data": [
+    {
+      "id": "2-1",
+      "name": "Secondary modem",
+      "offline": "1",
+      "builtin": false,
+      "primary": false
+    },
+    {
+      "id": "1-1",
+      "imei": "000000000000000",
+      "model": "RG501Q-EU",
+      "name": "Internal modem",
+      "builtin": true,
+      "primary": true,
+      "active_sim": 1,
+      "conntype": "5G-NSA",
+      "ntype": "5G-NSA",
+      "simstate": "Inserted",
+      "data_conn_state": "Connected",
+      "data_conn_state_id": 1,
+      "txbytes": 123456789,
+      "rxbytes": 2345678901,
+      "operator": "Example Net",
+      "provider": "N/A",
+      "rssi": -61,
+      "rsrp": -97,
+      "rsrq": -11,
+      "sinr": 8,
+      "rscp": "N/A",
+      "ecio": "N/A",
+      "temperature": 41,
+      "band": "LTE B20"
+    }
+  ]
+}

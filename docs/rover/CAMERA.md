@@ -125,8 +125,44 @@ FRAME_TIME (the PC's glass-to-glass figure) goes as the phone's when asked; the 
 the camera's own delay is measured on the rover and set (`PiVideoSender.setCameraDelayMs`), until then the PC shows no figure.
 
 What a passed-through stream can't do: a key frame can't be forced (KEY_FRAME_REQUEST resends the parameter sets and
-the PC waits for the camera's next key frame, up to 2 s), the PC's bitrate requests are ignored, and the PC's "H.264
-please" in bad coverage mode is ignored. Set the camera's own bitrate for the link.
+the PC waits for the camera's next key frame, up to 2 s), and in the normal tier the PC's bitrate requests are ignored.
+In bad coverage mode and the survival tier the Pi re-encodes (next section).
+
+## The weak link: the small stream (round 2, `VideoAsk`, `Transcoder`, `PiVideo`)
+
+The Pi reads the PC's tiers from the packets the PC sends a phone: the Config's size, VIDEO_PROFILE's weak bits (0 and
+1, set only in bad coverage mode and the survival tier) and SET_BITRATE. Weak: a small H.264 stream (640x360 up to
+1 Mbit/s; survival 480x270, 15 fps, up to 250 kbit/s; the PC's bitrate steps followed, a restart at most every 5 s).
+For a rover the PC's AUTO goes weak only on what it measures (stalls, lost or damaged frames), never on Tailscale's
+relay alone (TierPolicy, ground vehicles). A switch is made before it is broken: the camera's stream goes on until the
+small one's first key frame (it starts at the camera's next key frame: up to 2 s), and back at the camera's next key
+frame. MEASURED end to end on this PC (WeakLinkSwitchTest, five runs): longest gap between pictures shown 77-94 ms.
+
+The command (the Pi; `<w>x<h>`, `<k>` from the tier):
+
+    ffmpeg -hide_banner -nostdin -loglevel error -threads 1 -flags low_delay -probesize 32 -analyzeduration 1
+      -f hevc -framerate 30 -i pipe:0 -map 0:v:0 -an -sn -dn -vf scale=<w>:<h>:flags=fast_bilinear -fps_mode passthrough
+      -pix_fmt yuv420p -c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline -b:v <k>k -maxrate <k>k
+      -bufsize <k/2>k -g 30 -keyint_min 30 -sc_threshold 0 -bf 0 -threads 2 -x264-params repeat-headers=1
+      -flush_packets 1 -f h264 pipe:1
+
+Found while measuring: `-fflags nobuffer` loses pictures of a piped raw stream in ffmpeg 7.1 (H.264: half of them) -
+not used here; `-analyzeduration 0` means ffmpeg's default (5 s), so 1; each picture is followed by an access unit
+delimiter so ffmpeg's parser knows it is whole at once (without it: one frame interval more, measured 49 ms vs 16 ms).
+
+What the re-encode adds, MEASURED on the bench PC (i7-14700KF, the bundled ffmpeg's libopenh264 as the encoder; the Pi
+has libx264), the camera's H.265 1280x720 30 fps 1.5 Mbit/s (a synthetic stand-in made on the PC's GPU) to 640x360 H.264
+1 Mbit/s, fed at the camera's pace: delay avg 15.6 ms, max 37 ms (picture into the pipe to the small picture closed);
+CPU (ffmpeg -benchmark, one thread, 900 pictures): H.265 decode 1.32 ms, scale 0.16 ms, encode 0.95 ms a picture -
+about 7 % of one core at 30 fps.
+
+A Pi 5 (Cortex-A76, 2.4 GHz) is about 3.5 to 5 times slower a core at this work: EXPECTED, not measured, about
+8-12 ms of CPU a picture, i.e. 25-35 % of one of its four cores, and 25-40 ms added delay. The H.265 decode is most of
+it; the Pi 5's hardware H.265 decoder (ffmpeg `-hwaccel drm` on Raspberry Pi OS) could take that part (not tried).
+Measure on the Pi: `Transcoder.delayMsAvg()` and `cpuShare()` are in the log line of a switch.
+
+The observer tiles (other PCs' OBSERVE, as a phone gives them) are the same re-encode at the grid's 640x360 15 fps
+1 Mbit/s, only while no pilot is connected; delay about 50 ms there (half the pictures kept).
 
 Still to check on the rover: ffmpeg against the real camera on the Pi (the delay it adds, and that `dump_extra` and
 `-f rawvideo` behave there as on this PC's ffmpeg 7.1); the idle guess on the Pi (`RtspSource.wrongCuts()` must stay 0).
