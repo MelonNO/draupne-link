@@ -81,7 +81,7 @@ class RoverHandLimitTest {
             assertTrue(th >= 1500, "never below neutral");
             last = th;
         }
-        assertTrue(last < 1800 && last > 1500, "eased off in 1 s: " + last);
+        assertTrue(last < 1800 && last >= 1500, "eased off in 1 s (a sudden rise is judged ahead: down to neutral): " + last);
         assertTrue(sticks.governing());
         // never more than the pilot asks: a smaller stick stays smaller
         int small = throttle(t + 1100, 1600);

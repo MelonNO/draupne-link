@@ -361,10 +361,17 @@ public final class RoverSticks {
      * touches reverse. No GPS, no limit, not MANUAL: gain 1, off. No delay: the frame is built and sent as before, its
      * throttle multiplied.
      */
-    static final double GOV_DOWN = 1.2, GOV_UP = 0.8, GOV_BAND = 0.25;
+    static final double GOV_DOWN = 1.2, GOV_UP = 0.5, GOV_BAND = 0.25;
+    /** The speed is judged this far ahead by its rise (SITL: 0 to 7.5 m/s in 1.8 s at full throttle - too late without). */
+    static final double GOV_LEAD_S = 0.7;
+    /** At most this much gain off a second: smooth (full to none in 0.4 s at the fastest). */
+    static final double GOV_MAX_DOWN = 2.5;
     private double govGain = 1;
     private long govAt;
     private boolean governing;
+    /** The last speed sample seen (VFR_HUD, 5 a second), when, and the rise from sample to sample (m/s per s, smoothed). */
+    private double govLastV = Double.NaN, govRise;
+    private long govLastVAt;
 
     private int governed(int throttle, boolean manual, long now) {
         double dt = govAt == 0 ? 0 : Math.min(0.2, (now - govAt) / 1000.0);
@@ -374,10 +381,24 @@ public final class RoverSticks {
         if (!manual || hand <= 0 || Double.isNaN(v) || !gpsOk.getAsBoolean()) {
             govGain = 1;
             governing = false;
+            govLastV = Double.NaN;
+            govRise = 0;
             return throttle;
         }
         double lim = hand / 36.0;
-        if (v > lim) govGain = Math.max(0, govGain - dt * GOV_DOWN * Math.max(0.25, v - lim));
+        if (Double.isNaN(govLastV) || v != govLastV) { // a new sample: its rise
+            if (!Double.isNaN(govLastV) && now > govLastVAt) {
+                double r = Math.max(-10, Math.min(10, (v - govLastV) * 1000.0 / (now - govLastVAt)));
+                govRise = 0.5 * govRise + 0.5 * r;
+            }
+            govLastV = v;
+            govLastVAt = now;
+        } else if (now - govLastVAt >= 400) { // the same speed for two samples and more: no rise
+            govRise = 0;
+            govLastVAt = now;
+        }
+        double ahead = v + Math.max(0, govRise) * GOV_LEAD_S;
+        if (ahead > lim) govGain = Math.max(0, govGain - dt * Math.min(GOV_MAX_DOWN, GOV_DOWN * Math.max(0.25, ahead - lim)));
         else if (v < lim - GOV_BAND) govGain = Math.min(1, govGain + dt * GOV_UP);
         governing = govGain < 0.999;
         if (throttle <= RoverRules.NEUTRAL_US) return throttle; // reverse and neutral: the pilot's
