@@ -13,8 +13,6 @@ import de.droiddrone.rover.pi.video.RtspSource;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -44,7 +42,11 @@ import java.util.function.Consumer;
  * <p>Not built (the phone has them): the live preview (CMD_PREVIEW) and the pre-roll JPEGs (CMD_PREROLL) - the card
  * shows the alert and gets the clip. No battery floor here (the rover's battery is the pilot's to watch).
  *
- * <p>Threads: commands on its socket's thread; pictures on the motion feed's; the camera's pictures on the camera's;
+ * <p>No socket of its own: its packets leave from the Pi's link port (PiLink.sendTo) and the PC's answers come back
+ * there - PiLink hands them to {@link #onPacket}, past its Tailscale-only filter, and only the PC that asked for the
+ * watch is listened to.
+ *
+ * <p>Threads: the PC's commands on a worker of its own (never the link's receive thread); pictures on the motion feed's; the camera's pictures on the camera's;
  * {@link #tick} on the Pi's state thread; the clip's file on a thread of its own. Never the stick thread.
  */
 public final class Overwatch implements AutoCloseable {
@@ -73,6 +75,9 @@ public final class Overwatch implements AutoCloseable {
 
         /** ffmpeg (the analysis pictures and the clip's MP4). */
         String ffmpeg();
+
+        /** A packet from the Pi's link port (PiLink.sendTo: its Tailscale address, the PC's answers come back there). */
+        boolean sendTo(InetSocketAddress to, byte[] packet);
     }
 
     private final Env env;
@@ -91,8 +96,8 @@ public final class Overwatch implements AutoCloseable {
     // a run (under lock)
     private volatile boolean running;
     private int token, checkMin;
-    private InetSocketAddress pc;
-    private DatagramSocket socket;
+    /** The PC that asked for the watch: the only one whose answers are taken (its address; PiLink's Tailscale filter before). */
+    private volatile InetSocketAddress pc;
     private MotionFeed feed;
     private MotionDetector detector;
     private final OverwatchEvent event = new OverwatchEvent();
@@ -199,17 +204,6 @@ public final class Overwatch implements AutoCloseable {
             checkMin = intervalMin;
             pc = env.pilot();
             if (running) return true; // a repeat of the request
-            try {
-                socket = new DatagramSocket();
-                socket.setSendBufferSize(256 * 1024);
-                DatagramSocket s = socket;
-                Thread t = new Thread(() -> receive(s), "overwatchCmd");
-                t.setDaemon(true);
-                t.start();
-            } catch (IOException e) {
-                log("OVERWATCH: no socket: " + e.getMessage());
-                return false;
-            }
             detector = new MotionDetector(sensitivity);
             feed = new MotionFeed(env.ffmpeg(), cameraFps(), this::picture);
             view = -1;
@@ -549,26 +543,40 @@ public final class Overwatch implements AutoCloseable {
 
     // ------------------------------------------------------------------ the PC's commands
 
-    private void receive(DatagramSocket s) {
-        byte[] buf = new byte[1500];
-        DatagramPacket p = new DatagramPacket(buf, buf.length);
-        while (!s.isClosed()) {
-            try {
-                p.setLength(buf.length);
-                s.receive(p);
-                if (p.getLength() >= 2 && buf[0] == PacketIds.SLEEP_ANSWER) {
-                    if (buf[1] != 0) stop("the PC wakes it");
-                    continue;
-                }
-                OverwatchProtocol.Command c = OverwatchProtocol.readCommand(p.getData(), p.getLength());
-                if (c == null || c.token != token || token == 0) continue;
-                onCommand(c);
-            } catch (IOException e) {
-                return;
-            } catch (RuntimeException e) {
-                log("OVERWATCH: " + e);
-            }
+    /**
+     * A packet that came to the Pi's link port from outside the pilot's session (PiLink: Tailscale peers only):
+     * COMMAND and SLEEP_ANSWER are taken only from the PC that asked for the watch (its address - a tailnet address
+     * can't be borrowed), COMMAND with its token too. Anyone else's: dropped.
+     * @return true: an overwatch packet (taken or dropped), false: not this part's
+     */
+    public boolean onPacket(byte[] d, int len, InetSocketAddress from) {
+        if (d == null || len < 1 || (d[0] != OverwatchProtocol.COMMAND && d[0] != PacketIds.SLEEP_ANSWER)) return false;
+        InetSocketAddress owner = pc;
+        if (owner == null || from == null || !owner.getAddress().equals(from.getAddress())) return true; // a stranger's
+        if (d[0] == PacketIds.SLEEP_ANSWER) {
+            if (len >= 2 && d[1] != 0 && running) work(() -> stop("the PC wakes it"));
+            return true;
         }
+        OverwatchProtocol.Command c = OverwatchProtocol.readCommand(d, len);
+        if (c != null && c.token == token && token != 0) work(() -> onCommand(c));
+        return true;
+    }
+
+    /**
+     * The PC's commands are done here, never on the link's receive thread (it carries the stick frames too): one at a
+     * time, in order; at most {@link #MAX_WORK_WAITING} wait (a flood of CLIP_GETs is dropped, the PC asks again).
+     */
+    private final java.util.concurrent.ThreadPoolExecutor worker = new java.util.concurrent.ThreadPoolExecutor(1, 1, 0,
+            java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(MAX_WORK_WAITING), r -> {
+        Thread t = new Thread(r, "overwatchWork");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    }, new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+    static final int MAX_WORK_WAITING = 16;
+
+    private void work(Runnable r) {
+        worker.execute(r);
     }
 
     void onCommand(OverwatchProtocol.Command c) {
@@ -620,12 +628,16 @@ public final class Overwatch implements AutoCloseable {
             infoSentAt = System.nanoTime() / 1_000_000L; // the PC is fetching: the INFO waits
         }
         if (w == null || w.event != c.event) return;
-        try {
-            byte[] all = Files.readAllBytes(w.file);
-            long off = c.offset;
-            for (int i = 0; i < c.count && off < all.length; i++) {
-                int n = (int) Math.min(OverwatchProtocol.FRAGMENT, all.length - off);
-                send(OverwatchProtocol.clipChunk(token, w.event, off, all, (int) off, n));
+        try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(w.file.toFile(), "r")) {
+            long size = f.length();
+            long off = Math.max(0, c.offset);
+            int count = Math.max(0, Math.min(64, c.count)); // the PC asks 32 at a time
+            byte[] buf = new byte[OverwatchProtocol.FRAGMENT];
+            for (int i = 0; i < count && off < size; i++) {
+                int n = (int) Math.min(OverwatchProtocol.FRAGMENT, size - off);
+                f.seek(off);
+                f.readFully(buf, 0, n);
+                send(OverwatchProtocol.clipChunk(token, w.event, off, buf, 0, n));
                 off += n;
             }
         } catch (IOException e) {
@@ -636,14 +648,9 @@ public final class Overwatch implements AutoCloseable {
     // ------------------------------------------------------------------ sending, views, log
 
     private void send(byte[] data) {
-        DatagramSocket s = socket;
         InetSocketAddress to = pc;
-        if (s == null || to == null || data == null) return;
-        try {
-            s.send(new DatagramPacket(data, data.length, to));
-        } catch (IOException ignored) {
-            // again with the next resend
-        }
+        if (to == null || data == null) return;
+        env.sendTo(to, data); // lost: again with the next resend
     }
 
     private void loadViews() {
@@ -689,11 +696,6 @@ public final class Overwatch implements AutoCloseable {
     @Override
     public void close() {
         stop("the program ends");
-        DatagramSocket s;
-        synchronized (lock) {
-            s = socket;
-            socket = null;
-        }
-        if (s != null) s.close();
+        worker.shutdownNow();
     }
 }

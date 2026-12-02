@@ -104,7 +104,8 @@ public final class SwitchScript {
      */
     public static Result install(MavSession fc, MavFtp ftp, Plan p, Path savedDir, Consumer<String> log, long readyMs)
             throws InterruptedException {
-        if (fc.armed()) return new Result(RoverSetupWriter.ARMED, List.of(), false);
+        String refused = RoverSetupWriter.refusal(fc); // armed, or not an ArduRover (review R4: a drone's board on the cable)
+        if (refused != null) return new Result(refused, List.of(), false);
         List<Path> saved = new ArrayList<>();
         try {
             for (String a : p.setAside()) {

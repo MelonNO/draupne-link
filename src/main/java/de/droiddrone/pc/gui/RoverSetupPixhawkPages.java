@@ -48,6 +48,15 @@ final class RoverSetupPixhawkPages {
         });
     }
 
+    /** Said on the page and asked before anything that starts the switch script (review R4): it starts with all off. */
+    static final String SWITCHES_MOVE = "The diffs and gear will move to OFF (the switch script starts with all off).";
+
+    /** "The diffs and gear will move to OFF" asked: true only on the owner's OK. No wheel turns, but they are moving parts. */
+    static boolean switchesMayMove(JComponent near) {
+        return Dialogs.confirm(near, SWITCHES_MOVE + "\nHands away from the diffs and the gearbox.", "Diffs and gear",
+                javax.swing.JOptionPane.OK_CANCEL_OPTION) == javax.swing.JOptionPane.OK_OPTION;
+    }
+
     // ------------------------------------------------------------------ 6. SETTINGS
 
     static final class SettingsPage extends WizardDialog.Page {
@@ -80,7 +89,7 @@ final class RoverSetupPixhawkPages {
         @Override
         String hint() {
             return "Its id in the fleet, the battery, the gimbal's port, the self-driving speed. The plan shows every change; "
-                    + "CONFIRM saves a backup, writes and reads back each one. Then RESTART PIXHAWK.";
+                    + "CONFIRM saves a backup, writes and reads back each one. Then RESTART PIXHAWK: the diffs and gear move to OFF.";
         }
 
         @Override
@@ -203,6 +212,10 @@ final class RoverSetupPixhawkPages {
 
         private void restart() {
             if (restarting || writing || state.fc() == null) return;
+            if (!switchesMayMove(plan)) { // a restart starts the switch script again
+                RoverSetupPages.append(plan, "Restart: not done.");
+                return;
+            }
             restarting = true;
             restart.setEnabled(false);
             confirm.setEnabled(false);
@@ -253,7 +266,7 @@ final class RoverSetupPixhawkPages {
         @Override
         String hint() {
             return "The script on the Pixhawk's SD card that moves the diffs and the gear. CONFIRM writes it and reads it back; "
-                    + "another script driving them is saved on this PC and taken off the card.";
+                    + "another script driving them is saved on this PC and taken off the card. When it starts, the diffs and gear move to OFF.";
         }
 
         @Override
@@ -295,6 +308,7 @@ final class RoverSetupPixhawkPages {
                     return;
                 }
                 for (String l : p.lines()) RoverSetupPages.append(out, l);
+                RoverSetupPages.append(out, SWITCHES_MOVE);
                 if (!scriptingOn()) RoverSetupPages.append(out, "BLOCKED: scripting is off - SETTINGS (SCR_ENABLE 1), then RESTART PIXHAWK.");
                 confirm.setEnabled(scriptingOn() && !p.done());
                 if (p.done() && scriptingOn() && !state.restartOwed) running = true;
@@ -311,6 +325,10 @@ final class RoverSetupPixhawkPages {
             MavSession fc = state.fc();
             SwitchScript.Plan p = plan;
             if (fc == null || p == null || busy) return;
+            if (!switchesMayMove(out)) {
+                RoverSetupPages.append(out, "Not written.");
+                return;
+            }
             busy = true;
             confirm.setEnabled(false);
             RoverSetupPages.append(out, "--- writing");
@@ -337,6 +355,10 @@ final class RoverSetupPixhawkPages {
 
         private void restart() {
             if (busy || state.fc() == null) return;
+            if (!switchesMayMove(out)) {
+                RoverSetupPages.append(out, "Restart: not done.");
+                return;
+            }
             busy = true;
             restart.setEnabled(false);
             RoverSetupPages.append(out, "Restarting ...");

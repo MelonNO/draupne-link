@@ -1,9 +1,8 @@
 package de.droiddrone.rover.pi.park;
 
 /**
- * Where the camera looks, for the overwatch's views (builder L's GimbalControl through an adapter: its yaw and pitch as
- * read, and an absolute aim it does not have yet - see the report). Angles against the rover's nose, degrees, + = right
- * / up.
+ * Where the camera looks, for the overwatch's views (builder L's GimbalControl through an adapter, ParkJoin.views: its
+ * yaw and pitch as read, its lookAt). Angles against the rover's nose, degrees, + = right / up.
  */
 public interface ViewAim {
     /** The camera's direction now, or null when not known. */

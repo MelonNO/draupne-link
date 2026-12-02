@@ -659,6 +659,18 @@ public final class DriveInput {
     private boolean radioArmSeenOff, radioArmWas;
     private int radioSpeedWas = -2;
 
+    /**
+     * Review R4-1: every radio control must be seen in its SAFE state again before it can do anything - after a learning
+     * in CONTROLS, a SAVE (another assignment), the radio's (re)appearance, a connect: the ARM switch must read off before
+     * a flip on arms (a switch found on is no flip), the MANUAL / SPEED switch's position is only noted (never an edge).
+     * The throttle's "seen at the centre" is RadioMapper's (lost()).
+     */
+    public void radioReset() {
+        radioArmSeenOff = false;
+        radioArmWas = false;
+        radioSpeedWas = -2;
+    }
+
     /** The words for "not trusted yet": the pad's triggers, the radio's throttle. */
     private String firstWords() {
         return "Radio".equals(source) ? RADIO_THROTTLE_FIRST : TRIGGERS_FIRST;
@@ -712,7 +724,10 @@ public final class DriveInput {
         boolean on = r.armSwitch();
         if (!on) {
             radioArmSeenOff = true;
-            if (radioArmWas && armOn) disarm(source); // flipped off: DISARM (the ARM channel low and SET_DISARM)
+            // R4-2: OFF is a level - "not armed by this radio": a radio back from a USB loss with its switch off disarms
+            // what it armed. R4-3: and the switch turned off always asks SET_DISARM (as the pad's View held and the
+            // screen's DISARM do), also for a rover found armed that this PC never armed
+            if (radioArmWas || armOn) disarm(source);
             radioArmWas = false;
             return;
         }
@@ -762,6 +777,12 @@ public final class DriveInput {
         if (sw < 0 || was == -2 || sw == was) return; // none, its first look, or no flip
         RoverWire.State s = freshState(now);
         if (s == null || !s.has(RoverWire.FLAG_ARMED)) return; // disarmed: the switch only says what GO will be
+        // R4-2/3: the switch GOes only a rover this radio has armed and still holds armed (its ARM switch on)
+        if (!armOn || !r.armSwitch()) {
+            note(RoverRules.modeName(sw == RadioMapper.Reading.SPEED ? RoverRules.MODE_ACRO : RoverRules.MODE_MANUAL)
+                    + ": arm it with the radio first");
+            return;
+        }
         askDriveMode(sw == RadioMapper.Reading.SPEED ? RoverRules.MODE_ACRO : RoverRules.MODE_MANUAL, source, true);
     }
 

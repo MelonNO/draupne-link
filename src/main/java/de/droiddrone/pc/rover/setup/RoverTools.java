@@ -43,8 +43,30 @@ public final class RoverTools {
         this.fc = fc;
     }
 
+    /** The page that owns these tools was left: nothing starts any more (review R4). */
+    private boolean closed;
+    public static final String LEFT = "page left: not sent";
+
     private void bench() throws IOException {
+        synchronized (this) {
+            if (closed) throw new IOException(LEFT);
+        }
         if (fc.armed()) throw new IOException("armed, or not known: only disarmed, wheels off the ground");
+    }
+
+    /**
+     * The page is left: no command starts from now on (one asked a moment ago and still waiting for its turn is
+     * refused), the neutral sticks end, the outputs are no longer followed. A press already under way ends its frames
+     * (cut short, its channel would stay high).
+     */
+    public synchronized void close() {
+        closed = true;
+        stopNeutral();
+        stopWatching();
+    }
+
+    public synchronized boolean closed() {
+        return closed;
     }
 
     // ------------------------------------------------------------------ outputs read back
@@ -175,6 +197,7 @@ public final class RoverTools {
      */
     public synchronized void holdNeutral(Map<String, Float> params) throws IOException {
         bench();
+        if (closed) throw new IOException(LEFT);
         Float roll = params == null ? null : params.get("RCMAP_ROLL"), thr = params == null ? null : params.get("RCMAP_THROTTLE");
         if (roll == null || thr == null || Math.round(roll) != RoverPlan.RC_STEERING || Math.round(thr) != RoverPlan.RC_THROTTLE) {
             throw new IOException("SETTINGS first: steering on channel 1, throttle on 2 (and RESTART PIXHAWK)");
@@ -185,7 +208,7 @@ public final class RoverTools {
             while (neutral) {
                 try {
                     synchronized (sendLock) {
-                        if (neutral) overrides(0, lightsUs);
+                        if (neutral && !closed()) overrides(0, lightsUs);
                     }
                     Thread.sleep(100);
                 } catch (InterruptedException e) {

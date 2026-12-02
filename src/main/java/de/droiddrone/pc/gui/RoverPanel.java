@@ -85,7 +85,7 @@ final class RoverPanel extends JPanel {
         RoverDriving d = driving;
         if (d != null) d.drive().sets().request(item, value, d.drive().now());
     });
-    /** Builder N's health line (Pi, 4G, video), small; PI UNDER-VOLTAGE and a missing 4G in the warning colour. */
+    /** Builder N's health line (Pi, mobile network, video), small; PI UNDER-VOLTAGE and a missing network in the warning colour. */
     private final JLabel health = Theme.label(" ", Theme.font(Font.PLAIN, 11f), Theme.MUTED);
     private final JPanel healthRow = row();
     /** Every key event of the app passes here first: while KEYS is on, the driving keys of this window are the rover's. */
@@ -126,7 +126,7 @@ final class RoverPanel extends JPanel {
         add(third);
         healthRow.setAlignmentX(LEFT_ALIGNMENT);
         healthRow.add(health);
-        health.setToolTipText("The rover's Pi, its 4G and its video (warnings only)");
+        health.setToolTipText("The rover's Pi, its mobile network and its video (warnings only)");
         add(healthRow);
         parkBar.setAlignmentX(LEFT_ALIGNMENT);
         parkBar.setVisible(false);
@@ -395,12 +395,30 @@ final class RoverPanel extends JPanel {
             refresh();
             return;
         }
-        if (controls != null && controls.isDisplayable()) {
-            controls.toFront();
-            return;
-        }
+        RoverControlsDialog c = dialogFor(d);
+        if (c.isVisible()) c.toFront();
+        else c.setVisible(true);
+    }
+
+    /**
+     * R4-6: CONTROLS of this connection - the open one if it is this connection's, else a new one (an old connection's is
+     * closed first: it would save into the old connection's copy of the settings). Not shown here.
+     */
+    RoverControlsDialog dialogFor(RoverDriving d) {
+        if (controls != null && controls.isDisplayable() && controls.driving() == d) return controls;
+        closeControls();
         controls = new RoverControlsDialog(javax.swing.SwingUtilities.getWindowAncestor(this), d);
-        controls.setVisible(true);
+        return controls;
+    }
+
+    /** R4-6: CONTROLS closed (a connection's end, another connection); its learning ends with it. */
+    void closeControls() {
+        RoverControlsDialog c = controls;
+        controls = null;
+        if (c != null) {
+            c.dispose();
+            c.driving().learning(false);
+        }
     }
 
     /** Let go of every key (in doubt). */
@@ -444,6 +462,17 @@ final class RoverPanel extends JPanel {
      * @return true when the event is the rover's (nothing else gets it)
      */
     static boolean handleKey(KeyDrive k, int id, int code, int modifiersEx, char ch, boolean typing, long now) {
+        boolean space = code == java.awt.event.KeyEvent.VK_SPACE || id == java.awt.event.KeyEvent.KEY_TYPED && ch == ' ';
+        if (space) {
+            // R4-9: Space is STOP whenever KEYS is on and this window has the focus - also in a text field, with Ctrl or Alt
+            if (id == java.awt.event.KeyEvent.KEY_PRESSED) {
+                if (typing) k.clear("typing in a field");
+                k.press(java.awt.event.KeyEvent.VK_SPACE, now);
+            } else if (id == java.awt.event.KeyEvent.KEY_RELEASED) {
+                k.release(java.awt.event.KeyEvent.VK_SPACE);
+            }
+            return true; // never a space in a field, never a focused button pressed
+        }
         switch (id) {
             case java.awt.event.KeyEvent.KEY_PRESSED -> {
                 if (typing) {
@@ -477,6 +506,11 @@ final class RoverPanel extends JPanel {
     /** Each tick of the window: this connection's rover (null: none); shown only for a ground vehicle. */
     void follow(RoverDriving d) {
         if (d != driving && driving != null) driving.keys().on(false, driving.drive().now()); // a new connection: KEYS off
+        if (controls != null && controls.driving() != d) closeControls(); // R4-6: never outlives its connection
+        if (d != null && d != driving) {
+            java.util.function.Consumer<String> log = line -> d.port().event(line);
+            d.keys().realState(de.droiddrone.pc.rover.KeyState.system(log), log); // the keyboard's real state (Windows)
+        }
         driving = d;
         if (d != settingsFor) {
             settingsFor = d;
@@ -592,8 +626,9 @@ final class RoverPanel extends JPanel {
             handText.setText("HAND -");
             autoText.setText("SELF -");
         }
+        if (st != null) st.service(); // R4-8: an OFF asked again until the rover takes it
         boolean on = DriveSettings.driveBackOn(d);
-        boolean asking = in.sets().pending(RoverDriveWire.SET_LINKLOSS_WAIT);
+        boolean asking = in.sets().pending(RoverDriveWire.SET_LINKLOSS_WAIT) || st != null && st.offWanted();
         boolean confirm = st != null && st.confirming();
         driveBack.setEnabled(known);
         String words = !known ? "DRIVE BACK: -" : confirm ? "PRESS AGAIN: ON"
@@ -618,12 +653,12 @@ final class RoverPanel extends JPanel {
     }
 
     /**
-     * A segment of the health line said in the warning colour: PI UNDER-VOLTAGE, the 4G down or refused, and RoverHealth's
-     * other capitals (what is wrong); not "4G ?" (not read yet).
+     * A segment of the health line said in the warning colour: PI UNDER-VOLTAGE, the mobile network down or refused, and RoverHealth's
+     * other capitals (what is wrong); not a "?" (not read yet).
      */
     static boolean healthWarns(String segment) {
-        return segment.contains("UNDER-VOLTAGE") || segment.startsWith("4G DOWN") || segment.startsWith("4G LOGIN")
-                || !segment.contains("?") && segment.chars().anyMatch(Character::isLetter)
+        // RoverHealth says what is wrong in capitals (PI UNDER-VOLTAGE, the network down or its login refused, ...)
+        return segment.contains("UNDER-VOLTAGE") || !segment.contains("?") && segment.chars().anyMatch(Character::isLetter)
                 && segment.equals(segment.toUpperCase(java.util.Locale.ROOT));
     }
 

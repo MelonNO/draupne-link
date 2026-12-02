@@ -146,7 +146,10 @@ public final class Transcoder implements AutoCloseable {
     public void feed(AnnexB.AccessUnit au) {
         if (!running || au.codec != inputCodec) return;
         if (needKey) {
-            if (!au.keyFrame) return;
+            if (!au.keyFrame) {
+                if (started) droppedIn++; // skipped up to the next key frame after an overflow
+                return;
+            }
             if (!started) {
                 started = true;
                 if (!launch()) return;
@@ -191,6 +194,7 @@ public final class Transcoder implements AutoCloseable {
         return keyOut;
     }
 
+    /** Camera pictures not given to ffmpeg: behind a full queue, and those skipped up to the next key frame after it. */
     public long droppedIn() {
         return droppedIn;
     }

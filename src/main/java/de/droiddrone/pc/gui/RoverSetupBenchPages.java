@@ -315,14 +315,15 @@ final class RoverSetupBenchPages {
         /** Neutral sticks this long before the first move: ArduRover clears its radio failsafe within 0.1 s of the first. */
         static volatile long NEUTRAL_LEAD_MS = 700;
 
+        /**
+         * Leaving the page (NEXT, BACK, closing): its tools are closed - a move asked a moment ago and not yet sent is
+         * refused, the neutral sticks end, nothing starts after this (review R4).
+         */
         @Override
         void onHide() {
             RoverTools t = tools;
-            if (t != null) {
-                t.stopNeutral();
-                t.stopWatching();
-            }
             tools = null;
+            if (t != null) t.close();
         }
 
         @Override

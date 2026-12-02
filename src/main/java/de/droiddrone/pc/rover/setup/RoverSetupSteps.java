@@ -57,7 +57,8 @@ public final class RoverSetupSteps {
 
     /** Step 11's checks, in order; {@link #moves}: the wheels turn (wheels off the ground, asked first). */
     public enum LinkStep {
-        CONNECT("Connect over 4G", false), ARM("Arm", true), DRIVE("Steer and drive", true), CUT_4G("Cut 4G: the wheels stop", true),
+        CONNECT("Connect over the mobile network", false), ARM("Arm", true), DRIVE("Steer and drive", true),
+        CUT_MOBILE("Cut the mobile network: the wheels stop", true),
         STOP_PI("Stop the Pi: the wheels stop", true), WIFI_OFF("Router Wi-Fi off", false);
 
         public final String words;

@@ -11,26 +11,41 @@ import de.droiddrone.rover.pi.video.RtspSource;
 import de.droiddrone.rover.pi.video.VideoPart;
 
 import java.net.InetSocketAddress;
+import java.nio.file.Path;
 
 /**
- * Builder N's parts joined to the Pi program with ONE line in RoverPi's constructor, after the video is made:
- * {@code de.droiddrone.rover.pi.park.ParkJoin.join(this, video, gimbal, null);} - the Pi's health, the router's 4G,
- * and with a camera (video not null) the video extra, standby, overwatch and deep sleep. Observer tiles need PiLink to
- * hand over OBSERVE / OBSERVE_STOP from outside the session: until it does, pass null (none).
+ * Builder N's parts joined to the Pi program from RoverPi's constructor, after the video is made:
+ * <pre>
+ * parkPart = de.droiddrone.rover.pi.park.ParkJoin.join(this, video, gimbal, tiles);
+ * if (parkPart != null) link.park(parkPart.wired()::onPacket); // PiLink: COMMAND (0x7B) and SLEEP_ANSWER (0x70) from outside the session
+ * </pre>
+ * - the Pi's health, the router's mobile network, and with a camera (video not null) the video extra, standby,
+ * overwatch and deep sleep. The observer tiles' power rule reads {@code parkPart.normalPower()} and
+ * {@code parkPart.overwatching()}. A virtual rover joins with {@link #join(RoverPi, PiVideo, GimbalControl, ObserverTiles,
+ * CommandRunner, boolean)} and {@link CommandRunner#NONE}, no router: it runs no system command (no halt, no
+ * vcgencmd) and asks no router; only its own ffmpeg (the overwatch's clip).
  */
 public final class ParkJoin {
     private ParkJoin() {}
 
+    /** The rover's Pi: the system's runner (the sleep helper, vcgencmd), the router read. Null: no camera, no park part. */
+    public static ParkPart join(RoverPi pi, PiVideo video, GimbalControl gimbal, ObserverTiles tiles) {
+        return join(pi, video, gimbal, tiles, CommandRunner.SYSTEM, true);
+    }
+
     /**
-     * @param video null: no camera (health and router only)
-     * @param tiles null: no observation (PiLink has no way for OBSERVE yet)
+     * @param runner the system commands' runner (CommandRunner.SYSTEM on the Pi, CommandRunner.NONE on a virtual rover)
+     * @param router read the router's mobile network (never on a virtual rover)
+     * @return the park part (null without a camera)
      */
-    public static void join(RoverPi pi, PiVideo video, GimbalControl gimbal, ObserverTiles tiles) {
-        pi.add(new PiHealth());
-        pi.add(new RouterWatch());
-        if (video == null) return;
+    public static ParkPart join(RoverPi pi, PiVideo video, GimbalControl gimbal, ObserverTiles tiles, CommandRunner runner, boolean router) {
+        CommandRunner system = runner == null ? CommandRunner.NONE : runner;
+        pi.add(new PiHealth(system, Path.of("/")));
+        if (router) pi.add(new RouterWatch());
+        if (video == null) return null;
         video.log(line -> System.out.println("RoverPi: " + line));
         pi.add(new VideoPart(video, tiles));
+        String ffmpeg = video.smallOptions().ffmpeg;
         Overwatch.Env env = new Overwatch.Env() {
             @Override
             public InetSocketAddress pilot() {
@@ -55,18 +70,36 @@ public final class ParkJoin {
 
             @Override
             public String ffmpeg() {
-                return video.smallOptions().ffmpeg;
+                return ffmpeg;
+            }
+
+            @Override
+            public boolean sendTo(InetSocketAddress to, byte[] packet) {
+                return pi.link().sendTo(to, packet);
             }
         };
-        pi.add(new ParkPart(video, tiles, new Overwatch(env, views(gimbal), CommandRunner.SYSTEM), () -> pi.link().pilot(),
-                CommandRunner.SYSTEM));
+        ParkPart part = new ParkPart(video, tiles, new Overwatch(env, views(gimbal), onlyFfmpeg(ffmpeg)), new ParkPart.Link() {
+            @Override
+            public InetSocketAddress pilot() {
+                return pi.link().pilot();
+            }
+
+            @Override
+            public boolean sendTo(InetSocketAddress to, byte[] packet) {
+                return pi.link().sendTo(to, packet);
+            }
+        }, system);
+        pi.add(part);
+        return part;
     }
 
-    /**
-     * The overwatch's views through GimbalControl: where it looks is read; SWEEP turns to a view with
-     * GimbalControl.lookAt (its MAV_CMD 1000 path, inside the mount's limits): false while the pilot's stick moves the
-     * camera or moved it within 30 s, or when the lock keeps the command back.
-     */
+    /** The overwatch's clip is made by the video's own ffmpeg, and nothing else is run through it. */
+    static CommandRunner onlyFfmpeg(String ffmpeg) {
+        return (command, timeoutMs) -> !command.isEmpty() && command.get(0).equals(ffmpeg) ? CommandRunner.SYSTEM.run(command, timeoutMs)
+                : new CommandRunner.Result(-1, "not run: only " + ffmpeg + " is");
+    }
+
+    /** The overwatch's views through GimbalControl (builder L's): where it looks, and its absolute aim (lookAt). */
     static ViewAim views(GimbalControl g) {
         if (g == null) return ViewAim.NONE;
         return new ViewAim() {
@@ -77,7 +110,7 @@ public final class ParkJoin {
 
             @Override
             public boolean aim(double yawDeg, double pitchDeg) {
-                return g.lookAt(yawDeg, pitchDeg); // builder L: one look command inside the mount's limits; a pilot's move wins
+                return g.lookAt(yawDeg, pitchDeg);
             }
         };
     }

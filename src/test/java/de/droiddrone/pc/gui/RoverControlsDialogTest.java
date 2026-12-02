@@ -66,6 +66,12 @@ class RoverControlsDialogTest {
     final RoverDriving driving = new RoverDriving(port, new DriveInput(port, DriveInput.Layout.DEFAULT, () -> now),
             new GamepadInput(noPads), () -> RoverDriving.Pick.AUTO, () -> now);
     float[] axes = {0, 0, -1f, 0, -1f, -1f, 0, 0};
+
+    static de.droiddrone.rover.RoverWire.State disarmed() {
+        de.droiddrone.rover.RoverWire.State s = new de.droiddrone.rover.RoverWire.State();
+        s.flags = de.droiddrone.rover.RoverWire.FLAG_FC_LINK;
+        return s;
+    }
     boolean[] buttons = new boolean[24];
 
     /** The radio as it is now, one poll (as JoystickService gives it); the dialog's timer tick. */
@@ -81,6 +87,7 @@ class RoverControlsDialogTest {
         java.util.Map<String, String> file = new java.util.HashMap<>();
         RoverSettings settings = new RoverSettings(file::get, file::putAll);
         driving.settings(settings);
+        driving.drive().onRoverState(disarmed()); // R4-5: LEARN only on a rover known disarmed
         SwingUtilities.invokeAndWait(() -> {
             RoverControlsDialog d = new RoverControlsDialog(null, driving);
             try {
@@ -88,6 +95,7 @@ class RoverControlsDialogTest {
                 d.startLearning();
                 assertTrue(driving.learning());
                 assertEquals("Move the steering stick to the RIGHT", d.promptText());
+                assertEquals(1500, radio(d).frame()[3], "R4-5: a centred frame first");
                 axes[0] = 1f;
                 assertNull(radio(d).frame(), "no frames while it learns");
                 d.nextStep(true);
@@ -131,6 +139,7 @@ class RoverControlsDialogTest {
     @Test
     void closedWhileLearningTheRadioDrivesAgain() throws Exception {
         driving.settings(RoverSettings.inMemory());
+        driving.drive().onRoverState(disarmed());
         SwingUtilities.invokeAndWait(() -> {
             RoverControlsDialog d = new RoverControlsDialog(null, driving);
             d.startLearning();
