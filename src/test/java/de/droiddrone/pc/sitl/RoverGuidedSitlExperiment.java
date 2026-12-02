@@ -39,17 +39,12 @@ class RoverGuidedSitlExperiment {
     /** HOLD, and standing still. */
     private void stand(MavSession fc) throws Exception {
         fc.command(176, 1, RoverRules.MODE_HOLD, 0, 0, 0, 0, 0, 2000);
-        waitFor(() -> mode == RoverRules.MODE_HOLD && speed < 0.1, 15_000);
+        de.droiddrone.testing.Waits.until(() -> mode == RoverRules.MODE_HOLD && speed < 0.1, 15_000);
         Thread.sleep(500);
     }
 
     private static void say(String s) {
         System.out.println("SITL: " + s);
-    }
-
-    private void waitFor(java.util.function.BooleanSupplier ok, long ms) throws InterruptedException {
-        long end = MonoClock.ms() + ms;
-        while (!ok.getAsBoolean() && MonoClock.ms() < end) Thread.sleep(50);
     }
 
     @Test
@@ -63,12 +58,12 @@ class RoverGuidedSitlExperiment {
             fc.stream(0, 10);
             try (RoverPi pi = new RoverPi(fc)) {
                 sitl.awaitReady(60_000);
-                waitFor(() -> texts.stream().anyMatch(t -> t.contains("is using GPS")), 90_000);
+                de.droiddrone.testing.Waits.until(() -> texts.stream().anyMatch(t -> t.contains("is using GPS")), 90_000);
                 long end = MonoClock.ms() + 90_000;
                 while (!armed && MonoClock.ms() < end) {
                     int r = fc.command(400, 1, 0, 0, 0, 0, 0, 0, 2000);
                     if (r != 0) Thread.sleep(2000);
-                    waitFor(() -> armed, 1000);
+                    de.droiddrone.testing.Waits.until(() -> armed, 1000);
                 }
                 say("armed " + armed + " in " + RoverRules.modeName(mode) + "; texts " + texts.subList(Math.max(0, texts.size() - 5), texts.size()));
                 double[] at = fc.position();
@@ -83,7 +78,7 @@ class RoverGuidedSitlExperiment {
                 };
                 for (Object[] v : variants) {
                     fc.command(176, 1, RoverRules.MODE_HOLD, 0, 0, 0, 0, 0, 2000);
-                    waitFor(() -> mode == RoverRules.MODE_HOLD, 2000);
+                    de.droiddrone.testing.Waits.until(() -> mode == RoverRules.MODE_HOLD, 2000);
                     int before = texts.size();
                     int r = (Boolean) v[4]
                             ? fc.commandInt(192, (Float) v[1], 1, lat, lon, (Float) v[3], (Integer) v[2], 3000)
