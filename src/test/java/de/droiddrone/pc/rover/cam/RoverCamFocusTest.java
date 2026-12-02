@@ -21,7 +21,6 @@ class RoverCamFocusTest {
 
     private static RoverCamWire.State focusAnswer(int result, int answers) {
         RoverCamWire.State s = new RoverCamWire.State();
-        s.flags = RoverCamWire.FLAG_REPORTED;
         s.focusResult = result;
         s.focusAnswers = answers;
         return s;

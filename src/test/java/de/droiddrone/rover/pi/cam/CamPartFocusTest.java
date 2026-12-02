@@ -49,12 +49,12 @@ class CamPartFocusTest {
     }
 
     @Test
-    void theLockDecidesAndAnUnsentFocusIsSaid() {
+    void anUnsentFocusIsSaid() {
         FakeCamHost host = new FakeCamHost(dir);
         CamPart part = new CamPart(null, now::get);
         part.start(host);
-        host.locked = true; // the made-up lock lets only reads by (H decides whether 532 passes the real one)
-        assertEquals(RoverWire.RESULT_REFUSED_LOCKED, part.set(RoverCamWire.SET_FOCUS, 1, now.get()));
+        host.locked = true; // the made-up FcPort refuses it (round 6: the lock goes; no Pixhawk refuses the same way)
+        assertEquals(RoverWire.RESULT_NO_FC, part.set(RoverCamWire.SET_FOCUS, 1, now.get()));
         RoverWire.State s = new RoverWire.State();
         part.fill(s, now.get());
         assertEquals(RoverCamWire.RESULT_NOT_SENT, RoverCamWire.State.of(s).focusResult);

@@ -10,17 +10,15 @@ import java.awt.Color;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
-import java.awt.geom.Ellipse2D;
 import java.awt.geom.RoundRectangle2D;
 import java.util.List;
 import java.util.Locale;
 
 /**
  * The rover camera's part of the screen (round 3; the camera row under the video went; round 4: no pad menu) - its OSD
- * lights in the style of the rover's others (a dark tile, the
- * size of the gear's): REC with its time while the camera says it records, NO CARD when it says so, a short FOCUS
- * after the right-stick click (round 5; the PHOTO flash went with PHOTO), the zoom, and the newest bad answer in words
- * for 4 s.
+ * lights in the style of the rover's others (a dark tile, the size of the gear's): a short FOCUS after the right-stick
+ * click (round 5), the zoom as "n.n x", and a refusal in words for 4 s. Round 6: no REC and no NO CARD from the
+ * camera's card any more (the app's own recording shows its REC as for a drone).
  * Upper left, out of the picture's middle; scaled with it. Joined through RoverUiPart (META-INF/services).
  */
 public final class RoverCamUi implements RoverUiPart {
@@ -57,16 +55,13 @@ public final class RoverCamUi implements RoverUiPart {
     }
 
     static final de.droiddrone.pc.rover.RoverOsdElement LIGHTS = new de.droiddrone.pc.rover.RoverOsdElement(LIGHTS_KEY,
-            "Rover: camera lights", "REC with its time, FOCUS after the right-stick click, the zoom, and the camera's newest bad answer.",
+            "Rover: camera lights", "FOCUS after the right-stick click, the zoom, and a refusal in words.",
             true, 0.03, LIGHTS_TOP + 0.1 / 13 * 1.0, 0.8 / 13, LIGHTS_ASPECT, true, RoverCamUi::lightsStandardBox, RoverCamUi::paintLightsElement);
 
     /** The lights' element: from the connection's camera (live) or a sample (the OSD editor). */
     static void paintLightsElement(Graphics2D g, java.awt.geom.Rectangle2D box, de.droiddrone.pc.rover.RoverOsdElement.Context c) {
         if (c.preview()) {
-            RoverCamWire.State rec = new RoverCamWire.State();
-            rec.flags = RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORDING;
-            rec.recordS = 83;
-            paintLightsAt(g, box, rec, true, null, 25);
+            paintLightsAt(g, box, true, null, 25);
             return;
         }
         RoverDriving d = c.driving();
@@ -76,7 +71,7 @@ public final class RoverCamUi implements RoverUiPart {
         RoverCamWire.State cam = RoverCamControl.cam(fresh);
         RoverCamControl control = d.cam();
         control.onState(cam, now); // the answers follow the rover's state
-        paintLightsAt(g, box, cam, control.focusing(now), control.answer(now), fresh == null ? 0 : fresh.zoomX10);
+        paintLightsAt(g, box, control.focusing(now), control.answer(now), fresh == null ? 0 : fresh.zoomX10);
     }
 
     // ------------------------------------------------------------------ no pad menu (round 4)
@@ -103,44 +98,29 @@ public final class RoverCamUi implements RoverUiPart {
     }
 
     /**
-     * The lights from the upper left: REC (time) or NO CARD, then FOCUS; under them the newest bad answer.
+     * The lights from the upper left at their standard place: FOCUS, the zoom (zoomX10; 0: not known); under them a
+     * refusal.
      * @return what was drawn, for the tests
      */
-    static List<String> paintLights(Graphics2D g0, Rectangle picture, RoverCamWire.State c, boolean focus, String answer) {
-        return paintLights(g0, picture, c, focus, answer, 0);
-    }
-
-    /** As above, with the zoom as the rover reads it (zoomX10; shown while zoomed in, 1.0x and unknown not). */
-    static List<String> paintLights(Graphics2D g0, Rectangle picture, RoverCamWire.State c, boolean focus, String answer,
-                                    int zoomX10) {
-        return paintLightsAt(g0, lightsStandardBox(picture), c, focus, answer, zoomX10);
+    static List<String> paintLights(Graphics2D g0, Rectangle picture, boolean focus, String answer, int zoomX10) {
+        return paintLightsAt(g0, lightsStandardBox(picture), focus, answer, zoomX10);
     }
 
     /** The lights from the box's upper left, a tile as high as the box; the bad answer under them. */
-    static List<String> paintLightsAt(Graphics2D g0, java.awt.geom.Rectangle2D box, RoverCamWire.State c, boolean focus,
-                                      String answer, int zoomX10) {
+    static List<String> paintLightsAt(Graphics2D g0, java.awt.geom.Rectangle2D box, boolean focus, String answer, int zoomX10) {
         List<String> drawn = new java.util.ArrayList<>();
         Graphics2D g = Theme.smooth((Graphics2D) g0.create());
         try {
             float h = (float) box.getHeight(), u = h / 0.8f;
             float x = (float) box.getX(), y = (float) box.getY();
             float left = x;
-            boolean dead = c != null && c.has(RoverCamWire.FLAG_GIMBAL_FROZEN);
-            if (RoverCamControl.recording(c)) {
-                String t = c.recordS == RoverCamWire.UNKNOWN ? "REC" : String.format(Locale.ROOT, "REC %02d:%02d", c.recordS / 60, c.recordS % 60);
-                x += tile(g, x, y, h, t, Theme.TEXT, RED_DOT) + u * 0.25f;
-                drawn.add(t);
-            } else if (c != null && !dead && c.has(RoverCamWire.FLAG_REPORTED) && c.has2(RoverCamWire.FLAG2_NO_CARD)) {
-                x += tile(g, x, y, h, "NO CARD", AMBER, null) + u * 0.25f;
-                drawn.add("NO CARD");
-            }
             if (focus) { // round 5: the right-stick click's autofocus, for a moment
-                x += tile(g, x, y, h, FOCUS, Theme.TEXT, null) + u * 0.25f;
+                x += tile(g, x, y, h, FOCUS, Theme.TEXT) + u * 0.25f;
                 drawn.add(FOCUS);
             }
             if (zoomX10 >= 10) { // round 5: the zoom whenever the camera has said it, 1.0 x too, as "n.n x"
                 String t = zoomWords(zoomX10);
-                tile(g, x, y, h, t, Theme.TEXT, null);
+                tile(g, x, y, h, t, Theme.TEXT);
                 drawn.add(t);
             }
             if (answer != null && RoverCamControl.bad(answer)) {
@@ -168,24 +148,15 @@ public final class RoverCamUi implements RoverUiPart {
     static String zoomWords(int zoomX10) {
         return String.format(Locale.ROOT, "%.1f x", zoomX10 / 10.0);
     }
-    private static final int RED_DOT = 1;
-
-    /** A dark tile h high: a mark (REC's red dot) and the words; returns its width. */
-    private static float tile(Graphics2D g, float x, float y, float h, String words, Color c, Integer mark) {
+    /** A dark tile h high with the words; returns its width. */
+    private static float tile(Graphics2D g, float x, float y, float h, String words, Color c) {
         g.setFont(Theme.headingFont(h * 0.45f));
         FontMetrics fm = g.getFontMetrics();
-        float markW = mark == null ? 0 : h * 0.62f;
-        float w = h * 0.3f + markW + fm.stringWidth(words) + h * 0.3f;
+        float w = h * 0.3f + fm.stringWidth(words) + h * 0.3f;
         g.setColor(new Color(0, 0, 0, 140));
         g.fill(new RoundRectangle2D.Float(x, y, w, h, h * 0.25f, h * 0.25f));
-        float mx = x + h * 0.3f, cy = y + h / 2;
-        if (mark != null && mark == RED_DOT) {
-            float r = h * 0.2f;
-            g.setColor(RED);
-            g.fill(new Ellipse2D.Float(mx, cy - r, 2 * r, 2 * r));
-        }
         g.setColor(c);
-        g.drawString(words, mx + markW, y + (h + fm.getAscent()) / 2 - fm.getDescent() / 2f);
+        g.drawString(words, x + h * 0.3f, y + (h + fm.getAscent()) / 2 - fm.getDescent() / 2f);
         return w;
     }
 }
