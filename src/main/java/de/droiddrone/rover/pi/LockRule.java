@@ -9,7 +9,8 @@ import com.MAVLink.MAVLinkPacket;
  * a message this list has never heard of stays inside the Pi while the lock is on.
  * <p>
  * One exception that is no move: DISARM (COMPONENT_ARM_DISARM with param1 0) passes - stopping the vehicle is never
- * held back by the lock. Nothing in the Pi sends it on its own today.
+ * held back by the lock. Nothing in the Pi sends it on its own today. And the camera's PHOTO and REC
+ * ({@link #CAMERA_CAPTURE}) pass: they cannot move anything.
  * <p>
  * Pure; FcLink asks it for every outgoing message at its one choke point.
  */
@@ -30,6 +31,12 @@ public final class LockRule {
             410, // GET_HOME_POSITION
     };
     static final int COMPONENT_ARM_DISARM = 400, SET_CAMERA_ZOOM = 531, GIMBAL_MANAGER_SET_PITCHYAW = 287;
+
+    /**
+     * The camera's PHOTO and REC (IMAGE_START_CAPTURE, VIDEO_START_CAPTURE, VIDEO_STOP_CAPTURE): they cannot move the
+     * rover, so they pass while locked (round 2, builder L asked; the pilot was told). Exactly these three, nothing beside.
+     */
+    static final int[] CAMERA_CAPTURE = {2000, 2500, 2501};
 
     /** Whether this message may go to the Pixhawk while the lock is on. */
     public static boolean allowedWhileLocked(MAVLinkPacket p) {
@@ -52,7 +59,8 @@ public final class LockRule {
             case COMMAND_LONG: {
                 com.MAVLink.common.msg_command_long c = new com.MAVLink.common.msg_command_long(FcLink.padded(p));
                 return readCommand(c.command) || c.command == COMPONENT_ARM_DISARM && c.param1 == 0f
-                        || c.command == SET_CAMERA_ZOOM && c.param1 == 1f && c.param2 == 0f; // the zoom's stop
+                        || c.command == SET_CAMERA_ZOOM && c.param1 == 1f && c.param2 == 0f // the zoom's stop
+                        || cameraCapture(c.command);
             }
             case GIMBAL_MANAGER_SET_PITCHYAW: {
                 // the camera's stop: rates zero, no angle target - never held back (the lock going on mid-pan)
@@ -61,7 +69,7 @@ public final class LockRule {
             }
             case COMMAND_INT: {
                 com.MAVLink.common.msg_command_int c = new com.MAVLink.common.msg_command_int(FcLink.padded(p));
-                return readCommand(c.command) || c.command == COMPONENT_ARM_DISARM && c.param1 == 0f;
+                return readCommand(c.command) || c.command == COMPONENT_ARM_DISARM && c.param1 == 0f || cameraCapture(c.command);
             }
             default:
                 return false;
@@ -85,6 +93,11 @@ public final class LockRule {
             com.MAVLink.common.msg_command_int c = new com.MAVLink.common.msg_command_int(FcLink.padded(p));
             return c.command == COMPONENT_ARM_DISARM && c.param2 == FORCE_MAGIC;
         }
+        return false;
+    }
+
+    static boolean cameraCapture(int command) {
+        for (int c : CAMERA_CAPTURE) if (c == command) return true;
         return false;
     }
 
