@@ -270,6 +270,11 @@ final class RoverControlsDialog extends JDialog {
         settings.tiltDeg(tilt.getValue());
     }
 
+    /** The connection's driving this dialog works on. */
+    RoverDriving driving() {
+        return driving;
+    }
+
     // ------------------------------------------------------------------ for tests
     String promptText() {
         return prompt.getText();

@@ -395,12 +395,30 @@ final class RoverPanel extends JPanel {
             refresh();
             return;
         }
-        if (controls != null && controls.isDisplayable()) {
-            controls.toFront();
-            return;
-        }
+        RoverControlsDialog c = dialogFor(d);
+        if (c.isVisible()) c.toFront();
+        else c.setVisible(true);
+    }
+
+    /**
+     * R4-6: CONTROLS of this connection - the open one if it is this connection's, else a new one (an old connection's is
+     * closed first: it would save into the old connection's copy of the settings). Not shown here.
+     */
+    RoverControlsDialog dialogFor(RoverDriving d) {
+        if (controls != null && controls.isDisplayable() && controls.driving() == d) return controls;
+        closeControls();
         controls = new RoverControlsDialog(javax.swing.SwingUtilities.getWindowAncestor(this), d);
-        controls.setVisible(true);
+        return controls;
+    }
+
+    /** R4-6: CONTROLS closed (a connection's end, another connection); its learning ends with it. */
+    void closeControls() {
+        RoverControlsDialog c = controls;
+        controls = null;
+        if (c != null) {
+            c.dispose();
+            c.driving().learning(false);
+        }
     }
 
     /** Let go of every key (in doubt). */
@@ -477,6 +495,7 @@ final class RoverPanel extends JPanel {
     /** Each tick of the window: this connection's rover (null: none); shown only for a ground vehicle. */
     void follow(RoverDriving d) {
         if (d != driving && driving != null) driving.keys().on(false, driving.drive().now()); // a new connection: KEYS off
+        if (controls != null && controls.driving() != d) closeControls(); // R4-6: never outlives its connection
         driving = d;
         if (d != settingsFor) {
             settingsFor = d;
