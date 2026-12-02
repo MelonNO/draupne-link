@@ -44,8 +44,13 @@ public final class RoverPlan {
     public static final int RC_STEERING = 1, RC_THROTTLE = 2, RC_FRONT_DIFF = 3, RC_REAR_DIFF = 4, RC_LIGHTS = 5, RC_GEAR = 6;
     /** Where the unused yaw and pitch sticks go: channels nothing sends (on 4 and 7 they blocked arming). */
     public static final int RC_UNUSED_YAW = 11, RC_UNUSED_PITCH = 12;
-    /** Mission Planner's fallback camera channels: pan, tilt, zoom. */
+    /**
+     * The channels the first rover had Mission Planner's camera sticks on (pan, tilt, zoom). A new rover keeps none (the
+     * pilot, 2 Dec): the plan clears them - the Pi aims the camera, and an RC camera option may pull the gimbal back.
+     */
     public static final int RC_CAM_PAN = 7, RC_CAM_TILT = 8, RC_CAM_ZOOM = 9;
+    /** Outputs nothing is connected to (the pilot, 2 Dec): the first rover passed channel 6 through on them. */
+    public static final int[] OUTPUTS_UNUSED = {7, 8, 9};
 
     /** SERVOn_FUNCTION values (ArduPilot's SRV_Channel functions). */
     public static final int FN_NONE = 0, FN_STEERING = 26, FN_THROTTLE = 70, FN_THROTTLE_LEFT = 73, FN_THROTTLE_RIGHT = 74,
@@ -154,24 +159,25 @@ public final class RoverPlan {
             put(w, "SERVO" + out + "_MAX", SWITCH_ON_US, what + ": on at " + SWITCH_ON_US);
             put(w, "SERVO" + out + "_REVERSED", 0, what + ": not reversed (the Pi reads its ends)");
         }
+        for (int out : OUTPUTS_UNUSED) {
+            if (!o.uses(out)) put(w, "SERVO" + out + "_FUNCTION", FN_NONE, "output " + out + ": nothing connected");
+        }
         put(w, "SERVO_RC_FS_MSK", 0, "Pi lost: the lights keep their state");
         put(w, "SCR_ENABLE", 1, "runs the switch script");
-        // gimbal and camera (the SIYI on a serial port; Mission Planner's sticks as the fallback)
+        // gimbal and camera (the SIYI on a serial port, aimed by the Pi; no RC camera sticks)
         put(w, "SERIAL" + c.gimbalSerial() + "_PROTOCOL", SERIAL_PROTOCOL_GIMBAL, "SERIAL" + c.gimbalSerial() + ": the gimbal");
         put(w, "SERIAL" + c.gimbalSerial() + "_BAUD", 115, "the gimbal at 115200");
         put(w, "MNT1_TYPE", MOUNT_SIYI, "SIYI gimbal");
-        put(w, "MNT1_DEFLT_MODE", 3, "camera sticks aim it until the Pi takes it");
+        put(w, "MNT1_DEFLT_MODE", 3, "RC aiming until the Pi takes it (at its start)");
         // the pilot's limits (2 Dec): LOOK BACK needs the camera to turn past 90 deg each way
         put(w, "MNT1_YAW_MIN", -135, "pan to 135 deg left (look back)");
         put(w, "MNT1_YAW_MAX", 135, "pan to 135 deg right (look back)");
         put(w, "MNT1_PITCH_MIN", -90, "tilt straight down");
         put(w, "MNT1_PITCH_MAX", 25, "tilt 25 deg up");
-        put(w, "MNT1_RC_RATE", 90, "camera sticks turn it at 90 deg/s");
         put(w, "CAM1_TYPE", CAMERA_THROUGH_MOUNT, "camera driver through the gimbal: zoom");
-        put(w, "RC" + RC_CAM_PAN + "_OPTION", OPTION_MOUNT_YAW, "Mission Planner's stick pans the camera");
-        put(w, "RC" + RC_CAM_TILT + "_OPTION", OPTION_MOUNT_PITCH, "Mission Planner's stick tilts the camera");
-        put(w, "RC" + RC_CAM_ZOOM + "_OPTION", OPTION_CAMERA_ZOOM, "Mission Planner's stick zooms");
-        for (int ch : new int[]{RC_CAM_PAN, RC_CAM_TILT, RC_CAM_ZOOM}) put(w, "RC" + ch + "_DZ", 30, "the camera does not creep");
+        for (int ch : new int[]{RC_CAM_PAN, RC_CAM_TILT, RC_CAM_ZOOM}) {
+            put(w, "RC" + ch + "_OPTION", 0, "channel " + ch + ": no camera stick (the Pi aims it)");
+        }
         // battery: warnings only
         double low = round2(LOW_CELL_V * c.cells()), crit = round2(CRITICAL_CELL_V * c.cells());
         put(w, "BATT_MONITOR", c.batteryMonitor(), c.batteryMonitor() == BATT_DIGITAL ? "Holybro digital power module" : "power module type " + c.batteryMonitor());
