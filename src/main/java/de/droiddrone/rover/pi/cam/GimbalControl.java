@@ -45,8 +45,9 @@ import java.util.function.LongSupplier;
  * (at least every 250 ms). Zero is never held back by the rate cap. A refused zoom (ack 3: no camera instance) is
  * counted ({@link #zoomRefused()}) and no new zoom start goes for {@link #ZOOM_REFUSED_BACKOFF_MS}.
  *
- * <p><b>Limits.</b> Angle targets are clamped to the mount's limits ({@link #setLimits}); look-back (yaw 180) is a
- * counted no-op ({@link #lookBackRefused()}) unless the yaw range reaches 180 - the rover's mount stops at +/-80.
+ * <p><b>Limits.</b> Angle targets are clamped to the mount's limits ({@link #setLimits}); look-back aims as far back as
+ * the mount turns ({@link #lookBackYaw}) and is a counted no-op ({@link #lookBackRefused()}) unless the yaw range reaches
+ * 120 one way - the rover's mount as set on 2 Dec stops at +/-80 (the ZR10 takes +/-135: docs/rover/CAMERA.md).
  *
  * <p><b>Signs.</b> RoverWire + = right / up / zoom in; MAVLink yaw + = right, pitch + = up, times {@link
  * Options#yawSign} for yaw (commanded and read back) in case the picture pans the wrong way.

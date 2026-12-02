@@ -65,8 +65,8 @@ class CamFilesTest {
         String base = "http://192.0.2.25:82/cgi-bin/media.cgi/api/v1/";
         server.put(base + "getmediacount?media_type=0&path=", "{\"code\":200,\"data\":{\"media_type\":0,\"count\":2,\"path\":\"\"},\"success\":true}".getBytes(StandardCharsets.UTF_8));
         server.put(base + "getmedialist?media_type=0&path=&start=0&count=20", ("{\"code\":200,\"data\":{\"media_type\":0,\"path\":\"\",\"list\":["
-                + "{\"name\":\"IMG_0001.jpg\",\"url\":\"http://192.168.144.25:82/photo/IMG_0001.jpg\"},"
-                + "{\"name\":\"IMG_0002.jpg\",\"url\":\"http://192.168.144.25:82/photo/IMG_0002.jpg\"}]},\"success\":true}").getBytes(StandardCharsets.UTF_8));
+                + "{\"name\":\"IMG_0001.jpg\",\"url\":\"http://198.51.100.7:82/photo/IMG_0001.jpg\"},"
+                + "{\"name\":\"IMG_0002.jpg\",\"url\":\"http://198.51.100.7:82/photo/IMG_0002.jpg\"}]},\"success\":true}").getBytes(StandardCharsets.UTF_8));
         server.put("http://192.0.2.25:82/photo/IMG_0002.jpg", second);
     }
 

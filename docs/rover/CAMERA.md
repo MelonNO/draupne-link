@@ -250,14 +250,14 @@ link as the picture.
 
 ### Probe plan for the coordinator (read only, from the Pi, the camera powered)
 
-Each is a plain HTTP GET to the camera at 192.168.144.25 (the router's LAN; run them on the Pi). None changes anything on
+Each is a plain HTTP GET to the camera at `<camera>`, the host of the Pi's `--camera` RTSP URL (run them on the Pi). None changes anything on
 the camera.
 
-1. `curl -s -m 5 "http://192.168.144.25:82/cgi-bin/media.cgi/api/v1/getdirectories?media_type=0"`, then `media_type=1`.
+1. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getdirectories?media_type=0"`, then `media_type=1`.
    Expect `"code":200` and the directories; note the `path` values. If 404: the same with `:82//cgi-bin/...`.
-2. `curl -s -m 5 "http://192.168.144.25:82/cgi-bin/media.cgi/api/v1/getmediacount?media_type=1&path="` (empty path: all
+2. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getmediacount?media_type=1&path="` (empty path: all
    videos). Then with `path=<a path from 1>`.
-3. `curl -s -m 5 "http://192.168.144.25:82/cgi-bin/media.cgi/api/v1/getmedialist?media_type=0&path=&start=0&count=5"`.
+3. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getmedialist?media_type=0&path=&start=0&count=5"`.
    If 400 "invalid parameter": the same with `path=<a path from 1>`. Note the `url` form (host, port, path).
 4. With one photo's `url` from 3: `curl -s -I -m 5 "<url>"` (Content-Length, Content-Type, Accept-Ranges), then
    `curl -s -m 10 -r 0-999 -o /dev/null -w "%{http_code} %{size_download}\n" "<url>"`: 206 1000 = Range works, 200 with

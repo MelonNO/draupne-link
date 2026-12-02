@@ -37,7 +37,7 @@ class SiyiMediaTest {
         assertEquals("http://192.0.2.25:82/cgi-bin/media.cgi/api/v1/getmedialist?media_type=1&path=&start=20&count=20",
                 SiyiMedia.listUrl("192.0.2.25", 1, 20, 20), "media_type first");
         assertEquals("http://192.0.2.25:82/cgi-bin/media.cgi/api/v1/getmediacount?media_type=0&path=", SiyiMedia.countUrl("192.0.2.25", 0));
-        assertEquals("http://192.0.2.25:82/photo/101SIYI_IMG/a.jpg", SiyiMedia.fixUrl("http://192.168.144.25:82/photo/101SIYI_IMG/a.jpg", "192.0.2.25"),
+        assertEquals("http://192.0.2.25:82/photo/101SIYI_IMG/a.jpg", SiyiMedia.fixUrl("http://198.51.100.7:82/photo/101SIYI_IMG/a.jpg", "192.0.2.25"),
                 "the camera's address put in, as ArduPilot's tool does");
         assertEquals("http://192.0.2.25/yyy/aa.jpg", SiyiMedia.fixUrl("http://xxx/yyy/aa.jpg", "192.0.2.25"));
         assertEquals("http://192.0.2.25:82/photo/a.jpg", SiyiMedia.fixUrl("/photo/a.jpg", "192.0.2.25"));
