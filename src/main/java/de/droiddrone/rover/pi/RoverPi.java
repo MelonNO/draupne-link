@@ -279,6 +279,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         addStateFiller(st -> {
             if (mountThere()) gimbal.fill(st);
         });
+        add(new de.droiddrone.rover.pi.cam.CamPart(gimbal, o.camera)); // the camera's part (L): look back, photo, recording, card files
         // the video (agent D): from the camera's RTSP stream to every session, a watcher's too
         if (o.camera != null) {
             de.droiddrone.rover.pi.video.RtspSource.Options v = new de.droiddrone.rover.pi.video.RtspSource.Options();
@@ -289,9 +290,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             video = new de.droiddrone.rover.pi.video.PiVideo(v, link::sendPacket);
             link.onEveryPacket((d, off, len) -> video.handle(d, d.length));
             link.onSessionEnd(video::sessionEnded);
-            addStateFiller(st -> {
-                if (video.cameraStreaming()) st.flags |= RoverWire.FLAG_CAMERA;
-            });
+            addStateFiller(video::fill); // after the gimbal's filler: it sets OR clears FLAG_CAMERA
         } else {
             video = null;
         }
@@ -1044,8 +1043,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      *       rule for GUIDED (unlocked, the pilot's fresh frames, a position, diffs and gear at an end, not just after a
      *       STOP). DO_REPOSITION's speed and DO_CHANGE_SPEED's are capped at the self-driving limit
      *       ({@link #tunnelCapped}); a DO_CHANGE_SPEED below 0 is refused.</li>
-     *   <li>The mission protocol passes (the lock keeps it out while locked); a route item that sets a servo (the diffs
-     *       and gear stay as the pilot left them) or a speed above the self-driving limit is refused.</li>
+     *   <li>The mission protocol passes (the lock keeps it out while locked); a route item only from the allow list
+     *       (PiMissions.itemRefused: waypoints, home, a wait, a jump, reverse, a speed up to the self-driving limit), no
+     *       fence, rally points only in the rally list. The old MISSION_ITEM (39) never: MavTunnel's filter drops it.</li>
      *   <li>MISSION_START and DO_PAUSE_CONTINUE never: a route starts by the mode bar's START (FcCommand) and its rule.</li>
      * </ul>
      */
@@ -1065,7 +1065,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
         if (id == 73) { // MISSION_ITEM_INT
             com.MAVLink.common.msg_mission_item_int m = new com.MAVLink.common.msg_mission_item_int(p);
-            return routeItemRefused(m.command, m.param2);
+            return PiMissions.itemRefused(m.mission_type, m.command, m.param2, drive.autoLimitMs());
         }
         if (id == 23 || id == 323) { // PARAM_SET, PARAM_EXT_SET
             String name = id == 23 ? new com.MAVLink.common.msg_param_set(p).getParam_Id()
@@ -1117,17 +1117,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
     }
 
-    /** MAV_CMD_DO_SET_SERVO, DO_REPEAT_SERVO: never in a route (the diffs and gear stay as the pilot left them). */
-    static final int CMD_DO_SET_SERVO = 183, CMD_DO_REPEAT_SERVO = 184, CMD_DO_CHANGE_SPEED = 178;
-
-    /** A route item the Pi does not let through (null: it may). */
-    String routeItemRefused(int command, float param2) {
-        if (command == CMD_DO_SET_SERVO || command == CMD_DO_REPEAT_SERVO) return "a route item that sets a servo (" + command + ")";
-        if (command == CMD_DO_CHANGE_SPEED && !(param2 <= drive.autoLimitMs() + 1e-3)) {
-            return "a route speed of " + param2 + " m/s, above the self-driving limit " + drive.autoLimitX10() / 10.0 + " km/h";
-        }
-        return null;
-    }
+    static final int CMD_DO_CHANGE_SPEED = 178;
 
     /**
      * A COMMAND_LONG / COMMAND_INT DO_CHANGE_SPEED or DO_REPOSITION whose speed is above the self-driving limit (or not a

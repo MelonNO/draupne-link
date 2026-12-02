@@ -38,6 +38,8 @@ public final class GamepadInput {
     private Joystick.Info pad;
     private volatile boolean present;
     private volatile String name;
+    /** The pad's state at the last poll (null: none) - the camera's buttons are read from it (RoverCamPad). */
+    private volatile PadState lastState;
 
     public GamepadInput(Source source) {
         this.source = source;
@@ -72,6 +74,7 @@ public final class GamepadInput {
             else if (!pads.isEmpty()) pad = pads.get(0);
         }
         PadState s = pad == null ? null : source.read(pad);
+        lastState = s;
         if (s == null) {
             if (present) {
                 mapper.lost();
@@ -84,6 +87,16 @@ public final class GamepadInput {
         present = true;
         name = pad.name();
         return mapper.next(s, now);
+    }
+
+    /** The pilot's trigger curve and steering expo for the pad's mapping (null: straight). */
+    public void curves(PadMapper.Curves c) {
+        mapper.curves(c);
+    }
+
+    /** The pad's state at the last poll, null when none was read. */
+    public PadState lastState() {
+        return lastState;
     }
 
     /** A pad is there and read now. */
