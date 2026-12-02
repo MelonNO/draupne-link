@@ -30,7 +30,7 @@ public final class RoverCamUi implements RoverUiPart {
     // ------------------------------------------------------------------ the movable OSD elements (round 3)
 
     /**
-     * The pilot's three dials (yaw, pitch, roll) and the camera's lights (REC, FOCUS, zoom and the newest bad answer, one
+     * The pilot's three dials (yaw, pitch, roll) and the camera's lights (FOCUS, the zoom and a refusal, one
      * element), each movable, sized and hidden in SETTINGS > OSD.
      */
     @Override
@@ -41,7 +41,7 @@ public final class RoverCamUi implements RoverUiPart {
         return l;
     }
 
-    /** The lights' row: a tile's height is 0.8 of the rover lights' unit; room for REC, FOCUS and the zoom across. */
+    /** The lights' row: a tile's height is 0.8 of the rover lights' unit; room for FOCUS, the zoom and more across. */
     static final double LIGHTS_ASPECT = 9.0;
     static final String LIGHTS_KEY = "roverCamLights";
     /** Round 4: the row's top, under the base OSD's battery (fraction of the height). */
