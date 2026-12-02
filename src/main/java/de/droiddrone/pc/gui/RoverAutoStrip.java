@@ -40,6 +40,8 @@ final class RoverAutoStrip extends JPanel {
     private final AutoPort port;
     private final RoverAuto auto;
     private final JButton home = button("HOME", "HOME: back to where it was armed, to your home point, or the way it came");
+    private final JButton route = button("ROUTE", "ROUTE: the route drawn on the map (ROUTE, then click points), START from its box");
+    private final JButton pause = button("PAUSE", "PAUSE the route: HOLD where it is; CONTINUE goes on");
     private final JButton cont = button("CONTINUE", "CONTINUE the paused route from where it was");
     private final JButton stop = button("STOP", "STOP: hold where it is. Always wins; nothing goes on by itself");
     private final JLabel words = Theme.label(" ", Theme.font(Font.BOLD, 11f), Theme.TEXT);
@@ -61,7 +63,7 @@ final class RoverAutoStrip extends JPanel {
         JLabel title = Theme.label("SELF", Theme.headingFont(10.5f), Theme.MUTED);
         title.setAlignmentX(CENTER_ALIGNMENT);
         add(title);
-        for (Component c : new Component[]{home, cont, stop}) {
+        for (Component c : new Component[]{home, route, pause, cont, stop}) {
             add(Box.createVerticalStrut(3));
             add(c);
         }
@@ -72,6 +74,9 @@ final class RoverAutoStrip extends JPanel {
         add(words);
         home.addActionListener(e -> openHome());
         cont.addActionListener(e -> continueRoute());
+        route.addActionListener(e -> routes.open());
+        pause.addActionListener(e -> auto.pause("Screen"));
+        pause.setVisible(false);
         stop.addActionListener(e -> auto.stop("Screen"));
         cont.setVisible(false);
         setVisible(false);
@@ -91,6 +96,13 @@ final class RoverAutoStrip extends JPanel {
         b.setPreferredSize(d);
         b.setMaximumSize(d);
         return b;
+    }
+
+    /** The rover's routes (the map's route tools for a rover). */
+    private final RoverAutoRoutes routes = new RoverAutoRoutes(this);
+
+    RoverAutoRoutes routes() {
+        return routes;
     }
 
     /** The controller (tests; RoverAutoRoutes). */
@@ -124,6 +136,7 @@ final class RoverAutoStrip extends JPanel {
         words.setForeground(s.startsWith("REFUSED") || s.startsWith("NOT") ? Theme.BAD : s.startsWith("STOP") ? Theme.WARN : Theme.TEXT);
         words.setToolTipText(s.isEmpty() ? null : s);
         cont.setVisible(auto.paused() != null && auto.running() == null);
+        pause.setVisible(auto.running() == RoverAuto.Kind.ROUTE);
     }
 
     private static String esc(String s) {

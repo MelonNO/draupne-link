@@ -231,6 +231,36 @@ class RoverAutoLoopbackTest {
     }
 
     @Test
+    void aRouteGoesUpStartsAndGoesOnWithoutTheLinkOnlyOnceItRuns() throws Exception {
+        up();
+        de.droiddrone.pc.rover.auto.RoverRoute r = new de.droiddrone.pc.rover.auto.RoverRoute("Track", List.of(
+                new de.droiddrone.pc.rover.auto.RoverRoute.Point(60.0003, 10.0),
+                new de.droiddrone.pc.rover.auto.RoverRoute.Point(60.0003, 10.0005),
+                new de.droiddrone.pc.rover.auto.RoverRoute.Point(60.0006, 10.0005)), 9, true);
+        RoverAuto.Plan p = ready(() -> auto.planRoute(r));
+        assertEquals(6.0, p.speedKmh(), 1e-9, "held to the self-driving limit");
+        assertNull(auto.startRoute(p, r, true));
+        ticking(() -> wire.missions.route.size() == 7, 10_000, "the route on the Pixhawk");
+        List<com.MAVLink.common.msg_mission_item_int> m = wire.missions.route;
+        assertEquals(178, m.get(1).command);
+        assertEquals(6 / 3.6, m.get(1).param2, 1e-3);
+        assertEquals(194, m.get(2).command, "reverse gear (DO_SET_REVERSE) - the Pi lets it through");
+        assertEquals(1f, m.get(2).param1);
+        assertEquals(600_003_000, m.get(3).x);
+        assertEquals(194, m.get(6).command);
+        ticking(() -> rover.mode == RoverRules.MODE_AUTO, 10_000, "START: AUTO at the Pixhawk once the route was read back");
+        ticking(() -> "ROUTE: DRIVING".equals(auto.status()), 3000, "driving");
+        Waits.waitFor(() -> pi.drive().continueWithoutLink(), 3000, "the tick at the rover, after AUTO");
+        // PAUSE: HOLD; CONTINUE pressed: AUTO again
+        auto.pause("test");
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 3000, "PAUSE = HOLD");
+        assertNotNull(auto.paused());
+        Thread.sleep(1200); // past the Pi's guard after a STOP
+        assertNull(auto.continueRoute(auto.paused()));
+        ticking(() -> rover.mode == RoverRules.MODE_AUTO, 3000, "CONTINUE: AUTO");
+    }
+
+    @Test
     void homeIsTheRoversRtlAndTheTrackItsSmartRtl() throws Exception {
         up();
         RoverAuto.Plan p = ready(auto::planHome);

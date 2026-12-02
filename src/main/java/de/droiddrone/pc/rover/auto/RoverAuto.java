@@ -77,16 +77,24 @@ public final class RoverAuto {
 
     private static final class Job {
         final Plan plan;
-        final long sentAt;
+        long sentAt;
         boolean taken;
         long takenAt;
         /** Click-to-go's place goes through the rover's tunnel and has its own answer (RoverGuided). */
         boolean viaTunnel, answered;
         long answeredAt;
+        /** A route: uploaded first (then START), the pilot's "continue without link" tick, and when it went to the rover. */
+        boolean viaUpload, uploaded, keepGoing, keepSent;
+        /** Where it ends: the place, or a route's last point (NaN: not known). */
+        double endLat, endLon;
+        /** A route: seen away from its last point since it ran (a loop ends where it starts). */
+        boolean leftEnd;
 
         Job(Plan plan, long sentAt) {
             this.plan = plan;
             this.sentAt = sentAt;
+            endLat = plan.lat();
+            endLon = plan.lon();
         }
     }
 
@@ -200,14 +208,85 @@ public final class RoverAuto {
         port.log(j.plan.kind().word + " refused by " + j.plan.rover() + ": " + said + ".");
     }
 
-    /** A route on the rover, started (AUTO): from its box only. Null: sent; else why not. */
-    public String startRoute(Plan p) {
-        if (p == null || p.kind() != Kind.ROUTE) return "Nothing to start";
+    /**
+     * A route's plan for its box: its first point, its length along the points (from the rover when its place is
+     * known), its speed capped at the rover's self-driving limit, forwards or backwards, the diffs and gear, or why not.
+     */
+    public Plan planRoute(RoverRoute r) {
+        AutoCheck.Facts f = facts();
+        double limit = AutoCheck.autoLimitKmh(f.state());
+        AutoPort.Fix x = f.fix();
+        boolean placed = x != null && x.ok();
+        RoverRoute.Point first = r == null || r.size() == 0 ? null : r.points().get(0);
+        double len = r == null ? Double.NaN : r.lengthM(placed ? x.lat() : Double.NaN, placed ? x.lon() : Double.NaN);
+        String why = r == null ? "No route" : r.problem();
+        if (why == null) why = AutoCheck.refusal(f, true);
+        List<String> lines = new ArrayList<>();
+        if (r != null) {
+            lines.add(r.size() + (r.size() == 1 ? " point, " : " points, ") + (r.backwards() ? "BACKWARDS (reverse gear)" : "FORWARDS") + ".");
+            if (r.speedKmh() > limit + 1e-9) lines.add("Speed held to the self-driving limit.");
+            lines.add("Holds at the last point.");
+        }
+        double speed = r == null ? limit : RoverRoute.capped(r.speedKmh(), limit);
+        return new Plan(Kind.ROUTE, port.name(), first == null ? Double.NaN : first.lat(), first == null ? Double.NaN : first.lon(),
+                len, speed, AutoCheck.outputs(f.state()), lines, why);
+    }
+
+    /**
+     * The route box's START: judged again now, the route sent to the rover (its Pi uploads and reads it back - nothing
+     * moves), then - if nothing stopped it meanwhile - START (AUTO from its first point). The "continue without link"
+     * tick goes to the rover only once it shows AUTO. Null: on its way; else why not.
+     */
+    public String startRoute(Plan p, RoverRoute r, boolean continueWithoutLink) {
+        if (p == null || p.kind() != Kind.ROUTE || r == null) return "Nothing to start";
         String name = port.name();
         if (name == null || !name.equalsIgnoreCase(p.rover())) return "Not the rover this was planned for";
-        String why = AutoCheck.refusal(facts(), true);
-        if (why != null) return why;
-        return send(p, FcCommand.simple(FcCommand.MISSION_START));
+        Plan now = planRoute(r);
+        if (now.refusal() != null) return now.refusal();
+        AutoCheck.Facts f = facts();
+        AutoPort.Fix x = f.fix();
+        List<de.droiddrone.common.MissionItem> items = r.withSpeed(now.speedKmh()).mission(x == null ? Double.NaN : x.lat(),
+                x == null ? Double.NaN : x.lon(), AutoCheck.autoLimitKmh(f.state()));
+        Job j;
+        synchronized (this) {
+            j = new Job(now, clock.getAsLong());
+            j.viaUpload = true;
+            j.keepGoing = continueWithoutLink;
+            RoverRoute.Point last = r.points().get(r.size() - 1);
+            j.endLat = last.lat();
+            j.endLon = last.lon();
+            job = j;
+            paused = null;
+            say("ROUTE: SENDING");
+        }
+        port.log("ROUTE to " + now.rover() + ": " + r.size() + " points, " + AutoCheck.kmh(now.speedKmh())
+                + (r.backwards() ? ", backwards" : "") + (continueWithoutLink ? ", goes on without the link" : "") + " - sending.");
+        port.upload(items, why -> uploaded(j, why));
+        return null;
+    }
+
+    /** The route's upload ended (its own thread): on the rover - START, unless stopped meanwhile; else why not. */
+    private void uploaded(Job j, String why) {
+        boolean sent;
+        synchronized (this) {
+            if (job != j) return; // STOP (or another start) while it went up: nothing starts
+            if (why != null) {
+                job = null;
+                say("NOT ON THE ROVER: " + why);
+                port.log("ROUTE not on " + j.plan.rover() + ": " + why + ".");
+                return;
+            }
+            j.uploaded = true;
+            j.sentAt = clock.getAsLong();
+            sent = port.send(FcCommand.simple(FcCommand.MISSION_START)); // under the lock: a STOP comes before or after it
+            if (!sent) {
+                job = null;
+                say("NOT SENT: no link");
+            } else {
+                say("ROUTE: ASKED");
+            }
+        }
+        port.log(sent ? "ROUTE on " + j.plan.rover() + ", read back: START." : "ROUTE on the rover, START not sent: no link.");
     }
 
     /** CONTINUE a paused route (AUTO on from where it was): the pilot's click only. Null: sent; else why not. */
@@ -215,7 +294,22 @@ public final class RoverAuto {
         if (p == null || p.kind() != Kind.ROUTE) return "No route to go on with";
         String why = AutoCheck.refusal(facts(), true);
         if (why != null) return why;
-        return send(p, FcCommand.simple(FcCommand.CONTINUE));
+        synchronized (this) {
+            if (paused != p) return "No route to go on with";
+            if (!port.send(FcCommand.simple(FcCommand.CONTINUE))) {
+                say("NOT SENT: no link");
+                return "Not sent: no link to the rover";
+            }
+            Job j = new Job(p, clock.getAsLong());
+            j.keepGoing = pausedKeep;
+            j.endLat = pausedEnd[0];
+            j.endLon = pausedEnd[1];
+            job = j;
+            paused = null;
+            say("ROUTE: ASKED");
+        }
+        port.log("CONTINUE asked of " + p.rover() + ".");
+        return null;
     }
 
     private synchronized String send(Plan p, byte[] command) {
@@ -224,11 +318,22 @@ public final class RoverAuto {
             return "Not sent: no link to the rover";
         }
         job = new Job(p, clock.getAsLong());
-        if (p.kind() == Kind.ROUTE) paused = null;
         say(p.kind().word + ": ASKED");
         port.log(p.kind().word + " asked of " + p.rover() + (Double.isNaN(p.distanceM()) ? "" : ", " + AutoCheck.distance(p.distanceM())) + ".");
         return null;
     }
+
+    /** A route ended by STOP, PAUSE or the pilot: kept for CONTINUE (pressed, never by itself). */
+    private void keepPaused(Job j) {
+        if (j == null || j.plan.kind() != Kind.ROUTE) return;
+        if (j.viaUpload && !j.uploaded) return; // never started: nothing to go on with
+        paused = j.plan;
+        pausedKeep = j.keepGoing;
+        pausedEnd = new double[]{j.endLat, j.endLon};
+    }
+
+    private boolean pausedKeep;
+    private double[] pausedEnd = {Double.NaN, Double.NaN};
 
     /** STOP: HOLD now, the job forgotten, nothing goes on by itself. Always does something. */
     public void stop(String who) {
@@ -240,7 +345,7 @@ public final class RoverAuto {
         }
         boolean sent = port.stop();
         synchronized (this) {
-            if (was != null && was.plan.kind() == Kind.ROUTE) paused = was.plan; // CONTINUE offered - pressed, never by itself
+            keepPaused(was); // CONTINUE offered - pressed, never by itself
             say(sent ? "STOPPED" : "STOP NOT SENT");
         }
         port.log("STOP (" + who + ")" + (was == null ? "" : ": " + was.plan.kind().word + " ended") + (sent ? "." : " - not sent: no link."));
@@ -252,7 +357,7 @@ public final class RoverAuto {
             Job j = job;
             job = null;
             stoppedAt = clock.getAsLong();
-            if (j != null && j.plan.kind() == Kind.ROUTE) paused = j.plan;
+            keepPaused(j);
         }
         boolean sent = port.stop(); // PAUSE is HOLD: AUTO again goes on from the point it was driving to
         synchronized (this) {
@@ -272,7 +377,7 @@ public final class RoverAuto {
             job = null;
             stoppedAt = clock.getAsLong();
             if (j == null) return;
-            if (j.plan.kind() == Kind.ROUTE) paused = j.plan;
+            keepPaused(j);
             say("STOP".equals(what) ? "STOPPED" : "ENDED: " + what);
         }
         port.log(what + " by the pilot: self-driving ended.");
@@ -322,6 +427,7 @@ public final class RoverAuto {
                 say("ENDED: link changed");
                 return;
             }
+            if (j.viaUpload && !j.uploaded) return; // the route still going up (its sender gives up by itself)
             if (!j.taken && j.viaTunnel && mode != k.mode) {
                 boolean late = j.answered ? now - j.answeredAt > TAKE_MS : now - j.sentAt > ANSWER_WAIT_MS;
                 if (!late) return;
@@ -336,6 +442,11 @@ public final class RoverAuto {
                     j.taken = true;
                     j.takenAt = now;
                     say(k.word + ": DRIVING");
+                    if (j.keepGoing && !j.keepSent) { // only now, the route running: never kept for another
+                        j.keepSent = true;
+                        port.set(de.droiddrone.rover.RoverDriveWire.SET_CONTINUE_WITHOUT_LINK, 1);
+                        port.log("ROUTE goes on without the link (" + j.plan.rover() + ").");
+                    }
                 } else if (ack != null && ack.at() >= j.sentAt && ack.result() != RESULT_ACCEPTED && answers(k, ack.command())) {
                     job = null;
                     String why = AutoCheck.refusal(f, true);
@@ -351,17 +462,24 @@ public final class RoverAuto {
                     return;
                 }
             }
-            if (mode != k.mode) { // the pilot's STOP or MANUAL, the link-loss HOLD, a failsafe: over, nothing resumes
-                job = null;
-                say(near(f, j.plan) ? "ARRIVED" : "ENDED: now " + AutoCheck.modeWord(mode));
+            if (mode < 0) { // no fresh word of its mode: nothing judged, nothing sent
+                say(k.word + ": NO WORD");
                 return;
             }
-            if (k != Kind.ROUTE && near(f, j.plan)) {
+            if (mode != k.mode) { // the pilot's STOP or MANUAL, the link-loss HOLD, a failsafe: over, nothing resumes
+                job = null;
+                boolean there = near(f, j.endLat, j.endLon);
+                if (!there) keepPaused(j);
+                say(there ? "ARRIVED" : "ENDED: now " + AutoCheck.modeWord(mode));
+                return;
+            }
+            if (k == Kind.ROUTE && !j.leftEnd) j.leftEnd = away(f, j.endLat, j.endLon);
+            if (near(f, j.endLat, j.endLon) && (k != Kind.ROUTE || j.leftEnd)) {
                 job = null;
                 hold = true;
                 say("ARRIVED");
             } else {
-                double left = left(f, j.plan);
+                double left = k == Kind.ROUTE ? Double.NaN : left(f, j.plan);
                 say(k.word + (Double.isNaN(left) ? ": DRIVING" : ": " + AutoCheck.distance(left) + " TO GO"));
             }
         }
@@ -386,10 +504,19 @@ public final class RoverAuto {
         return Mercator.distanceM(x.lat(), x.lon(), p.lat(), p.lon());
     }
 
-    private static boolean near(AutoCheck.Facts f, Plan p) {
+    private static boolean near(AutoCheck.Facts f, double lat, double lon) {
         AutoPort.Fix x = f.fix();
-        double left = left(f, p);
-        return !Double.isNaN(left) && left <= ARRIVE_M && x != null && x.speedKmh() <= ARRIVE_KMH;
+        if (x == null || Double.isNaN(lat)) return false;
+        double left = Mercator.distanceM(x.lat(), x.lon(), lat, lon);
+        return left <= ARRIVE_M && x.speedKmh() <= ARRIVE_KMH;
+    }
+
+    /** A route's end counts once the rover was this far from it since the route ran (a loop starts at its end). */
+    static final double LEFT_END_M = 10;
+
+    private static boolean away(AutoCheck.Facts f, double lat, double lon) {
+        AutoPort.Fix x = f.fix();
+        return x != null && x.ok() && !Double.isNaN(lat) && Mercator.distanceM(x.lat(), x.lon(), lat, lon) > LEFT_END_M;
     }
 
     // ------------------------------------------------------------------ for the strip and the map

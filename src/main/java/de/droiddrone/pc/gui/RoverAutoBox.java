@@ -99,6 +99,12 @@ final class RoverAutoBox extends JDialog {
         look.start();
     }
 
+    /** GO's word (a route's is START). */
+    void setGoText(String text) {
+        goButton.setText(text);
+        pack();
+    }
+
     /** A row of the caller's under the facts. */
     void addMore(java.awt.Component c) {
         more.add(c);

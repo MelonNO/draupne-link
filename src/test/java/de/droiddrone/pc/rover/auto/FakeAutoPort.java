@@ -139,10 +139,21 @@ class FakeAutoPort implements AutoPort {
         return ack;
     }
 
+    /** True: the upload's answer waits for {@link #uploadEnds}. */
+    boolean slowUpload;
+    Consumer<String> uploadDone;
+
     @Override
     public void upload(List<MissionItem> items, Consumer<String> done) {
         uploads.add(items);
-        done.accept(uploadAnswer);
+        if (slowUpload) uploadDone = done;
+        else done.accept(uploadAnswer);
+    }
+
+    void uploadEnds(String why) {
+        Consumer<String> d = uploadDone;
+        uploadDone = null;
+        d.accept(why);
     }
 
     @Override

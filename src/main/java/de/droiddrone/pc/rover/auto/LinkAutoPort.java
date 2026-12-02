@@ -115,9 +115,16 @@ public final class LinkAutoPort implements AutoPort {
     @Override
     public boolean set(int item, int value) {
         RoverDriving d = driving.get();
-        if (d == null) return false;
-        d.drive().sets().request(item, value, MonoClock.ms());
-        return true;
+        if (d != null) { // the rover's one ROVER_SET queue: again until the rover answers
+            d.drive().sets().request(item, value, MonoClock.ms());
+            return true;
+        }
+        ControlLink l = link.get(); // no pad's driving on this link (a bench, a test): straight, three times
+        if (l == null) return false;
+        byte[] payload = new RoverWire.Set(l.nextRoverSeq(), item, value).encode();
+        boolean any = false;
+        for (int i = 0; i < 3; i++) any |= l.sendRover(RoverWire.ROVER_SET, payload);
+        return any;
     }
 
     @Override
