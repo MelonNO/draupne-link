@@ -507,6 +507,10 @@ final class RoverPanel extends JPanel {
     void follow(RoverDriving d) {
         if (d != driving && driving != null) driving.keys().on(false, driving.drive().now()); // a new connection: KEYS off
         if (controls != null && controls.driving() != d) closeControls(); // R4-6: never outlives its connection
+        if (d != null && d != driving) {
+            java.util.function.Consumer<String> log = line -> d.port().event(line);
+            d.keys().realState(de.droiddrone.pc.rover.KeyState.system(log), log); // the keyboard's real state (Windows)
+        }
         driving = d;
         if (d != settingsFor) {
             settingsFor = d;
