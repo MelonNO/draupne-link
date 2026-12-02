@@ -130,7 +130,7 @@ class RoverWalkScenario {
                 ui.choose(phones, item(phones, ROVER));
                 // as Pilot.connect, but a rover's link button says DISCONNECT once up (no phone's STANDBY MODE)
                 Pilot pilot = new Pilot(rig);
-                ui.click("PILOT UAV");
+                ui.click("CONTROL ROVER");
                 pilot.connecting(20_000);
                 ui.until("LINK READY in the header", 20_000, pilot::linkUp);
                 ui.waitForControl("DISCONNECT", 10_000);
@@ -283,7 +283,7 @@ class RoverWalkScenario {
                 ui.shot("locked again");
                 step(rig, "LOCK -> LOCKED");
                 ui.click("DISCONNECT");
-                until(ui, "PILOT UAV again", 10_000, () -> ui.has("PILOT UAV"));
+                until(ui, "CONTROL ROVER again", 10_000, () -> ui.has("CONTROL ROVER"));
                 step(rig, "DISCONNECT -> link ended");
             });
         } finally {
