@@ -2,6 +2,7 @@ package de.droiddrone.pc.gui;
 
 import de.droiddrone.pc.rover.RoverDriving;
 import de.droiddrone.pc.rover.cam.RoverCamControl;
+import de.droiddrone.pc.rover.cam.RoverCamFiles;
 import de.droiddrone.pc.rover.cam.RoverCamView;
 import de.droiddrone.rover.RoverCamWire;
 import de.droiddrone.rover.RoverWire;
@@ -15,7 +16,6 @@ import javax.swing.SpinnerNumberModel;
 import javax.swing.Timer;
 import java.awt.Color;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Font;
 import java.util.Locale;
 import java.util.Map;
@@ -36,6 +36,9 @@ final class RoverCamBar extends JPanel {
     private final Predicate<Map<String, String>> save;
     private RoverDriving controlFor;
     private RoverCamControl control;
+    /** This connection's card files (the link's thread hands it the rover's answers). */
+    private volatile RoverCamFiles files;
+    private RoverCamFilesDialog filesDialog;
     private RoverCamWire.State shown;
 
     private final JButton lookBack = small("LOOK BACK");
@@ -43,6 +46,7 @@ final class RoverCamBar extends JPanel {
     private final JButton photo = small("PHOTO");
     private final JButton record = small("REC ?");
     private final JButton recordWhenArmed = small("REC WHEN ARMED: ON");
+    private final JButton filesButton = small("FILES");
     private final JSpinner mast = new JSpinner(new SpinnerNumberModel(RoverCamView.DEFAULT_MAST_M, RoverCamView.MIN_MAST_M,
             RoverCamView.MAX_MAST_M, 0.1));
     private final JLabel status = Theme.label(" ", Theme.font(Font.PLAIN, 12f), Theme.MUTED);
@@ -54,7 +58,7 @@ final class RoverCamBar extends JPanel {
      * @param save    keeps a setting in the settings file (the window's)
      */
     RoverCamBar(Supplier<RoverDriving> driving, Predicate<Map<String, String>> save) {
-        super(new FlowLayout(FlowLayout.LEFT, 6, 3));
+        super(new RoverPanel.Wrap()); // wraps onto a second line in a narrow window, as the rover's rows
         this.driving = driving;
         this.save = save;
         setOpaque(false);
@@ -76,6 +80,9 @@ final class RoverCamBar extends JPanel {
         recordWhenArmed.setToolTipText("Record from arming to disarming");
         recordWhenArmed.addActionListener(e -> act(c -> c.recordWhenArmed(shown == null || !shown.has(RoverCamWire.FLAG_RECORD_WHEN_ARMED))));
         add(recordWhenArmed);
+        filesButton.setToolTipText("The camera card's photos and videos: list and download (over the rover's link)");
+        filesButton.addActionListener(e -> openFiles());
+        add(filesButton);
         add(Theme.label("MAST", Theme.headingFont(11.5f), Theme.MUTED));
         mast.setPreferredSize(new Dimension(58, 24));
         mast.setFocusable(false);
@@ -113,11 +120,13 @@ final class RoverCamBar extends JPanel {
         if (d == null) {
             controlFor = null;
             control = null;
+            files = null;
             return null;
         }
         if (d != controlFor) {
             controlFor = d;
             control = new RoverCamControl(d.port(), d.drive().sets(), d.drive()::now);
+            files = new RoverCamFiles(d.port(), d.drive()::now);
         }
         return control;
     }
@@ -144,6 +153,7 @@ final class RoverCamBar extends JPanel {
         record.setText(RoverCamControl.recordingWords(cam));
         record.setForeground(RoverCamControl.recording(cam) ? Theme.ACCENT : record.isEnabled() ? recordColour : Theme.MUTED);
         recordWhenArmed.setEnabled(there && cam != null);
+        filesButton.setEnabled(there);
         recordWhenArmed.setText(switchText("REC WHEN ARMED", cam, RoverCamWire.FLAG_RECORD_WHEN_ARMED,
                 c != null && c.pending(RoverCamWire.SET_RECORD_WHEN_ARMED)));
         if (!mast.getModel().getValue().equals(RoverCamView.settings().mastM())) {
@@ -181,6 +191,21 @@ final class RoverCamBar extends JPanel {
         b.addPropertyChangeListener("enabled", look);
         look.propertyChange(null);
         return b;
+    }
+
+    /** A ROVER_CAM payload from the rover (the link's thread): to this connection's files. */
+    void onRoverCam(byte[] payload) {
+        RoverCamFiles f = files;
+        if (f != null) f.onPacket(payload);
+    }
+
+    private void openFiles() {
+        control();
+        if (filesDialog == null || !filesDialog.isDisplayable()) {
+            filesDialog = new RoverCamFilesDialog(javax.swing.SwingUtilities.getWindowAncestor(this), () -> files);
+        }
+        filesDialog.setVisible(true);
+        filesDialog.toFront();
     }
 
     /** "NAME: ON" / "NAME: OFF" as the rover says; "NAME ..." while a change is on its way; "NAME: ?" without a word. */

@@ -241,7 +241,7 @@ gimbal firmware 0.4.0 answered getmedialist with 400 "invalid parameter" for `pa
 `media_type` must come first in the query. The SIYI SDK (UDP 37260) has no file list or card space; 0x48 formats the card
 (never used here). No FTP, SMB or recorded-file RTSP is described.
 
-**What is built (or, until its commit lands, planned):** the Pi lists the card (getmediacount and getmedialist with `path` empty, `media_type` first) and fetches
+**What is built:** FILES in the camera row opens the list (PHOTOS / VIDEOS, 20 a page, MORE) and DOWNLOAD saves into this PC's downloads folder, `rover-camera`. The Pi lists the card (getmediacount and getmedialist with `path` empty, `media_type` first) and fetches
 one file at a time from its `url` (the camera's address put into it, as ArduPilot's tool does) into memory, at most 64 MB;
 the PC asks over ROVER_CAM (0x4B, `RoverCamWire`) and pulls the file in 1000-byte pieces. **NOT PROVEN:** every call
 against the real ZR10 (its firmware may want a directory `path`, the 400 above), the `url` form, whether the server takes
@@ -250,14 +250,14 @@ link as the picture.
 
 ### Probe plan for the coordinator (read only, from the Pi, the camera powered)
 
-Each is a plain HTTP GET to the camera at 192.168.144.25 (the router's LAN; run them on the Pi). None changes anything on
+Each is a plain HTTP GET to the camera at `<camera>`, the host of the Pi's `--camera` RTSP URL (run them on the Pi). None changes anything on
 the camera.
 
-1. `curl -s -m 5 "http://192.168.144.25:82/cgi-bin/media.cgi/api/v1/getdirectories?media_type=0"`, then `media_type=1`.
+1. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getdirectories?media_type=0"`, then `media_type=1`.
    Expect `"code":200` and the directories; note the `path` values. If 404: the same with `:82//cgi-bin/...`.
-2. `curl -s -m 5 "http://192.168.144.25:82/cgi-bin/media.cgi/api/v1/getmediacount?media_type=1&path="` (empty path: all
+2. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getmediacount?media_type=1&path="` (empty path: all
    videos). Then with `path=<a path from 1>`.
-3. `curl -s -m 5 "http://192.168.144.25:82/cgi-bin/media.cgi/api/v1/getmedialist?media_type=0&path=&start=0&count=5"`.
+3. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getmedialist?media_type=0&path=&start=0&count=5"`.
    If 400 "invalid parameter": the same with `path=<a path from 1>`. Note the `url` form (host, port, path).
 4. With one photo's `url` from 3: `curl -s -I -m 5 "<url>"` (Content-Length, Content-Type, Accept-Ranges), then
    `curl -s -m 10 -r 0-999 -o /dev/null -w "%{http_code} %{size_download}\n" "<url>"`: 206 1000 = Range works, 200 with
