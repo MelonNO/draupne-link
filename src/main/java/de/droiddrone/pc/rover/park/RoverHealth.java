@@ -1,0 +1,77 @@
+package de.droiddrone.pc.rover.park;
+
+import de.droiddrone.rover.RoverParkWire;
+import de.droiddrone.rover.RoverWire;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * The rover's health in one short line for the OSD (builder G's hook: {@code RoverHealth.line(link.getRoverState())}),
+ * read from ROVER_STATE's extras - the Pi's, the router's and the video's. Only what is worth a look: what is wrong
+ * comes first and in capitals, the rest is terse. Empty when the rover sends none of it (an older Pi).
+ * <p>Examples: {@code "PI UNDER-VOLTAGE · PI 71°C · 4G -97 dBm 4G · VIDEO SMALL 640x360 0.9 Mbit/s"},
+ * {@code "PI 48°C · DISK 11 GB · 4G -85 dBm 4G 1.2 GB · VIDEO 1.5 Mbit/s"}.
+ */
+public final class RoverHealth {
+    private RoverHealth() {}
+
+    /** Hot enough to say so in capitals (the Pi 5 throttles from 80 °C on its own). */
+    public static final int HOT_C = 75;
+    /** Little disk left (recordings, logs). */
+    public static final long LOW_DISK_MB = 1024;
+    /** The camera's picture this old: the line says so. */
+    public static final int CAMERA_LATE_MS = 1000;
+
+    public static String line(RoverWire.State s) {
+        if (s == null) return "";
+        List<String> bad = new ArrayList<>(), ok = new ArrayList<>();
+        RoverParkWire.Health h = RoverParkWire.Health.decode(s.extra(RoverParkWire.EXTRA_HEALTH));
+        if (h != null) {
+            if (h.underVoltageNow()) bad.add("PI UNDER-VOLTAGE");
+            else if ((h.throttled() & RoverParkWire.Health.UNDER_VOLTAGE_SINCE) != 0 && h.throttled() != RoverParkWire.Health.THROTTLED_UNKNOWN)
+                ok.add("under-voltage earlier");
+            if (h.throttledNow()) bad.add("PI THROTTLED");
+            if (h.diskFreeMb() < LOW_DISK_MB) bad.add("DISK " + h.diskFreeMb() + " MB");
+            else ok.add("disk " + h.diskFreeMb() / 1024 + " GB");
+        }
+        if (s.piTempC >= HOT_C) bad.add("PI " + s.piTempC + "°C");
+        else if (s.piTempC > 0) ok.add(0, "Pi " + s.piTempC + "°C");
+        RoverParkWire.Router r = RoverParkWire.Router.decode(s.extra(RoverParkWire.EXTRA_ROUTER));
+        if (r != null) {
+            if (r.has(RoverParkWire.Router.NO_CREDENTIALS)) {
+                ok.add("4G not read");
+            } else if (r.has(RoverParkWire.Router.LOGIN_REFUSED)) {
+                bad.add("4G LOGIN REFUSED");
+            } else if (!r.has(RoverParkWire.Router.READ_OK)) {
+                ok.add("4G ?");
+            } else {
+                String sig = r.rsrp() != RoverParkWire.Router.NONE ? r.rsrp() + " dBm" : r.rssi() != RoverParkWire.Router.NONE ? r.rssi() + " dBm" : "?";
+                String used = gb(r.txMb() + r.rxMb());
+                String t = "4G " + sig + " " + RoverParkWire.Router.networkName(r.network()) + (used.isEmpty() ? "" : " " + used)
+                        + (r.ageS() > 30 ? " (" + r.ageS() + " s old)" : "");
+                if (!r.has(RoverParkWire.Router.CONNECTED)) bad.add("4G DOWN");
+                else ok.add(t);
+            }
+        }
+        RoverParkWire.Video v = RoverParkWire.Video.decode(s.extra(RoverParkWire.EXTRA_VIDEO));
+        if (v != null) {
+            String rate = String.format(Locale.ROOT, "%.1f Mbit/s", v.kbpsSent() / 1000.0);
+            if (v.path() == RoverParkWire.Video.PATH_SMALL) ok.add("video SMALL " + v.smallWidth() + "x" + v.smallHeight() + " " + rate);
+            else ok.add("video " + rate);
+            if (v.cameraAgeMs() == RoverParkWire.Video.AGE_NONE) bad.add("NO CAMERA");
+            else if (v.cameraAgeMs() > CAMERA_LATE_MS) bad.add("CAMERA " + String.format(Locale.ROOT, "%.1f", v.cameraAgeMs() / 1000.0) + " s");
+            if (v.observers() > 0) ok.add(v.observers() + " watching");
+        }
+        List<String> all = new ArrayList<>(bad);
+        all.addAll(ok);
+        return String.join(" · ", all);
+    }
+
+    /** Megabytes as "850 MB" / "1.2 GB"; empty for 0. */
+    static String gb(long mb) {
+        if (mb <= 0) return "";
+        return mb < 1000 ? mb + " MB" : String.format(Locale.ROOT, "%.1f GB", mb / 1000.0);
+    }
+}
