@@ -907,6 +907,17 @@ public class MainWindow extends JFrame {
         return d != null && d.wedgeUp();
     }
 
+    /** Rover work (K): DEMO's virtual rovers are up - no link to a real vehicle or PC meanwhile (DemoGate). */
+    private boolean demoRoversUp() {
+        DemoMode d = demo;
+        return d != null && d.roversUp();
+    }
+
+    /** Rover work (K): the rover's controls under the video, for the tour's rover steps. */
+    JComponent tourRoverPanel() {
+        return roverPanel;
+    }
+
     /** 2026-11-26 (Q-99, safety): a link to a real (not loopback) drone or PC is open - the wedge doesn't come up then. */
     private boolean realLinked() {
         return connection != null && DemoGate.real(config.getString(IP_KEY));
@@ -2831,6 +2842,7 @@ public class MainWindow extends JFrame {
         // 2026-11-26 (Q-99 flyable demo, safety): while DEMO's wedge is up its fleet logic stands on made-up ground - no
         // link to a real drone or pilot PC then (a hand-over comes here too)
         String demoNo = DemoGate.connectRefusal(demoWedgeUp(), target.ip(), watch);
+        if (demoNo == null) demoNo = DemoGate.connectRefusal(DemoGate.vehiclesUp(false, demoRoversUp()), target.ip(), watch); // rover work (K)
         if (demoNo != null) {
             logLine(demoNo);
             Dialogs.message(this, demoNo, "Demo", JOptionPane.INFORMATION_MESSAGE);
