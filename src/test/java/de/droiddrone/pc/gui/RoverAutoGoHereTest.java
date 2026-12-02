@@ -142,6 +142,10 @@ class RoverAutoGoHereTest {
             places.add(new double[]{lat, lon, speedMs});
         }
 
+        public void limitSpeed(double speedMs, Consumer<String> done) {
+            done.accept(null);
+        }
+
         public boolean stop() {
             stops++;
             return true;

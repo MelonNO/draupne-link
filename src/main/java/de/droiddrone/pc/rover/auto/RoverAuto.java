@@ -269,6 +269,19 @@ public final class RoverAuto {
         return null;
     }
 
+    /** HOME's speed limit answered (its own thread): not taken - HOLD, never driven at ArduRover's own speed. */
+    private void speedAnswered(Job j, String why) {
+        if (why == null) return;
+        synchronized (this) {
+            if (job != j) return; // over meanwhile (STOP, arrived, ended)
+            job = null;
+            stoppedAt = clock.getAsLong();
+            say("HELD: " + why);
+        }
+        port.stop();
+        port.log(j.plan.kind().word + " held: " + why + ".");
+    }
+
     /** The route's upload ended (its own thread): on the rover - START, unless stopped meanwhile; else why not. */
     private void uploaded(Job j, String why) {
         boolean sent;
@@ -428,6 +441,7 @@ public final class RoverAuto {
             port.log("HOLD: the rover showed " + AutoCheck.modeWord(f.mode()) + " after a STOP or a start not taken.");
             return;
         }
+        Job limitFor = null;
         synchronized (this) {
             Job j = job;
             if (j == null) return;
@@ -455,6 +469,7 @@ public final class RoverAuto {
                     j.taken = true;
                     j.takenAt = now;
                     say(k.word + ": DRIVING");
+                    if (k == Kind.HOME || k == Kind.HOME_TRACK) limitFor = j; // RTL drives at ArduRover's WP_SPEED: the limit now
                     if (j.keepGoing && !j.keepSent) { // only now, the route running: never kept for another
                         j.keepSent = true;
                         port.set(de.droiddrone.rover.RoverDriveWire.SET_CONTINUE_WITHOUT_LINK, 1);
@@ -497,6 +512,10 @@ public final class RoverAuto {
                 double left = k == Kind.ROUTE ? Double.NaN : left(f, j.plan);
                 say(k.word + (Double.isNaN(left) ? ": DRIVING" : ": " + AutoCheck.distance(left) + " TO GO"));
             }
+        }
+        if (limitFor != null) {
+            Job jj = limitFor;
+            port.limitSpeed(jj.plan.speedKmh() / 3.6, why -> speedAnswered(jj, why)); // outside the lock: it may answer at once
         }
         if (hold) {
             port.send(FcCommand.mode(RoverRules.MODE_HOLD));

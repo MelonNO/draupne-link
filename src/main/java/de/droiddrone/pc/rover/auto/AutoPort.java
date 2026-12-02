@@ -49,6 +49,13 @@ public interface AutoPort {
      */
     void goTo(double lat, double lon, double speedMs, java.util.function.BooleanSupplier stillWanted, Consumer<String> done);
 
+    /**
+     * The self-driving limit for the drive under way (DO_CHANGE_SPEED through the rover's tunnel; the Pi caps it):
+     * ArduRover's RTL and SMART_RTL drive at its own WP_SPEED otherwise (SITL: 8.1 km/h with a 6 km/h limit). Off the
+     * caller's thread; done gets null when taken, else why not.
+     */
+    void limitSpeed(double speedMs, Consumer<String> done);
+
     /** STOP: HOLD, as the rover's STOP button sends it (repeated until the rover shows it). False: not sent. */
     boolean stop();
 

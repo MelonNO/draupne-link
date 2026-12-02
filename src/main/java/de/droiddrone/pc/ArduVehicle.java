@@ -207,14 +207,16 @@ public enum ArduVehicle {
         return null;
     }
 
-    /** MAV_CMD_DO_REPOSITION: GUIDED to a place (its param2 bit 1: change to GUIDED). */
-    static final int CMD_DO_REPOSITION = 192;
+    /** MAV_CMD_DO_REPOSITION: GUIDED to a place (its param2 bit 1: change to GUIDED); DO_CHANGE_SPEED (param2: m/s). */
+    static final int CMD_DO_REPOSITION = 192, CMD_DO_CHANGE_SPEED = 178;
 
     /**
      * Rover round 2, click-to-go: why these frames may not go through the rover's tunnel for the self-driving controls;
-     * null: they may. As {@link #tunnelRefusal}, plus one thing: DO_REPOSITION (COMMAND_INT / COMMAND_LONG 192), the place
+     * null: they may. As {@link #tunnelRefusal}, plus two things: DO_REPOSITION (COMMAND_INT / COMMAND_LONG 192), the place
      * to drive to in GUIDED, which the rover's Pi judges by GUIDED's own rule (unlocked, the pilot's fresh frames, a
-     * position, diffs and gear at an end, not just after a STOP) and caps at the self-driving limit. A copter: never.
+     * position, diffs and gear at an end, not just after a STOP); and DO_CHANGE_SPEED (178) with a speed of 0 or more -
+     * the self-driving limit, which the Pi caps again (ArduRover 4.7.3 FAILS a DO_REPOSITION that carries a speed). A
+     * copter: never.
      */
     public String autoTunnelRefusal(byte[] frames, boolean disarmed) {
         if (!ground()) return "not a rover";
@@ -238,9 +240,13 @@ public enum ArduVehicle {
                 return "not MAVLink";
             }
             if (i + total > frames.length) return "a frame cut short";
-            boolean reposition = (msgId == MSG_COMMAND_INT || msgId == MSG_COMMAND_LONG)
-                    && ((len > 28 ? frames[payload + 28] & 0xff : 0) | (len > 29 ? frames[payload + 29] & 0xff : 0) << 8) == CMD_DO_REPOSITION;
-            if (!reposition) {
+            int command = msgId == MSG_COMMAND_INT || msgId == MSG_COMMAND_LONG
+                    ? (len > 28 ? frames[payload + 28] & 0xff : 0) | (len > 29 ? frames[payload + 29] & 0xff : 0) << 8 : -1;
+            boolean reposition = command == CMD_DO_REPOSITION;
+            // DO_CHANGE_SPEED (178) with a speed of 0 or more: the self-driving limit, which the Pi caps again
+            float speed = Float.intBitsToFloat(leInt(frames, payload, len, 4));
+            boolean speedLimit = command == CMD_DO_CHANGE_SPEED && speed >= 0 && !Float.isInfinite(speed);
+            if (!reposition && !speedLimit) {
                 String why = tunnelRefusal(java.util.Arrays.copyOfRange(frames, i, i + total), disarmed);
                 if (why != null) return why;
             }

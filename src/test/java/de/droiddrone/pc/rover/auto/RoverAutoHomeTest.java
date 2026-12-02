@@ -5,6 +5,8 @@ import de.droiddrone.rover.RoverRules;
 import de.droiddrone.rover.RoverWire;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -40,6 +42,32 @@ class RoverAutoHomeTest {
         assertEquals(RoverRules.MODE_HOLD, rover.commands().get(1).mode);
         for (int i = 0; i < 20; i++) tick(200);
         assertEquals(2, rover.sent.size());
+    }
+
+    /** SITL: RTL alone drove 8.1 km/h (WP_SPEED) with a 6 km/h limit; RTL then DO_CHANGE_SPEED 1.67: 6.5 peak. */
+    @Test
+    void homeGetsTheSelfDrivingLimitOnceItDrivesOrIsHeld() {
+        assertNull(auto.start(auto.planHome()));
+        tick(200);
+        assertTrue(rover.limits.isEmpty(), "not before RTL shows (in HOLD ArduRover refuses it)");
+        rover.mode = RoverRules.MODE_RTL;
+        tick(200);
+        assertEquals(List.of(6.0 / 3.6), rover.limits);
+        tick(200);
+        assertEquals(1, rover.limits.size(), "once");
+        assertTrue(auto.busy());
+        // the same again, the limit not taken: HOLD
+        auto.stop("test");
+        rover.mode = RoverRules.MODE_HOLD;
+        tick(5000);
+        rover.limitAnswer = "the self-driving limit was not taken: held (ArduRover refused (4))";
+        assertNull(auto.start(auto.planHomeTrack()));
+        rover.mode = RoverRules.MODE_SMART_RTL;
+        int stops = rover.stops;
+        tick(200);
+        assertEquals(stops + 1, rover.stops, "held");
+        assertEquals("HELD: the self-driving limit was not taken: held (ArduRover refused (4))", auto.status());
+        assertFalse(auto.busy());
     }
 
     @Test

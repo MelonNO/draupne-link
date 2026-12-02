@@ -191,7 +191,10 @@ class RoverAutoLoopbackTest {
         assertEquals(600_005_000, c.x);
         assertEquals(100_000_000, c.y);
         assertEquals(1f, c.param2, "change to GUIDED");
-        assertEquals(6 / 3.6, c.param1, 1e-3, "at the self-driving limit (the Pi's cap and the PC's ask agree)");
+        assertTrue(c.param1 <= 0, "no speed in the place: ArduRover 4.7.3 FAILS a DO_REPOSITION that carries one (SITL)");
+        ticking(() -> !rover.commands(178).isEmpty(), 5000, "the self-driving limit after it (DO_CHANGE_SPEED)");
+        float v = rover.commands(178).get(0).param2;
+        assertTrue(v > 0 && v <= 6 / 3.6 + 1e-3, "at most the self-driving limit (the Pi caps it to its cruise share): " + v);
         ticking(() -> auto.status().endsWith("TO GO"), 5000, "driving");
         // there, standing: HOLD from the PC, through the Pi
         wire.lat = 60.0005;
@@ -243,7 +246,7 @@ class RoverAutoLoopbackTest {
         ticking(() -> wire.missions.route.size() == 7, 10_000, "the route on the Pixhawk");
         List<com.MAVLink.common.msg_mission_item_int> m = wire.missions.route;
         assertEquals(178, m.get(1).command);
-        assertEquals(6 / 3.6, m.get(1).param2, 1e-3);
+        assertTrue(m.get(1).param2 > 0 && m.get(1).param2 <= 6 / 3.6 + 1e-3, "at most the limit (the Pi's cruise share): " + m.get(1).param2);
         assertEquals(194, m.get(2).command, "reverse gear (DO_SET_REVERSE) - the Pi lets it through");
         assertEquals(1f, m.get(2).param1);
         assertEquals(600_003_000, m.get(3).x);

@@ -122,6 +122,16 @@ class FakeAutoPort implements AutoPort {
         d.accept(why);
     }
 
+    /** HOME's speed limits asked (m/s), and the answer each gets (null: taken). */
+    final List<Double> limits = new ArrayList<>();
+    String limitAnswer;
+
+    @Override
+    public void limitSpeed(double speedMs, Consumer<String> done) {
+        limits.add(speedMs);
+        done.accept(limitAnswer);
+    }
+
     @Override
     public boolean stop() {
         stops++;

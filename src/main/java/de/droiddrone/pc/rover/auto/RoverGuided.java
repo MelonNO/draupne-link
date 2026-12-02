@@ -21,6 +21,10 @@ public final class RoverGuided {
 
     /** DO_REPOSITION; its "change to GUIDED" flag; MAV_FRAME_GLOBAL_RELATIVE_ALT_INT (a rover drives on the ground: 0). */
     static final int CMD_DO_REPOSITION = 192, CHANGE_TO_GUIDED = 1, FRAME_RELATIVE_ALT = 6;
+    /** DO_CHANGE_SPEED, its "ground speed" kind. */
+    static final int CMD_DO_CHANGE_SPEED = 178, SPEED_GROUND = 1;
+    /** The place was taken but not the self-driving limit: the caller holds the rover (never driven at ArduRover's own speed). */
+    public static final String SPEED_NOT_TAKEN = "the self-driving limit was not taken: held";
     /** The tunnel opened within this, or the place is not sent at all. */
     static final long OPEN_MS = 2500, ANSWER_MS = 3000;
     public static final String STOPPED = "stopped before it went";
@@ -34,9 +38,31 @@ public final class RoverGuided {
         try (MavSession s = new MavSession(wire, false)) {
             if (!s.openTunnel(OPEN_MS)) return "no answer through the rover's tunnel";
             if (!stillWanted.getAsBoolean()) return STOPPED;
-            int r = s.commandInt(CMD_DO_REPOSITION, (float) speedMs, CHANGE_TO_GUIDED, (int) Math.round(lat * 1e7),
+            // ArduRover 4.7.3 (SITL): a DO_REPOSITION with a speed enters GUIDED and then answers FAILED, standing;
+            // without one (-1) it is taken - and the speed goes at once after it (DO_CHANGE_SPEED; the Pi caps both)
+            int r = s.commandInt(CMD_DO_REPOSITION, -1f, CHANGE_TO_GUIDED, (int) Math.round(lat * 1e7),
                     (int) Math.round(lon * 1e7), 0f, FRAME_RELATIVE_ALT, ANSWER_MS);
-            return r == 0 ? null : r < 0 ? "the rover said no, or did not answer" : refused(r);
+            if (r != 0) return r < 0 ? "the rover said no, or did not answer" : refused(r);
+            int v = s.command(CMD_DO_CHANGE_SPEED, SPEED_GROUND, (float) speedMs, -1, 0, 0, 0, 0, ANSWER_MS);
+            return v == 0 ? null : SPEED_NOT_TAKEN + " (" + (v < 0 ? "no answer" : refused(v)) + ")";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "stopped";
+        } catch (Exception e) {
+            return e.getMessage() == null ? e.toString() : e.getMessage();
+        }
+    }
+
+    /**
+     * The self-driving limit for the drive under way (RTL, SMART_RTL): DO_CHANGE_SPEED through the rover's tunnel, which
+     * the Pi caps. ArduRover 4.7.3 (SITL) takes it once the mode drives (in HOLD: FAILED). Never on Swing's thread.
+     * @return null: taken; else why not
+     */
+    public static String limit(MavSession.Wire wire, double speedMs) {
+        try (MavSession s = new MavSession(wire, false)) {
+            if (!s.openTunnel(OPEN_MS)) return "no answer through the rover's tunnel";
+            int v = s.command(CMD_DO_CHANGE_SPEED, SPEED_GROUND, (float) speedMs, -1, 0, 0, 0, 0, ANSWER_MS);
+            return v == 0 ? null : SPEED_NOT_TAKEN + " (" + (v < 0 ? "no answer" : refused(v)) + ")";
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return "stopped";

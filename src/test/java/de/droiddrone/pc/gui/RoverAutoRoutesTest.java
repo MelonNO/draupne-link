@@ -72,6 +72,10 @@ class RoverAutoRoutesTest {
         public void goTo(double lat, double lon, double speedMs, java.util.function.BooleanSupplier wanted, Consumer<String> done) {
         }
 
+        public void limitSpeed(double speedMs, Consumer<String> done) {
+            done.accept(null);
+        }
+
         public boolean stop() {
             stops++;
             return true;
