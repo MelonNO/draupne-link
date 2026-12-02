@@ -42,6 +42,8 @@ class Review3RouteSpeedTest {
     private ReviewPc pc;
     private Thread radio;
     private volatile int arm = 1000;
+    private volatile boolean sending = true;
+    private long leftDisarmMs = 30_000;
 
     @AfterEach
     void down() {
@@ -66,6 +68,7 @@ class Review3RouteSpeedTest {
         o.key = "k";
         o.stateDir = state;
         o.outputs = null;
+        o.leftDisarmMs = leftDisarmMs;
         pi = new RoverPi(o, fc).start();
         Waits.waitFor(() -> pi.fcLink().alive() && pi.sticks().mapKnown() && pi.positionOk() && pi.speedOnPixhawk(), 15_000,
                 "the Pixhawk, its map, a position, the self-driving speed on it");
@@ -73,7 +76,7 @@ class Review3RouteSpeedTest {
         radio = new Thread(() -> {
             while (true) {
                 try {
-                    pc.sticks(1500, 1500, 1500, 1500, arm, 1500, 1500, 1500);
+                    if (sending) pc.sticks(1500, 1500, 1500, 1500, arm, 1500, 1500, 1500);
                     Thread.sleep(20);
                 } catch (Exception e) {
                     return;
@@ -147,6 +150,37 @@ class Review3RouteSpeedTest {
         double peak = peakOver(25_000);
         assertTrue(peak <= ALLOWED_PEAK_MS, "after the limit was lowered to " + LIMIT_MS + " m/s the route drove at " + peak
                 + " m/s (set " + seq + ", START refused now: " + pi.modeRefused(RoverRules.MODE_AUTO) + ")");
+    }
+
+    /**
+     * "Continue without link" ticked for the route running now (RoverDriveWire: "ends with that route"). The route
+     * ends - ArduRover stays in AUTO, stopped ("Mission Complete", MIS_DONE_BEHAVE 0) - so RoverDrive.watch never sees
+     * a change of mode and keeps the flag; the link is then lost: RoverLinkLoss stays CONTINUING for good - no HOLD, no
+     * drive back, and (driveBackPending) never the Pi's own disarm: the rover sits ARMED in AUTO with no pilot,
+     * indefinitely (here 2 s left-disarm, waited 8 s).
+     */
+    @Test
+    void continueWithoutLinkOutlivesItsRouteNoHoldNoOwnDisarmEver() throws Exception {
+        fc = new VirtualArduRover();
+        leftDisarmMs = 2000;
+        upAndArmed(60);
+        List<MissionItem> items = List.of(
+                MissionItem.at(0, MissionItem.NAV_WAYPOINT, LAT, LON, 0),
+                MissionItem.at(1, MissionItem.NAV_WAYPOINT, north(8), LON, 0));
+        for (byte[] part : MissionBlock.packets(42, 0, items)) pc.raw(part);
+        Waits.waitFor(() -> fc.mission().size() == 2, 8000, "the route on the Pixhawk");
+        start();
+        pc.set(RoverDriveWire.SET_CONTINUE_WITHOUT_LINK, 1);
+        Waits.waitFor(() -> pi.drive().continueWithoutLink(), 3000, "continue without link, ticked in AUTO");
+        Waits.waitFor(() -> fc.texts().contains("Mission Complete"), 40_000, "the route's end");
+        Waits.waitFor(() -> fc.snapshot().speedMs() < 0.1, 10_000, "stopped at its end");
+        assertEquals(RoverRules.MODE_AUTO, fc.snapshot().mode(), "ArduRover stays in AUTO at a route's end");
+        sending = false; // the link lost after the route is over
+        Thread.sleep(8000);
+        assertTrue(fc.snapshot().mode() == RoverRules.MODE_HOLD || !fc.snapshot().armed(),
+                "the route ended and the link has been lost 8 s (left-disarm 2 s): still ARMED in "
+                        + RoverRules.modeName(fc.snapshot().mode()) + ", the Pi's phase " + pi.driveState(PiRig.now()).phase
+                        + " (4 = continuing), continue flag " + pi.drive().continueWithoutLink());
     }
 
     /** {command, metres north} items written to the Pixhawk as another ground station writes them (before the Pi runs). */
