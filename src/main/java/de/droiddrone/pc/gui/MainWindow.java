@@ -1930,6 +1930,8 @@ public class MainWindow extends JFrame {
 
     private JPopupMenu toolsMenu() {
         JPopupMenu menu = styledMenu();
+        menu.add(new MenuRows.WindowRow("Rover settings", "Self-driving speed, drive back, keys, camera, overwatch, lock", // round 4 (I)
+                () -> RoverSettingsWindow.open(this, () -> roverDriving, roverAuto, config::getString, this::save)));
         if (!roverChosen()) menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or its device's", // round 4 (N): a rover's own GPS only
                 new String[]{"DRONE", "DEVICE"}, preferPhone ? 1 : 0, i -> {
                     preferPhone = i == 1;
