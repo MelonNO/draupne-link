@@ -203,7 +203,7 @@ class RoverSticksTest {
         Thread.sleep(200);
         assertEquals(0, arms(1).size(), "throttle off-centre: no ARM");
         sticks.frame(frame(1500, 1500, 1500, 1500, 1000), 5, now);
-        sticks.frame(frame(1530, 1500, 1500, 1460, 1900), 5, now); // within the centre band
+        sticks.frame(frame(1530, 1500, 1500, 1500, 1900), 5, now); // steering within the centre band, the throttle at rest (round 4)
         Waits.waitFor(() -> arms(1).size() == 1, 3000, "ARM asked once");
         Waits.waitFor(() -> fc.armed(), 3000, "armed");
         assertEquals(1, sticks.armAsked());

@@ -31,7 +31,8 @@ import de.droiddrone.rover.RoverRules;
  * ArduPilot's own ARM/DISARM switch option acts on edges.
  * <ul>
  *   <li>Turned on (off before, in this session) while the Pixhawk says DISARMED: ARM is asked only if
- *       {@link RoverRules#safeToArm} holds for this very frame - both sticks at rest in the middle - else refused
+ *       the sticks are at rest for this very frame (steering centred, the throttle it would send exactly neutral and
+ *       inside the Pixhawk's dead zone: {@link #throttleAtRest}) - else refused
  *       (counted) until the switch is turned off and on again. A session's first frame with the switch on arms
  *       nothing: it must be seen off first. Not known DISARMED (no fresh heartbeat, F-247): nothing.</li>
  *   <li>Turned off while the Pixhawk is not known DISARMED: DISARM, always.</li>
@@ -154,7 +155,7 @@ public final class RoverSticks {
             // centred since when (0: the newest frame is off centre) - the Pi's return from HOLD waits for 0.5 s of it,
             // fresh all along: a gap in the frames (a flapping link) starts it again
             boolean gap = frameAt == 0 || now - frameAt > LATE_MS;
-            if (!RoverRules.safeToArm(steerUs, throttleUs)) centredSince = 0;
+            if (!atRest(steerUs, throttleUs)) centredSince = 0;
             else if (centredSince == 0 || gap) centredSince = now;
             frameAt = now;
             frames++;
@@ -170,7 +171,7 @@ public final class RoverSticks {
                     armHeld = true; // ARM only in MANUAL or HOLD: never into a mode that drives itself
                     armRefusedMode++;
                 } else if (armWas == 0 && fc.disarmedKnown()) {
-                    if (RoverRules.safeToArm(steerUs, throttleUs)) {
+                    if (atRest(steerUs, throttleUs)) {
                         arm = true;
                     } else {
                         armHeld = true;
@@ -254,7 +255,7 @@ public final class RoverSticks {
     public synchronized boolean modeAllowed(int mode, long now) {
         if (!STICK_MODES.contains(mode)) return true;
         boolean fresh = frameAt != 0 && now - frameAt < RoverRules.LINK_LOST_MS && !linkLoss.active();
-        return fresh && RoverRules.safeToArm(steerUs, throttleUs);
+        return fresh && atRest(steerUs, throttleUs);
     }
 
     /** The longest gap between two override frames sent, ms, since start (or the last call of takeWorstGapMs). */
@@ -282,7 +283,7 @@ public final class RoverSticks {
         if (RoverRules.isStickMode(mode) && modeSeen != mode && modeSeen != MODE_NONE
                 && !(manualGrantedAt != 0 && now - manualGrantedAt < MANUAL_GRANT_MS)) centreOwed = true;
         if (mode >= 0) modeSeen = mode;
-        if (centreOwed && fresh && RoverRules.safeToArm(steerUs, throttleUs)) centreOwed = false;
+        if (centreOwed && fresh && atRest(steerUs, throttleUs)) centreOwed = false;
         boolean drive = fresh && fc.armed() && RoverRules.isStickMode(mode) && !centreOwed && !mapChanged;
         if (stopped) drive = false;
         try {
@@ -465,6 +466,37 @@ public final class RoverSticks {
         double out = span > dz ? dz + a * (double) (span - dz) / span : dz + a;
         int v = RoverRules.NEUTRAL_US + (int) Math.round(Math.signum(x) * out);
         return Math.max(1000, Math.min(2000, v));
+    }
+
+    /** The Pixhawk's throttle dead zone when it has not said it (RCn_DZ of this boot unknown): tight. */
+    static final int REST_DZ_UNKNOWN_US = 5;
+
+    /**
+     * The sticks at rest for anything that puts the rover into a stick mode or arms it (round 4, a held 10 % trigger,
+     * 1550, is inside the old 50 us band but a real throttle): steering inside the centre band (steering alone moves
+     * nothing), and {@link #throttleAtRest}. Under this.
+     */
+    private boolean atRest(int steerUs, int throttleUs) {
+        return RoverRules.centred(steerUs) && throttleAtRest(throttleUs);
+    }
+
+    /**
+     * The throttle at rest: what the Pi would send for it - after its mapping, the limit and its dead-zone stretch, in
+     * MANUAL and in SPEED - is exactly neutral, and the raw value is inside the Pixhawk's own dead zone (RCn_DZ of this
+     * boot; unknown: {@link #REST_DZ_UNKNOWN_US}). Under this.
+     */
+    boolean throttleAtRest(int us) {
+        int dz = REST_DZ_UNKNOWN_US;
+        if (map != null) {
+            Float v = fc.param("RC" + map[1] + "_DZ");
+            if (v != null && !v.isNaN() && v >= 0) dz = Math.min(200, Math.round(v));
+        }
+        if (Math.abs(us - RoverRules.NEUTRAL_US) > dz) return false;
+        int pct = limitPct;
+        int s = stick(us);
+        int mapDz = map != null ? map[5] : 0;
+        if (deadZone(RoverRules.limitThrottle(s, pct), mapDz, Math.max(1, pct) * 5) != RoverRules.NEUTRAL_US) return false;
+        return acroThrottle(s, pct) == acroThrottle(RoverRules.NEUTRAL_US, pct);
     }
 
     /** RC{ch}_DZ as read (asked for here); 0 while unknown - sticks are never held back for it. */
