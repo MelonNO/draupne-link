@@ -147,7 +147,7 @@ class RoverInstrumentsTest {
             double[][] boxes = RoverInstruments.layout(picture);
             assertTrue(boxes[0][1] + boxes[0][2] <= size[1] * 0.96 + 1e-9, "lifted over the health line at the bottom");
             double[][] at = RoverInstruments.layout(picture);
-            assertEquals(size[1] * 0.25, at[0][2], 1e-9, "a quarter of the picture's height");
+            assertEquals(size[1] * RoverInstruments.HEIGHT_SHARE, at[0][2], 1e-9, "round 4: 0.22 of the picture's height");
             for (double[] a : at) {
                 Rectangle box = new Rectangle((int) a[0], (int) a[1], (int) (a[2] * 232 / 272), (int) a[2]);
                 assertTrue(picture.contains(box), "inside the picture: " + box);

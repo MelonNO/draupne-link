@@ -190,11 +190,12 @@ final class TourRover implements AutoCloseable {
                 sw = b.width;
                 sh = b.height;
             }
-            case LIGHTS -> {
-                sw = 3.6 * u;
-                x = x0 + w * 0.97 - sw;
-                y = y0 + h * 0.06;
-                sh = u;
+            case LIGHTS -> { // round 4 (G): above the base OSD's ARMED, lower left - RoverDriveElements' own box
+                java.awt.geom.Rectangle2D b = RoverDriveElements.lightsBox(picture);
+                x = b.getX();
+                y = b.getY();
+                sw = b.getWidth();
+                sh = b.getHeight();
             }
             case WORDS -> {
                 x = x0 + w * 0.62;
@@ -243,8 +244,8 @@ final class TourRover implements AutoCloseable {
         if (what == Osd.LOCKED || what == Osd.HOLD) { // the element's two parts, as their standard boxes share it
             java.awt.geom.Rectangle2D std = RoverDriveElements.lockBox(picture);
             java.awt.Rectangle locked = RoverDriveOsd.lockedBox(picture);
-            int split = (int) Math.round(locked.y + locked.height + 2 - std.getY());
-            r = what == Osd.LOCKED ? new java.awt.Rectangle(r.x, r.y, r.width, split) : new java.awt.Rectangle(r.x, r.y + split, r.width, r.height - split);
+            int split = (int) Math.round(locked.x + locked.width + 2 - std.getX()); // round 4: the ring beside LOCKED
+            r = what == Osd.LOCKED ? new java.awt.Rectangle(r.x, r.y, split, r.height) : new java.awt.Rectangle(r.x + split, r.y, r.width - split, r.height);
         }
         return r.intersection(picture);
     }

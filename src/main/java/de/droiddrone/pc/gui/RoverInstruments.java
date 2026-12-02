@@ -147,7 +147,9 @@ final class RoverInstruments {
 
     /** The instruments' height on a picture this high (the 272-unit box): a quarter of it, at least 160 px. */
     static double boxHeight(Rectangle picture) {
-        return Math.max(160, Math.min(360, picture.height * 0.25));
+        // round 4 (G): 0.22 of the height (was 0.25) - the row stays out of the middle third, its bottom over the base
+        // OSD's GPS / speed / home
+        return Math.max(150, Math.min(330, picture.height * HEIGHT_SHARE));
     }
 
     /**
@@ -156,7 +158,7 @@ final class RoverInstruments {
      */
     static double[][] layout(Rectangle picture) {
         double h = boxHeight(picture), w = h * BOX_W / BOX_H, margin = Math.max(4, picture.height * 0.01);
-        double y = picture.y + picture.height - h - Math.max(margin, picture.height * 0.04); // above the health line (lower left)
+        double y = picture.y + picture.height * 0.82 - h; // round 4: above the base OSD's GPS / speed / home (lower right)
         double x = picture.x + picture.width - 3 * w - margin;
         return new double[][]{{x, y, h}, {x + w, y, h}, {x + 2 * w, y, h}};
     }
@@ -171,15 +173,16 @@ final class RoverInstruments {
             "The rover's pitch, side view: green, amber and red by the settings (25 / 30 to start).",
             "The rover's roll, rear view: green, amber and red by the settings (15 / 20 to start)."};
     /** Where they stood before they could be moved (the boxes' right edges and top on a 16:9 picture), as layout() puts them. */
-    static final double[] DEFAULT_X = {0.754485, 0.874430, 0.994375};
-    static final double DEFAULT_Y = 0.71;
+    static final double[] DEFAULT_X = {0.78327206, 0.88882353, 0.994375};
+    static final double DEFAULT_Y = 0.60; // round 4 (G): their bottom at 0.82, over the base OSD's GPS / speed / home
+    static final double HEIGHT_SHARE = 0.22;
 
     /** The three dials as the rover's movable OSD elements (RoverCamUi declares them; the layout system draws them). */
     static List<RoverOsdElement> elements() {
         List<RoverOsdElement> out = new ArrayList<>();
         for (int k = 0; k < 3; k++) {
             int i = k;
-            out.add(new RoverOsdElement(KEYS[i], TITLES[i], HELP[i], true, DEFAULT_X[i], DEFAULT_Y, 0.25, BOX_W / BOX_H, true,
+            out.add(new RoverOsdElement(KEYS[i], TITLES[i], HELP[i], true, DEFAULT_X[i], DEFAULT_Y, HEIGHT_SHARE, BOX_W / BOX_H, true,
                     picture -> {
                         double[] b = layout(picture)[i]; // today's place, exactly, at every picture size
                         return new Rectangle2D.Double(b[0], b[1], b[2] * BOX_W / BOX_H, b[2]);

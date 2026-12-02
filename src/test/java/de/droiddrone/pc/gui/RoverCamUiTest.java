@@ -3,7 +3,6 @@ package de.droiddrone.pc.gui;
 import de.droiddrone.pc.Joystick;
 import de.droiddrone.pc.rover.DriveInput;
 import de.droiddrone.pc.rover.GamepadInput;
-import de.droiddrone.pc.rover.PadMenu;
 import de.droiddrone.pc.rover.PadState;
 import de.droiddrone.pc.rover.RoverDriving;
 import de.droiddrone.pc.rover.RoverLinkPort;
@@ -95,22 +94,12 @@ class RoverCamUiTest {
         return c;
     }
 
-    private List<PadMenu.Item> camera() {
-        List<PadMenu.Item> l = new ArrayList<>();
-        for (PadMenu.Item i : d.menu().items()) if (i.section().equals(RoverCamUi.SECTION)) l.add(i);
-        return l;
-    }
-
-
-
     /** LOOK FORWARD and LOOK BACK from the menu: the same ROVER_AIM the pad's buttons send; LOOK BACK only where the mount reaches. */
 
     /** Round 4: no pad menu any more - the part joins through the hook for its OSD elements only. */
     @Test
     void joinedThroughTheHookWithoutPadMenuItems() {
         assertTrue(RoverUiPart.all().stream().anyMatch(p -> p instanceof RoverCamUi), "META-INF/services names it");
-        assertTrue(new RoverCamUi().menuItems(d).isEmpty(), "REC WHEN ARMED and BACK WHEN REVERSING are in TOOLS > Rover settings, the rest pad buttons");
-        assertTrue(camera().isEmpty());
     }
 
     private static RoverCamWire.State withNoCard() {

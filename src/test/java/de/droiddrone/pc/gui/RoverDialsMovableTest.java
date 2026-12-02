@@ -68,7 +68,7 @@ class RoverDialsMovableTest {
                 .with(dial(2), new OsdLayout.Placement(false, DEFAULT_X(2), RoverInstruments.DEFAULT_Y));
         Map<String, String> file = new LinkedHashMap<>(moved.toSettings());
         assertEquals("on,0.05000,0.08000,large", file.get("osd.roverYaw"));
-        assertEquals("off,0.99438,0.71000,normal", file.get("osd.roverRoll"));
+        assertEquals("off,0.99438,0.60000,normal", file.get("osd.roverRoll"));
         assertFalse(file.containsKey("osd.roverPitch"), "untouched: no line");
         OsdLayout ground = OsdLayout.forGround(OsdLayout.load(file::get)); // the app again, a rover connected
         BufferedImage img = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_ARGB);
@@ -78,7 +78,7 @@ class RoverDialsMovableTest {
         Rectangle2D yaw = RoverOsdItems.box(picture, dial(0), ground.get(dial(0)));
         assertEquals(64, yaw.getX(), 1e-9, "left third: its left edge at 5 %");
         assertEquals(57.6, yaw.getY(), 1e-9);
-        assertEquals(1.3 * 180, yaw.getHeight(), 1e-9, "large");
+        assertEquals(1.3 * RoverInstruments.HEIGHT_SHARE * 720, yaw.getHeight(), 1e-9, "large (round 4: the dials 0.22 of the height)");
         assertTrue(lit(img, yaw) > 2000, "drawn at its new place");
         double[][] today = RoverInstruments.layout(picture);
         assertEquals(0, lit(img, new Rectangle2D.Double(today[0][0] + 10, today[0][1] + 10, today[0][2] * 232 / 272 - 20, today[0][2] - 20)),

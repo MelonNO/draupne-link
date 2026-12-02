@@ -145,7 +145,6 @@ final class RoverOsd extends JComponent {
                 r.dispose();
             }
         }
-        // round 3: the pad menu is a movable OSD element now (RoverDriveElements.MENU)
     }
 
     /** Colour of a mark: on lit, between yellow, off dim, unknown muted. */

@@ -74,6 +74,14 @@ public final class RoverDriveOsd implements RoverUiPart {
         return fl && rl ? Diff.BOTH : fl ? Diff.FRONT : rl ? Diff.REAR : Diff.NONE;
     }
 
+    /** Round 4: the lights' left edge (the base OSD's left column) and how far above the base OSD's ARMED they end. */
+    static final float LIGHTS_LEFT = 18 / 1280f, ARMED_TOP = 0.826f;
+
+    /** The lights' top: they end right above ARMED. */
+    static float lightsTop(Rectangle picture, float u) {
+        return picture.y + picture.height * ARMED_TOP - u * 1.1f;
+    }
+
     /** The light cluster: diff, lights (round 4: no gear); LOCKED is its own element. @return the lights drawn (tests) */
     static List<String> paintLights(Graphics2D g, Rectangle picture, RoverWire.State s, boolean diffAsking, long wallMs) {
         List<String> drawn = new ArrayList<>();
@@ -81,13 +89,14 @@ public final class RoverDriveOsd implements RoverUiPart {
         Graphics2D r = Theme.smooth((Graphics2D) g.create());
         try {
             float u = Math.max(18f, Math.min(56f, picture.height / 13f)); // one light's size
-            float right = picture.x + picture.width * 0.97f, top = picture.y + picture.height * 0.06f;
-            float x = right;
+            // round 4 (the pilot: "move the warning lights to be above the armed screen"): from the left, right above the
+            // base OSD's ARMED (its left edge 18 / 1280, its top 0.829 of the height): the diff light, then the lamp
+            float top = lightsTop(picture, u);
+            float x = picture.x + picture.width * LIGHTS_LEFT;
             boolean blinkOn = (wallMs / BLINK_MS) % 2 == 0;
             // the diff light
             Diff dl = diff(s, diffAsking);
             if (dl != Diff.NONE) {
-                x -= u;
                 if (dl == Diff.UNKNOWN) {
                     float k = u * 0.6f;
                     drawDriveLine(r, x + (u - k) / 2, top + (u - k) / 2, k, false, false, Theme.MUTED);
@@ -106,11 +115,10 @@ public final class RoverDriveOsd implements RoverUiPart {
                 } else {
                     drawn.add("diff moving (off)");
                 }
-                x -= u * 0.25f;
+                x += u * 1.25f;
             }
             // the lights
             if (s != null && s.aux[RoverWire.LIGHTS] == RoverWire.POS_ON) {
-                x -= u * 0.8f;
                 drawLamp(r, x, top + u * 0.1f, u * 0.8f);
                 drawn.add("lights");
             }
@@ -124,17 +132,18 @@ public final class RoverDriveOsd implements RoverUiPart {
     static void paintLocked(Graphics2D g, Rectangle picture) {
         Graphics2D r = Theme.smooth((Graphics2D) g.create());
         try {
-            float u = Math.max(18f, Math.min(56f, picture.height / 13f)), top = picture.y + picture.height * 0.06f;
-            r.setFont(Theme.headingFont(u * 0.9f));
+            // round 4: under the heading strip (a rover's heading number is below the strip now), above the status line
+            Rectangle b = lockedBox(picture);
+            float u = Math.max(18f, Math.min(56f, picture.height / 13f));
+            r.setFont(Theme.headingFont(u * 0.72f));
             FontMetrics fm = r.getFontMetrics();
             String w = "LOCKED";
-            float lw = fm.stringWidth(w) + u * 0.6f, lx = picture.x + picture.width * 0.5f - lw / 2, ly = top;
             r.setColor(new Color(0, 0, 0, 170));
-            r.fill(new RoundRectangle2D.Float(lx, ly, lw, u * 1.2f, 10, 10));
+            r.fill(new RoundRectangle2D.Float(b.x, b.y, b.width, b.height, 10, 10));
             r.setColor(Theme.ACCENT);
             r.setStroke(new BasicStroke(Math.max(2f, u * 0.06f)));
-            r.draw(new RoundRectangle2D.Float(lx, ly, lw, u * 1.2f, 10, 10));
-            r.drawString(w, lx + u * 0.3f, ly + u * 0.6f + fm.getAscent() / 2f - 2);
+            r.draw(new RoundRectangle2D.Float(b.x, b.y, b.width, b.height, 10, 10));
+            r.drawString(w, b.x + (b.width - fm.stringWidth(w)) / 2f, b.y + b.height / 2f + (fm.getAscent() - fm.getDescent()) / 2f);
         } finally {
             r.dispose();
         }
@@ -226,7 +235,10 @@ public final class RoverDriveOsd implements RoverUiPart {
         return l;
     }
 
-    /** The right column, under the lights. */
+    /** Round 4: the right column's room (fractions of the height). */
+    static final float WORDS_TOP = 0.29f, WORDS_BOTTOM = 0.59f;
+
+    /** The right column, under the base OSD's own right column. */
     static void paintText(Graphics2D g, Rectangle picture, List<Line> lines) {
         if (lines.isEmpty() || picture == null || picture.width <= 0) return;
         Graphics2D r = Theme.smooth((Graphics2D) g.create());
@@ -235,8 +247,9 @@ public final class RoverDriveOsd implements RoverUiPart {
             r.setFont(Theme.headingFont(size));
             FontMetrics fm = r.getFontMetrics();
             float right = picture.x + picture.width * 0.97f;
-            float y = picture.y + picture.height * 0.06f + Math.max(18f, Math.min(56f, picture.height / 13f)) * 1.4f;
-            float limit = picture.y + picture.height * 0.69f; // above L's instruments (from about 0.71 h)
+            // round 4: under the base OSD's right column (ping ... sticks age, to 0.275 of the height), above L's dials
+            float y = picture.y + picture.height * WORDS_TOP;
+            float limit = picture.y + picture.height * WORDS_BOTTOM;
             for (Line line : lines) {
                 if (y + fm.getHeight() > limit) break;
                 int w = fm.stringWidth(line.text());
@@ -340,28 +353,32 @@ public final class RoverDriveOsd implements RoverUiPart {
 
     /** LOCKED's box: top middle, about this wide (its word at its size plus its margins). */
     static Rectangle lockedBox(Rectangle picture) {
-        float u = Math.max(18f, Math.min(56f, picture.height / 13f)), lw = 4.3f * u;
-        return new Rectangle(Math.round(picture.x + picture.width * 0.5f - lw / 2), Math.round(picture.y + picture.height * 0.06f),
-                Math.round(lw), Math.round(1.2f * u));
+        float u = Math.max(18f, Math.min(56f, picture.height / 13f)), lw = 3.9f * u;
+        return new Rectangle(Math.round(picture.x + picture.width * 0.5f - lw / 2), Math.round(picture.y + picture.height * LOCKED_TOP),
+                Math.round(lw), Math.round(0.95f * u));
     }
 
-    /** The hold ring's box with its word: right under LOCKED's place. */
+    /** Round 4: LOCKED's top - under the heading strip with its number (0.135 of the height), above the status line. */
+    static final float LOCKED_TOP = 0.145f;
+
+    /** The hold ring's box with its word: right beside LOCKED's place (round 4: the status line is under it). */
     static Rectangle holdBox(Rectangle picture) {
-        float u = Math.max(18f, Math.min(56f, picture.height / 13f)), size = u * 0.9f;
-        float cx = picture.x + picture.width * 0.5f, cy = picture.y + picture.height * 0.06f + u * 1.2f + u * 0.25f + size * 0.62f;
-        return new Rectangle(Math.round(cx - size * 0.7f), Math.round(cy - size * 0.65f), Math.round(size * 1.4f), Math.round(size * 1.65f));
+        Rectangle l = lockedBox(picture);
+        float u = Math.max(18f, Math.min(56f, picture.height / 13f)), d = l.height;
+        return new Rectangle(Math.round(l.x + l.width + u * 0.2f), l.y, Math.round(d * 2.6f), l.height);
     }
 
     // ------------------------------------------------------------------ the hold ring
 
-    /** The hold ring, lower right; null hold: nothing. @return true if drawn */
+    /** The hold ring beside LOCKED's place; null hold: nothing. @return true if drawn */
     static boolean paintHold(Graphics2D g, Rectangle picture, DriveInput.Hold h) {
         if (h == null || picture == null || picture.width <= 0) return false;
         Graphics2D r = Theme.smooth((Graphics2D) g.create());
         try {
-            // top middle, right under the place of LOCKED: the lock-and-arm state's own place (round 3, the coordinator)
-            float u = Math.max(18f, Math.min(56f, picture.height / 13f)), size = u * 0.9f;
-            float cx = picture.x + picture.width * 0.5f, cy = picture.y + picture.height * 0.06f + u * 1.2f + u * 0.25f + size * 0.62f;
+            // round 4: right beside LOCKED's place (under the heading strip), its word to the right of the ring
+            Rectangle b = holdBox(picture);
+            float size = b.height / 1.24f;
+            float cx = b.x + b.height / 2f, cy = b.y + b.height / 2f;
             boolean safer = h.what().equals("DISARM") || h.what().equals("LOCK");
             Color c = safer ? Theme.ACCENT : Theme.OK;
             r.setColor(new Color(0, 0, 0, 200));
@@ -374,7 +391,7 @@ public final class RoverDriveOsd implements RoverUiPart {
             r.setFont(Theme.headingFont(size * 0.32f));
             FontMetrics fm = r.getFontMetrics();
             String w = h.what();
-            float tx = cx - fm.stringWidth(w) / 2f, ty = cy + size * 0.62f + fm.getAscent() + 2;
+            float tx = b.x + b.height + 4, ty = cy + (fm.getAscent() - fm.getDescent()) / 2f;
             r.setColor(new Color(0, 0, 0, 160));
             r.fillRoundRect(Math.round(tx - 4), Math.round(ty - fm.getAscent() - 1), fm.stringWidth(w) + 8, fm.getHeight() + 2, 6, 6);
             r.setColor(Theme.TEXT);

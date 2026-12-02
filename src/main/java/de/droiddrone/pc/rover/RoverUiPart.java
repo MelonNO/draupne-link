@@ -8,17 +8,13 @@ import java.util.List;
 import java.util.ServiceLoader;
 
 /**
- * A part of the rover's screen built apart from the window (round 3): its pad-menu items and its OSD painter, joined
+ * A part of the rover's screen built apart from the window (round 3): its OSD painter and movable elements (round 4:
+ * no pad menu any more), joined
  * without a line in MainWindow or VideoView. Joining takes two lines: the part's class {@code implements RoverUiPart}
  * (public, with a public no-argument constructor), and its name on one line of
  * {@code src/main/resources/META-INF/services/de.droiddrone.pc.rover.RoverUiPart}. Found once (ServiceLoader).
  */
 public interface RoverUiPart {
-    /** This part's pad-menu items for this connection (asked once, when the connection's driving is made). */
-    default List<PadMenu.Item> menuItems(RoverDriving d) {
-        return List.of();
-    }
-
     /**
      * Draws this part's OSD over the picture (window thread, each frame; quick, never throwing - a part that throws is
      * skipped for that frame). Out of the picture's centre; scaled with it.

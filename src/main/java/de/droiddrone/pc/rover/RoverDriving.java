@@ -56,13 +56,6 @@ public final class RoverDriving {
         this.clock = clock;
         this.cam = new de.droiddrone.pc.rover.cam.RoverCamControl(port, drive.sets(), clock);
         this.driveSettings = new DriveSettings(drive);
-        for (RoverUiPart p : RoverUiPart.all()) { // round 4: no pad menu - the parts' settings, kept for TOOLS > Rover settings
-            try {
-                for (PadMenu.Item i : p.menuItems(this)) menu.add(i);
-            } catch (RuntimeException e) {
-                port.event("A screen part's menu items failed: " + e);
-            }
-        }
     }
 
     /** This connection's driving settings (the speed limits, DRIVE BACK with its confirm). */
@@ -79,11 +72,6 @@ public final class RoverDriving {
     }
 
     private final RoverWarnings warnings = new RoverWarnings();
-
-    /** Round 4: the parts' setting items of this connection (the pad menu is gone: nothing opens or draws them here). */
-    public PadMenu menu() {
-        return menu;
-    }
 
     /** The camera's control of this connection (PHOTO, LOOK BACK, REC): the pad's buttons and the camera row share it. */
     public de.droiddrone.pc.rover.cam.RoverCamControl cam() {
@@ -236,7 +224,6 @@ public final class RoverDriving {
         if (r.pressed(PadButtons.Act.CAM_BACK)) cam.lookBack();
         if (r.pressed(PadButtons.Act.REC)) cam.toggleRecord(de.droiddrone.pc.rover.cam.RoverCamControl.cam(drive.freshState()));
     }
-    private final PadMenu menu = new PadMenu();
     private long otherSeenAt = Long.MIN_VALUE + 1;
     private volatile boolean radioThere;
     /** This PC's rover settings (the radio's assignment, the pad's curves); none until the window gives them. */

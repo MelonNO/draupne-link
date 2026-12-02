@@ -47,16 +47,19 @@ public final class RoverCamUi implements RoverUiPart {
     /** The lights' row: a tile's height is 0.8 of the rover lights' unit; room for REC, PHOTO and the zoom across. */
     static final double LIGHTS_ASPECT = 9.0;
     static final String LIGHTS_KEY = "roverCamLights";
+    /** Round 4: the row's top, under the base OSD's battery (fraction of the height). */
+    static final double LIGHTS_TOP = 0.17;
 
     /** Today's place exactly: from the upper left, the rover lights' row height (unit() px, 18..56). */
     static java.awt.geom.Rectangle2D lightsStandardBox(Rectangle picture) {
         float u = unit(picture), h = u * 0.8f;
-        return new java.awt.geom.Rectangle2D.Double(picture.x + picture.width * 0.03, picture.y + picture.height * 0.06 + u * 0.1, h * LIGHTS_ASPECT, h);
+        // round 4 (G, the composite over the base OSD): under the base OSD's battery (to 0.16 of the height)
+        return new java.awt.geom.Rectangle2D.Double(picture.x + picture.width * 0.03, picture.y + picture.height * LIGHTS_TOP + u * 0.1, h * LIGHTS_ASPECT, h);
     }
 
     static final de.droiddrone.pc.rover.RoverOsdElement LIGHTS = new de.droiddrone.pc.rover.RoverOsdElement(LIGHTS_KEY,
             "Rover: camera lights", "REC with its time, a PHOTO flash with the count, the zoom while zoomed in, and the camera's newest bad answer.",
-            true, 0.03, 0.06 + 0.1 / 13 * 1.0, 0.8 / 13, LIGHTS_ASPECT, true, RoverCamUi::lightsStandardBox, RoverCamUi::paintLightsElement);
+            true, 0.03, LIGHTS_TOP + 0.1 / 13 * 1.0, 0.8 / 13, LIGHTS_ASPECT, true, RoverCamUi::lightsStandardBox, RoverCamUi::paintLightsElement);
 
     /** The lights' element: from the connection's camera (live) or a sample (the OSD editor). */
     static void paintLightsElement(Graphics2D g, java.awt.geom.Rectangle2D box, de.droiddrone.pc.rover.RoverOsdElement.Context c) {

@@ -189,12 +189,6 @@ final class RoverPanel extends JPanel {
         return keyEvent(k, id, code, modifiersEx, ch, typing, now);
     }
 
-    /** Round 4: no pad menu any more - the same as {@link #handleKey(KeyDrive, int, int, int, char, boolean, long)}. */
-    static boolean handleKey(KeyDrive k, de.droiddrone.pc.rover.PadMenu menu, int id, int code, int modifiersEx, char ch,
-                             boolean typing, long now) {
-        return keyEvent(k, id, code, modifiersEx, ch, typing, now);
-    }
-
     private static boolean keyEvent(KeyDrive k, int id, int code, int modifiersEx, char ch, boolean typing, long now) {
         boolean space = code == java.awt.event.KeyEvent.VK_SPACE || id == java.awt.event.KeyEvent.KEY_TYPED && ch == ' ';
         if (space) {
