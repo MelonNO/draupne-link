@@ -55,6 +55,7 @@ public final class RoverDriving {
         this.pick = pick == null ? () -> Pick.AUTO : pick;
         this.clock = clock;
         this.cam = new de.droiddrone.pc.rover.cam.RoverCamControl(port, drive.sets(), clock);
+        this.driveSettings = new DriveSettings(drive);
         for (PadMenu.Item i : DriveMenuItems.of(this)) menu.add(i);
         for (RoverUiPart p : RoverUiPart.all()) {
             try {
@@ -64,6 +65,13 @@ public final class RoverDriving {
             }
         }
     }
+
+    /** This connection's driving settings (the speed limits, DRIVE BACK with its confirm). */
+    public DriveSettings driveSettings() {
+        return driveSettings;
+    }
+
+    private final DriveSettings driveSettings;
 
     /** This connection's warnings (battery LOW / CRITICAL by its pack's count, TILT, NO GPS) - warn only. */
     public RoverWarnings warnings() {
