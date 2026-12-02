@@ -72,8 +72,7 @@ class ArduVehicleTest {
     void aRoverTakesOnlyItsDrivenAndHoldingModesByCommand() {
         ArduVehicle r = ArduVehicle.ROVER;
         for (int m = 0; m <= 255; m++) {
-            boolean ok = m == RoverRules.MODE_MANUAL || m == RoverRules.MODE_ACRO || m == RoverRules.MODE_STEERING
-                    || m == RoverRules.MODE_HOLD || m == RoverRules.MODE_LOITER;
+            boolean ok = m == RoverRules.MODE_MANUAL || m == RoverRules.MODE_HOLD; // review A7: the Pi's two
             assertEquals(ok, r.commandAllowed(FcCommand.mode(m)), "mode " + m + " (" + RoverRules.modeName(m) + ")");
         }
         for (int copter : new int[]{ArduModes.RTL, ArduModes.LAND, ArduModes.POSHOLD, ArduModes.SMART_RTL, ArduModes.BRAKE,
@@ -163,7 +162,8 @@ class ArduVehicleTest {
             assertFalse(r.tunnelAllowed(frames(commandLong(176, ArduModes.RTL, v2))), "DO_SET_MODE 6" + (v2 ? " v2" : " v1"));
             assertFalse(r.tunnelAllowed(frames(commandLong(176, RoverRules.MODE_RTL, v2))));
             assertTrue(r.tunnelAllowed(frames(commandLong(176, RoverRules.MODE_HOLD, v2))));
-            assertTrue(r.tunnelAllowed(frames(commandLong(176, RoverRules.MODE_STEERING, v2))));
+            assertFalse(r.tunnelAllowed(frames(commandLong(176, RoverRules.MODE_STEERING, v2))), "review A7: MANUAL and HOLD only");
+            assertTrue(r.tunnelAllowed(frames(commandLong(176, RoverRules.MODE_MANUAL, v2))));
         }
         msg_command_int ci = new msg_command_int();
         ci.command = 192; // DO_REPOSITION: GUIDED POINT, GO LOOK

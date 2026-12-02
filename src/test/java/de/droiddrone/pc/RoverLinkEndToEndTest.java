@@ -185,6 +185,8 @@ class RoverLinkEndToEndTest {
         assertEquals(1000, first[ARM], "ARM off");
         assertEquals(1500, first[1]);
         assertEquals(1500, first[2]);
+        // review A8: one source - the next number after the hello's (nothing else drew one)
+        assertEquals(hello.seq == 0xFFFF ? 1 : hello.seq + 1, link.nextRoverSeq(), "the hello took the number before");
         int hellos = pi.hellos.size();
         Thread.sleep(1000);
         assertEquals(hellos, pi.hellos.size(), "answered: no more hellos");
@@ -193,7 +195,10 @@ class RoverLinkEndToEndTest {
         pi.restart(); // the Pi program starts over: a new session needs a new hello
         waitFor(() -> link.getSessionStarts() > starts && link.roverHelloAnswered(), 20_000, "a new session, a new hello answered");
         assertTrue(pi.hellos.size() > hellos);
-        assertNotEquals(hello.seq, pi.hellos.get(pi.hellos.size() - 1).seq, "a new number");
+        int second = pi.hellos.get(pi.hellos.size() - 1).seq;
+        assertNotEquals(hello.seq, second, "a new number");
+        int ahead = (second - hello.seq) & 0xFFFF;
+        assertTrue(ahead > 0 && ahead < 0x8000, "newer than the first hello's: " + hello.seq + " then " + second);
     }
 
     /** A phone's link never gets a hello or any rover packet. */
