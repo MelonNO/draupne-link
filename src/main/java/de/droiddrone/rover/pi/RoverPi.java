@@ -1393,7 +1393,14 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         p = FcLink.padded(p);
         if (id == 86) { // SET_POSITION_TARGET_GLOBAL_INT
             com.MAVLink.common.msg_set_position_target_global_int t = new com.MAVLink.common.msg_set_position_target_global_int(p);
-            if ((t.type_mask & 0x1F8) != 0x1F8) return "a guided target with a velocity or an acceleration (a position only)";
+            // a position only: latitude and longitude given (bits 0, 1 clear), velocity, acceleration, yaw and yaw rate
+            // ignored (0x8-0x100, 0x400, 0x800 set): a yaw-rate-only target turns the rover in place (review 3, 8)
+            if ((t.type_mask & GUIDED_IGNORE_REST) != GUIDED_IGNORE_REST || (t.type_mask & 0x3) != 0) {
+                return "a guided target that is not a position only (type mask 0x" + Integer.toHexString(t.type_mask) + ")";
+            }
+            if (t.lat_int == 0 && t.lon_int == 0 || Math.abs(t.lat_int) > 900_000_000 || Math.abs(t.lon_int) > 1_800_000_000) {
+                return "a guided target with no place";
+            }
             String why = modeRefused(RoverRules.MODE_GUIDED);
             return why == null ? null : "a guided target: " + why;
         }
@@ -1454,6 +1461,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     }
 
     static final int CMD_DO_CHANGE_SPEED = 178;
+    /** SET_POSITION_TARGET's type mask bits that must say "ignore": velocity, acceleration, force, yaw, yaw rate. */
+    static final int GUIDED_IGNORE_REST = 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100 | 0x400 | 0x800;
 
     /**
      * A COMMAND_LONG / COMMAND_INT DO_CHANGE_SPEED or DO_REPOSITION whose speed is above the self-driving speed, as a new
@@ -1537,7 +1546,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      * Pixhawk's own drive-back script, another ground station) is nobody's here (review 3, 4).
      */
     private final Set<Integer> askedSelfModes = ConcurrentHashMap.newKeySet();
-    private long unaskedHoldAt;
+    private long unaskedHoldAt, unaskedSince;
+    private int unaskedMode = -1;
+    static final long UNASKED_CONFIRM_MS = 300;
 
     void askedSelf(int mode) {
         lastSelfAskAt = FcLink.now();
@@ -1569,7 +1580,16 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             if ((m == RoverRules.MODE_HOLD || RoverRules.isStickMode(m)) && now - lastSelfAskAt > ASK_SHOWS_MS) askedSelfModes.clear();
             return;
         }
-        if (!fc.armed() || askedSelfModes.contains(m) || !pilotFresh(now)) return;
+        if (!fc.armed() || askedSelfModes.contains(m) || !pilotFresh(now)) {
+            unaskedSince = 0;
+            return;
+        }
+        // seen for UNASKED_CONFIRM_MS (three heartbeats at 10 a second): never on one stale heartbeat after the wire came back
+        if (unaskedSince == 0 || unaskedMode != m) {
+            unaskedSince = now;
+            unaskedMode = m;
+        }
+        if (now - unaskedSince < UNASKED_CONFIRM_MS) return;
         if (now - unaskedHoldAt < RoverLinkLoss.RETRY_MS) return;
         unaskedHoldAt = now;
         logLine(RoverRules.modeName(m) + " shown that this Pi did not ask, the pilot here: HOLD");
