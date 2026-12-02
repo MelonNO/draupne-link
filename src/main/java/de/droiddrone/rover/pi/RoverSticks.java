@@ -124,9 +124,17 @@ public final class RoverSticks {
         armWas = -1;
         armHeld = false;
         frameAt = 0; // the old session's sticks are nobody's now
+        centredSince = 0;
         steerUs = RoverRules.NEUTRAL_US;
         throttleUs = RoverRules.NEUTRAL_US;
         sessionAt = FcLink.now();
+    }
+
+    private long centredSince;
+
+    /** Since when the pilot's frames have been centred without a break (0: the newest is off centre, or none). */
+    public synchronized long centredSince() {
+        return centredSince;
     }
 
     /** When the current session started (0: none yet): the link-loss rule counts from here until its first frame. */
@@ -143,6 +151,11 @@ public final class RoverSticks {
         synchronized (this) {
             steerUs = ch[0] & 0xFFFF;
             throttleUs = ch[3] & 0xFFFF;
+            // centred since when (0: the newest frame is off centre) - the Pi's return from HOLD waits for 0.5 s of it,
+            // fresh all along: a gap in the frames (a flapping link) starts it again
+            boolean gap = frameAt == 0 || now - frameAt > LATE_MS;
+            if (!RoverRules.safeToArm(steerUs, throttleUs)) centredSince = 0;
+            else if (centredSince == 0 || gap) centredSince = now;
             frameAt = now;
             frames++;
             int sw = armIndex < 0 || armIndex >= count || ch[armIndex] == 0 || (ch[armIndex] & 0xFFFF) == 0xFFFF ? -1

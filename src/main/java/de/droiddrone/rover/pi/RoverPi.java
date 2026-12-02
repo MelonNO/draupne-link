@@ -745,6 +745,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 }
                 armedSeen = armedNow;
                 unaskedSelfDriving(now);
+                returnToDriver(now);
                 // armed unless a fresh heartbeat says DISARMED: a gap in the heartbeat never loses a drive back's phase
                 linkLossAsk(linkLoss.step(now, base, !fc.disarmedKnown() && fc.mode() >= 0, fc.mode(), drive.waitS(), drive.continueWithoutLink(),
                         () -> canDriveBack(FcLink.now()), arrivedBack(now)));
@@ -764,6 +765,47 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 return;
             }
         }
+    }
+
+    /**
+     * The pilot's rule (round 4, "Dont use stop"): an armed rover in HOLD - not driving back, not locked, the stick map
+     * good - goes back to the driver's stick mode by itself once the rover-aware driver's frames have been fresh AND
+     * centred for {@link #RETURN_CENTRED_MS} (MANUAL, or SPEED if that was the driver's mode and its own conditions
+     * hold). A held trigger or an off-centre stick keeps it in HOLD: it never starts moving by this. Never within 1 s
+     * of the driver's own cancel (modeRefused's guard). Refused by the Pixhawk: asked again every 1.5 s, logged once.
+     * This replaces "it stays in HOLD when the link returns".
+     */
+    static final long RETURN_CENTRED_MS = 500;
+    /** The newest frame at most this old when the rover is returned (frames come 20 - 50 a second). */
+    static final long RETURN_FRESH_MS = 150;
+    private long returnAskedAt;
+    private boolean returnLogged;
+    private volatile int driverStickMode = RoverRules.MODE_MANUAL;
+
+    private void returnToDriver(long now) {
+        int m = fc.mode();
+        if (fc.armed() && RoverRules.isStickMode(m)) driverStickMode = m; // the driver's mode, for after a HOLD
+        if (!fc.armed() || m != RoverRules.MODE_HOLD || lock.locked() || !link.roverAware() || linkLoss.active()
+                || linkLoss.driveBackPending() || sticks.mapChanged()) {
+            if (m != RoverRules.MODE_HOLD) returnLogged = false;
+            return;
+        }
+        long since = sticks.centredSince();
+        // the frames THEMSELVES centred over 0.5 s without a gap, the newest just now (a flapping link: never)
+        long last = sticks.lastFrameAt();
+        if (since == 0 || last - since < RETURN_CENTRED_MS || !pilotFresh(now) || now - last > RETURN_FRESH_MS) return;
+        int want = driverStickMode == RoverRules.MODE_ACRO && modeRefused(RoverRules.MODE_ACRO) == null ? RoverRules.MODE_ACRO
+                : RoverRules.MODE_MANUAL;
+        if (modeRefused(want) != null) return; // fresh centred frames, not within 1 s of the driver's cancel
+        if (returnAskedAt != 0 && now - returnAskedAt < RoverLinkLoss.RETRY_MS) return;
+        returnAskedAt = now;
+        if (!returnLogged) {
+            returnLogged = true;
+            logLine("HOLD, the driver's sticks centred: back to " + RoverRules.modeName(want));
+        }
+        linkLoss.pilotPickedMode();
+        sticks.manualGranted(now); // asked with the frames centred: no second centring owed
+        fc.setMode(want);
     }
 
     /** What the link-loss rule asks: HOLD, or the drive back (SMART_RTL, else RTL) at the self-driving limit. */
