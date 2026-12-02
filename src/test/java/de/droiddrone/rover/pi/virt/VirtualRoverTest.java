@@ -49,6 +49,19 @@ class VirtualRoverTest {
     }
 
     @Test
+    void aSetTiltReachesThePcsAttitude() throws Exception {
+        PcConfig config = PcConfig.defaults();
+        rover = VirtualRover.onLoopback(config.getKey(), "RoverZulu");
+        rover.fc().setTilt(10, 5);
+        pc = new ControlLink(config, rover.address(), rover.port(), 0);
+        pc.start();
+        Waits.waitFor(() -> pc.getTelemetry().getAttitude() != null && Math.abs(pc.getTelemetry().getAttitude().rollDeg() - 5) < 0.2,
+                10_000, "the roll at the PC");
+        assertEquals(10, Math.abs(pc.getTelemetry().getAttitude().pitchDeg()), 0.2,
+                "the pitch at the PC (its sign as the phone's ArduPilot record writes it)");
+    }
+
+    @Test
     void onlyALoopbackAddressIsTaken() throws Exception {
         VirtualRover.Options o = new VirtualRover.Options();
         o.key = PcConfig.defaults().getKey();

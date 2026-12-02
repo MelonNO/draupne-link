@@ -148,6 +148,11 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
         public int cells = 4;
         public double capacityMah = 3300;
         public double drainFactor = 1;
+        /**
+         * Rolling ground: hills this high (m, 0 = flat) every {@link #hillLengthM} - the rover's pitch and roll follow the
+         * slope under it (DEMO: the pitch and roll instruments move), its height above the sea too.
+         */
+        public double hillM = 0, hillLengthM = 15;
         /** The Siyi gimbal answers (false: MNT1_TYPE 8 with no gimbal: "Mount: not healthy"). */
         public boolean gimbal = true;
         /** Its own ticker thread; false: the caller ticks ({@link #tick}). */
@@ -1716,9 +1721,9 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
             case 30 -> {
                 msg_attitude a = new msg_attitude();
                 a.time_boot_ms = boot;
-                double lean = clamp(speedMs * Math.toRadians(yawRateDegS) / 9.81, -0.3, 0.3) * 0.15; // a little body roll in turns
-                a.roll = (float) lean;
-                a.pitch = 0.004f;
+                double[] pr = pitchRollDeg();
+                a.roll = (float) Math.toRadians(pr[1]);
+                a.pitch = (float) Math.toRadians(pr[0]);
                 a.yaw = (float) Math.toRadians(wrap180(headingDeg));
                 a.yawspeed = (float) Math.toRadians(yawRateDegS);
                 send(a);
@@ -1730,8 +1735,8 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                 g.time_boot_ms = boot;
                 g.lat = placed ? (int) Math.round(ll[0] * 1e7) : 0;
                 g.lon = placed ? (int) Math.round(ll[1] * 1e7) : 0;
-                g.alt = (int) Math.round(o.altAmslM * 1000);
-                g.relative_alt = 0;
+                g.alt = (int) Math.round((o.altAmslM + groundM(north, east)) * 1000);
+                g.relative_alt = (int) Math.round((groundM(north, east) - groundM(0, 0)) * 1000);
                 double h = Math.toRadians(headingDeg);
                 g.vx = (short) Math.round(speedMs * Math.cos(h) * 100);
                 g.vy = (short) Math.round(speedMs * Math.sin(h) * 100);
@@ -1866,6 +1871,37 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
 
     private double remainingPct() {
         return clamp(100 * (1 - usedMah / o.capacityMah), 0, 100);
+    }
+
+    // ------------------------------------------------------------------ the ground's slope
+
+    private double tiltPitchDeg, tiltRollDeg;
+
+    /** The ground's height here over its height at the start (m): rolling hills ({@link Options#hillM}), or flat. */
+    double groundM(double n, double e) {
+        if (o.hillM <= 0) return 0;
+        double l = Math.max(2, o.hillLengthM);
+        return o.hillM * (Math.sin(n / l) * Math.cos(e / (1.3 * l)) + 0.5 * Math.sin((n + e) / (2.1 * l)));
+    }
+
+    /**
+     * {pitch, roll} in degrees as ATTITUDE says them: the slope under the rover along its heading (+ nose up) and across
+     * it (+ the right side down), a little lean in turns, and a set tilt ({@link #setTilt}).
+     */
+    public synchronized double[] pitchRollDeg() {
+        double h = Math.toRadians(headingDeg), d = 0.5;
+        double fn = Math.cos(h), fe = Math.sin(h), rn = -Math.sin(h), re = Math.cos(h);
+        double along = (groundM(north + fn * d, east + fe * d) - groundM(north - fn * d, east - fe * d)) / (2 * d);
+        double across = (groundM(north + rn * d, east + re * d) - groundM(north - rn * d, east - re * d)) / (2 * d);
+        double lean = clamp(speedMs * Math.toRadians(yawRateDegS) / 9.81, -0.3, 0.3) * 0.15; // a little body roll in turns
+        return new double[]{Math.toDegrees(Math.atan(along)) + tiltPitchDeg,
+                Math.toDegrees(-Math.atan(across) + lean) + tiltRollDeg};
+    }
+
+    /** A tilt of its own on top of the ground's (tests, DEMO): pitch + nose up, roll + right side down, degrees. */
+    public synchronized void setTilt(double pitchDeg, double rollDeg) {
+        tiltPitchDeg = pitchDeg;
+        tiltRollDeg = rollDeg;
     }
 
     // ------------------------------------------------------------------ geometry

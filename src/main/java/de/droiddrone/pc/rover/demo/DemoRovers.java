@@ -38,6 +38,8 @@ public final class DemoRovers implements AutoCloseable {
     public static final double SOUTH_M = 30, GAP_M = 12;
     /** Each one's pack at the start (%), and how much faster than the real one it drains (a DEMO shows it move). */
     static final double FIRST_BATTERY = 88, BATTERY_STEP = 13, DRAIN = 4;
+    /** Their ground's hills, m (slopes up to about 10 degrees). */
+    static final double HILL_M = 2.5;
 
     private final Fleet fleet;
     private final Consumer<String> log;
@@ -76,6 +78,7 @@ public final class DemoRovers implements AutoCloseable {
                 o.fc.sysId = 1;
                 o.fc.batteryPct = FIRST_BATTERY - BATTERY_STEP * i;
                 o.fc.drainFactor = DRAIN;
+                o.fc.hillM = HILL_M; // round 3: rolling ground, so the pitch and roll instruments move as it drives
                 VirtualRover r = VirtualRover.start(o);
                 rovers.put(names.get(i), r);
                 VirtualFleet.Drone node = new VirtualFleet.Drone(o.bind.getHostAddress(), r.port());

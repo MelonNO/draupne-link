@@ -57,6 +57,36 @@ class VirtualArduRoverRound3Test {
     }
 
     @Test
+    void pitchAndRollFollowTheHillsAndCanBeSet() {
+        VirtualArduRover.Options o = new VirtualArduRover.Options();
+        o.hillM = 2.5;
+        h.up(o);
+        h.run(4000, new int[]{1500, 1500});
+        assertEquals(0, h.mode(RoverRules.MODE_MANUAL));
+        assertEquals(0, h.arm());
+        double minP = 99, maxP = -99, minR = 99, maxR = -99;
+        for (int i = 0; i < 60; i++) {
+            h.run(250, new int[]{1650, 1750});
+            double[] pr = h.fc.pitchRollDeg();
+            minP = Math.min(minP, pr[0]);
+            maxP = Math.max(maxP, pr[0]);
+            minR = Math.min(minR, pr[1]);
+            maxR = Math.max(maxR, pr[1]);
+        }
+        assertTrue(maxP - minP > 6 && maxP < 20 && minP > -20, "pitch moves with the hills: " + minP + " .. " + maxP);
+        assertTrue(maxR - minR > 4 && maxR < 20 && minR > -20, "roll too: " + minR + " .. " + maxR);
+        VirtualArduRoverTest flat = new VirtualArduRoverTest();
+        flat.up();
+        flat.fc.setTilt(8, -4);
+        flat.run(1500);
+        com.MAVLink.common.msg_attitude a = null;
+        for (MAVLinkPacket p : flat.out) if (p.msgid == com.MAVLink.common.msg_attitude.MAVLINK_MSG_ID_ATTITUDE) a = new com.MAVLink.common.msg_attitude(p);
+        assertNotNull(a);
+        assertEquals(8, Math.toDegrees(a.pitch), 0.01, "ATTITUDE: nose up 8");
+        assertEquals(-4, Math.toDegrees(a.roll), 0.01, "left side down 4");
+    }
+
+    @Test
     void theDriveBackScriptWaitsThenSmartRtlWhenThePiIsGone() {
         h.armedManual();
         h.run(3000, new int[]{1500, 1700}); // a path to drive back along
