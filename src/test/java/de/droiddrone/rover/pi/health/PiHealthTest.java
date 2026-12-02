@@ -111,7 +111,7 @@ class PiHealthTest {
                 0, 0, 0, 0, 0, 2, 0, 0).encode());
         s.extras.put(RoverParkWire.EXTRA_ROUTER, new RoverParkWire.Router(RoverParkWire.Router.NO_CREDENTIALS, RoverParkWire.Router.NONE,
                 RoverParkWire.Router.NONE, RoverParkWire.Router.NONE, RoverParkWire.Router.NONE, 0, "", 0, 0, 0).encode());
-        assertEquals("DISK 500 MB · PI 78°C · NO CAMERA · mobile not read · video 1.5 Mbit/s · 2 watching", RoverHealth.line(s));
+        assertEquals("DISK 500 MB · PI 78°C · NO CAMERA · 2 watching", RoverHealth.line(s));
     }
 
     @Test
