@@ -199,7 +199,7 @@ final class FleetManagementPanel extends JPanel {
                     g.setColor(Theme.ACCENT);
                     FontMetrics fm = g.getFontMetrics();
                     g.drawString("FLEET MANAGEMENT", 2, fm.getAscent());
-                    String n = count + (count == 1 ? " DRONE" : " DRONES");
+                    String n = countText();
                     g.setFont(Theme.headingFont(11f));
                     g.setColor(Theme.MUTED);
                     g.drawString(n, getWidth() - 2 - g.getFontMetrics().stringWidth(n), fm.getAscent());
@@ -471,6 +471,7 @@ final class FleetManagementPanel extends JPanel {
         lastCards = cards;
         if (group != null && groupOpen && open) group.refresh(cards); // GROUP FLIGHT: refreshed with the cards, while shown
         count = cards.size();
+        rovers = (int) cards.stream().filter(FleetCards.Card::ground).count();
         boolean changed = cards.size() != views.size();
         List<String> names = new ArrayList<>();
         for (FleetCards.Card c : cards) {
@@ -499,6 +500,14 @@ final class FleetManagementPanel extends JPanel {
         }
         refreshStrip();
         repaint();
+    }
+
+    /** How many of the cards are rovers (round 5: the count over the list names both kinds). */
+    private int rovers;
+
+    /** The count over the list: "3 DRONES", "1 ROVER", "4 VEHICLES" (Words.fleetCount). */
+    String countText() {
+        return de.droiddrone.pc.Words.fleetCount(count - rovers, rovers);
     }
 
     /** For tests and pictures: the row shown for this phone, or null. */
