@@ -330,69 +330,41 @@ class RoverDriveSitlTest {
         }
     }
     /**
-     * SPEED (ACRO) and the MANUAL governor with the hand limit (10 km/h = 2.78 m/s): what ACRO needs, the stick's
-     * share capping ACRO, the governor easing MANUAL's full throttle off. Numbers printed ("SITL:").
+     * SPEED (ACRO) on ArduRover: what it needs (a position) and the stick through the real throttle range at the
+     * throttle limit (no hand limit since round 4). Numbers printed ("SITL:").
      */
     @Test
-    void theHandLimitInSpeedAndInManual() throws Exception {
+    void speedModeOnArduRover() throws Exception {
         Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
         PcConfig config = PcConfig.defaults();
         RoverSitl sitl = start(List.of());
         de.droiddrone.rover.pi.RoverPi pi = null;
         try (sitl) {
             pi = new de.droiddrone.rover.pi.RoverPi(options(config, sitl), FcWires.open(options(config, sitl).fc)).start();
-            hand(config, sitl, pi);
+            speed(config, sitl, pi);
         } finally {
             if (pi != null) pi.close();
             RoverSpeedExperiments.release(sitl.instance);
         }
     }
 
-    private void hand(PcConfig config, RoverSitl sitl, de.droiddrone.rover.pi.RoverPi pi) throws Exception {
+    private void speed(PcConfig config, RoverSitl sitl, de.droiddrone.rover.pi.RoverPi pi) throws Exception {
         try (Pc pc = new Pc(config, pi)) {
             armAndGps(sitl, pc);
-            double lim = pi.drive().handLimitX10() / 36.0;
-            say(String.format("hand limit %.2f m/s; SPEED's top speed %.2f m/s (SPEED_MAX %s, CRUISE_SPEED %s, CRUISE_THROTTLE %s), stick share %d %%",
-                    lim, pi.acroTopSpeedMs(), pi.fcLink().param("SPEED_MAX"), pi.fcLink().param("CRUISE_SPEED"),
-                    pi.fcLink().param("CRUISE_THROTTLE"), pi.sticks().acroPct()));
-            // SPEED: full stick for 12 s
+            pc.set(RoverWire.SET_THROTTLE_LIMIT, 40, () -> pc.pi.sticks().limitPct() == 40);
             pc.mode(RoverRules.MODE_ACRO);
             until(() -> mode == RoverRules.MODE_ACRO, 3000, "SPEED: " + pi.modeRefused(RoverRules.MODE_ACRO));
             Thread.sleep(300);
             pc.frame = frame(1500, 2000, 2000);
             double acro = maxSpeed(12_000);
-            say(String.format("SPEED, full stick, hand limit 10 km/h: max %.2f m/s", acro));
-            assertTrue(acro > lim * 0.5, "it drove: " + acro);
-            assertTrue(acro <= lim + TOLERANCE_MS, "SPEED " + acro + " over the hand limit " + lim);
-            pc.frame = frame(1500, 1500, 2000);
-            hold(pc);
-            // MANUAL: full throttle for 15 s, the governor eases it off
-            pc.mode(RoverRules.MODE_MANUAL);
-            until(() -> mode == RoverRules.MODE_MANUAL, 3000, "MANUAL");
-            Thread.sleep(300);
-            pc.frame = frame(1500, 2000, 2000);
-            boolean[] gov = {false};
-            Thread watch = new Thread(() -> {
-                while (!Thread.currentThread().isInterrupted()) {
-                    if (pi.sticks().governing()) gov[0] = true;
-                    try {
-                        Thread.sleep(20);
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                }
-            });
-            watch.start();
-            double man = maxSpeed(15_000);
-            watch.interrupt();
-            say(String.format("MANUAL, full throttle (throttle limit 100 %%), hand limit 10 km/h: max %.2f m/s, governor gain now %.2f, flag seen %s",
-                    man, pi.sticks().governorGain(), gov[0]));
-            assertTrue(gov[0], "the governor eased off");
-            assertTrue(man < 20, "far under MANUAL's own full speed here (19.7 m/s)");
+            say(String.format("SPEED, full stick at a 40 %% throttle limit: max %.2f m/s (RC2 %s..%s trim %s dz %s)", acro,
+                    pi.fcLink().param("RC2_MIN"), pi.fcLink().param("RC2_MAX"), pi.fcLink().param("RC2_TRIM"), pi.fcLink().param("RC2_DZ")));
+            assertTrue(acro > 1.0, "it drove in SPEED: " + acro);
             pc.frame = frame(1500, 1500, 2000);
             hold(pc);
         }
     }
+
     /** The Pi's OWN link-loss drive back, SMART_RTL; WP_SPEED / RTL_SPEED changed behind its back while disarmed. */
     @Test
     void theOwnDriveBackStaysUnderTheLimit() throws Exception {

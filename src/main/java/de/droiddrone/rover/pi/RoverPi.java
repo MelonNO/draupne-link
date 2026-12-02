@@ -256,8 +256,6 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         fc.rawFrames(this::tunnelToPc);
         fc.onMessage(msg_command_ack.MAVLINK_MSG_ID_COMMAND_ACK, this::commandAck);
         sticks.limitPct(readLimit(o.stateDir));
-        sticks.speedLimit(drive::handLimitX10, fc::groundSpeedMs, this::positionOk, this::acroTopSpeedMs, telemetry::forwardSpeedMs);
-        for (String p : List.of(SPEED_MAX, CRUISE_SPEED, CRUISE_THROTTLE)) fc.requestParam(p);
 
         // the switched outputs (agent F): their channels in every frame, the interlock as the throttle gate
         outputsConfig = o.outputs == null ? null : o.outputs.copy();
@@ -988,7 +986,6 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         int flags = 0;
         if (positionOk()) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_POSITION_OK;
         if (outputsAtEnds(now)) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_OUTPUTS_OK;
-        if (sticks.governing()) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_GOVERNOR;
         int phase = fc.armed() && linkLoss.active() ? linkLoss.phase() : de.droiddrone.rover.RoverDriveWire.PHASE_NONE;
         if (phase == de.droiddrone.rover.RoverDriveWire.PHASE_NONE && fc.armed() && linkLoss.active()) {
             phase = de.droiddrone.rover.RoverDriveWire.PHASE_HOLDING; // asking HOLD, not shown yet
@@ -1240,9 +1237,6 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         if (RoverRules.isStickMode(mode)) {
             if (!sticks.modeAllowed(mode, now)) return "the sticks are not centred, or no fresh frame comes";
             if (mode == RoverRules.MODE_ACRO && !positionOk()) return "SPEED needs the GPS";
-            if (mode == RoverRules.MODE_ACRO && drive.handLimitX10() > 0 && Double.isNaN(acroTopSpeedMs())) {
-                return "SPEED's top speed not read yet (SPEED_MAX, CRUISE_SPEED, CRUISE_THROTTLE)";
-            }
             return null;
         }
         return selfDrivingRefused(now, mode);
@@ -1281,22 +1275,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      * of the limit (the speed controller's overshoot), and a DO_CHANGE_SPEED to it follows every change into a
      * self-driving mode (a route's own speed item) and every change of the limit.
      */
-    static final String WP_SPEED = "WP_SPEED", RTL_SPEED = "RTL_SPEED", SPEED_MAX = "SPEED_MAX", CRUISE_SPEED = "CRUISE_SPEED",
-            CRUISE_THROTTLE = "CRUISE_THROTTLE";
+    static final String WP_SPEED = "WP_SPEED", RTL_SPEED = "RTL_SPEED";
 
-    /**
-     * SPEED (ACRO)'s top speed as ArduRover 4.7 makes it (Mode::calc_speed_max): CRUISE_THROTTLE outside 5..100 %:
-     * CRUISE_SPEED; else SPEED_MAX when above 0; else CRUISE_SPEED / CRUISE_THROTTLE; at most 30 m/s. NaN: not read.
-     */
-    public double acroTopSpeedMs() {
-        Float max = fc.param(SPEED_MAX), cs = fc.param(CRUISE_SPEED), ct = fc.param(CRUISE_THROTTLE);
-        if (max == null || cs == null || ct == null) return Double.NaN;
-        double thr = ct / 100.0, top;
-        if (thr > 1 || thr < 0.05) top = cs;
-        else if (max > 0) top = max;
-        else top = cs / thr;
-        return Math.max(0, Math.min(30, top));
-    }
     static final int CMD_DO_CHANGE_SPEED_ = 178;
     private long speedWrittenAt, driveWaitWrittenAt, speedReadAt;
     /** WP_SPEED and RTL_SPEED are read again this often (a change by another ground station is announced; others not). */

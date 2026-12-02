@@ -129,10 +129,8 @@ class RoverPiModesTest {
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_ACRO, 2000, "SPEED with the GPS, centred, fresh");
         Waits.waitFor(() -> pi.fcLink().mode() == RoverRules.MODE_ACRO, 2000, "shown");
         drive(1600, 1700, 400);
-        // the hand limit (10 km/h) as a share of SPEED's top speed (4 m/s): 1700 asks that share of 200 us
-        int pct = pi.sticks().acroPct();
-        assertEquals((int) Math.floor(100 * 100 / 36.0 * RoverDrive.CRUISE_SHARE / 4.0), pct);
-        assertEquals(1500 + Math.round(200 * pct / 100f), rover.lastOverride().chan2_raw, "the sticks drive in SPEED");
+        // no hand limit (round 4): the stick through the throttle channel's range (1000..2000, no dead zone), limit 100 %
+        assertEquals(1700, rover.lastOverride().chan2_raw, "the sticks drive in SPEED");
         assertEquals(1600, rover.lastOverride().chan1_raw);
     }
 
