@@ -740,11 +740,11 @@ final class OsdRenderer {
         float span = 360 * unit;        // pixels for the visible arc
         float cx = startX(x, span, align) + span / 2;
         float pxPerDeg = span / 90f;    // 90 degrees visible
-        // round 4, a rover (the pilot: "move the compass number below the compass"): the ticks at the top, the letters
-        // under them, the heading's box under those; a drone's strip as it always was
-        boolean below = layout.ground();
-        float tickTop = top + (below ? 0 : 22) * unit, letterY = top + (below ? 30 : 52) * unit, markY = top + (below ? 48 : 70) * unit;
-        float boxTop = top + (below ? 56 : -4) * unit, numberY = top + (below ? 74 : 14) * unit;
+        // round 4, a rover (the pilot: "move the compass number below the compass"); round 5, a drone too (the pilot:
+        // "make the compass bearing also be shown at the bottom of the compass in the same way it is in the rover for
+        // the drones"): the ticks at the top, the letters under them, the heading's box under those
+        float tickTop = top, letterY = top + 30 * unit, markY = top + 48 * unit;
+        float boxTop = top + 56 * unit, numberY = top + 74 * unit;
         g.setFont(Theme.headingFont(15 * unit));
         for (int deg = heading - 50; deg <= heading + 50; deg++) {
             if (Math.floorMod(deg, 5) != 0) continue;
@@ -752,7 +752,7 @@ final class OsdRenderer {
             if (Math.abs(tx - cx) > span / 2) continue;
             int norm = Math.floorMod(deg, 360);
             boolean major = norm % 30 == 0;
-            stroke(line(tx, tickTop, tx, top + (below ? (major ? 12 : 7) : (major ? 34 : 29)) * unit), WHITE, 1.6f); // a drone's: the same sums as ever
+            stroke(line(tx, tickTop, tx, top + (major ? 12 : 7) * unit), WHITE, 1.6f);
             if (major) {
                 String label = switch (norm) {
                     case 0 -> "N";
