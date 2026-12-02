@@ -26,10 +26,18 @@ import static org.junit.jupiter.api.Assertions.*;
 class DeepSleepTest {
     static final class Env implements DeepSleep.Env {
         volatile InetSocketAddress pilot;
+        /** The Pi's link port (null: nothing goes out). */
+        volatile FakePiPort port;
         final List<int[]> power = Collections.synchronizedList(new ArrayList<>());
 
         @Override public InetSocketAddress pilot() { return pilot; }
         @Override public void phonePower(int mode, int intervalMin, int sleepInS) { power.add(new int[]{mode, intervalMin, sleepInS}); }
+
+        @Override
+        public boolean sendTo(InetSocketAddress to, byte[] packet) {
+            FakePiPort p = port;
+            return p != null && p.sendTo(to, packet);
+        }
     }
 
     @Test
@@ -84,10 +92,12 @@ class DeepSleepTest {
     void aFailedHelperKeepsTheRoverAwake(@TempDir Path dir) throws Exception {
         ParkHost host = new ParkHost(dir);
         host.fc = OverwatchTest.fc(new boolean[]{true});
-        DeepSleep s = new DeepSleep(new Env(), (cmd, ms) -> new CommandRunner.Result(1, "sudo: a password is required"));
+        Env env = new Env();
+        DeepSleep s = new DeepSleep(env, (cmd, ms) -> new CommandRunner.Result(1, "sudo: a password is required"));
         s.start(host);
         s.sleepNow(10);
         assertFalse(s.sleeping());
+        assertEquals(0, env.power.get(env.power.size() - 1)[0], "PHONE_POWER: it stays awake");
         assertTrue(String.join("\n", host.log).contains("stays awake"), String.join("\n", host.log));
     }
 
@@ -96,17 +106,20 @@ class DeepSleepTest {
         for (int wake : new int[]{0, 1}) {
             Path state = dir.resolve("w" + wake);
             Files.createDirectories(state);
-            try (DatagramSocket pc = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0))) {
+            try (DatagramSocket pc = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0)); FakePiPort port = new FakePiPort()) {
                 pc.setSoTimeout(5000);
                 Files.writeString(state.resolve(DeepSleep.STATE_FILE), "pc=" + InetAddress.getLoopbackAddress().getHostAddress()
                         + "\nport=" + pc.getLocalPort() + "\ninterval=7\n");
                 ParkHost host = new ParkHost(state);
                 host.fc = OverwatchTest.fc(new boolean[]{true});
                 List<List<String>> ran = Collections.synchronizedList(new ArrayList<>());
-                DeepSleep s = new DeepSleep(new Env(), (cmd, ms) -> {
+                Env env = new Env();
+                env.port = port;
+                DeepSleep s = new DeepSleep(env, (cmd, ms) -> {
                     ran.add(cmd);
                     return new CommandRunner.Result(0, "");
                 });
+                port.target = s::onPacket;
                 long t0 = System.nanoTime();
                 s.start(host);
                 assertTrue(s.checkingIn());
@@ -118,7 +131,8 @@ class DeepSleepTest {
                 assertTrue(p.getLength() >= 6);
                 assertEquals(7, buf[3], "its next check in minutes");
                 byte[] answer = {PacketIds.SLEEP_ANSWER, (byte) wake};
-                pc.send(new DatagramPacket(answer, answer.length, p.getSocketAddress()));
+                assertEquals(port.address(), p.getSocketAddress(), "from the Pi's link port");
+                pc.send(new DatagramPacket(answer, answer.length, port.address()));
                 waitFor(() -> !s.checkingIn(), 3000, "the window closed");
                 if (wake == 1) {
                     assertTrue(ran.isEmpty(), "woken: no halt");

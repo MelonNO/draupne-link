@@ -11,26 +11,32 @@ import de.droiddrone.rover.pi.video.RtspSource;
 import de.droiddrone.rover.pi.video.VideoPart;
 
 import java.net.InetSocketAddress;
+import java.nio.file.Path;
+import java.util.List;
 
 /**
- * Builder N's parts joined to the Pi program with ONE line in RoverPi's constructor, after the video is made:
- * {@code de.droiddrone.rover.pi.park.ParkJoin.join(this, video, gimbal, null);} - the Pi's health, the router's 4G,
- * and with a camera (video not null) the video extra, standby, overwatch and deep sleep. Observer tiles need PiLink to
- * hand over OBSERVE / OBSERVE_STOP from outside the session: until it does, pass null (none).
+ * Builder N's parts joined to the Pi program from RoverPi's constructor, after the video is made:
+ * <pre>
+ * parkPart = de.droiddrone.rover.pi.park.ParkJoin.join(this, video, gimbal, tiles);
+ * if (parkPart != null) link.park(parkPart.wired()::onPacket); // PiLink: COMMAND (0x7B) and SLEEP_ANSWER (0x70) from outside the session
+ * </pre>
+ * - the Pi's health, the router's mobile network, and with a camera (video not null) the video extra, standby,
+ * overwatch and deep sleep. The observer tiles' power rule reads {@code parkPart.normalPower()} and
+ * {@code parkPart.overwatching()}.
  */
 public final class ParkJoin {
     private ParkJoin() {}
 
-    /**
-     * @param video null: no camera (health and router only)
-     * @param tiles null: no observation (PiLink has no way for OBSERVE yet)
-     */
-    public static void join(RoverPi pi, PiVideo video, GimbalControl gimbal, ObserverTiles tiles) {
-        pi.add(new PiHealth());
-        pi.add(new RouterWatch());
-        if (video == null) return;
+    /** The rover's Pi. Null: no camera, no park part. */
+    public static ParkPart join(RoverPi pi, PiVideo video, GimbalControl gimbal, ObserverTiles tiles) {
+        CommandRunner system = CommandRunner.SYSTEM;
+        boolean router = true;
+        pi.add(new PiHealth(system, Path.of("/")));
+        if (router) pi.add(new RouterWatch());
+        if (video == null) return null;
         video.log(line -> System.out.println("RoverPi: " + line));
         pi.add(new VideoPart(video, tiles));
+        String ffmpeg = video.smallOptions().ffmpeg;
         Overwatch.Env env = new Overwatch.Env() {
             @Override
             public InetSocketAddress pilot() {
@@ -55,18 +61,36 @@ public final class ParkJoin {
 
             @Override
             public String ffmpeg() {
-                return video.smallOptions().ffmpeg;
+                return ffmpeg;
+            }
+
+            @Override
+            public boolean sendTo(InetSocketAddress to, byte[] packet) {
+                return pi.link().sendTo(to, packet);
             }
         };
-        pi.add(new ParkPart(video, tiles, new Overwatch(env, views(gimbal), CommandRunner.SYSTEM), () -> pi.link().pilot(),
-                CommandRunner.SYSTEM));
+        ParkPart part = new ParkPart(video, tiles, new Overwatch(env, views(gimbal), onlyFfmpeg(ffmpeg)), new ParkPart.Link() {
+            @Override
+            public InetSocketAddress pilot() {
+                return pi.link().pilot();
+            }
+
+            @Override
+            public boolean sendTo(InetSocketAddress to, byte[] packet) {
+                return pi.link().sendTo(to, packet);
+            }
+        }, system);
+        pi.add(part);
+        return part;
     }
 
-    /**
-     * The overwatch's views through GimbalControl: where it looks is read; SWEEP turns to a view with
-     * GimbalControl.lookAt (its MAV_CMD 1000 path, inside the mount's limits): false while the pilot's stick moves the
-     * camera or moved it within 30 s, or when the lock keeps the command back.
-     */
+    /** The overwatch's clip is made by the video's own ffmpeg, and nothing else is run through it. */
+    static CommandRunner onlyFfmpeg(String ffmpeg) {
+        return (command, timeoutMs) -> !command.isEmpty() && command.get(0).equals(ffmpeg) ? CommandRunner.SYSTEM.run(command, timeoutMs)
+                : new CommandRunner.Result(-1, "not run: only " + ffmpeg + " " + List.of());
+    }
+
+    /** The overwatch's views through GimbalControl (builder L's): where it looks, and its absolute aim (lookAt). */
     static ViewAim views(GimbalControl g) {
         if (g == null) return ViewAim.NONE;
         return new ViewAim() {
@@ -77,7 +101,7 @@ public final class ParkJoin {
 
             @Override
             public boolean aim(double yawDeg, double pitchDeg) {
-                return g.lookAt(yawDeg, pitchDeg); // builder L: one look command inside the mount's limits; a pilot's move wins
+                return g.lookAt(yawDeg, pitchDeg);
             }
         };
     }

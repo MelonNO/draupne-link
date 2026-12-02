@@ -65,6 +65,15 @@ class OverwatchTest {
             @Override public String name() { return "RoverAlpha"; }
             @Override public RtspSource camera() { return camera; }
             @Override public String ffmpeg() { return ffmpeg; }
+            @Override public boolean sendTo(InetSocketAddress to, byte[] packet) { return false; }
+        };
+    }
+
+    /** The Pi's link for ParkPart: the pilot's address, nothing sent. */
+    static ParkPart.Link parkLink(InetSocketAddress pilot) {
+        return new ParkPart.Link() {
+            @Override public InetSocketAddress pilot() { return pilot; }
+            @Override public boolean sendTo(InetSocketAddress to, byte[] packet) { return false; }
         };
     }
 
@@ -122,9 +131,10 @@ class OverwatchTest {
         Overwatch o = new Overwatch(env(camera, new InetSocketAddress(InetAddress.getLoopbackAddress(), 9), "ffmpeg"), new Aim(),
                 (c, ms) -> new CommandRunner.Result(0, ""));
         de.droiddrone.rover.pi.video.PiVideo video = de.droiddrone.rover.pi.video.PiVideo.external(d -> {}, null);
-        ParkPart park = new ParkPart(video, null, o, () -> null, (c, ms) -> new CommandRunner.Result(0, ""));
+        ParkPart park = new ParkPart(video, null, o, parkLink(null), (c, ms) -> new CommandRunner.Result(0, ""));
         try {
             park.start(host);
+            park.wired(); // PiLink hands the PC's answers over
             byte[] ask = OverwatchProtocol.request(PacketIds.POWER_MODE, 5, 3, 0, 777);
             host.fromPilot(PacketIds.POWER_MODE, java.util.Arrays.copyOfRange(ask, 1, ask.length));
             assertTrue(o.running());
@@ -180,9 +190,11 @@ class OverwatchTest {
         ParkHost host = new ParkHost(dir);
         host.fc = fc(disarmed);
         RtspSource camera = RtspSource.external(au -> {});
-        try (DatagramSocket pc = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0))) {
+        try (DatagramSocket pc = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0)); FakePiPort port = new FakePiPort()) {
             pc.setSoTimeout(200);
-            Overwatch o = new Overwatch(env(camera, (InetSocketAddress) pc.getLocalSocketAddress(), ffmpeg), new Aim(), CommandRunner.SYSTEM);
+            Overwatch o = new Overwatch(ParkSendersTest.env(camera, (InetSocketAddress) pc.getLocalSocketAddress(), port, ffmpeg), new Aim(),
+                    CommandRunner.SYSTEM);
+            port.target = o::onPacket;
             o.start(host);
             boolean[] run = {true};
             Thread tick = new Thread(() -> {
