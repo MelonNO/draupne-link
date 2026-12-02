@@ -5,6 +5,7 @@ import de.droiddrone.pc.rover.setup.RoverOutputs;
 import de.droiddrone.pc.rover.setup.RoverPlan;
 import de.droiddrone.pc.rover.setup.RoverSetupWriter;
 import de.droiddrone.pc.rover.setup.MavFtp;
+import de.droiddrone.pc.rover.setup.RoverTools;
 import de.droiddrone.pc.rover.setup.SwitchScript;
 import de.droiddrone.pc.setup.ardu.ArduNames;
 import de.droiddrone.pc.setup.ardu.ArduPlan;
@@ -234,5 +235,66 @@ class RoverSetupSitlTest {
                     (short) sitl.fc.fcSysId(), (short) 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 190, true).pack());
             Thread.sleep(50);
         }
+    }
+
+    /**
+     * The OUTPUTS page's commands on ArduRover itself: steering by ArduRover's motor test (percent and pulse), the
+     * throttle refused while the switch outputs read nothing (no script yet), then - the switch script installed and its
+     * outputs at their "off" end - the throttle test moves the drive output (the simulator's output 3) and stops by itself.
+     */
+    @Test
+    void theOutputsPagesCommandsMoveArduRoversOutputs() throws Exception {
+        RoverOutputs o = RoverOutputs.SIMULATOR;
+        // no receiver, as the real rover (its radio failsafe on until sticks come); the sticks as the plan maps them
+        sitl = start(List.of("SIM_RC_FAIL 1", "RCMAP_THROTTLE 2", "RCMAP_PITCH 12", "RCMAP_YAW 11", "SCR_ENABLE 1", "SERVO2_FUNCTION 0",
+                "SERVO" + o.frontDiff() + "_FUNCTION 94", "SERVO" + o.rearDiff() + "_FUNCTION 95",
+                "SERVO" + o.gear() + "_FUNCTION 96", "SERVO" + o.lights() + "_FUNCTION 55"));
+        List<String> said = new java.util.concurrent.CopyOnWriteArrayList<>();
+        sitl.fc.onText(said::add);
+        de.droiddrone.pc.rover.setup.RoverTools tools = new de.droiddrone.pc.rover.setup.RoverTools(sitl.fc);
+        tools.watchOutputs();
+        Map<String, Float> params = sitl.fc.readAllParams(60_000);
+        assertTrue(de.droiddrone.testing.Waits.until(() -> tools.outputs() != null, 10_000), "outputs read");
+        assertTrue(de.droiddrone.testing.Waits.until(() -> !sitl.fc.armedFlag() && sitl.fc.heartbeatFresh(), 5000));
+        // no sticks yet: the radio failsafe refuses the motor test's arming
+        assertTrue(de.droiddrone.testing.Waits.until(() -> said.stream().anyMatch(t -> t.contains("Radio failsafe")) || retryRefused(tools, said), 60_000),
+                "refused for the radio failsafe without sticks: " + said);
+        // neutral sticks held, as the page does: accepted (once the simulator's IMUs have settled, ~25 s after its start)
+        tools.holdNeutral(params);
+        int r = 1;
+        for (int i = 0; i < 60 && r != 0; i++) {
+            r = tools.steer(50, 2);
+            if (r != 0) Thread.sleep(1000);
+        }
+        assertEquals(0, r, "steering test accepted with neutral sticks: " + said);
+        assertTrue(de.droiddrone.testing.Waits.until(() -> tools.outputs()[o.steering()] > 1600, 3000), "steered right: " + tools.outputs()[o.steering()]);
+        assertTrue(de.droiddrone.testing.Waits.until(() -> Math.abs(tools.outputs()[o.steering()] - 1500) < 30 && !sitl.fc.armedFlag(), 6000),
+                "back to centre, disarmed again: " + tools.outputs()[o.steering()] + " armed " + sitl.fc.armedFlag());
+        assertEquals(0, tools.steerPwm(1300, 2));
+        assertTrue(de.droiddrone.testing.Waits.until(() -> tools.outputs()[o.steering()] == 1300, 3000), "held at 1300: " + tools.outputs()[o.steering()]);
+        assertTrue(de.droiddrone.testing.Waits.until(() -> !sitl.fc.armedFlag(), 6000));
+        // throttle: no script, the switches read nothing - refused here, nothing sent
+        java.io.IOException blocked = assertThrows(java.io.IOException.class, () -> tools.drive(10, 1, o, params));
+        assertTrue(blocked.getMessage().startsWith("THROTTLE BLOCKED"), blocked.getMessage());
+        // the script on: the switches at their off end - the throttle test drives output 3 and stops
+        MavFtp ftp = new MavFtp(sitl.fc);
+        SwitchScript.Result s = SwitchScript.install(sitl.fc, ftp, SwitchScript.plan(ftp), backups, x -> { }, 10_000);
+        assertTrue(s.ok() && s.ready(), String.valueOf(s.failure()));
+        assertTrue(de.droiddrone.testing.Waits.until(() -> RoverTools.switchesAtEnd(tools.outputs(), o, params) == null, 5000));
+        assertEquals(0, tools.drive(10, 1, o, params));
+        assertTrue(de.droiddrone.testing.Waits.until(() -> tools.outputs()[o.throttle()] > 1520, 3000), "drives: " + tools.outputs()[o.throttle()]);
+        assertTrue(de.droiddrone.testing.Waits.until(() -> Math.abs(tools.outputs()[o.throttle()] - 1500) < 10 && !sitl.fc.armedFlag(), 6000),
+                "stopped by itself after 1 s, disarmed: " + tools.outputs()[o.throttle()]);
+    }
+
+    /** One steering test asked while no sticks come; true once ArduRover has said why it refuses (its radio failsafe). */
+    private static boolean retryRefused(RoverTools tools, List<String> said) {
+        try {
+            if (tools.steer(10, 1) == 0) throw new AssertionError("armed for a motor test with no sticks and no receiver: " + said);
+            Thread.sleep(500);
+        } catch (java.io.IOException | InterruptedException e) {
+            return false;
+        }
+        return said.stream().anyMatch(t -> t.contains("Radio failsafe"));
     }
 }

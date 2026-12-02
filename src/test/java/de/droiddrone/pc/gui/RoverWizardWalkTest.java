@@ -338,9 +338,10 @@ class RoverWizardWalkTest {
         waitForOnSwing(() -> Float.valueOf(1950f).equals(board.params.get("SERVO1_MAX")) && !outs.busy, 8000, text(outs));
         assertEquals(1520f, board.params.get("SERVO1_TRIM"));
         assertEquals(1050f, board.params.get("SERVO1_MIN"));
+        assertTrue(board.overrides.stream().anyMatch(ch -> ch[0] == 1500 && ch[1] == 1500), "neutral sticks held while moving things");
         for (int[] ch : board.overrides) {
-            assertEquals(RoverTools.IGNORE, ch[0], "steering never overridden");
-            assertEquals(RoverTools.IGNORE, ch[1], "throttle never overridden");
+            assertTrue(ch[0] == 1500 || ch[0] == RoverTools.IGNORE, "steering only ever neutral: " + ch[0]);
+            assertTrue(ch[1] == 1500 || ch[1] == RoverTools.IGNORE, "throttle only ever neutral: " + ch[1]);
         }
         next();
 

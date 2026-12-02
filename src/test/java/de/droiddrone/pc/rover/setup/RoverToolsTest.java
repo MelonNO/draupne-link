@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -114,5 +115,43 @@ class RoverToolsTest {
         assertThrows(IOException.class, () -> tools.press(3));
         assertThrows(IOException.class, () -> tools.level());
         assertThrows(IOException.class, () -> tools.reboot());
+    }
+
+    /**
+     * Neutral sticks held while the page moves things (the radio failsafe of a rover with no receiver refuses the motor
+     * test's arming otherwise): only on a board set up (steering 1, throttle 2) - on a fresh one channel 3 is the
+     * throttle and its rest value would be a stick at its end; 1500 / 1500 ten times a second; a press in between keeps
+     * its four high frames together.
+     */
+    @Test
+    void neutralSticksHeldOnlyOnASetUpBoard() throws Exception {
+        IOException fresh = assertThrows(IOException.class, () -> tools.holdNeutral(board.params));
+        assertTrue(fresh.getMessage().startsWith("SETTINGS first"), fresh.getMessage());
+        assertTrue(board.overrides.isEmpty(), "nothing sent");
+        board.params.put("RCMAP_THROTTLE", 2f);
+        tools.holdNeutral(board.params);
+        Waits.waitFor(() -> board.overrides.size() >= 5, 2000, "neutral frames");
+        int[] first = board.overrides.get(0);
+        assertEquals(List.of(1500, 1500, 1000, 1000, RoverTools.IGNORE, 1000), List.of(first[0], first[1], first[2], first[3], first[4], first[5]));
+        scriptOnTheCard();
+        Waits.waitFor(() -> tools.outputs() != null && tools.outputs()[4] == 1100, 3000, "rear diff off");
+        int from = board.overrides.size();
+        tools.press(RoverPlan.RC_REAR_DIFF);
+        Waits.waitFor(() -> tools.outputs()[4] == 1900, 2000, "rear diff on with neutral held");
+        List<int[]> during = board.overrides.subList(from, board.overrides.size());
+        int high = 0, runs = 0;
+        boolean was = false;
+        for (int[] ch : during) {
+            boolean h = ch[3] == RoverTools.PRESS_US;
+            if (h) high++;
+            if (h && !was) runs++;
+            was = h;
+        }
+        assertEquals(4, high, "four high frames");
+        assertEquals(1, runs, "together: no rest frame between them");
+        tools.stopNeutral();
+        int n = board.overrides.size();
+        Thread.sleep(400);
+        assertTrue(board.overrides.size() <= n + 1, "no more frames once stopped");
     }
 }

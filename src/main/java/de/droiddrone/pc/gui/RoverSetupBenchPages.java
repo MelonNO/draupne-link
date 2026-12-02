@@ -312,10 +312,16 @@ final class RoverSetupBenchPages {
             if (b != null) max.setValue(Math.round(b));
         }
 
+        /** Neutral sticks this long before the first move: ArduRover clears its radio failsafe within 0.1 s of the first. */
+        static volatile long NEUTRAL_LEAD_MS = 700;
+
         @Override
         void onHide() {
             RoverTools t = tools;
-            if (t != null) t.stopWatching();
+            if (t != null) {
+                t.stopNeutral();
+                t.stopWatching();
+            }
             tools = null;
         }
 
@@ -351,6 +357,10 @@ final class RoverSetupBenchPages {
             busy = true;
             background(() -> {
                 try {
+                    if (!t.holdingNeutral()) { // no receiver: the radio failsafe refuses the motor test's arming until sticks come
+                        t.holdNeutral(state.params);
+                        Thread.sleep(NEUTRAL_LEAD_MS);
+                    }
                     return m.run(t);
                 } catch (Exception e) {
                     return what + ": " + e.getMessage();
