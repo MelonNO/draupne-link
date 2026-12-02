@@ -59,6 +59,19 @@ public final class RoverRules {
         return Math.abs(us - NEUTRAL_US) <= CENTRE_BAND_US;
     }
 
+    /** The throttle counts as at rest within this of neutral while the Pixhawk's own dead zone has not been read. */
+    public static final int THROTTLE_REST_UNKNOWN_US = 5;
+
+    /**
+     * The throttle REALLY at rest: inside the Pixhawk's own dead zone for the throttle channel ({@code dzUs}; below 0 =
+     * not read yet: {@link #THROTTLE_REST_UNKNOWN_US}). The 50 us centre band is for the steering only: a lightly held
+     * trigger (1550) is inside that band and still drives the rover. Whoever arms, asks a stick mode or hands the rover
+     * back to the driver judges the throttle by this (the Pi also by the frame it would send).
+     */
+    public static boolean throttleAtRest(int throttleUs, int dzUs) {
+        return Math.abs(throttleUs - NEUTRAL_US) <= (dzUs < 0 ? THROTTLE_REST_UNKNOWN_US : dzUs);
+    }
+
     /** The arming rule: both the steering and the throttle stick at rest in the middle. */
     public static boolean safeToArm(int steeringUs, int throttleUs) {
         return centred(steeringUs) && centred(throttleUs);
