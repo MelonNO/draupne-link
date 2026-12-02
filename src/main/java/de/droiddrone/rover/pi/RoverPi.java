@@ -611,7 +611,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 long lastFrame = sticks.lastFrameAt(), session = sticks.sessionAt();
                 long base = lastFrame != 0 ? lastFrame : session != 0 ? session : startedAt;
                 boolean wasActive = linkLoss.active();
-                if (linkLoss.tick(now, base, fc.armed(), fc.mode())) fc.setMode(RoverRules.MODE_HOLD);
+                linkLossAsk(linkLoss.step(now, base, fc.armed(), fc.mode(), drive.waitS(), drive.continueWithoutLink(),
+                        () -> canDriveBack(FcLink.now()), arrivedBack(now)));
                 // the stick map changed on the Pixhawk: HOLD, asked again every 1.5 s until shown
                 if (sticks.mapChanged() && fc.armed() && fc.mode() != RoverRules.MODE_HOLD && now - mapHoldAt >= RoverLinkLoss.RETRY_MS) {
                     mapHoldAt = now;
@@ -630,6 +631,42 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
     }
 
+    /** What the link-loss rule asks: HOLD, or the drive back (SMART_RTL, else RTL) at the self-driving limit. */
+    private void linkLossAsk(RoverLinkLoss.Ask ask) {
+        switch (ask) {
+            case HOLD -> fc.setMode(RoverRules.MODE_HOLD);
+            case SMART_RTL, RTL -> {
+                int m = ask == RoverLinkLoss.Ask.SMART_RTL ? RoverRules.MODE_SMART_RTL : RoverRules.MODE_RTL;
+                logLine("link lost " + drive.waitS() + " s ago and more: driving back (" + RoverRules.modeName(m) + ")");
+                if (fc.setMode(m)) selfDrivingSpeedNow();
+            }
+            default -> {
+            }
+        }
+    }
+
+    /** The link-loss drive back may start: unlocked, a position, both diffs and the gear at an end (no move under way), the speed limit on the Pixhawk. */
+    boolean canDriveBack(long now) {
+        boolean ok = !lock.locked() && positionOk() && outputsAtEnds(now) && speedOnPixhawk();
+        if (!ok) logLine("link lost: NOT driving back (" + (lock.locked() ? "LOCKED" : !positionOk() ? "no GPS position"
+                : !outputsAtEnds(now) ? "a diff or the gear not at an end" : "the speed limit not on the Pixhawk") + "): it stays in HOLD");
+        return ok;
+    }
+
+    /** Driving back, its mode shown: stopped (under 0.2 m/s) for 3 s, at least 5 s after it was asked. */
+    private long backStillSince;
+
+    private boolean arrivedBack(long now) {
+        long asked = linkLoss.backAskedAt();
+        double v = fc.groundSpeedMs();
+        if (asked == 0 || Double.isNaN(v) || v >= 0.2) {
+            backStillSince = 0;
+            return false;
+        }
+        if (backStillSince == 0) backStillSince = now;
+        return now - backStillSince >= 3000 && now - asked >= 5000;
+    }
+
     /** The PC's side: telemetry, the phone state record, ROVER_STATE. */
     /** A rover-aware pilot's frames are fresh now. */
     private boolean pilotFresh(long now) {
@@ -644,7 +681,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     }
 
     private long fcFirstAliveAt, leftDisarmAt;
-    private boolean startJudged;
+    private boolean startJudged, armedAtFirst;
     private final long startedAt = FcLink.now();
 
     /**
@@ -654,18 +691,23 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      * after the HOLD, stopped.
      */
     void ownDisarms(long now) {
-        if (fcFirstAliveAt == 0 && fc.alive()) fcFirstAliveAt = now;
+        if (fcFirstAliveAt == 0 && fc.alive()) {
+            fcFirstAliveAt = now;
+            armedAtFirst = fc.armed(); // FOUND armed: the program started anew under an armed rover
+        }
         if (!startJudged && fcFirstAliveAt != 0 && now - fcFirstAliveAt >= options.startDisarmMs) {
             startJudged = true;
-            if (fc.armed() && !pilotFresh(now) && stopped()) {
+            // only a rover found armed at start; never one armed since (a pilot's), never under a drive back
+            if (armedAtFirst && fc.armed() && !pilotFresh(now) && stopped() && !linkLoss.driveBackPending()) {
                 log("found ARMED at start and no pilot within " + options.startDisarmMs / 1000 + " s: DISARM (mode "
                         + RoverRules.modeName(fc.mode()) + ")");
                 fc.armDisarm(false);
             }
         }
         long last = sticks.lastFrameAt();
-        long lostSince = (last == 0 ? startedAt : last) + RoverRules.LINK_LOST_MS;
-        if (fc.armed() && linkLoss.active() && !pilotFresh(now) && fc.mode() == RoverRules.MODE_HOLD
+        long lostSince = Math.max((last == 0 ? startedAt : last) + RoverRules.LINK_LOST_MS, linkLoss.backAt());
+        // never while a drive back counts down or runs (or a route goes on without the link); after one, from its end
+        if (fc.armed() && linkLoss.active() && !linkLoss.driveBackPending() && !pilotFresh(now) && fc.mode() == RoverRules.MODE_HOLD
                 && now - lostSince >= options.leftDisarmMs && stopped()) {
             if (now - leftDisarmAt >= 2000) { // once, and again every 2 s while it stays armed
                 if (leftDisarmAt == 0 || now - leftDisarmAt > 10_000) log("left in HOLD " + (now - lostSince) / 1000 + " s with no pilot, stopped: DISARM");
@@ -789,9 +831,11 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         int flags = 0;
         if (positionOk()) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_POSITION_OK;
         if (outputsAtEnds(now)) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_OUTPUTS_OK;
-        int phase = de.droiddrone.rover.RoverDriveWire.PHASE_NONE;
-        if (fc.armed() && linkLoss.active()) phase = de.droiddrone.rover.RoverDriveWire.PHASE_HOLDING;
-        return drive.state(phase, 0, flags);
+        int phase = fc.armed() && linkLoss.active() ? linkLoss.phase() : de.droiddrone.rover.RoverDriveWire.PHASE_NONE;
+        if (phase == de.droiddrone.rover.RoverDriveWire.PHASE_NONE && fc.armed() && linkLoss.active()) {
+            phase = de.droiddrone.rover.RoverDriveWire.PHASE_HOLDING; // asking HOLD, not shown yet
+        }
+        return drive.state(phase, linkLoss.leftS(now), flags);
     }
 
     /** The driving settings (tests, other parts). */
