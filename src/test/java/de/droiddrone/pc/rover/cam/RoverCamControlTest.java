@@ -1,6 +1,5 @@
 package de.droiddrone.pc.rover.cam;
 
-import de.droiddrone.pc.rover.PadState;
 import de.droiddrone.pc.rover.RoverLinkPort;
 import de.droiddrone.pc.rover.RoverSets;
 import de.droiddrone.rover.RoverCamWire;
@@ -53,13 +52,6 @@ class RoverCamControlTest {
     private final RoverSets sets = new RoverSets(p -> port.send(RoverWire.ROVER_SET, p), 100);
     private final RoverCamControl c = new RoverCamControl(port, sets, now::get);
 
-    private static RoverCamWire.State cam(int flags, int recordS) {
-        RoverCamWire.State s = new RoverCamWire.State();
-        s.flags = flags;
-        s.recordS = recordS;
-        return s;
-    }
-
     @Test
     void lookBackIsOneAimWithItsBit() {
         assertTrue(c.lookBack());
@@ -76,104 +68,22 @@ class RoverCamControlTest {
     }
 
     @Test
-    void photoRecordAndTheSwitchesAreSets() {
-        c.photo();
-        assertEquals(RoverCamWire.SET_PHOTO, port.sets.get(0).item);
-        RoverWire.State answer = new RoverWire.State();
-        answer.lastSetSeq = port.sets.get(0).seq;
-        answer.lastSetResult = RoverWire.RESULT_DONE;
-        sets.onState(answer, now.get());
-        c.record(true);
-        RoverWire.Set r = port.sets.get(port.sets.size() - 1);
-        assertEquals(RoverCamWire.SET_RECORD, r.item);
-        assertEquals(1, r.value);
-        assertTrue(c.pending(RoverCamWire.SET_RECORD));
-        answer.lastSetSeq = r.seq;
-        sets.onState(answer, now.get());
+    void theSwitchIsASet() {
         c.backWhenReversing(false);
         RoverWire.Set b = port.sets.get(port.sets.size() - 1);
         assertEquals(RoverCamWire.SET_BACK_WHEN_REVERSING, b.item);
         assertEquals(0, b.value);
-        answer.lastSetSeq = b.seq;
-        sets.onState(answer, now.get());
-        c.recordWhenArmed(true);
-        assertEquals(RoverCamWire.SET_RECORD_WHEN_ARMED, port.sets.get(port.sets.size() - 1).item);
+        assertTrue(c.pending(RoverCamWire.SET_BACK_WHEN_REVERSING));
     }
 
+    /** Round 4: LOOK FORWARD for the pad's table (D-pad UP). Round 6: no REC by hand. */
     @Test
-    void recordingWordsAreTheCamerasOwn() {
-        assertEquals("REC ?", RoverCamControl.recordingWords(null));
-        assertEquals("REC ?", RoverCamControl.recordingWords(cam(RoverCamWire.FLAG_RECORDING, 5)), "not reported: not known");
-        assertEquals("NOT RECORDING", RoverCamControl.recordingWords(cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN)));
-        assertEquals("REC 01:23", RoverCamControl.recordingWords(cam(RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORDING, 83)));
-        assertTrue(RoverCamControl.recording(cam(RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORDING, 83)));
-        RoverCamWire.State dead = cam(RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORDING | RoverCamWire.FLAG_GIMBAL_FROZEN, 83);
-        assertEquals("REC ?", RoverCamControl.recordingWords(dead), "a dead camera's old word is no word");
-        assertFalse(RoverCamControl.recording(dead));
-        RoverCamWire.State noCard = cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN);
-        noCard.flags2 = RoverCamWire.FLAG2_NO_CARD;
-        assertEquals("NO CARD", RoverCamControl.recordingWords(noCard));
-    }
-
-    @Test
-    void anAnswerIsSaidOnlyAfterThisPcAskedAndForAWhile() {
-        RoverCamWire.State s = cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN);
-        c.onState(s, now.get());
-        RoverCamWire.State other = cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN);
-        other.photoAnswers = 1;
-        other.photoResult = 0;
-        c.onState(other, now.get());
-        assertNull(c.answer(now.get()), "another PC's photo is not this pilot's");
-        c.photo();
-        RoverCamWire.State mine = cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN);
-        mine.photoAnswers = 2;
-        mine.photoResult = 4;
-        c.onState(mine, now.get());
-        assertEquals("PHOTO FAILED", c.answer(now.get()));
-        assertTrue(RoverCamControl.bad("PHOTO FAILED"));
-        assertFalse(RoverCamControl.bad(RoverCamControl.PHOTO_TAKEN));
-        assertNull(c.answer(now.get() + RoverCamControl.ANSWER_SHOWN_MS + 1));
-        assertEquals("PHOTO NOT SENT (LOCKED OR NO PIXHAWK)", RoverCamControl.photoWords(RoverCamWire.RESULT_NOT_SENT));
-        assertEquals("REC FAILED", RoverCamControl.recordAnswerWords(4));
-    }
-
-    /** Round 4: the calls G's pad table makes - LOOK FORWARD (D-pad UP) and REC by hand (the right-stick click). */
-    @Test
-    void lookForwardAndRecordByHandForThePadsTable() {
+    void lookForwardForThePadsTable() {
         assertTrue(c.lookForward());
         RoverWire.Aim a = port.aims.get(port.aims.size() - 1);
         assertTrue(a.lookForward);
         assertFalse(a.lookBack);
-        c.toggleRecord(cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN));
-        RoverWire.Set start = port.sets.get(port.sets.size() - 1);
-        assertEquals(RoverCamWire.SET_RECORD, start.item);
-        assertEquals(1, start.value, "not recording: start");
-        RoverWire.State answer = new RoverWire.State();
-        answer.lastSetSeq = start.seq;
-        answer.lastSetResult = RoverWire.RESULT_DONE;
-        sets.onState(answer, now.get());
-        c.onState(cam(RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORDING, 4), now.get());
-        c.toggleRecord(null); // the camera's last word: it records
-        RoverWire.Set stop = port.sets.get(port.sets.size() - 1);
-        assertEquals(0, stop.value, "recording: stop");
         port.ground = false;
         assertFalse(c.lookForward(), "a drone: nothing");
-    }
-
-    @Test
-    void thePadsPhotoAndLookBackOnThePress() {
-        RoverCamPad pad = new RoverCamPad();
-        PadState rest = PadState.rest();
-        assertEquals(new RoverCamPad.Presses(false, false), pad.next(rest));
-        PadState up = rest.press(PadState.DPAD_RIGHT, true);
-        assertEquals(new RoverCamPad.Presses(true, false), pad.next(up));
-        assertEquals(new RoverCamPad.Presses(false, false), pad.next(up), "held: once");
-        pad.next(rest);
-        pad.apply(rest.press(PadState.DPAD_DOWN, true), c);
-        assertEquals(1, port.aims.size());
-        assertTrue(port.aims.get(0).lookBack);
-        pad.apply(rest.press(PadState.DPAD_RIGHT, true), c);
-        assertEquals(RoverCamWire.SET_PHOTO, port.sets.get(port.sets.size() - 1).item);
-        pad.apply(rest, null); // no rover: nothing
     }
 }

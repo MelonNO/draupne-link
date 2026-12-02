@@ -191,11 +191,11 @@ final class Tour {
             FEATURE_COVERAGE = "coverage", FEATURE_OVERWATCH = "overwatch", FEATURE_OBSERVATION = "observation",
             FEATURE_FLEET = "fleet", FEATURE_FLIGHTS = "flights", FEATURE_MODES = "modes", FEATURE_SPECTATOR = "spectator";
     /** Fleet PRD TO-1: the ArduPilot and fleet steps, each a feature of its own (WHAT'S NEW offers them after an update). */
-    static final String FEATURE_ARDUPILOT = "ardupilot", FEATURE_ROUTES = "routes", FEATURE_DISPATCH = "dispatch",
+    static final String FEATURE_ARDUPILOT = "ardupilot", FEATURE_ROUTES = "routes",
             FEATURE_FOLLOW = "follow", FEATURE_AUTOLAUNCH = "autolaunch";
     static final List<String> FEATURES = List.of(FEATURE_NAMES, FEATURE_MAP_TOOLS, FEATURE_RADIO_HORIZON, FEATURE_COVERAGE,
             FEATURE_OVERWATCH, FEATURE_OBSERVATION, FEATURE_FLEET, FEATURE_FLIGHTS, FEATURE_MODES, FEATURE_SPECTATOR,
-            FEATURE_ARDUPILOT, FEATURE_ROUTES, FEATURE_DISPATCH, FEATURE_FOLLOW, FEATURE_AUTOLAUNCH);
+            FEATURE_ARDUPILOT, FEATURE_ROUTES, FEATURE_FOLLOW, FEATURE_AUTOLAUNCH);
     /** The features the pilot has been offered a tour of, comma-separated. */
     static final String SEEN_KEY = "tour.seen";
 
@@ -548,14 +548,6 @@ final class Tour {
         if (a != null) a.close();
     }
 
-    /** Both scouts armed: on their way (DISPATCH). */
-    private boolean scoutsAway() {
-        de.droiddrone.pc.fleet.ArduShow a = ardu;
-        if (a == null) return true;
-        for (String s : de.droiddrone.pc.fleet.ArduShow.SCOUTS) if (!a.phone(s).armed()) return false;
-        return true;
-    }
-
     private boolean reserveAway() {
         de.droiddrone.pc.fleet.ArduShow a = ardu;
         return a == null || a.phone(de.droiddrone.pc.fleet.ArduShow.RESERVE).armed();
@@ -585,22 +577,6 @@ final class Tour {
                 .reopen(main::showMapWindow).of(FEATURE_ROUTES));
         steps.add(new Step("UPLOAD AND GO", "UPLOAD checks every point on the drone. GO flies it; at the end it holds and "
                 + "calls you.", () -> main.mapWindow().tourRoute()).live(map).reopen(main::showMapWindow).of(FEATURE_ROUTES));
-        steps.add(new Step("DISPATCH", "Marked drones, right-click the map: DISPATCH. Each gets its own slot, height and "
-                + "route. Watch the two scouts.", map).before(() -> {
-                    showArdu();
-                    if (ardu == null) return;
-                    TourArdu.markScouts(ardu);
-                    de.droiddrone.pc.fleet.ArduShow show = ardu;
-                    javax.swing.Timer t = new javax.swing.Timer(2000, e -> { // their reports first: where they stand
-                        // the tour ended (or moved to another show) within the 2 s: nothing more for this one
-                        if (ardu == show && show.ops() != null) show.ops().dispatch(show.dispatchTarget()[0], show.dispatchTarget()[1]);
-                    });
-                    t.setRepeats(false);
-                    t.start();
-                }).live(map).skip(noArdu).waitFor(this::scoutsAway, "Launching...", true).reopen(main::showMapWindow)
-                .of(FEATURE_DISPATCH));
-        steps.add(new Step("YOUR TURN", "At its slot a drone holds and calls you. Right-click it: TAKE CONTROL.", map)
-                .live(map).skip(noArdu).reopen(main::showMapWindow).of(FEATURE_DISPATCH));
         // 2026-11-25 WEDGE (Q-43 - Q-60): the group's steps say the wedge, not the cube
         steps.add(new Step("FOLLOW GROUP", "Fly a lead; in FLEET, GROUP FLIGHT: ADD others, START. They fly a wedge that points "
                 + "at it, and follow when it passes the outer line.", map).before(() -> {
@@ -850,7 +826,6 @@ final class Tour {
             case FEATURE_SPECTATOR -> "spectator mirror";
             case FEATURE_ARDUPILOT -> "ArduPilot drones";
             case FEATURE_ROUTES -> "terrain routes";
-            case FEATURE_DISPATCH -> "dispatch";
             case FEATURE_FOLLOW -> "follow group";
             case FEATURE_AUTOLAUNCH -> "safe autolaunch";
             default -> f;

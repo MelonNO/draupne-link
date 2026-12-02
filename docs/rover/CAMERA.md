@@ -184,12 +184,15 @@ with the stored angles, `get_angular_velocity` the stored rates; `time_boot_ms` 
 "PreArm: Mount: not healthy" (disarmed only, every 30 s, ARMING_SKIPCHK bit 16 not set, ARMING_REQUIRE not 0). There is
 no SYS_STATUS bit, no gimbal heartbeat, no GIMBAL_DEVICE_INFORMATION for a SIYI.
 
-So `GimbalControl` takes the gimbal as dead (FLAG_GIMBAL off, no view on the map, no NOSE mark; the camera entry says
-FLAG_GIMBAL_FROZEN, the PC shows CAMERA NOT ANSWERING) when:
-- the report's quaternion AND rates stand still bit for bit for `FROZEN_MS` = 5 s (3 messages at least), or
-- the Pixhawk said "Mount: not healthy" within 35 s and the report has not moved since.
-Any change in the report brings it back. **NOT PROVEN:** that a live gimbal standing still stirs its 0.1-degree angles or
-rates within 5 s. If it does not, a parked rover's view disappears after 5 s (only the drawing; aim and zoom still go).
+So `GimbalControl` takes the gimbal as dead (FLAG_GIMBAL off: no line on the yaw dial, no view on the map; the camera
+entry says FLAG_GIMBAL_FROZEN) only when the Pixhawk said "Mount: not healthy" within 35 s and the report has not moved
+since; with no report at all (2 s) there is no gimbal either. Any change in the report brings it back.
+
+**Round 6 (the pilot: "When the gimbal is not rotated after a while, the arrow for the gimbal direction disappears, make
+it always be there"):** round 2 also called a report standing still bit for bit for 5 s dead. A gimbal that is simply not
+moved did exactly that, so the rule is gone (GimbalStillTest): the yaw dial's line and the map's view cone are drawn from
+the last angles the rover reports. The cost: a gimbal that lost power while the Pixhawk is ARMED (the "not healthy" text
+comes only disarmed) keeps its last line until the Pixhawk next says it.
 
 The Pixhawk also accepts a zoom for a dead camera (it only writes its serial port), so an accepted zoom no longer sets
 FLAG_CAMERA while the gimbal looks dead.
@@ -221,29 +224,25 @@ Switch: ROVER_SET 100 (on by default, kept in the Pi's state folder, `rover-cam.
 way for the output (the open question of SERVO2_REVERSED on the rover), the rule looks back while driving forward: fix
 the output direction first.
 
-### Photo and recording (SOURCE)
+### Photo and recording on the camera's card: removed (round 6, the pilot's word)
 
-| Command | What ArduRover 4.7.3 does with CAM1_TYPE 4 and the SIYI |
-|---|---|
-| MAV_CMD_IMAGE_START_CAPTURE (2000), p1 0, p2 0, p3 1 | one picture: SIYI 0x0C value 0; ACCEPTED when the serial write went, FAILED when too soon after the last (CAM1_INTRVAL_MIN; taken later) |
-| MAV_CMD_VIDEO_START_CAPTURE (2500) / STOP (2501), p1 0 | `AP_Mount_Siyi::record_video` sends the camera's one record TOGGLE (0x0C value 2) only when its own copy of the camera's state differs; start with "no card": FAILED and "Siyi: can't start recording: No Card" |
-| MAV_CMD_DO_DIGICAM_CONTROL (203) | always ACCEPTED; not used |
+"Make the recording button and photo button the same for rover as it is on drones": a rover uses the app's own STILL
+(the button by the video, the S key) and VIDEO > "Record video" (every armed drive, to Videos, with its copy with the
+OSD), as a drone does. The Pi's card photo and recording (MAV_CMD_IMAGE_START_CAPTURE 2000, VIDEO_START / STOP_CAPTURE
+2500 / 2501), REC WHEN ARMED on the Pi, ROVER_SET 96 - 98 (now answered as unknown items) and the camera's REC / NO CARD
+light went, with their tests. What was learnt, kept as a note: ArduRover 4.7.3's SIYI driver sends the camera's one record
+TOGGLE only when its own copy of the camera's state differs, reports the recording only as CAMERA_SETTINGS.mode_id, never
+sends CAMERA_CAPTURE_STATUS for a SIYI, says a camera's failure only as STATUSTEXT ("Mount: Siyi failed to take
+picture", "Siyi: recording NO CARD!"), and CAMERA_FEEDBACK is ArduPilot-dialect (not parsed by the Pi's library).
 
-The camera's record state comes from its config reply (0x0A, `record_sta`), asked once a second and after every record
-command. ArduRover reports it ONLY as CAMERA_SETTINGS.mode_id (VIDEO while recording); CAMERA_CAPTURE_STATUS (262) is
-never sent for a SIYI (the request is ACCEPTED, nothing comes) and CAMERA_IMAGE_CAPTURED (263) never at all. The camera's
-failures come as STATUSTEXT: "Mount: Siyi failed to take picture", "Mount: Siyi failed to record video", "Siyi: recording
-ON / OFF / NO CARD! / DATA LOSS!". A successful photo says nothing (0x0B code 0 is a debug line). CAMERA_FEEDBACK (180)
-follows each trigger, but it is an ArduPilot-dialect message the Pi's MAVLink library cannot parse.
+### Autofocus (round 5, SOURCE)
 
-So the Pi (`CamPart`) asks CAMERA_SETTINGS once a second (REQUEST_MESSAGE, a read the lock lets by), shows REC only from
-it, sends a record command only when the camera's word differs from the wish and never within 3 s of the last one (two
-toggles before the camera's next word would undo each other), and records from arming to disarming unless switched off
-(ROVER_SET 98). PHOTO / REC are ROVER_SET 96 / 97.
-
-**The lock:** IMAGE_START_CAPTURE, VIDEO_START_CAPTURE and VIDEO_STOP_CAPTURE are not on LockRule's list, so while the Pi
-is LOCKED they are refused (CamLockTest). Recording at arming is unaffected (arming needs the lock off); PHOTO and REC on a
-locked, parked rover are refused. They cannot move the rover; letting them by is the core's decision (asked, not changed).
+The pad's right-stick click: ROVER_SET 101 FOCUS; the Pi sends one MAV_CMD_SET_CAMERA_FOCUS (532) with p1 4
+(FOCUS_TYPE_AUTO). `AP_Camera::handle_command` maps FOCUS_TYPE_AUTO / AUTO_SINGLE / AUTO_CONTINUOUS to
+`set_focus(AUTO)`, which `AP_Mount_Siyi` sends as the camera's AUTO_FOCUS (data 1): the camera focuses at the picture's
+centre. The answer is a MAV_RESULT (ArduPilot's SetFocusResult: 0 accepted, 2 invalid, 3 unsupported, 4 failed); the Pi
+puts it in the camera entry and the PC says a refusal ("FOCUS NOT SENT", "FOCUS: NOT SUPPORTED", "FOCUS FAILED",
+"FOCUS: NO ANSWER"); the picture shows FOCUS for 1.5 s. It moves only the lens. **Not proven** on the real ZR10.
 
 ### Zoom and field of view (SOURCE, DOC)
 
@@ -254,6 +253,36 @@ measured 2.76 % after 1 s of zooming in is 1.8x, not 1.25x. The Pi now takes the
 1x and 7 at 10x optical (spec, p.15); ArduPilot has no field-of-view table of its own (CAM1_HFOV / CAM1_VFOV, default 0).
 The PC's view on the map uses 61.5 at 1x (`rover.cam.hfovDeg`) narrowed by the zoom, the camera `rover.cam.mastM` (1.0 m)
 over the ground.
+
+## Zoom: "not able to zoom to 10x" (round 5)
+
+The pilot could not reach the ZR10's 10x. What the code does (ArduRover 4.7.3's SIYI driver read again):
+- LB / RB send ROVER_AIM zoom -100 / +100 about 20 times a second while held; the Pi's GimbalControl sends
+  MAV_CMD_SET_CAMERA_ZOOM p1 1 (continuous), p2 +1 / -1 once per change and 0 when let go (or after 300 ms without an
+  aim - the watchdog). ArduPilot turns it into the camera's manual zoom (SIYI 0x05 +1 / -1 / 0) and sends it again once
+  a second while it is not 0 (`update_zoom_control`). Nothing of ours stops the zoom at a level: the camera zooms until
+  it is let go or reaches its end (optical 10x, then its digital zoom to 30x hybrid).
+- The level read back: ArduPilot updates its zoom only from the camera's answer to that manual zoom command (once a
+  second while zooming) and reports it in CAMERA_SETTINGS as `(zoom - 1) / (30 - 1) * 100` for a ZR10. The Pi asks for
+  CAMERA_SETTINGS once a second while zooming.
+- **What was ours (fixed):** until the camera named its model (CAMERA_INFORMATION, which ArduPilot sends only once it
+  has the camera's firmware version) the Pi read that percentage on a 10x scale: the optical end (31 %) showed as
+  3.8x, and the night build of 2 Dec (still on the Pi then) never had the model's scale at all. The Pi now reads the
+  ZR10's 30x scale from the start. And a zoom command the Pixhawk did not answer within a second held every new zoom
+  start back for 5 s; now only the Pixhawk's own refusal does. The picture shows the zoom as "n.n x" whenever known.
+- The absolute zoom (MAV_CMD_SET_CAMERA_ZOOM p1 2, p2 = percent: ArduPilot's ABSOLUTE_ZOOM, "only works on ZR10 and
+  ZR30") is not needed for the optical range; ArduPilot does not read the level back from it.
+
+**The check on the real camera (the rover on, disarmed; it moves only the camera's zoom):**
+1. Hold RB for 20 s and watch the picture's "n.n x" and the picture itself: the number should climb past 10.0 x (the
+   picture sharp: optical) and on to 30.0 x if the camera's digital zoom is on. Note where it stops and how long it took.
+2. Hold LB until it reads 1.0 x.
+3. In the Pi's log (`tools/rover/pi-logs.ps1`), during step 1: no "zoom refused" lines; the Pixhawk's acks for 531 are
+   0 (accepted).
+4. If it stops short of 10.0 x: send once MAV_CMD_SET_CAMERA_ZOOM p1 2, p2 31.03 (ArduPilot's absolute zoom, 10x on
+   the 30x scale) from Mission Planner's MAVLink inspector or the PC's tunnel, and look whether the picture goes to
+   the optical end; then p2 0 back to 1x. If the absolute zoom reaches 10x and the held RB does not, the camera's
+   manual zoom stops early (tell builder L: the held RB can then step the absolute zoom instead).
 
 ## The camera's files: removed (round 4, the pilot's word)
 
@@ -270,11 +299,10 @@ says count -1 and an empty list. The download itself was never probed (no file o
 
 | What | The check |
 |---|---|
-| A live, still gimbal's 285 stirs within 5 s | rover still, camera on, 60 s of GIMBAL_DEVICE_ATTITUDE_STATUS (the Pi's tunnel or Mission Planner's MAVLink inspector): count runs where q and the three rates are identical for 5 s or more. Any: tell L (FROZEN_MS goes up or the rule changes) |
-| A dead gimbal is shown as dead | camera's power off (or the pack flat as on 2 Dec): within 5 s the PC's map loses the view and the camera row says CAMERA NOT ANSWERING; power on: back within 2 s |
+| A still gimbal keeps its line (round 6) | rover still, camera on, nobody touches the camera stick for 2 minutes: the yaw dial's line and the map's view cone stay |
+| A dead gimbal is shown as dead | camera's power off, rover disarmed: within about 30 s (the Pixhawk's pre-arm text) the line and the view go; power on: back within 2 s |
+| Autofocus (round 5) | point at something near, then far; right-stick click: FOCUS on the picture for 1.5 s and the picture sharpens at its centre; no "FOCUS ..." refusal line |
 | The zoom scale | zoom fully in for 15 s, then the Pi's ROVER_STATE zoom: 10.0x at the optical end means CAMERA_SETTINGS stopped at 31 %; 30.0x means digital zoom went on to 100 % |
-| CAMERA_SETTINGS' mode follows recording | REC on the PC (unlocked, disarmed is fine): within 2 s the row shows REC 00:01...; the camera's own light / OSD records; REC again: NOT RECORDING |
-| A photo lands on the card | PHOTO, then the card (taken out, or SIYI's own app) has one more picture |
 | LOOK BACK | after MNT1_YAW_MIN -135 / MAX 135 (the pilot's word): LOOK BACK turns the camera right-rear and the map's view and NOSE arrow follow; LOOK FORWARD returns |
 | Look back while reversing | wheels off the ground, the pilot's word: reverse for 1 s - the camera turns back; forward 1 s - it returns; a stick move during reverse - it stays |
-| Recording while armed | arm (wheels off the ground): REC within 2 s; disarm: NOT RECORDING |
+| The app's recording for a rover (round 6) | VIDEO > Record video on; connect, arm (wheels off the ground), drive a little, disarm, disconnect: the drive is in PREVIOUS FLIGHTS with its video, and the "-osd" copy shows the rover's OSD as the screen did; STILL (button or S with keyboard control off) saves two PNGs, the "-osd" one with the rover's OSD |

@@ -71,6 +71,14 @@ final class StillSaver {
 
         double displayMs();
 
+        /**
+         * Round 6 (L): a rover's own OSD layers as the screen paints them now (the Swing thread), drawn over the base OSD
+         * in the copy with the OSD; null for a drone.
+         */
+        default BufferedImage roverOverlay() {
+            return null;
+        }
+
         /** The window's video: its pipeline's picture (null while there is none), the view's way up, the window's OSD figures. */
         static Source of(VideoView view, Supplier<VideoPipeline> video, Supplier<OsdRenderer.Data> osd) {
             return new Source() {
@@ -82,7 +90,8 @@ final class StillSaver {
                 }
 
                 public OsdRenderer.Data osdData() { return osd.get(); }
-                public OsdLayout osdLayout() { return view.getOsdLayout(); }
+                public OsdLayout osdLayout() { return view.shownLayout(); } // round 6: a rover's without the flying elements
+                public BufferedImage roverOverlay() { return view.roverOverlayNow(); }
                 public boolean flipX() { return view.pictureFlipX(); }
                 public boolean flipY() { return view.isUpsideDown(); }
                 public double displayMs() { return view.displayMs(); }
@@ -153,11 +162,12 @@ final class StillSaver {
         // what the screen shows now, for the copy with the OSD
         OsdRenderer.Data data = source.osdData();
         OsdLayout layout = source.osdLayout();
+        BufferedImage roverLayers = source.roverOverlay();
         boolean flipX = source.flipX(), flipY = source.flipY();
         double displayMs = source.displayMs();
         boolean any;
         try {
-            any = source.ask(shot -> take(mine, shot, data, layout, flipX, flipY, displayMs));
+            any = source.ask(shot -> take(mine, shot, data, layout, roverLayers, flipX, flipY, displayMs));
         } catch (RuntimeException e) {
             any = false;
         }
@@ -170,7 +180,8 @@ final class StillSaver {
     }
 
     /** The picture came (the decode thread): on to the saver's thread, at once. */
-    private void take(int mine, Shot shot, OsdRenderer.Data data, OsdLayout layout, boolean flipX, boolean flipY, double displayMs) {
+    private void take(int mine, Shot shot, OsdRenderer.Data data, OsdLayout layout, BufferedImage roverLayers, boolean flipX,
+                      boolean flipY, double displayMs) {
         synchronized (this) {
             if (mine != round || !asked) { // not waited for any more: a newer press asked again
                 if (shot != null) shot.close();
@@ -184,7 +195,7 @@ final class StillSaver {
             return;
         }
         try {
-            worker.execute(() -> write(shot, data, layout, flipX, flipY, displayMs));
+            worker.execute(() -> write(shot, data, layout, roverLayers, flipX, flipY, displayMs));
         } catch (RuntimeException e) {
             shot.close();
             finish(FAILED, "Still failed: " + e + ".");
@@ -193,7 +204,8 @@ final class StillSaver {
 
     // ------------------------------------------------------------------ its own thread
 
-    private void write(Shot shot, OsdRenderer.Data data, OsdLayout layout, boolean flipX, boolean flipY, double displayMs) {
+    private void write(Shot shot, OsdRenderer.Data data, OsdLayout layout, BufferedImage roverLayers, boolean flipX, boolean flipY,
+                       double displayMs) {
         String text = FAILED, line;
         try {
             int w, h;
@@ -219,6 +231,7 @@ final class StillSaver {
                     osd.setDisplayMs(displayMs);
                     osd.setPictureFlip(flipX, flipY); // the motion boxes as the screen draws them
                     osd.paint(g, 0, 0, w, h, data, layout);
+                    OsdFrame.drawRoverLayers(g, roverLayers, 0, 0, w, h); // round 6: a rover's own, as on the screen
                 } finally {
                     g.dispose();
                 }

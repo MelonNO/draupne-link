@@ -91,7 +91,7 @@ calibrate.cancel	CalibrationDialog	CANCEL	-	none planned
 calibrate.axis	CalibrationDialog	tick box *	-	none planned
 # ---- the map: FLEET and its rows
 fleet.open	MainWindow|MapWindow	FLEET	-	LabFleetScenario, LabMoreScenario, LabLinkScenario
-fleet.row.standby	MapWindow	STANDBY	S	L4 LabDispatchScenario.calledOffThenTwoOneTakenOver (one holding), L7 (in the air)
+fleet.row.standby	MapWindow	STANDBY	S	L7 (in the air)
 fleet.row.deep-sleep	MapWindow	DEEP SLEEP	S	L7 LabPowerScenario.sleepButtonsInTheAir (in the air), L8 (ground)
 fleet.row.every	MapWindow	(How often it checks in*	S	L8 LabPowerScenario.sleepOnGroundAndWoken
 fleet.row.overwatch	MapWindow	OVERWATCH	S	L7 LabPowerScenario.sleepButtonsInTheAir
@@ -103,7 +103,7 @@ fleet.mark.greyed	MainWindow|MapWindow	SAFE TO AUTOLAUNCH, ADD TO RESERVE (*	S	L
 fleet.autolaunch	MainWindow|MapWindow	AUTOLAUNCH (40 M)	S	LabFleetScenario.markAutolaunchTakeOverModesRescueGuidedAndHome, L10
 fleet.autolaunch.greyed	MainWindow|MapWindow	AUTOLAUNCH (40 M) (*	S	only seen so far (no GPS fix)
 fleet.unmark	MainWindow|MapWindow	REMOVE FROM RESERVE	S	L11 LabGroupScenario.reserveCalledCancelledRemoved
-fleet.take-control	MainWindow|MapWindow	TAKE CONTROL: *	S	LabFleetScenario.markAutolaunchTakeOverModesRescueGuidedAndHome, L4
+fleet.take-control	MainWindow|MapWindow	TAKE CONTROL: *	S	none: TAKE CONTROL went with DISPATCH in round 5 (the row stays: the census tests use it as their example)
 fleet.out-of-action	MainWindow|MapWindow	Mark OUT OF ACTION: *	S	LabLinkScenario.outOfActionFromFleetInTheAirSendsItHomeFirstThenMarksIt (only the drone flown)
 fleet.out-of-action.confirm	JDialog "Mark * OUT OF ACTION while armed?"	Mark * OUT OF ACTION	S	LabLinkScenario.outOfActionFromFleetInTheAirSendsItHomeFirstThenMarksIt
 fleet.out-of-action.keep	JDialog "Mark * OUT OF ACTION while armed?"	Keep flying	S	L13 LabFleetMenuScenario.rowMenusInTheAir
@@ -131,9 +131,6 @@ place.guided-point.greyed	MainWindow|MapWindow	GUIDED POINT HERE (*	S	L5 LabGuid
 place.guided-height	MainWindow|MapWindow	GUIDED HEIGHT*	S	L5 LabGuidedScenario.guidedHeightModeSwitchLow
 place.height-asked	JDialog "Input"	OK|field *	S	LabFleetScenario, L5 ("5000" refused) (GUIDED's height and the floor typed, FL-14, ask in the same "Input": one row; found as drift)
 place.fly-here	MainWindow|MapWindow	FLY HERE (AUTO): *	S	LabMoreScenario.flyHereThenItsPointMovedInFlight
-place.dispatch	MainWindow|MapWindow	DISPATCH * here*	S	LabMoreScenario.dispatchOverRisingGroundHeldThenTakenHome, L4
-place.dispatch.ok	JDialog "DISPATCH"	OK	S	LabMoreScenario.dispatchOverRisingGroundHeldThenTakenHome, L4
-place.dispatch.cancel	JDialog "DISPATCH"	Cancel	S	L4 LabDispatchScenario.calledOffThenTwoOneTakenOver
 place.fly-to-here	MainWindow|MapWindow	Fly to here	S	L2 LabRouteScenario.modeBarLoiterLandRouteEndExport
 route.add-point	MainWindow|MapWindow	Route: add a point here|Route: a point here	-	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome
 route.point-height	MainWindow|MapWindow	Route point *: its own height*	-	L1 LabRouteScenario.routeDrawnUploadedPausedContinuedHome

@@ -100,49 +100,6 @@ class SitlLabFlightTest {
         until(() -> !sitl.fc.armedFlag(), 20_000, "disarmed by the switch on the ground");
     }
 
-    /**
-     * Fleet PRD FD-3 on the real phone app: two phone drones marked SAFE TO AUTOLAUNCH from the window's fleet logic and
-     * DISPATCHed - each phone's own LaunchRunner and FleetRole (GUIDED, arm, the climb, the route block put together and
-     * uploaded over MAVLink, AUTO) against ArduPilot; each must end holding at its slot. The stand-in phone of the other
-     * SITL tests is not in it.
-     */
-    @Test
-    void twoPhoneDronesAreDispatchedByTheirOwnPhoneApps() throws Exception {
-        Assumptions.assumeTrue(ArduSitl.installed(), "ArduPilot SITL not installed");
-        Assumptions.assumeTrue(de.droiddrone.bench.PhoneRig.setUp(), "no Android emulator set up");
-        double lat = 59.93, lon = 10.75, alt = 100;
-        SitlLabSettings s = SitlLabSettings.read(null, Map.of("phones", "2", "fleetOnly", "0", "lat", "" + lat, "lon", "" + lon, "alt", "" + alt));
-        java.nio.file.Files.createDirectories(dir);
-        lab = new SitlLab(s, dir, dir.resolve("virtual-fleet.txt"));
-        lab.run();
-        java.util.List<InetSocketAddress> at = lab.phoneAddresses();
-        Map<String, InetSocketAddress> phones = Map.of("P1", at.get(0), "P2", at.get(1));
-        java.util.List<String> log = new java.util.concurrent.CopyOnWriteArrayList<>();
-        de.droiddrone.pc.gui.FleetOpsAccess ops = new de.droiddrone.pc.gui.FleetOpsAccess(null, phones::get, log, (la, lo) -> alt);
-        try {
-            for (String n : phones.keySet()) ops.click(n, "SAFE TO AUTOLAUNCH, ADD TO RESERVE");
-            Thread.sleep(3000);
-            double[] target = de.droiddrone.common.group.GeoLocal.offset(lat, lon, 0, 200);
-            ops.dispatch(target[0], target[1]);
-            long end = System.currentTimeMillis() + 300_000;
-            boolean held = false;
-            while (System.currentTimeMillis() < end && !held) {
-                ops.tick();
-                held = lab.drones().stream().allMatch(d -> d.fc.customMode() == 3 && d.fc.position() != null
-                        && de.droiddrone.common.group.GeoLocal.distance(target[0], target[1], d.fc.position()[0], d.fc.position()[1]) < 80
-                        && Math.hypot(d.fc.position()[5], d.fc.position()[6]) < 0.5);
-                Thread.sleep(500);
-            }
-            String states = "P1 " + ops.stateOf("P1") + " [" + ops.launchOf("P1") + "], P2 " + ops.stateOf("P2") + " [" + ops.launchOf("P2") + "]";
-            assertTrue(held, () -> "both hold at their slots in AUTO: FLEET says " + states + "; modes " + lab.drones().stream().map(d -> d.fc.customMode()).toList()
-                    + "\nthe window's log: " + log + "\nphone 1 said:\n" + lab.phoneLog(0, 50) + "\nphone 2 said:\n" + lab.phoneLog(1, 50));
-            double h1 = lab.drones().get(0).fc.position()[3], h2 = lab.drones().get(1).fc.position()[3];
-            assertTrue(Math.abs(h1 - h2) > 8, "each its own layer: " + h1 + " / " + h2);
-        } finally {
-            ops.close();
-        }
-    }
-
     private static int waitMode(ArduSitl s, int mode) throws InterruptedException {
         long end = System.currentTimeMillis() + 10_000;
         while (System.currentTimeMillis() < end && s.fc.customMode() != mode) Thread.sleep(100);

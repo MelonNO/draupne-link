@@ -193,11 +193,6 @@ final class FleetOps {
             return null;
         }
 
-        /** FD-9: the dispatch preview's question with its own title; false: no. */
-        default boolean confirmTitled(String title, String text) {
-            return confirm(text);
-        }
-
         /** C3: the drone's camera on demand (a small window). */
         default void view(String phone) {
         }
@@ -277,30 +272,8 @@ final class FleetOps {
         }
     }
 
-    // ------------------------------------------------------------------ area C: DISPATCH
+    // ------------------------------------------------------------------ route and rally blocks
 
-    /** One drone's dispatch under way: its leg, its route's block, how far it got. */
-    private static final class Sent {
-        final de.droiddrone.pc.route.Dispatch.Leg leg;
-        final int block;
-        final long launchAt;
-        double homeLat = Double.NaN, homeLon = Double.NaN; // where it left from (FD-2: its battery home)
-        /** Its route's height above the ground (its DISPATCH's base and its layer); NaN: not known. */
-        double routeM = Double.NaN;
-        boolean uploaded, launched, started;
-        long sentAt;
-        /** D6: when MISSION_START first and last went (0: not yet), and whether its report has said AUTO (or it is over). */
-        long startFirstAt, startLastAt;
-        boolean startDone;
-
-        Sent(de.droiddrone.pc.route.Dispatch.Leg leg, int block, long launchAt) {
-            this.leg = leg;
-            this.block = block;
-            this.launchAt = launchAt;
-        }
-    }
-
-    private final java.util.Map<String, Sent> dispatched = new java.util.LinkedHashMap<>();
     private int nextBlock = de.droiddrone.pc.route.RouteSender.randomId(); // new at every start: the phone keeps old block ids
 
     /**
@@ -312,147 +285,6 @@ final class FleetOps {
         int b = nextBlock++ & 0xffff;
         return b != 0 ? b : nextBlock++ & 0xffff;
     }
-    static final double DISPATCH_HEIGHT_M = 60;
-    /** A dispatched drone this close to its slot, standing still, is there (YOUR TURN). */
-    static final double SLOT_REACHED_M = 15;
-
-    /**
-     * D5 (review 2026-11-25): the drones of a DISPATCH being planned or previewed - before, only those already sent were
-     * left out, and a second click while the first planned (slow in flight) planned and sent the same drones again.
-     */
-    private final Set<String> planning = new java.util.HashSet<>();
-
-    /** The map's right-click on a place: DISPATCH every drone marked SAFE TO AUTOLAUNCH there (FD-3). */
-    List<JMenuItem> placeItems(double lat, double lon) {
-        List<JMenuItem> out = new ArrayList<>();
-        if (host.watchOnly()) return out; // GU-8
-        int n = 0;
-        for (String d : marked.keySet()) if (!dispatched.containsKey(d) && !planning.contains(d)) n++;
-        if (n == 0) return out;
-        JMenuItem go = new JMenuItem("DISPATCH " + n + " marked drone" + (n == 1 ? "" : "s") + " here (" + Math.round(dispatchHeightM()) + " m above ground)");
-        go.addActionListener(e -> dispatch(lat, lon));
-        out.add(go);
-        return guarded(out);
-    }
-
-    /** FD-3: each a slot, a layer and a terrain route of its own, staggered launches; at the slot it holds (YOUR TURN). */
-    void dispatch(double lat, double lon) {
-        if (host.watchOnly() || closed) return; // GU-8; nothing after close
-        List<de.droiddrone.pc.route.Dispatch.Drone> drones = new ArrayList<>();
-        java.util.Map<String, double[]> rallyTo = new java.util.HashMap<>();
-        java.util.Map<String, double[]> stands = new java.util.HashMap<>(); // {lat, lon, its home's height AMSL}
-        GroupLink l;
-        try {
-            l = ensureLink();
-        } catch (java.io.IOException e) {
-            host.alert("DISPATCH: " + e.getMessage());
-            return;
-        }
-        for (String d : marked.keySet()) {
-            if (dispatched.containsKey(d) || planning.contains(d)) continue; // D5: sent, or being planned
-            if (outOfReach(d)) { // Q-99 (safety): no route over DEMO's made-up ground for a real drone
-                host.alert("DISPATCH: " + d + " left out - DEMO runs.");
-                continue;
-            }
-            FleetStatus s = l.status(d);
-            if (s == null || !s.has(FleetStatus.GNSS)) {
-                host.alert("DISPATCH: " + d + " hasn't reported a position with a fix - left out.");
-                continue;
-            }
-            stands.put(d, new double[]{s.lat, s.lon, s.homeAmsl}); // its route's heights are over its home
-            drones.add(new de.droiddrone.pc.route.Dispatch.Drone(d, s.lat, s.lon, s.homeAmsl));
-            Rally r = rallyAt(d, s.lat, s.lon); // AC-10 / RT-9: the way home goes to it
-            rallyTo.put(d, new double[]{r.lat, r.lon});
-        }
-        if (drones.isEmpty()) return;
-        // AC-2: layers of its own - above those of drones still out from an earlier DISPATCH (and of one still being
-        // planned), and above the follower group's layers and its reserves' approach layers while a group flies
-        int firstLayer = layersPlannedTo;
-        double height = dispatchHeightM();
-        for (java.util.Map.Entry<String, Sent> e : dispatched.entrySet()) {
-            FleetStatus st = l.status(e.getKey());
-            if (st != null && st.has(FleetStatus.LANDED) && e.getValue().started) continue; // back down
-            // by its height over this DISPATCH's base, not its layer's number (2026-11-25, test day, AG-FLEET: the base is
-            // higher while a group flies - D1 and D2 sent then at 80 and 90 m, the group ended, D3 got 60 + 2 layers: 80 m)
-            double over = Double.isNaN(e.getValue().routeM) ? e.getValue().leg.layerM() : e.getValue().routeM - height;
-            firstLayer = Math.max(firstLayer, (int) Math.floor(over / de.droiddrone.pc.route.Dispatch.LAYER_M + 1e-6) + 1);
-        }
-        int first = firstLayer;
-        layersPlannedTo = first + drones.size();
-        plansRunning++;
-        Set<String> names = new java.util.HashSet<>();
-        for (de.droiddrone.pc.route.Dispatch.Drone d : drones) names.add(d.name());
-        planning.addAll(names); // D5: not offered or planned again until sent or called off
-        host.log("DISPATCH: planning " + drones.size() + " drone" + (drones.size() == 1 ? "" : "s") + " ...");
-        de.droiddrone.pc.route.TerrainSource terrain = host.terrain();
-        Thread t = new Thread(() -> {
-            try {
-                for (int attempt = 0; attempt < FILL_ROUNDS; attempt++) {
-                    try {
-                        List<de.droiddrone.pc.route.Dispatch.Leg> legs = de.droiddrone.pc.route.Dispatch.plan(drones, lat, lon, height,
-                                terrain, de.droiddrone.pc.route.RoutePlanner.Limits.ARDUCOPTER_DEFAULT, rallyTo, first);
-                        java.util.Map<String, double[]> starts = new java.util.HashMap<>();
-                        for (de.droiddrone.pc.route.Dispatch.Drone d : drones) starts.put(d.name(), new double[]{d.lat(), d.lon()});
-                        // 2026-11-25 (test day, AG-FLEET): as a reserve's launch (heightOff, the pilot's rule of 2026-11-24) -
-                        // a drone whose home height is off the map's ground where it stands flies its route's heights over
-                        // the wrong home: 30 m over the map, its whole route 30 m lower over the ground; 0 (its phone's "not
-                        // known yet") where the ground is 100 m, 100 m higher. Before, it was sent
-                        java.util.Map<String, Double> off = new java.util.HashMap<>();
-                        for (java.util.Map.Entry<String, double[]> e : stands.entrySet()) {
-                            double o = e.getValue()[2] - heightOr(terrain, e.getValue());
-                            if (!Double.isNaN(o) && Math.abs(o) > HEIGHT_OFF_M) off.put(e.getKey(), o);
-                        }
-                        List<de.droiddrone.pc.route.Dispatch.Leg> going = new ArrayList<>(legs);
-                        going.removeIf(g -> off.containsKey(g.name()));
-                        SwingUtilities.invokeLater(() -> {
-                            for (java.util.Map.Entry<String, Double> e : off.entrySet()) {
-                                planning.remove(e.getKey());
-                                if (marked.containsKey(e.getKey()) && stands.get(e.getKey())[2] != 0) // off: as a reserve's; not known yet: may go later
-                                    unmark(e.getKey(), "height " + Math.round(Math.abs(e.getValue())) + " m off the map");
-                                problem(stands.get(e.getKey())[2] == 0 ? "DISPATCH: " + e.getKey() + " left out - its home height isn't known yet."
-                                        : "DISPATCH: " + e.getKey() + " left out - its height is " + Math.round(Math.abs(e.getValue())) + " m "
-                                        + (e.getValue() > 0 ? "over" : "under") + " the map's ground (barometer / GPS). Restart its FC on the ground.");
-                            }
-                            if (going.isEmpty()) {
-                                planning.removeAll(names);
-                                planDone();
-                                return;
-                            }
-                            // FD-9: the preview first - OK sends, CANCEL doesn't
-                            boolean go = host.confirmTitled("DISPATCH", previewText(preview(going, starts::get)));
-                            planning.removeAll(names);
-                            if (go) begin(going, starts, height);
-                            else host.log("DISPATCH called off.");
-                            planDone();
-                        });
-                        return;
-                    } catch (de.droiddrone.pc.route.RoutePlanner.MissingTerrain m) {
-                        int n = m.nodes().size();
-                        // D5: how far it got - in flight the terrain lookup is slow, and the pilot saw nothing meanwhile
-                        SwingUtilities.invokeLater(() -> host.log("DISPATCH: looking up " + n + " terrain heights ..."));
-                        if (attempt == FILL_ROUNDS - 1 || !fillTerrain(terrain, m.nodes())) {
-                            SwingUtilities.invokeLater(() -> {
-                                host.alert("DISPATCH: the terrain there isn't known (" + n + " heights"
-                                        + (de.droiddrone.pc.PossiblyFlying.now() ? "; slowed in flight - try again" : "") + ").");
-                                planning.removeAll(names);
-                                planDone();
-                            });
-                            return;
-                        }
-                    }
-                }
-            } catch (RuntimeException e) { // a plan that can't be made: said, and its drones may be dispatched again
-                SwingUtilities.invokeLater(() -> {
-                    host.alert("DISPATCH: can't plan - " + e.getMessage());
-                    planning.removeAll(names);
-                    planDone();
-                });
-            }
-        }, "dispatchPlan");
-        t.setDaemon(true);
-        t.start();
-    }
-
     /**
      * A plan's missing terrain into the store (off the Swing thread): the height tiles first - a tile at a time, from
      * the disk while a drone here may fly - then the height service for the rest. False: nothing to fill it with.
@@ -472,189 +304,6 @@ final class FleetOps {
      * known (25 heights)", with the heights on this PC's disk all along). Stops early when a round finds nothing.
      */
     static final int FILL_ROUNDS = 8;
-
-    /** DISPATCH plans being made (and the layers they hold until their legs are dispatched or called off). */
-    private int plansRunning, layersPlannedTo;
-
-    private void planDone() {
-        if (--plansRunning <= 0) {
-            plansRunning = 0;
-            layersPlannedTo = 0;
-        }
-    }
-
-    /**
-     * FD-3 / AC-2: the route height of a DISPATCH - 60 m above the ground, or while a follower group flies, two layers
-     * above its top layer and a reserve's approach layer (before, dispatched drones flew in the group's own layers).
-     */
-    double dispatchHeightM() {
-        GroupLink l = link;
-        if (l == null || !l.active()) return DISPATCH_HEIGHT_M;
-        de.droiddrone.pc.air.AirParams d = design();
-        return Math.max(DISPATCH_HEIGHT_M, de.droiddrone.pc.air.GroupDesign.topM(d, l.members().size(), 1) + d.layerM());
-    }
-
-    private void begin(List<de.droiddrone.pc.route.Dispatch.Leg> legs, java.util.Map<String, double[]> starts, double baseM) {
-        long now = de.droiddrone.pc.MonoClock.ms();
-        int sent = 0;
-        for (de.droiddrone.pc.route.Dispatch.Leg leg : legs) {
-            // D4 (review 2026-11-25): the plan and the preview take a while - its mark gone meanwhile, or launched or in the
-            // group since: left out (before, sent all the same, and its dispatch never finished)
-            String why = leftOut(leg.name(), now);
-            if (why != null) {
-                host.alert("DISPATCH: " + leg.name() + " left out - " + why + ".");
-                continue;
-            }
-            sent++;
-            Sent s = new Sent(leg, nextBlock(), now + Math.round(leg.launchAfterS() * 1000));
-            s.routeM = baseM + leg.layerM();
-            double[] from = starts.get(leg.name());
-            if (from != null) {
-                s.homeLat = from[0];
-                s.homeLon = from[1];
-            }
-            dispatched.put(leg.name(), s);
-            host.wake(leg.name());
-            FleetStatus st = link == null ? null : link.status(leg.name()); // RT-9 / FD-6: its return height, the others again
-            soloOut(leg.name(), leg.slotLat(), leg.slotLon(), st == null ? 0 : st.homeAmsl,
-                    Double.isNaN(leg.rtlMinM()) ? DISPATCH_HEIGHT_M + leg.layerM() : leg.rtlMinM());
-            sendRoute(leg.name(), s);
-        }
-        if (sent > 0) host.log("DISPATCH: " + sent + " drones, each its own slot and layer; launches " + Math.round(de.droiddrone.pc.route.Dispatch.STAGGER_S) + " s apart.");
-    }
-
-    /** D4: why a planned leg's drone can't be dispatched now (null: it can) - no longer marked, launching, in the group. */
-    private String leftOut(String d, long now) {
-        if (!marked.containsKey(d)) return "no longer marked";
-        Long statusAt = launchAt.get(d); // an old launch's last word is not a launch now
-        if (pending.containsKey(d) || dispatched.containsKey(d) || launchOnly.contains(d)
-                || statusAt != null && now - statusAt < STALE_REPORT_MS && launching(d)) return "launching";
-        GroupLink l = link;
-        if (l != null && l.memberState(d) != null) return "in the group";
-        return null;
-    }
-
-    private void sendRoute(String drone, Sent s) {
-        GroupLink l = link;
-        InetSocketAddress a = host.addressOf(drone);
-        if (l == null || a == null) return;
-        if (!rallyReady(drone, de.droiddrone.pc.MonoClock.ms())) return; // AC-10: its rally point first (tickRallies sends it)
-        l.phone(drone, a);
-        // each part its own datagram: the phone reads 1100 bytes of one, a 111-item route in one was cut and lost
-        for (byte[] part : de.droiddrone.common.MissionBlock.packets(s.block, de.droiddrone.common.MissionUpload.TYPE_MISSION, s.leg.mission().items())) {
-            l.command(drone, part);
-        }
-        s.sentAt = de.droiddrone.pc.MonoClock.ms();
-    }
-
-    /** Once a second: each dispatch on to its next step. */
-    void tickDispatch(long now) {
-        GroupLink l = link;
-        if (l == null) return;
-        for (java.util.Map.Entry<String, Sent> e : new ArrayList<>(dispatched.entrySet())) {
-            String d = e.getKey();
-            Sent s = e.getValue();
-            FleetStatus st = l.status(d);
-            if (!s.uploaded) {
-                if (st != null && st.routeBlock == s.block && st.routeState == de.droiddrone.common.MissionUpload.DONE) {
-                    s.uploaded = true;
-                    host.log("DISPATCH: " + d + "'s route is on the drone, read back.");
-                } else if (st != null && st.routeBlock == s.block && st.routeState == de.droiddrone.common.MissionUpload.FAILED) {
-                    host.alert("DISPATCH: " + d + "'s route upload failed.");
-                    soloBack(d);
-                    // D4 (review 2026-11-25): not launched, its dispatch is over - before, the entry stayed: FLEET said
-                    // HOLDING for a drone on the ground, its modes NOT NOW, its layer counted by every later DISPATCH
-                    dispatched.remove(d);
-                } else if (now - s.sentAt >= 1000) {
-                    sendRoute(d, s);
-                }
-                continue;
-            }
-            if (!s.launched && now >= s.launchAt) {
-                Marked m = marked.get(d);
-                if (m == null) {
-                    // D4: its mark gone before its launch (the pilot, moved, refused by its phone) - before, it waited for good
-                    soloBack(d);
-                    dispatched.remove(d);
-                    problem("DISPATCH: " + d + " not launched - no longer marked.");
-                    continue;
-                }
-                de.droiddrone.common.launch.LaunchWire.Order o = new de.droiddrone.common.launch.LaunchWire.Order();
-                o.markId = m.markId();
-                o.callId = s.block;
-                o.approachHeightM = s.leg.climbToM();
-                o.floorM = Math.min(floorM, s.leg.climbToM());
-                o.columnLat = st == null ? m.lat() : st.lat;
-                o.columnLon = st == null ? m.lon() : st.lon;
-                pending.put(d, o);
-                sendOrder(d);
-                s.launched = true;
-                host.log("DISPATCH: " + d + " launching (climbs to " + Math.round(s.leg.climbToM()) + " m).");
-            }
-            if (s.started) startAgain(l, d, s, st, now);
-        }
-    }
-
-    /** D6: MISSION_START is sent again this often until the drone's report says AUTO, for START_GIVE_UP_MS at most. */
-    static final long START_AGAIN_MS = 1000, START_GIVE_UP_MS = 10_000;
-
-    /**
-     * D6 (review 2026-11-25): MISSION_START is one datagram - lost, the drone held at its launch layer in GUIDED for good.
-     * Sent again while it holds there in GUIDED (not once the pilot or a failsafe has it), until its report says AUTO;
-     * after START_GIVE_UP_MS the pilot is told (log, sound, OSD).
-     */
-    private void startAgain(GroupLink l, String d, Sent s, FleetStatus st, long now) {
-        if (s.startDone || s.startFirstAt == 0) return;
-        if (st != null && st.mode == de.droiddrone.pc.ArduModes.AUTO) {
-            s.startDone = true;
-            return;
-        }
-        boolean held = st == null || st.mode == 255 || st.mode == de.droiddrone.pc.ArduModes.GUIDED;
-        if (!held || st != null && st.has(FleetStatus.PILOTED) || d.equalsIgnoreCase(String.valueOf(host.flownPhone()))) {
-            s.startDone = true; // another mode (the pilot's, a failsafe's): left to it
-            return;
-        }
-        if (now - s.startFirstAt >= START_GIVE_UP_MS) {
-            s.startDone = true;
-            problem("DISPATCH: " + d + " AUTO NOT TAKEN - it holds at its layer. TAKE CONTROL.");
-            return;
-        }
-        if (now - s.startLastAt < START_AGAIN_MS) return;
-        l.command(d, de.droiddrone.common.FcCommand.simple(de.droiddrone.common.FcCommand.MISSION_START));
-        s.startLastAt = now;
-    }
-
-    /**
-     * The climb done at its own layer (ON THE WAY): the route starts (AUTO). Called from onLaunchStatus. AC-4: straight
-     * up in its own column to its layer first - before, the route started at the follower floor (~40 m, passedFloor)
-     * and climbed the rest along the way, through the layers of drones sent before it: of 10 SITL drones one passed 2 m
-     * beside another holding at its slot, 3 m under it.
-     */
-    private boolean dispatchClimbed(String drone, de.droiddrone.common.launch.LaunchWire.Status st) {
-        Sent s = dispatched.get(drone);
-        boolean atLayer = st.state >= de.droiddrone.common.launch.LaunchSequence.ON_THE_WAY
-                && st.state <= de.droiddrone.common.launch.LaunchSequence.IN_GROUP;
-        // only this dispatch's own launch (2026-11-25, review R11: a drone holding from an AUTOLAUNCH said ON THE WAY for
-        // that call, and its route was started - before it was even on the drone)
-        if (s == null || s.started || !atLayer || st.callId != s.block) return s != null;
-        GroupLink l = link;
-        if (l == null) return true;
-        l.command(drone, de.droiddrone.common.FcCommand.simple(de.droiddrone.common.FcCommand.MISSION_START));
-        s.started = true;
-        s.startFirstAt = s.startLastAt = de.droiddrone.pc.MonoClock.ms(); // D6: again until its report says AUTO
-        marked.remove(drone);
-        host.log("DISPATCH: " + drone + " TRANSIT to its slot. At the end it holds: YOUR TURN.");
-        return true;
-    }
-
-    /** FD-4: TAKE CONTROL of a dispatched drone (the sticks to it, centred pickup: it holds in LOITER at its slot). */
-    private void takeControlItems(String phone, List<JMenuItem> out) {
-        Sent s = dispatched.get(phone);
-        if (s == null || !s.started) return;
-        JMenuItem take = new JMenuItem("TAKE CONTROL: " + phone);
-        take.addActionListener(e -> host.flyNow(phone));
-        out.add(take);
-    }
 
     // ------------------------------------------------------------------ area F: reserves
 
@@ -789,7 +438,7 @@ final class FleetOps {
      * launch. DEMO's wedge doesn't come up then: its gate would cut them off mid-flight, and its ground is made up.
      */
     boolean busy() {
-        if (active() || !dispatched.isEmpty() || !pending.isEmpty()) return true;
+        if (active() || !pending.isEmpty()) return true;
         for (de.droiddrone.common.launch.LaunchWire.Status s : launches.values()) if (onItsWay(s)) return true;
         return false;
     }
@@ -911,7 +560,7 @@ final class FleetOps {
 
     /** A launch of it is on now (called, on its way, holding): no second AUTOLAUNCH. */
     private boolean launching(String phone) {
-        if (pending.containsKey(phone) || dispatched.containsKey(phone)) return true;
+        if (pending.containsKey(phone)) return true;
         de.droiddrone.common.launch.LaunchWire.Status s = launches.get(phone);
         return s != null && s.state != de.droiddrone.common.launch.LaunchSequence.IDLE
                 && !(s.state == de.droiddrone.common.launch.LaunchSequence.NOT_LAUNCHED
@@ -925,7 +574,7 @@ final class FleetOps {
      * (WedgeDemo). Swing thread (the launches are its).
      */
     boolean joining(String drone) {
-        if (drone == null || dispatched.containsKey(drone) || launchOnly.contains(drone)) return false;
+        if (drone == null || launchOnly.contains(drone)) return false;
         GroupLink l = link;
         de.droiddrone.pc.air.GroupController.State in = l == null ? null : l.memberState(drone);
         if (in != null) return in == de.droiddrone.pc.air.GroupController.State.APPROACH;
@@ -937,7 +586,7 @@ final class FleetOps {
      * pilot's), or its phone said IN GROUP - and no new one is on (an order waiting, a DISPATCH).
      */
     private boolean launchOver(String phone) {
-        if (pending.containsKey(phone) || dispatched.containsKey(phone)) return false;
+        if (pending.containsKey(phone)) return false;
         de.droiddrone.common.launch.LaunchWire.Status s = launches.get(phone);
         return settled.contains(phone) || s != null && s.state == de.droiddrone.common.launch.LaunchSequence.IN_GROUP;
     }
@@ -1088,7 +737,6 @@ final class FleetOps {
     private void forget(String phone) {
         launchOnly.remove(phone);
         heldSaid.remove(phone);
-        dispatched.remove(phone);
         launches.remove(phone);
         if (phone != null) unheardLaunches.remove(phone.toLowerCase(java.util.Locale.ROOT));
         joined.remove(phone);
@@ -1139,7 +787,7 @@ final class FleetOps {
         GroupLink l = link;
         for (java.util.Map.Entry<String, Marked> e : new ArrayList<>(marked.entrySet())) {
             String d = e.getKey();
-            if (pending.containsKey(d) || launches.containsKey(d) || dispatched.containsKey(d)) continue;
+            if (pending.containsKey(d) || launches.containsKey(d)) continue;
             if (d.equalsIgnoreCase(String.valueOf(host.flownPhone())) && host.flownArmed()) {
                 unmark(d, "armed by the pilot");
                 continue;
@@ -1494,7 +1142,7 @@ final class FleetOps {
     private boolean launchedAlone(String d, de.droiddrone.common.launch.LaunchWire.Status s, GroupLink l) {
         if (s == null || !onItsWay(s) || !(s.armed || s.state >= de.droiddrone.common.launch.LaunchSequence.CLIMBING)) return false;
         if (l != null && l.active() && l.memberState(d) != null) return false;
-        return !d.equalsIgnoreCase(String.valueOf(host.flownPhone())) && !dispatched.containsKey(d) && !settled.contains(d);
+        return !d.equalsIgnoreCase(String.valueOf(host.flownPhone())) && !settled.contains(d);
     }
 
     /** How long since its phone last said anything this PC heard: a fleet report or a launch status (ms). */
@@ -1547,7 +1195,6 @@ final class FleetOps {
         List<Integer> fixes = new ArrayList<>();
         List<String> piloted = new ArrayList<>();
         for (String d : marked.keySet()) {
-            if (dispatched.containsKey(d)) continue;
             if (pilotedNow(d)) piloted.add(d); // 2026-11-27: no reserve (pilotedNow) - said when it is the only one marked
             else fixes.add(fixOf(d));
         }
@@ -1577,7 +1224,6 @@ final class FleetOps {
         GroupLink l = link;
         String flown = host.flownAny();
         for (java.util.Map.Entry<String, Marked> e : marked.entrySet()) {
-            if (dispatched.containsKey(e.getKey())) continue; // on its way somewhere else
             if (outOfReach(e.getKey())) continue; // Q-99 (safety): a real reserve marked before DEMO - never called meanwhile
             // 2026-11-27 Q-99 demo, shared world (safety; DEMO's drones all start marked, the pilot takes one with PILOT
             // UAV): never the drone flown here - its mark comes off only once it is armed (dropMovedMarks), and a call
@@ -2062,7 +1708,6 @@ final class FleetOps {
         for (java.util.Map.Entry<String, Rally> e : rallies.entrySet()) solo.put(e.getKey(), new double[]{e.getValue().lat, e.getValue().lon});
         l.setSoloRallies(solo);
         java.util.Set<String> drones = new LinkedHashSet<>(marked.keySet());
-        drones.addAll(dispatched.keySet());
         for (String d : drones) {
             FleetStatus s = l.status(d);
             Rally r = rallies.get(d);
@@ -2091,7 +1736,6 @@ final class FleetOps {
         tickReturns(de.droiddrone.pc.MonoClock.ms());
         lookGround(de.droiddrone.pc.MonoClock.ms());
         tickRallies(de.droiddrone.pc.MonoClock.ms());
-        tickDispatch(de.droiddrone.pc.MonoClock.ms());
         dropRefusedMarks();
         dropMovedMarks(de.droiddrone.pc.MonoClock.ms());
         tickAutolaunch(de.droiddrone.pc.MonoClock.ms());
@@ -2101,7 +1745,7 @@ final class FleetOps {
         noteSettled();
         tickUnheardLaunches(de.droiddrone.pc.MonoClock.ms()); // 2026-11-26: a launched drone gone quiet, said
         for (java.util.Map.Entry<String, de.droiddrone.common.launch.LaunchWire.Status> e : new ArrayList<>(launches.entrySet())) {
-            if (!dispatched.containsKey(e.getKey())) joinReserve(e.getKey(), e.getValue()); // AL-10: a group lost since its last word
+            joinReserve(e.getKey(), e.getValue()); // AL-10: a group lost since its last word
         }
         if (reserves == null) {
             for (String d : new ArrayList<>(pending.keySet())) {
@@ -2283,7 +1927,7 @@ final class FleetOps {
             boolean up = s.has(FleetStatus.ARMED) && !s.has(FleetStatus.LANDED);
             if (learned.add(d)) { // its first report in this run: what it holds, taken back
                 // Q-32: never a mark this PC took off itself (its phone not heard then: the clear goes again, resendMarks)
-                if (s.markId != 0 && !up && !marked.containsKey(d) && !dispatched.containsKey(d) && !pending.containsKey(d)
+                if (s.markId != 0 && !up && !marked.containsKey(d) && !pending.containsKey(d)
                         && !clearedHere(d, s.markId)) {
                     marked.put(d, new Marked(s.markId, s.lat, s.lon, now));
                     markAnswered.add(d + "#" + s.markId + "+"); // its phone holds it
@@ -2392,7 +2036,7 @@ final class FleetOps {
         if (o == null || l == null || a == null) return;
         if (!rallyReady(drone, de.droiddrone.pc.MonoClock.ms())) return; // AC-10: not off the ground before its rally point is on it
         if (!returns.contains(drone) && !returnPlanning.contains(drone) && (o.kind != de.droiddrone.common.launch.LaunchWire.KIND_LAUNCH
-                || dispatched.containsKey(drone) || baroDone(drone, o, de.droiddrone.pc.MonoClock.ms()))) reserveOut(drone, o); // its plan, tried again
+                || baroDone(drone, o, de.droiddrone.pc.MonoClock.ms()))) reserveOut(drone, o); // its plan, tried again
         if (!returnReady(drone, de.droiddrone.pc.MonoClock.ms())) return; // RT-9 / FD-6: nor before its return height is
         // a phone that hasn't taken its mark yet (asleep when marked: it gets it once awake) would answer the order MARK
         // GONE - the order waits for the mark's answer; a drone reporting for MARK_WAIT_MS (an older app that never
@@ -2515,31 +2159,6 @@ final class FleetOps {
         // the phone reports its state again and again: what is said about it, once (2026-11-24: LAUNCH FAILED every 10 s)
         boolean news = before == null || before.state != s.state || before.callId != s.callId;
         keepLaunch(drone, s);
-        if (dispatchClimbed(drone, s)) { // a dispatched drone: its route, not the group
-            Sent sent = dispatched.get(drone);
-            if (sent != null && s.callId != sent.block) return; // an earlier call's word: nothing of this dispatch's
-            if (s.state == de.droiddrone.common.launch.LaunchSequence.LAUNCH_FAILED) {
-                soloBack(drone);
-                // 2026-11-25 (test day, AG-FLEET): its launch is over - failed in its climb, or down and disarmed after it -
-                // and so is its DISPATCH. Before, FLEET said LAUNCHING (or its last word at the slot: YOUR TURN) for good,
-                // TAKE CONTROL stayed offered, every later DISPATCH counted its layer, and it was never offered again
-                dispatched.remove(drone);
-                marked.remove(drone); // its phone's mark went when it armed
-            }
-            boolean down = s.reason == de.droiddrone.common.launch.LaunchSequence.LANDED; // its launch over by landing: no alarm
-            if (news && s.state == de.droiddrone.common.launch.LaunchSequence.LAUNCH_FAILED && !down) host.alert("LAUNCH FAILED: " + drone + " - "
-                    + de.droiddrone.common.launch.LaunchSequence.reasonWord(s.reason));
-            if (s.state == de.droiddrone.common.launch.LaunchSequence.NOT_LAUNCHED) {
-                // its phone did not launch it (LOW BATTERY, NO GPS, TIPPED ...): its DISPATCH is over, the pilot told. Before,
-                // only a failed launch was said - such a drone stayed LAUNCHING in FLEET for good and nobody was told (the
-                // SITL lab, 2026-11-24: two phone apps' LOW BATTERY)
-                soloBack(drone);
-                dispatched.remove(drone);
-                marked.remove(drone); // as a reserve's: marked again by the pilot when it may go
-                if (news) host.alert("DISPATCH: " + drone + " NOT LAUNCHED - " + de.droiddrone.common.launch.LaunchSequence.reasonWord(s.reason) + ".");
-            }
-            return;
-        }
         if (reserves == null) return;
         GroupLink.Picture p = picture();
         // AUTOLAUNCH: a launch that fails calls no other drone in its place (the pilot picked this one)
@@ -3139,7 +2758,7 @@ final class FleetOps {
         for (java.util.Map.Entry<String, de.droiddrone.common.launch.LaunchWire.Status> e : launches.entrySet()) {
             String d = e.getKey();
             de.droiddrone.common.launch.LaunchWire.Status s = e.getValue();
-            if (dispatched.containsKey(d) || launchOnly.contains(d) || d.equalsIgnoreCase(String.valueOf(host.flownPhone()))) continue;
+            if (launchOnly.contains(d) || d.equalsIgnoreCase(String.valueOf(host.flownPhone()))) continue;
             // 2026-11-26 (finding 4, stale launch words; F-207's rule, as nearestAirborne's): a launch long over is no
             // launch now - its call ended here (in its place once, or the pilot's since) or its phone said IN GROUP, with no
             // order waiting. Its last word stays (the phone's stays ON THE WAY, nothing there knows the group's places): a
@@ -3694,7 +3313,6 @@ final class FleetOps {
         List<JMenuItem> out = new ArrayList<>();
         if (host.watchOnly()) return out; // GU-8: a spectator or observation PC shows the fleet, commands none of it
         if (isRover(phone)) return out; // B2 (review 2026-12-02): no AUTOLAUNCH, reserve or group items on a rover
-        takeControlItems(phone, out); // FD-4
         viewItems(phone, out); // C3
         // AL-1: SAFE TO AUTOLAUNCH on any drone but the one flown (2026-11-24, the pilot's words for it)
         if (!phone.equalsIgnoreCase(String.valueOf(host.flownPhone()))) {
@@ -3831,16 +3449,16 @@ final class FleetOps {
             // D15 (review 2026-11-25): a dispatched drone's launch order waits here too - it is on a DISPATCH, no reserve
             de.droiddrone.common.launch.LaunchWire.Order o = pending.get(d);
             boolean cancel = o != null && o.kind == de.droiddrone.common.launch.LaunchWire.KIND_CANCEL; // called off: no reserve
-            if (!dispatched.containsKey(d) && !cancel) addRow(rows, listed, l, d, "RESERVE", now);
+            if (!cancel) addRow(rows, listed, l, d, "RESERVE", now);
         }
         for (java.util.Map.Entry<String, de.droiddrone.common.launch.LaunchWire.Status> e : new ArrayList<>(launches.entrySet())) {
-            if (dispatched.containsKey(e.getKey()) || settled.contains(e.getKey()) || !onItsWay(e.getValue())) continue;
+            if (settled.contains(e.getKey()) || !onItsWay(e.getValue())) continue;
             addRow(rows, listed, l, e.getKey(), "RESERVE", now);
         }
         for (String d : new ArrayList<>(waiting)) addRow(rows, listed, l, d, "WAITING", now);
         for (String d : new ArrayList<>(waitingGround)) addRow(rows, listed, l, d, "ON GROUND", now);
         List<String> marks = new ArrayList<>();
-        for (String d : marked.keySet()) if (!dispatched.containsKey(d)) marks.add(d);
+        marks.addAll(marked.keySet());
         return new GroupView(act, lead, rows, new ArrayList<>(chosen), floorM, marks, callRefusalNow(),
                 reserves != null && reserves.canCancel(), host.watchOnly());
     }
@@ -4161,11 +3779,11 @@ final class FleetOps {
         GroupLink l = link;
         if (l != null && l.active() && (of.test(l.lead()) || l.members().stream().anyMatch(of))) end();
         if (reserves != null) for (String d : drones) reserves.over(d);
-        for (java.util.Map<?, ?> m : List.<java.util.Map<?, ?>>of(dispatched, marked, joinedTo, orderSentAt, pending, markRefused,
+        for (java.util.Map<?, ?> m : List.<java.util.Map<?, ?>>of(marked, joinedTo, orderSentAt, pending, markRefused,
                 autolaunchCalls, autolaunchWaiting, clearedMarks, markSentAt, reportingSince, rallies, rallyUnplaced, roleGiven,
                 roleSentAt, learnAskedAt, baroAt, cancelSince, callSent, discarded, guidedOut, drains, launches, nearLeadAt,
                 launchAt, columnsFree.columns, columnsFree.layers, columnsFree.solo, fcHeld)) m.keySet().removeIf(of); // fcHeld: F-239
-        for (Set<String> s : List.of(planning, joined, forming, holdSaid, noLayerSaid, settled, markedResting, saidMarked,
+        for (Set<String> s : List.of(joined, forming, holdSaid, noLayerSaid, settled, markedResting, saidMarked,
                 scenarioRefusals, scenarioMarks, launchOnly, heldSaid, markAnswered, unheardLaunches, learned, chosen, waiting,
                 waitingGround, flownAway, returnPlanning)) s.removeIf(of);
         if (of.test(takenOver)) takenOver = null;
@@ -4295,7 +3913,7 @@ final class FleetOps {
         boolean flownHere = drone.equalsIgnoreCase(String.valueOf(host.flownPhone()));
         Long statusAt = launchAt.get(drone);
         long ago = statusAt == null ? Long.MAX_VALUE : de.droiddrone.pc.MonoClock.ms() - statusAt;
-        if (launchWordWins(ls, member, dispatched.containsKey(drone), settled.contains(drone), flownHere, ago)) {
+        if (launchWordWins(ls, member, false, settled.contains(drone), flownHere, ago)) {
             word = de.droiddrone.common.launch.LaunchSequence.stateWord(ls.state);
         } else if (member) {
             word = switch (l.memberState(drone)) {
@@ -4308,28 +3926,13 @@ final class FleetOps {
                 case GNSS_LOST -> "GNSS LOST";
                 case GONE -> "GONE";
             };
-        } else if (dispatched.containsKey(drone)) {
-            Sent s = dispatched.get(drone);
-            if (!s.started) word = s.launched ? "LAUNCHING" : s.uploaded ? "READY" : "ROUTE ...";
-            else if (st == null) word = "TRANSIT";
-            else if (st.mode == de.droiddrone.pc.ArduModes.AUTO) {
-                // B5: the route ends in a LOITER_UNLIM - ArduPilot holds there in AUTO, not LOITER. Before, FLEET said
-                // TRANSIT for good at the slot: YOUR TURN never came on real ArduPilot
-                boolean there = de.droiddrone.common.group.GeoLocal.distance(st.lat, st.lon, s.leg.slotLat(), s.leg.slotLon()) < SLOT_REACHED_M
-                        && Math.hypot(st.velE, st.velN) < 1;
-                word = there ? "YOUR TURN" : "TRANSIT";
-            }
-            else if (de.droiddrone.pc.ArduModes.isReturnOrLand(st.mode)) word = "RETURNING";
-            else if (st.mode == de.droiddrone.pc.ArduModes.LOITER) word = "YOUR TURN";
-            else word = "HOLDING";
         } else if (marked.containsKey(drone)) {
             word = "RESERVE";
         }
         if (word == null) return null;
         Drain d = drains.get(drone);
         Marked home = marked.get(drone);
-        double[] start = home != null ? new double[]{home.lat(), home.lon()} : dispatched.containsKey(drone)
-                ? new double[]{dispatched.get(drone).homeLat, dispatched.get(drone).homeLon} : null;
+        double[] start = home != null ? new double[]{home.lat(), home.lon()} : null;
         if (st != null && d != null && start != null && st.battery != 255) {
             double dist = de.droiddrone.common.group.GeoLocal.distance(st.lat, st.lon, start[0], start[1]);
             double after = batteryAfterHome(st.battery, d.ratePerS(), dist);
@@ -4408,7 +4011,6 @@ final class FleetOps {
     private OsdFleet osdNow(de.droiddrone.pc.FcTelemetry lead, long now) {
         GroupLink l = link;
         if (l != null) {
-            for (String d : new ArrayList<>(dispatched.keySet())) feedDrain(l, d, now);
             for (String d : l.members()) feedDrain(l, d, now);
         }
         String reservesLine = reserves == null ? null : reserves.osdLine(now);
@@ -4717,7 +4319,6 @@ final class FleetOps {
     /** Every drone this PC has told something of the fleet: marked, dispatched, in the group, launching. */
     private java.util.Set<String> known() {
         java.util.Set<String> s = new java.util.LinkedHashSet<>(marked.keySet());
-        s.addAll(dispatched.keySet());
         s.addAll(launches.keySet());
         s.addAll(joined);
         GroupLink l = link;
@@ -4739,50 +4340,6 @@ final class FleetOps {
         return launches.get(drone);
     }
 
-    // ------------------------------------------------------------------ FD-9: the dispatch preview
-
-    /** FD-9's assumptions: the pilot flies each drone this long at its slot; a full battery lasts this long. */
-    static final double PILOTED_S = 5 * 60, ENDURANCE_S = 23 * 60, CLIMB_MS = 2.5;
-
-    /** One drone's times as the preview counts them. */
-    record Preview(String name, double transitS, double waitS, double pilotedS, double returnS, boolean runsLow) {}
-
-    /**
-     * Each leg's transit (climb and route), the wait for the pilot (the drones before it in turn, each PILOTED_S after
-     * it arrives), PILOTED_S flown, the way back at cruise speed; runs low when it all comes over 90 % of a battery.
-     */
-    static List<Preview> preview(List<de.droiddrone.pc.route.Dispatch.Leg> legs, java.util.function.Function<String, double[]> startOf) {
-        List<Preview> out = new ArrayList<>();
-        double pilotFreeAt = 0;
-        for (de.droiddrone.pc.route.Dispatch.Leg leg : legs) {
-            double[] s = startOf.apply(leg.name());
-            double dist = s == null ? 0 : de.droiddrone.common.group.GeoLocal.distance(s[0], s[1], leg.slotLat(), leg.slotLon());
-            double transit = leg.launchAfterS() + leg.climbToM() / CLIMB_MS + dist / CRUISE_MS;
-            double wait = Math.max(0, pilotFreeAt - transit);
-            pilotFreeAt = Math.max(pilotFreeAt, transit) + PILOTED_S;
-            double back = dist / CRUISE_MS;
-            out.add(new Preview(leg.name(), transit, wait, PILOTED_S, back, transit + wait + PILOTED_S + back > ENDURANCE_S * 0.9));
-        }
-        return out;
-    }
-
-    /** The preview as the dialog shows it. */
-    static String previewText(List<Preview> ps) {
-        StringBuilder sb = new StringBuilder("DISPATCH - each drone's times (min:s)\n\n");
-        sb.append(String.format(java.util.Locale.ROOT, "%-14s %7s %7s %7s %7s%n", "DRONE", "TRANSIT", "WAIT", "FLOWN", "BACK"));
-        for (Preview p : ps) {
-            sb.append(String.format(java.util.Locale.ROOT, "%-14s %7s %7s %7s %7s%s%n", p.name(), ms(p.transitS()), ms(p.waitS()),
-                    ms(p.pilotedS()), ms(p.returnS()), p.runsLow() ? "  RUNS LOW" : ""));
-        }
-        sb.append("\nYour turn with each: ").append(Math.round(PILOTED_S / 60)).append(" min assumed. Send?");
-        return sb.toString();
-    }
-
-    private static String ms(double s) {
-        long t = Math.round(s);
-        return t / 60 + ":" + String.format(java.util.Locale.ROOT, "%02d", t % 60);
-    }
-
     // ------------------------------------------------------------------ C3: a drone's picture on demand
 
     /** C3's menu item and window: a drone's camera, small, in a window of its own. */
@@ -4791,7 +4348,7 @@ final class FleetOps {
     /** C3: SMALL CAMERA VIEW of a drone this PC commands - its camera, small, in a window of its own. */
     private void viewItems(String phone, List<JMenuItem> out) {
         if (phone.equalsIgnoreCase(String.valueOf(host.flownPhone()))) return;
-        if (!dispatched.containsKey(phone) && !(link != null && link.memberState(phone) != null)
+        if (!(link != null && link.memberState(phone) != null)
                 && !marked.containsKey(phone)) return;
         JMenuItem view = new JMenuItem(SMALL_VIEW + phone); // 2026-11-24, the pilot: say it is the small screen view
         view.addActionListener(e -> host.view(phone));
@@ -4875,7 +4432,7 @@ final class FleetOps {
                 }
             }
             sendReturn(d, now);
-            if (pending.containsKey(d) || dispatched.containsKey(d)) returnReady(d, now); // the alert, when it waits long
+            if (pending.containsKey(d)) returnReady(d, now); // the alert, when it waits long
         }
     }
 

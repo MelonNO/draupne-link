@@ -78,6 +78,11 @@ public final class ParkJoin {
             public boolean sendTo(InetSocketAddress to, byte[] packet) {
                 return pi.link().sendTo(to, packet);
             }
+
+            @Override
+            public long pilotSilentMs() {
+                return pi.link().pilotSilentMs();
+            }
         };
         ParkPart part = new ParkPart(video, tiles, new Overwatch(env, views(gimbal), onlyFfmpeg(ffmpeg)), new ParkPart.Link() {
             @Override

@@ -299,6 +299,8 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
     private double gimbalYawDeg, gimbalPitchDeg, gimbalYawRate, gimbalPitchRate, zoomPct, zoomRate;
     private double gimbalYawTarget = Double.NaN, gimbalPitchTarget = Double.NaN;
     private int photos;
+    /** Autofocus commands taken (MAV_CMD_SET_CAMERA_FOCUS, an auto type), as ArduRover 4.7.3 takes them for a SIYI. */
+    private int autofocuses;
     private boolean recording;
 
     // streams: msg id -> interval ms (0: off), next due
@@ -774,6 +776,11 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                 if (r == RESULT_ACCEPTED) recording = cmd == 2500;
             }
             case 203 -> r = cameraThere() ? RESULT_ACCEPTED : RESULT_FAILED;
+            case 532 -> { // SET_CAMERA_FOCUS (round 5, L): AP_Camera takes the three auto types as AUTO; RANGE and RATE not here
+                int type = Math.round(p1);
+                r = type != 4 && type != 5 && type != 6 ? RESULT_DENIED : cameraThere() ? RESULT_ACCEPTED : RESULT_FAILED;
+                if (r == RESULT_ACCEPTED) autofocuses++;
+            }
             case 401 -> { // RUN_PREARM_CHECKS
                 String why = armRefusal(now);
                 if (why != null) text(2, "PreArm: " + why.substring(why.indexOf(':') + 2));
@@ -1959,6 +1966,11 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
         return new Snapshot(armed, mode, ll[0], ll[1], headingDeg, speedMs, yawRateDegS, servo.clone(), rcIn.clone(), voltageV,
                 remainingPct(), gimbalYawDeg, gimbalPitchDeg, zoomPct, rcFailsafe, homeSet, homeLat, homeLon, mission.size(),
                 missionCurrent, missionRunning, photos);
+    }
+
+    /** Autofocus commands it took (round 5). */
+    public synchronized int autofocuses() {
+        return autofocuses;
     }
 
     /** The camera's card records now (VIDEO_START_CAPTURE taken, no STOP since). */

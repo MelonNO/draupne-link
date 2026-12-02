@@ -634,9 +634,6 @@ class FleetReviewLoopbackTest {
         until(() -> "HOLDING".equals(state("R1")), 60_000, "R1 up and holding");
         ticks(1500);
         assertFalse(ops.isMarked("R1"), "in the air: no longer SAFE TO AUTOLAUNCH " + log);
-        List<JMenuItem>[] items = new List[1];
-        SwingUtilities.invokeAndWait(() -> items[0] = ops.placeItems(LAT, LON));
-        assertEquals(List.of(), items[0].stream().map(JMenuItem::getText).toList(), "no DISPATCH of it");
         FleetOps.GroupView[] v = new FleetOps.GroupView[1];
         SwingUtilities.invokeAndWait(() -> v[0] = ops.groupView());
         assertFalse(v[0].reserves().contains("R1"), "GROUP FLIGHT: no reserve " + v[0].reserves());

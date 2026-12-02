@@ -194,11 +194,6 @@ public final class FleetOpsAccess {
         javax.swing.SwingUtilities.invokeAndWait(ops::end);
     }
 
-    /** DISPATCH the marked drones to a place (the map's right-click). */
-    public void dispatch(double lat, double lon) throws Exception {
-        javax.swing.SwingUtilities.invokeAndWait(() -> ops.dispatch(lat, lon));
-    }
-
     public void tick() throws Exception {
         javax.swing.SwingUtilities.invokeAndWait(ops::tickReserves);
     }

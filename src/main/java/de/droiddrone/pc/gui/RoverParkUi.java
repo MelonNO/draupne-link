@@ -30,17 +30,13 @@ public final class RoverParkUi implements RoverUiPart {
         if (line == null || line.isEmpty() || picture == null || picture.width <= 0) return false;
         Graphics2D r = Theme.smooth((Graphics2D) g.create());
         try {
-            float size = Math.max(10f, Math.min(14f, picture.height / 50f)); // as RoverOsd.paintHealth
-            r.setFont(Theme.font(Font.PLAIN, size));
+            // round 5 (builder G, the pilot: the Betaflight OSD style): the base OSD's own text, as the health line
+            r.setFont(RoverOsd.smallFont(picture));
             FontMetrics fm = r.getFontMetrics();
             int healthY = picture.y + picture.height - 8 - fm.getDescent();
             int x = picture.x + 8, y = healthY - fm.getHeight() - 6;
-            int w = fm.stringWidth(line);
-            r.setColor(new Color(0, 0, 0, 140));
-            r.fillRoundRect(x - 4, y - fm.getAscent() - 2, Math.min(w + 8, picture.width - 8), fm.getHeight() + 4, 6, 6);
             r.setClip(picture);
-            r.setColor(Theme.TEXT);
-            r.drawString(line, x, y);
+            OsdRenderer.outlined(r, line.toUpperCase(java.util.Locale.ROOT), x, y, OsdRenderer.WHITE);
         } finally {
             r.dispose();
         }

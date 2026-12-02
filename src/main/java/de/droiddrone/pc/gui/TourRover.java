@@ -241,12 +241,7 @@ final class TourRover implements AutoCloseable {
         java.awt.geom.Rectangle2D b = key == null ? null : RoverOsdItems.boxNow(picture, key);
         if (b == null) return null;
         java.awt.Rectangle r = b.getBounds();
-        if (what == Osd.LOCKED || what == Osd.HOLD) { // the element's two parts, as their standard boxes share it
-            java.awt.geom.Rectangle2D std = RoverDriveElements.lockBox(picture);
-            java.awt.Rectangle locked = RoverDriveOsd.lockedBox(picture);
-            int split = (int) Math.round(locked.x + locked.width + 2 - std.getX()); // round 4: the ring beside LOCKED
-            r = what == Osd.LOCKED ? new java.awt.Rectangle(r.x, r.y, split, r.height) : new java.awt.Rectangle(r.x + split, r.y, r.width - split, r.height);
-        }
+        // round 6 (G): the LOCK element is the hold ring alone (no LOCKED word any more): LOCKED and HOLD both point at it
         return r.intersection(picture);
     }
 

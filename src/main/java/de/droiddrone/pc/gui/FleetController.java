@@ -357,6 +357,12 @@ final class FleetController {
         if (no != null) NotPossible.say(near, near, refusalTitle(mode, no), no);
     }
 
+    /**
+     * Round 5 (N): a rover's power mode goes over its link only - FLEET's queue reaches a drone's phone app (its scan
+     * answer, its check-in), and a rover's Pi takes no queued mode (the pilot's OVERWATCH for RoverZulu waited 15 min).
+     */
+    static final String ROVER_OVER_ITS_LINK = "A rover takes it over its link: connect first.";
+
     /** The words over a refusal: "ALREADY DEEP SLEEP" for the mode it is in (F-199), else "NOT NOW". */
     static String refusalTitle(int mode, String why) {
         return why != null && why.endsWith(ALREADY) ? "ALREADY " + FleetManager.modeName(mode) : "NOT NOW";
@@ -372,6 +378,7 @@ final class FleetController {
         // 2026-11-26 (F-218, 16:32: OVERWATCH queued for MobileYankee and MobileZulu, never taken): no phone app to take it
         Names.Entry known = names.get(phone);
         if (known != null && known.fleetOnly()) return FleetCards.FLEET_ONLY;
+        if (Names.kindOf(phone) == Names.Kind.ROVER) return ROVER_OVER_ITS_LINK; // round 5 (N): never queued to die
         String in = already(phone, mode, intervalMin); // F-199
         if (in != null) return in;
         NameService.DronePosition pos = positionOf(phone);

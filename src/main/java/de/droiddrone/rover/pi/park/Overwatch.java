@@ -79,7 +79,15 @@ public final class Overwatch implements AutoCloseable {
 
         /** A packet from the Pi's link port (PiLink.sendTo: its Tailscale address, the PC's answers come back there). */
         boolean sendTo(InetSocketAddress to, byte[] packet);
+
+        /** ms since the pilot's session was last heard (PiLink.pilotSilentMs; large: none). */
+        default long pilotSilentMs() {
+            return Long.MAX_VALUE / 2;
+        }
     }
+
+    /** Round 5: the pilot's session counts as gone after this much quiet (the first check-in hello may go then). */
+    static final long SESSION_QUIET_MS = 3000;
 
     private final Env env;
     private final ViewAim aim;
@@ -311,9 +319,10 @@ public final class Overwatch implements AutoCloseable {
                     endEvent();
                 }
                 if (event.isActive() && !event.isSilenced(now) && !alertAcked && now - alertSentAt >= OverwatchProtocol.ALERT_RESEND_MS) sendAlert(now);
-                // the check-in, as a sleeping phone's: every check interval (always listening: every minute)
+                // the check-in, as a sleeping phone's: every check interval (always listening: every minute). Round 5:
+                // only once the pilot's session is quiet - its PC's link answers its own far end's hello "wake"
                 long every = de.droiddrone.common.SleepCheck.checkInMinutes(checkMin) * 60_000L;
-                if (now - helloAt >= every) {
+                if (now - helloAt >= every && env.pilotSilentMs() >= SESSION_QUIET_MS) {
                     helloAt = now;
                     send(hello(now));
                 }

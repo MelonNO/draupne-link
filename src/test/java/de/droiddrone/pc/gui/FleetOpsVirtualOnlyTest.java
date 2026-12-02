@@ -142,11 +142,6 @@ class FleetOpsVirtualOnlyTest {
                 "neither the real reserve nor the real drone in the air: " + log);
         assertFalse(ops.pendingForTests("RealReserve"), "no launch order for it");
         assertFalse(ops.pendingForTests("RealAir"));
-
-        double[] there = de.droiddrone.common.group.GeoLocal.offset(LAT, LON, 0, 300);
-        SwingUtilities.invokeAndWait(() -> ops.dispatch(there[0], there[1]));
-        assertTrue(log.stream().anyMatch(l -> l.contains("DISPATCH: RealReserve left out - DEMO runs.")), log.toString());
-        assertNull(ops.statusForTests("RealReserve"), "nothing heard of it, nothing tracked");
     }
 
     @Test

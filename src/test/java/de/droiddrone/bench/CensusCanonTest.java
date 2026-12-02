@@ -124,7 +124,6 @@ class CensusCanonTest {
         assertEquals(List.of("fleet.out-of-action.confirm"), ids("JDialog \"Mark MobileAlpha OUT OF ACTION while armed?\"\tbutton\tMark MobileAlpha OUT OF ACTION"));
         assertEquals(List.of("fleet.out-of-action"), ids("MapWindow\tmenu row\tMark OUT OF ACTION: MobileCharlie"));
         assertEquals(List.of("fleet.take-control"), ids("MapWindow\tmenu row\tTAKE CONTROL: MobileZulu"));
-        assertEquals(List.of("place.dispatch"), ids("MapWindow\tmenu row\tDISPATCH 2 marked drones here (60 m above ground)"));
         assertEquals(List.of("place.guided-point"), ids("MapWindow\tmenu row\tGUIDED POINT HERE: MobileAlpha"));
         assertEquals(List.of("place.guided-height"), ids("MainWindow\tmenu row\tGUIDED HEIGHT: 60 M..."));
         assertEquals(List.of("group.call-reserve"), ids("MapWindow\tbutton\tCALL RESERVE"));
