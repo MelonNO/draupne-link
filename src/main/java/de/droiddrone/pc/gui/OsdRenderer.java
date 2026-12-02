@@ -740,6 +740,11 @@ final class OsdRenderer {
         float span = 360 * unit;        // pixels for the visible arc
         float cx = startX(x, span, align) + span / 2;
         float pxPerDeg = span / 90f;    // 90 degrees visible
+        // round 4, a rover (the pilot: "move the compass number below the compass"): the ticks at the top, the letters
+        // under them, the heading's box under those; a drone's strip as it always was
+        boolean below = layout.ground();
+        float tickTop = top + (below ? 0 : 22) * unit, letterY = top + (below ? 30 : 52) * unit, markY = top + (below ? 48 : 70) * unit;
+        float boxTop = top + (below ? 56 : -4) * unit, numberY = top + (below ? 74 : 14) * unit;
         g.setFont(Theme.headingFont(15 * unit));
         for (int deg = heading - 50; deg <= heading + 50; deg++) {
             if (Math.floorMod(deg, 5) != 0) continue;
@@ -747,7 +752,7 @@ final class OsdRenderer {
             if (Math.abs(tx - cx) > span / 2) continue;
             int norm = Math.floorMod(deg, 360);
             boolean major = norm % 30 == 0;
-            stroke(line(tx, top + 22 * unit, tx, top + (major ? 34 : 29) * unit), WHITE, 1.6f);
+            stroke(line(tx, tickTop, tx, top + (below ? (major ? 12 : 7) : (major ? 34 : 29)) * unit), WHITE, 1.6f); // a drone's: the same sums as ever
             if (major) {
                 String label = switch (norm) {
                     case 0 -> "N";
@@ -756,17 +761,17 @@ final class OsdRenderer {
                     case 270 -> "W";
                     default -> Integer.toString(norm / 10);
                 };
-                centered(label, tx, top + 52 * unit, norm % 90 == 0 ? ACCENT : WHITE);
+                centered(label, tx, letterY, norm % 90 == 0 ? ACCENT : WHITE);
             }
         }
         if (gps != null && gps.distanceHomeM() > 1) {
             float hx = cx + wrap(gps.directionHomeDeg() - heading) * pxPerDeg;
-            if (Math.abs(hx - cx) <= span / 2) centered("H", hx, top + 70 * unit, GREEN);
+            if (Math.abs(hx - cx) <= span / 2) centered("H", hx, markY, GREEN);
         }
         if (!Double.isNaN(groupBearingDeg)) { // 2026-11-24: the formation's way on the tape, at its edge when off it
             float fx = cx + wrap(groupBearingDeg - heading) * pxPerDeg;
             fx = Math.max(cx - span / 2, Math.min(cx + span / 2, fx));
-            centered("F", fx, top + 70 * unit, FORMATION_COLOR);
+            centered("F", fx, markY, FORMATION_COLOR);
         }
         // current heading box
         String hdg = String.format(Locale.ROOT, "%03d", heading);
@@ -774,13 +779,13 @@ final class OsdRenderer {
         FontMetrics fm = g.getFontMetrics();
         float bw = fm.stringWidth(hdg) + 14 * unit;
         g.setColor(OUTLINE);
-        g.fillRect(Math.round(cx - bw / 2), Math.round(top - 4 * unit), Math.round(bw), Math.round(24 * unit));
+        g.fillRect(Math.round(cx - bw / 2), Math.round(boxTop), Math.round(bw), Math.round(24 * unit));
         g.setColor(ACCENT);
         g.setStroke(new BasicStroke(1.5f));
-        g.drawRect(Math.round(cx - bw / 2), Math.round(top - 4 * unit), Math.round(bw), Math.round(24 * unit));
-        mark(cx - bw / 2, top - 4 * unit, bw, 24 * unit);
+        g.drawRect(Math.round(cx - bw / 2), Math.round(boxTop), Math.round(bw), Math.round(24 * unit));
+        mark(cx - bw / 2, boxTop, bw, 24 * unit);
         mark(cx - span / 2, top, span, 1); // the whole tape, also where it has no ticks
-        centered(hdg, cx, top + 14 * unit, stale ? STALE : ACCENT); // an older heading kept: greyed
+        centered(hdg, cx, numberY, stale ? STALE : ACCENT); // an older heading kept: greyed
     }
 
     // ------------------------------------------------------------------ edges
