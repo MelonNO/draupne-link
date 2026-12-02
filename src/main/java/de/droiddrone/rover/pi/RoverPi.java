@@ -57,7 +57,7 @@ import java.util.function.Consumer;
  * (sticks, ARM, modes, the tunnel, ROVER_SET, camera aim); any other is a watcher. ARM never changes the mode: armed in
  * HOLD, the rover stays in HOLD until the PC sends a mode.
  */
-public final class RoverPi implements AutoCloseable {
+public final class RoverPi implements AutoCloseable, PiPart.Host {
     /** The phone app level this program speaks (the PC's pc-build gates) and its own number: "2.3.0-pc.67-rover.1". */
     public static final int PHONE_LEVEL = 67, ROVER_SW = 1;
     public static final String VERSION = "2.3.0-pc." + PHONE_LEVEL + "-rover." + ROVER_SW;
@@ -149,6 +149,12 @@ public final class RoverPi implements AutoCloseable {
     private final RoverLinkLoss linkLoss = new RoverLinkLoss();
     private final RoverSticks sticks;
     private final PiTelemetry telemetry;
+    /** The driving settings (RoverDriveWire: limits, link-loss wait, continue without link). */
+    private final RoverDrive drive;
+    /** The pilot's routes into the Pixhawk (MissionBlock). */
+    private final PiMissions missions;
+    /** A ROVER_STATE is owed now (an answer to a SET): the state thread sends it on its next round (at most TICK_MS). */
+    private volatile boolean stateDue;
     private volatile AuxPort auxPort = AuxPort.NONE;
     private final List<Consumer<RoverWire.State>> stateFillers = new CopyOnWriteArrayList<>();
     private final Set<Integer> awaitingAck = ConcurrentHashMap.newKeySet();
@@ -203,6 +209,8 @@ public final class RoverPi implements AutoCloseable {
         fc = new FcLink(wire, lock);
         sticks = new RoverSticks(fc, linkLoss, o.armIndex);
         telemetry = new PiTelemetry(fc, VERSION);
+        drive = new RoverDrive(o.stateDir);
+        missions = new PiMissions(fc, telemetry, lock::locked, drive::autoLimitMs);
         InetAddress bind = o.bind;
         boolean tailscaleOnly = false;
         if (bind == null) {
@@ -231,6 +239,9 @@ public final class RoverPi implements AutoCloseable {
         link.on(FcCommand.PACKET, this::fcCommand);
         link.on(MavTunnel.PACKET, this::tunnelFromPc);
         link.on(RoverWire.ROVER_SET, this::roverSet);
+        link.on(de.droiddrone.common.MissionBlock.PACKET, (d, off, len) -> {
+            if (link.roverAware()) missions.part(d, off, len); // PiLink keeps a watcher's out already (PILOT_ONLY)
+        });
         fc.rawFrames(this::tunnelToPc);
         fc.onMessage(msg_command_ack.MAVLINK_MSG_ID_COMMAND_ACK, this::commandAck);
         sticks.limitPct(readLimit(o.stateDir));
@@ -287,8 +298,94 @@ public final class RoverPi implements AutoCloseable {
     }
 
     /** A line for the Pi's log (the service's journal): what was refused and why, never per frame. */
-    static void log(String line) {
+    static void logLine(String line) {
         System.out.println("RoverPi: " + line);
+    }
+
+    // ------------------------------------------------------------------ the parts (PiPart) and what the core gives them
+
+    private final List<PiPart> parts = new CopyOnWriteArrayList<>();
+    /** Packet numbers a part listens to (one handler per number), and the core's own, never a part's. */
+    private final Set<Byte> partPackets = ConcurrentHashMap.newKeySet();
+    static final Set<Byte> CORE_PACKETS = Set.of(FcCommand.PACKET, MavTunnel.PACKET, RoverWire.ROVER_SET, RoverWire.ROVER_AIM,
+            de.droiddrone.common.MissionBlock.PACKET);
+    /** A part's throw logged once per part and call kind (never per frame), then only counted. */
+    private final Set<String> partThrowLogged = ConcurrentHashMap.newKeySet();
+    private final java.util.concurrent.atomic.AtomicInteger partThrows = new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * A part joins the Pi program (one line per part, before or after {@link #start}): its {@link PiPart#start} now; its
+     * ROVER_SET items, its state entry, its tick and its close from here on. A part that throws is skipped for that call.
+     */
+    public RoverPi add(PiPart part) {
+        if (part == null || !open) return this;
+        parts.add(part);
+        partCall(part, "start", () -> part.start(this));
+        return this;
+    }
+
+    /** How often a part threw since start (each is skipped for that call). */
+    public int partThrows() {
+        return partThrows.get();
+    }
+
+    private void partCall(PiPart part, String what, Runnable r) {
+        try {
+            r.run();
+        } catch (RuntimeException | LinkageError | AssertionError e) {
+            partThrows.incrementAndGet();
+            if (partThrowLogged.add(part.getClass().getName() + "/" + what)) {
+                logLine("part " + part.getClass().getSimpleName() + " threw in " + what + " (skipped; logged once): " + e);
+            }
+        }
+    }
+
+    @Override
+    public boolean locked() {
+        return lock.locked();
+    }
+
+    @Override
+    public boolean pilotFresh() {
+        return pilotFresh(FcLink.now());
+    }
+
+    @Override
+    public boolean sendToPilot(byte packet, byte[] payload) {
+        return link.sendToPilot(packet, payload);
+    }
+
+    /** Packets of this number from the rover-aware pilot's session only; one part per number, never a core number. */
+    @Override
+    public void on(byte packet, PiLink.Handler handler) {
+        if (handler == null) return;
+        if (CORE_PACKETS.contains(packet) || !partPackets.add(packet)) {
+            logLine("packet 0x" + Integer.toHexString(packet & 0xFF) + " is taken already: a part's second handler refused");
+            return;
+        }
+        link.on(packet, (d, off, len) -> {
+            if (link.roverAware()) handler.handle(d, off, len);
+        });
+    }
+
+    @Override
+    public void slow(Runnable work) {
+        if (work == null) return;
+        try {
+            slow.execute(work);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // closing
+        }
+    }
+
+    @Override
+    public Path stateDir() {
+        return options.stateDir;
+    }
+
+    @Override
+    public void log(String line) {
+        logLine(line);
     }
 
     // ------------------------------------------------------------------ the outputs part
@@ -621,17 +718,35 @@ public final class RoverPi implements AutoCloseable {
                 }
                 if (now - stateAt >= STATE_MS) {
                     stateAt = now;
-                    sendState();
+                    stateRound(now);
+                    stateDue = false;
+                    link.sendToPilot(RoverWire.ROVER_STATE, state().encode());
+                } else if (stateDue) {
+                    stateDue = false;
+                    link.sendToPilot(RoverWire.ROVER_STATE, state().encode());
                 }
             } catch (RuntimeException e) {
                 // the next tick
             }
-            try {
-                Thread.sleep(TICK_MS);
-            } catch (InterruptedException e) {
-                return;
-            }
+            if (!open) return;
+            java.util.concurrent.locks.LockSupport.parkNanos(TICK_MS * 1_000_000L); // an owed state wakes it (sendState)
+            if (Thread.interrupted() && !open) return;
         }
+    }
+
+    /**
+     * Five times a second on the state thread: "continue without link" watched, the routes' uploads, a diff or gear
+     * request ended while the Pixhawk drives itself (no press while it makes its own throttle), the parts' ticks.
+     */
+    private void stateRound(long now) {
+        int mode = fc.mode();
+        drive.watch(fc.alive() ? mode : -1, fc.armed(), fc.disarmedKnown());
+        missions.tick(now);
+        if (outputsRunning() && fc.alive() && RoverRules.isSelfDriving(mode) && outputs.busy()) {
+            logLine("a diff or gear request ended: the rover drives itself (" + RoverRules.modeName(mode) + ")");
+            outputs.cancel(RoverWire.RESULT_REFUSED_MODE, now);
+        }
+        for (PiPart p : parts) partCall(p, "tick", () -> p.tick(now));
     }
 
     /** ROVER_STATE as it is now. */
@@ -658,6 +773,7 @@ public final class RoverPi implements AutoCloseable {
         long at = sticks.lastFrameAt();
         s.stickAgeMs = at == 0 ? 0xFFFF : (int) Math.min(0xFFFE, Math.max(0, now - at));
         s.roverSw = ROVER_SW;
+        s.extras.put(de.droiddrone.rover.RoverDriveWire.EXTRA_ID, driveState(now).encode());
         for (Consumer<RoverWire.State> f : stateFillers) {
             try {
                 f.accept(s);
@@ -665,11 +781,30 @@ public final class RoverPi implements AutoCloseable {
                 // its own problem
             }
         }
+        for (PiPart p : parts) partCall(p, "fill", () -> p.fill(s, now));
         return s;
     }
 
+    /** The driving part's entry (RoverDriveWire, extras 1): the settings, what the rover does about a lost link, its flags. */
+    de.droiddrone.rover.RoverDriveWire.State driveState(long now) {
+        int flags = 0;
+        if (positionOk()) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_POSITION_OK;
+        if (outputsAtEnds(now)) flags |= de.droiddrone.rover.RoverDriveWire.FLAG_OUTPUTS_OK;
+        int phase = de.droiddrone.rover.RoverDriveWire.PHASE_NONE;
+        if (fc.armed() && linkLoss.active()) phase = de.droiddrone.rover.RoverDriveWire.PHASE_HOLDING;
+        return drive.state(phase, 0, flags);
+    }
+
+    /** The driving settings (tests, other parts). */
+    public RoverDrive drive() {
+        return drive;
+    }
+
+    /** A ROVER_STATE now: the state thread sends it on its next round (within TICK_MS), the parts' entries filled there. */
     private void sendState() {
-        link.sendToPilot(RoverWire.ROVER_STATE, state().encode());
+        stateDue = true;
+        Thread t = ticker;
+        if (t != null) java.util.concurrent.locks.LockSupport.unpark(t);
     }
 
     private static int piTempC() {
@@ -777,15 +912,46 @@ public final class RoverPi implements AutoCloseable {
             }
             default -> {
                 if (item >= 0 && item < RoverWire.AUX_COUNT) {
+                    // the pilot's rule: a diff or the gear never changes while the Pixhawk drives itself (it makes its
+                    // own throttle, the interlock cannot hold it); the lights may
+                    if (item != RoverWire.LIGHTS && fc.alive() && RoverRules.isSelfDriving(fc.mode())) {
+                        logLine("output " + item + " refused: the rover drives itself (" + RoverRules.modeName(fc.mode()) + "), STOP first");
+                        return RoverWire.RESULT_REFUSED_MODE;
+                    }
                     try {
                         return auxPort.set(item, value, FcLink.now());
                     } catch (RuntimeException e) {
                         return RoverWire.RESULT_UNKNOWN_ITEM;
                     }
                 }
+                int d = drive.set(item, value, fc.alive() ? fc.mode() : -1, this::slow);
+                if (d >= 0) return d;
+                long now = FcLink.now();
+                for (PiPart p : parts) {
+                    int[] r = {PiPart.NOT_MINE};
+                    partCall(p, "set", () -> r[0] = p.set(item, value, now));
+                    if (r[0] != PiPart.NOT_MINE) return r[0];
+                }
                 return RoverWire.RESULT_UNKNOWN_ITEM;
             }
         }
+    }
+
+    /** A 3D GPS fix and a position from it within the last 3 s: the rover may drive itself, and SPEED (ACRO) has its speed. */
+    boolean positionOk() {
+        double[] p = telemetry.position();
+        return fc.alive() && p != null && p[2] <= 3000;
+    }
+
+    /**
+     * Both diffs and the gear at an end and no switch move under way or settling (the interlock's own word); with no
+     * outputs part configured: true. Configured but not running (refused, map not read): false.
+     */
+    boolean outputsAtEnds(long now) {
+        if (outputsConfig == null) return true;
+        if (!outputsRunning() || outputsOverlap()) return false;
+        de.droiddrone.rover.pi.outputs.ThrottleInterlock i = interlock;
+        return i != null && i.check(now).allowed();
     }
 
     /** The PC's mode bar and route buttons (FcCommand), as the phone's Mavlink.command - with ArduRover's modes. */
@@ -802,27 +968,25 @@ public final class RoverPi implements AutoCloseable {
                     return;
                 }
                 long t = FcLink.now();
-                if (k.mode == RoverRules.MODE_MANUAL && holdCmdSession == link.sessions() && t - holdCmdAt < 1000) {
-                    // a late copy of an earlier GO (every command is sent twice, unnumbered) must not undo a STOP
-                    answer(FcLink.CMD_DO_SET_MODE, FcPort.RESULT_DENIED);
-                    log("MANUAL from the PC refused: " + (t - holdCmdAt) + " ms after its HOLD");
-                    return;
-                }
-                if (k.mode == RoverRules.MODE_HOLD) {
-                    holdCmdAt = t;
-                    holdCmdSession = link.sessions();
-                }
+                if (k.mode == RoverRules.MODE_HOLD) heldByPilot(t);
                 if (!linkLoss.active()) linkLoss.pilotPickedMode(); // frames away: the rule's HOLD stays the rule's
-                if (k.mode == RoverRules.MODE_MANUAL) sticks.manualGranted(t);
+                if (RoverRules.isStickMode(k.mode)) sticks.manualGranted(t); // asked with the frames centred
                 mode(k.mode, FcLink.CMD_DO_SET_MODE);
             }
             case FcCommand.MISSION_START, FcCommand.CONTINUE -> {
-                answer(FcLink.CMD_DO_SET_MODE, FcPort.RESULT_DENIED);
-                log("AUTO (route) from the PC refused: no self-driving in this build");
+                // the route on the Pixhawk: AUTO under the self-driving rule; START from its first item
+                String why = modeRefused(RoverRules.MODE_AUTO);
+                if (why != null) {
+                    answer(FcLink.CMD_DO_SET_MODE, FcPort.RESULT_DENIED);
+                    log((k.kind == FcCommand.MISSION_START ? "route START" : "route CONTINUE") + " from the PC refused: " + why);
+                    return;
+                }
+                if (k.kind == FcCommand.MISSION_START) missionFromStart();
+                linkLoss.pilotPickedMode();
+                mode(RoverRules.MODE_AUTO, FcLink.CMD_DO_SET_MODE);
             }
             case FcCommand.PAUSE -> {
-                holdCmdAt = FcLink.now();
-                holdCmdSession = link.sessions();
+                heldByPilot(FcLink.now());
                 mode(RoverRules.MODE_HOLD, FcLink.CMD_DO_SET_MODE);
             }
             case FcCommand.GO_LOOK -> answer(CMD_DO_REPOSITION, FcPort.RESULT_UNSUPPORTED);
@@ -833,31 +997,76 @@ public final class RoverPi implements AutoCloseable {
     }
 
     /**
-     * This build's modes: HOLD always; MANUAL only while the pilot's centred frames are arriving (RoverSticks.modeAllowed:
-     * HOLD to MANUAL with the throttle off centre moves the rover within 89 ms); nothing that drives itself (AUTO,
-     * GUIDED, RTL, SMART_RTL, LOITER, FOLLOW, ...) and no other stick mode. Null: allowed, else why not.
+     * The modes a PC may ask (RoverRules.pilotMayAsk) and their conditions. Null: allowed, else why not.
+     * <ul>
+     *   <li>HOLD: always.</li>
+     *   <li>MANUAL and SPEED (ACRO): the pilot's frames arriving, the newest centred (RoverSticks.modeAllowed: HOLD to
+     *       MANUAL with the throttle off centre moves the rover within 89 ms), not within 1 s of the session's HOLD (a
+     *       late copy of an earlier GO must not undo a STOP). SPEED also needs the GPS (ArduRover's ACRO holds a speed:
+     *       it needs a velocity, and refuses without one on a rover that steers).</li>
+     *   <li>GUIDED, AUTO, RTL, SMART_RTL (the Pixhawk drives itself and makes its own throttle): unlocked, the
+     *       rover-aware pilot's frames fresh, not within 1 s of a HOLD, a position, both diffs and the gear at an end
+     *       with no switch move under way or settling (no outputs part: no such rule).</li>
+     *   <li>Nothing else (LOITER, FOLLOW, STEERING, ...).</li>
+     * </ul>
      */
     String modeRefused(int mode) {
         if (mode == RoverRules.MODE_HOLD) return null;
-        if (mode != RoverRules.MODE_MANUAL) return "only MANUAL and HOLD in this build";
-        if (!sticks.modeAllowed(mode, FcLink.now())) return "the sticks are not centred, or no fresh frame comes";
+        if (!RoverRules.pilotMayAsk(mode)) return RoverRules.modeName(mode) + " is not a mode the rover takes";
+        long now = FcLink.now();
+        if (holdCmdSession == link.sessions() && now - holdCmdAt < HOLD_GUARD_MS) return (now - holdCmdAt) + " ms after a STOP (a late copy)";
+        if (RoverRules.isStickMode(mode)) {
+            if (!sticks.modeAllowed(mode, now)) return "the sticks are not centred, or no fresh frame comes";
+            if (mode == RoverRules.MODE_ACRO && !positionOk()) return "SPEED needs the GPS";
+            return null;
+        }
+        return selfDrivingRefused(now);
+    }
+
+    /** A mode asked within this of the session's HOLD is refused: every command goes twice, unnumbered. */
+    static final long HOLD_GUARD_MS = 1000;
+
+    /** The rule for anything that makes the Pixhawk drive itself (a mode, a route's start, a guided target). Null: allowed. */
+    String selfDrivingRefused(long now) {
+        if (lock.locked()) return "the rover is LOCKED";
+        if (!link.roverAware()) return "not from the rover-aware pilot";
+        if (!pilotFresh(now) || linkLoss.active()) return "no fresh frame from the pilot";
+        if (!positionOk()) return "no GPS position";
+        if (!outputsAtEnds(now)) return "a diff or the gear is not at an end, or is moving (" + throttleWhy() + ")";
         return null;
     }
 
     /**
-     * A mode in a frame of the PC's MAVLink tunnel (COMMAND_LONG / COMMAND_INT DO_SET_MODE, SET_MODE): the same rule as
-     * the mode command; and nothing that starts self-driving (MISSION_START, DO_PAUSE_CONTINUE, DO_REPOSITION,
-     * DO_CHANGE_SPEED, a guided target). Null: may pass.
+     * A frame of the PC's MAVLink tunnel (MavTunnel's own filter passed already). Null: may pass.
+     * <ul>
+     *   <li>A mode (COMMAND_LONG / COMMAND_INT DO_SET_MODE, SET_MODE): the same rule as the mode command.</li>
+     *   <li>A guided target (SET_POSITION_TARGET_GLOBAL_INT, a position only, never a velocity) and DO_REPOSITION: the
+     *       rule for GUIDED (unlocked, the pilot's fresh frames, a position, diffs and gear at an end, not just after a
+     *       STOP). DO_REPOSITION's speed and DO_CHANGE_SPEED's are capped at the self-driving limit
+     *       ({@link #tunnelCapped}); a DO_CHANGE_SPEED below 0 is refused.</li>
+     *   <li>The mission protocol passes (the lock keeps it out while locked); a route item that sets a servo (the diffs
+     *       and gear stay as the pilot left them) or a speed above the self-driving limit is refused.</li>
+     *   <li>MISSION_START and DO_PAUSE_CONTINUE never: a route starts by the mode bar's START (FcCommand) and its rule.</li>
+     * </ul>
      */
     String tunnelRefused(byte[] f, int off, int len) {
         int id = MavTunnel.msgId(f, off, len);
-        if (id == 86) return "a guided target";
-        if (id != 75 && id != 76 && id != 23 && id != 323 && id != 11) return null;
+        if (id != 75 && id != 76 && id != 23 && id != 323 && id != 11 && id != 86 && id != 73) return null;
         com.MAVLink.Parser parser = new com.MAVLink.Parser();
         com.MAVLink.MAVLinkPacket p = null;
         for (int i = off; i < off + len && p == null; i++) p = parser.mavlink_parse_char(f[i] & 0xff);
         if (p == null) return "unreadable";
         p = FcLink.padded(p);
+        if (id == 86) { // SET_POSITION_TARGET_GLOBAL_INT
+            com.MAVLink.common.msg_set_position_target_global_int t = new com.MAVLink.common.msg_set_position_target_global_int(p);
+            if ((t.type_mask & 0x1F8) != 0x1F8) return "a guided target with a velocity or an acceleration (a position only)";
+            String why = modeRefused(RoverRules.MODE_GUIDED);
+            return why == null ? null : "a guided target: " + why;
+        }
+        if (id == 73) { // MISSION_ITEM_INT
+            com.MAVLink.common.msg_mission_item_int m = new com.MAVLink.common.msg_mission_item_int(p);
+            return routeItemRefused(m.command, m.param2);
+        }
         if (id == 23 || id == 323) { // PARAM_SET, PARAM_EXT_SET
             String name = id == 23 ? new com.MAVLink.common.msg_param_set(p).getParam_Id()
                     : new String(new com.MAVLink.common.msg_param_ext_set(p).param_id, java.nio.charset.StandardCharsets.US_ASCII);
@@ -893,12 +1102,90 @@ public final class RoverPi implements AutoCloseable {
                 return "DO_SET_PARAMETER (a parameter by its index): never through the tunnel";
             case 300:
             case 193:
-            case 192:
-            case 178:
-                return "command " + command + ": no self-driving in this build";
+                return "command " + command + ": a route starts and goes on by the mode bar (START / CONTINUE), not the tunnel";
+            case 192: { // DO_REPOSITION: GUIDED to a point (it changes the mode itself)
+                String why = modeRefused(RoverRules.MODE_GUIDED);
+                return why == null ? null : "DO_REPOSITION: " + why;
+            }
+            case 178: { // DO_CHANGE_SPEED
+                if (lock.locked()) return "DO_CHANGE_SPEED: the rover is LOCKED";
+                if (p2 < 0) return "DO_CHANGE_SPEED below 0";
+                return null;
+            }
             default:
                 return null;
         }
+    }
+
+    /** MAV_CMD_DO_SET_SERVO, DO_REPEAT_SERVO: never in a route (the diffs and gear stay as the pilot left them). */
+    static final int CMD_DO_SET_SERVO = 183, CMD_DO_REPEAT_SERVO = 184, CMD_DO_CHANGE_SPEED = 178;
+
+    /** A route item the Pi does not let through (null: it may). */
+    String routeItemRefused(int command, float param2) {
+        if (command == CMD_DO_SET_SERVO || command == CMD_DO_REPEAT_SERVO) return "a route item that sets a servo (" + command + ")";
+        if (command == CMD_DO_CHANGE_SPEED && !(param2 <= drive.autoLimitMs() + 1e-3)) {
+            return "a route speed of " + param2 + " m/s, above the self-driving limit " + drive.autoLimitX10() / 10.0 + " km/h";
+        }
+        return null;
+    }
+
+    /**
+     * A COMMAND_LONG / COMMAND_INT DO_CHANGE_SPEED or DO_REPOSITION whose speed is above the self-driving limit (or not a
+     * number), as a new message with the limit's speed (sent as the Pi's); null: the frame goes as it came.
+     */
+    com.MAVLink.MAVLinkPacket tunnelCapped(byte[] f, int off, int len) {
+        int id = MavTunnel.msgId(f, off, len);
+        if (id != 75 && id != 76) return null;
+        com.MAVLink.Parser parser = new com.MAVLink.Parser();
+        com.MAVLink.MAVLinkPacket p = null;
+        for (int i = off; i < off + len && p == null; i++) p = parser.mavlink_parse_char(f[i] & 0xff);
+        if (p == null) return null;
+        p = FcLink.padded(p);
+        float cap = (float) drive.autoLimitMs();
+        if (id == 76) {
+            com.MAVLink.common.msg_command_long c = new com.MAVLink.common.msg_command_long(p);
+            if (c.command == CMD_DO_CHANGE_SPEED && (c.param2 > cap || Float.isNaN(c.param2))) c.param2 = cap;
+            else if (c.command == CMD_DO_REPOSITION && (c.param1 > cap || Float.isNaN(c.param1))) c.param1 = cap;
+            else return null;
+            c.isMavlink2 = true;
+            return c.pack();
+        }
+        com.MAVLink.common.msg_command_int c = new com.MAVLink.common.msg_command_int(p);
+        if (c.command == CMD_DO_CHANGE_SPEED && (c.param2 > cap || Float.isNaN(c.param2))) c.param2 = cap;
+        else if (c.command == CMD_DO_REPOSITION && (c.param1 > cap || Float.isNaN(c.param1))) c.param1 = cap;
+        else return null;
+        c.isMavlink2 = true;
+        return c.pack();
+    }
+
+    /** A tunnel frame that is the pilot's STOP (DO_SET_MODE / SET_MODE to HOLD). */
+    static boolean tunnelHold(byte[] f, int off, int len) {
+        int id = MavTunnel.msgId(f, off, len);
+        if (id != 75 && id != 76 && id != 11) return false;
+        com.MAVLink.Parser parser = new com.MAVLink.Parser();
+        com.MAVLink.MAVLinkPacket p = null;
+        for (int i = off; i < off + len && p == null; i++) p = parser.mavlink_parse_char(f[i] & 0xff);
+        if (p == null) return false;
+        p = FcLink.padded(p);
+        if (id == 11) return new com.MAVLink.common.msg_set_mode(p).custom_mode == RoverRules.MODE_HOLD;
+        if (id == 76) {
+            com.MAVLink.common.msg_command_long c = new com.MAVLink.common.msg_command_long(p);
+            return c.command == FcLink.CMD_DO_SET_MODE && c.param2 == RoverRules.MODE_HOLD;
+        }
+        com.MAVLink.common.msg_command_int c = new com.MAVLink.common.msg_command_int(p);
+        return c.command == FcLink.CMD_DO_SET_MODE && c.param2 == RoverRules.MODE_HOLD;
+    }
+
+    /** The pilot's STOP (HOLD, PAUSE, by the mode bar or the tunnel): for 1 s no other mode is taken (a late GO copy). */
+    private void heldByPilot(long now) {
+        holdCmdAt = now;
+        holdCmdSession = link.sessions();
+    }
+
+    /** The route from its first item: the Pixhawk's current mission item set to 1 (item 0 is home) before AUTO. */
+    private void missionFromStart() {
+        fc.send(new com.MAVLink.common.msg_mission_set_current(1, fc.target(), (short) FcLink.TARGET_COMPONENT, FcLink.GCS_SYSID,
+                FcLink.GCS_COMPID, true).pack());
     }
 
     private boolean mode(int mode, int command) {
@@ -940,7 +1227,14 @@ public final class RoverPi implements AutoCloseable {
                 log("a tunnel frame from the PC refused: " + why);
                 return;
             }
-            fc.sendFrame(f, o, l);
+            if (tunnelHold(f, o, l)) heldByPilot(FcLink.now());
+            com.MAVLink.MAVLinkPacket capped = tunnelCapped(f, o, l);
+            if (capped != null) {
+                log("a speed from the PC capped at the self-driving limit " + drive.autoLimitX10() / 10.0 + " km/h");
+                fc.send(capped);
+            } else {
+                fc.sendFrame(f, o, l);
+            }
         });
     }
 
@@ -1055,6 +1349,7 @@ public final class RoverPi implements AutoCloseable {
         } catch (RuntimeException ignored) {
             // closing anyway
         }
+        for (PiPart p : parts) partCall(p, "close", p::close);
         try {
             gimbal.close();
             mavPort.close();
