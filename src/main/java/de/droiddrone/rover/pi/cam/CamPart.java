@@ -120,6 +120,7 @@ public final class CamPart implements PiPart {
         if (pilotHolds) s.flags |= RoverCamWire.FLAG_PILOT_HOLDS;
         if (gimbal != null) {
             if (gimbal.lookBackAvailable()) s.flags |= RoverCamWire.FLAG_LOOK_BACK_OK;
+            if (gimbal.gimbalDead()) s.flags |= RoverCamWire.FLAG_GIMBAL_FROZEN;
             s.yawReachDeg = gimbal.yawReachDeg();
         }
         return s;

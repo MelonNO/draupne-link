@@ -6,6 +6,7 @@ import com.MAVLink.common.msg_command_long;
 import com.MAVLink.common.msg_gimbal_device_attitude_status;
 import com.MAVLink.common.msg_gimbal_manager_set_pitchyaw;
 import com.MAVLink.common.msg_mount_orientation;
+import com.MAVLink.common.msg_statustext;
 import com.MAVLink.enums.CAMERA_ZOOM_TYPE;
 import com.MAVLink.enums.GIMBAL_DEVICE_FLAGS;
 import com.MAVLink.enums.GIMBAL_MANAGER_FLAGS;
@@ -104,6 +105,20 @@ public final class GimbalControl implements AutoCloseable {
     public static final int NO_RESULT = -2;
     /** After a refused zoom, no new zoom start for this long (a stop still goes). */
     public static final long ZOOM_REFUSED_BACKOFF_MS = 5000;
+    /**
+     * A dead gimbal (2 Dec: it lost power, the attitude went on with 131.93 / -14.39): ArduRover's SIYI driver keeps
+     * sending GIMBAL_DEVICE_ATTITUDE_STATUS with the last angles AND the last rates, its time the autopilot's own and
+     * its failure flags always 0 (AP_Mount_Backend, 4.7.3). So: the report's angles and rates standing still bit for bit
+     * this long, over at least {@link #FROZEN_MIN_REPEATS} messages, count as dead. A live gimbal's 0.1-degree angles
+     * and rates are expected to stir within that time; that is still to be checked on the rover (docs/rover/CAMERA.md).
+     */
+    public static final long FROZEN_MS = 5000;
+    static final int FROZEN_MIN_REPEATS = 3;
+    /**
+     * The Pixhawk's own word, "Mount: not healthy" (its pre-arm check, disarmed only, every 30 s; SIYI: no attitude reply
+     * for 1 s): dead for this long, unless the report moves meanwhile.
+     */
+    public static final long NOT_HEALTHY_MS = 35_000;
 
     private final MavPort port;
     private final Options o;
@@ -134,6 +149,10 @@ public final class GimbalControl implements AutoCloseable {
     private volatile int lastZoomResult = NO_RESULT, lastLookResult = NO_RESULT;
     private volatile int zoomRefused;
     private volatile long zoomRefusedAtMs = Long.MIN_VALUE / 2;
+    // ---- a dead gimbal (port thread writes)
+    private float[] lastSig;
+    private volatile int sigRepeats;
+    private volatile long sigChangedAtMs = Long.MIN_VALUE / 2, notHealthyAtMs = Long.MIN_VALUE / 2;
 
     public GimbalControl(MavPort port, Options options) {
         this(port, options, () -> System.nanoTime() / 1_000_000L);
@@ -148,6 +167,7 @@ public final class GimbalControl implements AutoCloseable {
         port.on(msg_gimbal_device_attitude_status.MAVLINK_MSG_ID_GIMBAL_DEVICE_ATTITUDE_STATUS, this::onAttitude);
         port.on(msg_mount_orientation.MAVLINK_MSG_ID_MOUNT_ORIENTATION, this::onMountOrientation);
         port.on(msg_camera_settings.MAVLINK_MSG_ID_CAMERA_SETTINGS, this::onCameraSettings);
+        port.on(msg_statustext.MAVLINK_MSG_ID_STATUSTEXT, this::onStatusText);
     }
 
     // ------------------------------------------------------------------ control
@@ -460,6 +480,7 @@ public final class GimbalControl implements AutoCloseable {
     private void onAttitude(MAVLinkMessage msg) {
         if (!(msg instanceof msg_gimbal_device_attitude_status m)) return;
         if (o.gimbalDeviceId != 0 && m.gimbal_device_id != 0 && m.gimbal_device_id != o.gimbalDeviceId) return;
+        noteSignature(m);
         double[] e = eulerDeg(m.q);
         if (e == null) return;
         double[] yp = mountYawPitch(e[0], e[1], e[2]);
@@ -505,10 +526,49 @@ public final class GimbalControl implements AutoCloseable {
         if (x10 > 0) zoomX10 = x10;
     }
 
-    /** An attitude came within {@link #ATTITUDE_STALE_MS}. */
+    /** An attitude came within {@link #ATTITUDE_STALE_MS}, and it does not look dead ({@link #gimbalDead}). */
     public boolean hasGimbal() {
         long now = clock.getAsLong();
-        return now - attitudeAtMs <= ATTITUDE_STALE_MS || now - fallbackAtMs <= ATTITUDE_STALE_MS;
+        boolean fresh = now - attitudeAtMs <= ATTITUDE_STALE_MS || now - fallbackAtMs <= ATTITUDE_STALE_MS;
+        return fresh && !gimbalDead(now);
+    }
+
+    /**
+     * The gimbal's report comes but is a dead one's: its angles and rates stood still bit for bit for {@link #FROZEN_MS}
+     * (at least {@link #FROZEN_MIN_REPEATS} messages), or the Pixhawk said "Mount: not healthy" within
+     * {@link #NOT_HEALTHY_MS} and the report has not moved since.
+     */
+    public boolean gimbalDead() {
+        return gimbalDead(clock.getAsLong());
+    }
+
+    private boolean gimbalDead(long now) {
+        if (now - attitudeAtMs > ATTITUDE_STALE_MS) return false; // no report at all: stale, not "dead"
+        boolean frozen = sigRepeats >= FROZEN_MIN_REPEATS && now - sigChangedAtMs >= FROZEN_MS;
+        return frozen || now - notHealthyAtMs < NOT_HEALTHY_MS;
+    }
+
+    /** Port thread: the report's angles and rates against the last ones. */
+    private void noteSignature(msg_gimbal_device_attitude_status m) {
+        float[] q = m.q == null ? new float[4] : m.q;
+        float[] sig = {q.length > 0 ? q[0] : 0, q.length > 1 ? q[1] : 0, q.length > 2 ? q[2] : 0, q.length > 3 ? q[3] : 0,
+                m.angular_velocity_x, m.angular_velocity_y, m.angular_velocity_z};
+        if (java.util.Arrays.equals(sig, lastSig)) { // bit for bit (NaN equal to NaN)
+            sigRepeats++;
+            return;
+        }
+        lastSig = sig;
+        sigRepeats = 1;
+        sigChangedAtMs = clock.getAsLong();
+        notHealthyAtMs = Long.MIN_VALUE / 2; // it moves: whatever was said before, it lives
+    }
+
+    private void onStatusText(MAVLinkMessage msg) {
+        if (!(msg instanceof msg_statustext m) || m.text == null) return;
+        int n = 0;
+        while (n < m.text.length && m.text[n] != 0) n++;
+        String text = new String(m.text, 0, n, java.nio.charset.StandardCharsets.US_ASCII);
+        if (text.toLowerCase(java.util.Locale.ROOT).contains("mount: not healthy")) notHealthyAtMs = clock.getAsLong();
     }
 
     /** Yaw against the nose, hundredths of a degree, -18000..17999, + = right; 0 when unknown. */
@@ -553,8 +613,10 @@ public final class GimbalControl implements AutoCloseable {
     }
 
     /**
-     * Into a ROVER_STATE: gimbal yaw / pitch / zoom, FLAG_GIMBAL set or cleared; FLAG_CAMERA only ever set here (when
-     * {@link #cameraAnswers()}), never cleared - the video side may have set it. The caller decides the final flag.
+     * Into a ROVER_STATE: gimbal yaw / pitch / zoom, FLAG_GIMBAL set or cleared (cleared too while the gimbal looks
+     * dead: no view drawn from old angles); FLAG_CAMERA only ever set here (when {@link #cameraAnswers()} and the gimbal
+     * does not look dead - the Pixhawk accepts a zoom for a dead camera too), never cleared - the video side may have
+     * set it. The caller decides the final flag.
      */
     public void fill(RoverWire.State s) {
         boolean g = hasGimbal();
@@ -562,7 +624,7 @@ public final class GimbalControl implements AutoCloseable {
         s.gimbalPitchCd = g ? getPitchCd() : 0;
         s.zoomX10 = getZoomX10();
         s.flags = g ? s.flags | RoverWire.FLAG_GIMBAL : s.flags & ~RoverWire.FLAG_GIMBAL;
-        if (cameraAnswers()) s.flags |= RoverWire.FLAG_CAMERA;
+        if (cameraAnswers() && !gimbalDead()) s.flags |= RoverWire.FLAG_CAMERA;
     }
 
     // ------------------------------------------------------------------ maths
