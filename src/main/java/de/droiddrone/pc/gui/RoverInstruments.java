@@ -46,6 +46,18 @@ final class RoverInstruments {
     static final float HALO_GROW = 1.8f;
     /** The label's and the ring figures' smallest size on the screen, px (round 3, the pilot: readable at 1280 x 720). */
     static final double LABEL_MIN_PX = 11, FIGURE_MIN_PX = 7.5;
+    /**
+     * Round 4 (the pilot: "make the value numbers larger and remove the text, put the numbers above the dials"; answered:
+     * all three above - "the compass" was the heading strip): the value alone, twice the old label (26 units, never under
+     * 22 px on the screen), above or below its dial - one constant per dial (yaw, pitch, roll).
+     */
+    static final boolean[] VALUE_ABOVE = {true, true, true};
+    static final float VALUE_SIZE = 26;
+    static final double VALUE_MIN_PX = 22;
+    /** The dial drawn this much lower in its box than the SVG draws it: room for the value above, and below. */
+    static final double RING_DY = 40;
+    /** Where the value's middle sits in the box (SVG units): above the ring, or below it. */
+    static final double VALUE_Y_ABOVE = 8, VALUE_Y_BELOW = 240;
     /** ... and never thinner than this many screen pixels (drawn smaller than the SVG, its 1.8 would shrink to nothing). */
     static final double HALO_MIN_PX = 2.2;
     /** The SVGs' box: viewBox -16 -16 232 272. */
@@ -112,6 +124,16 @@ final class RoverInstruments {
 
     static String rollWords(double roll) {
         return Double.isNaN(roll) ? "ROLL --" : "ROLL " + signed(wrap180(roll));
+    }
+
+    /** Round 4: what a dial shows - its value alone ("+75°", "-18°"), "--" when not known. */
+    static String value(double v) {
+        return Double.isNaN(v) ? "--" : signed(wrap180(v));
+    }
+
+    /** Where dial i's value goes in its box (SVG units, its middle). */
+    static double valueY(int i) {
+        return VALUE_ABOVE[i] ? VALUE_Y_ABOVE : VALUE_Y_BELOW;
     }
 
     /** Green below amber, amber below red, red from there on (|value|); grey when not known. */
@@ -208,7 +230,8 @@ final class RoverInstruments {
         Ink ink = new Ink();
         ring(ink, GREEN, true);
         // the red sector at the bottom: beyond +-135
-        ink.fill(sector(YAW_LIMIT_DEG, 360 - YAW_LIMIT_DEG, 80, 89), alpha(RED, 0.55));
+        RoverCamView.YawZone zone = RoverCamView.yawZone(); // round 4: from +162 and from -159 (two settings)
+        ink.fill(sector(zone.rightDeg(), 360 - zone.leftDeg(), 80, 89), alpha(RED, 0.55));
         for (int i = 0; i < 4; i++) {
             double[] p = pt(64, i * 90);
             ink.text(i == 0 ? "12" : String.valueOf(i * 3), p[0], p[1], 11, false, GREEN);
@@ -257,7 +280,7 @@ final class RoverInstruments {
             ink.stroke(gt.createTransformedShape(new RoundRectangle2D.Double(-4.5, -25, 9, 16, 3, 3)), 2.16f, GREEN);
             ink.stroke(gt.createTransformedShape(new Ellipse2D.Double(-11, -11, 22, 22)), 2.16f, GREEN);
         }
-        ink.text(yawWords(v.yawDeg()), 100, 236, 13, true, Double.isNaN(v.yawDeg()) ? GREY : GREEN);
+        ink.value(value(v.yawDeg()), valueY(0), Double.isNaN(v.yawDeg()) ? GREY : GREEN);
         ink.paint(g0, x, y, height);
     }
 
@@ -295,7 +318,7 @@ final class RoverInstruments {
             ink.stroke(v.createTransformedShape(new Ellipse2D.Double(wx - 9, 14 - 9, 18, 18)), w, c);
             ink.fillStroke(v.createTransformedShape(new Ellipse2D.Double(wx - 3, 14 - 3, 6, 6)), c, w, c);
         }
-        ink.text(pitchWords(pitch), 100, 236, 13, true, ring);
+        ink.value(value(pitch), valueY(1), known ? c : GREY);
         ink.paint(g0, x, y, height);
     }
 
@@ -331,7 +354,7 @@ final class RoverInstruments {
             ink.stroke(v.createTransformedShape(wheel), w, c);
         }
         ink.stroke(v.createTransformedShape(new Rectangle2D.Double(-24, -12, 48, 24)), w, c);
-        ink.text(rollWords(roll), 100, 236, 13, true, ring);
+        ink.value(value(roll), valueY(2), known ? c : GREY);
         ink.paint(g0, x, y, height);
     }
 
@@ -407,7 +430,7 @@ final class RoverInstruments {
         private record Part(Shape shape, Color fill, float width, Color stroke, float[] dash) {}
 
         private final List<Part> parts = new ArrayList<>();
-        private final List<Object[]> texts = new ArrayList<>(); // {text, x, y, size, bold, colour}
+        private final List<Object[]> texts = new ArrayList<>(); // {text, x, y, size, bold, colour, value}
 
         void stroke(Shape s, float width, Color c) {
             stroke(s, width, c, null);
@@ -426,7 +449,12 @@ final class RoverInstruments {
         }
 
         void text(String t, double x, double y, float size, boolean bold, Color c) {
-            texts.add(new Object[]{t, x, y, size, bold, c});
+            texts.add(new Object[]{t, x, y, size, bold, c, false});
+        }
+
+        /** The dial's value (round 4): centred at (100, y) of the box, not moved with the dial, large. */
+        void value(String t, double y, Color c) {
+            texts.add(new Object[]{t, 100.0, y, VALUE_SIZE, true, c, true});
         }
 
         private static Stroke pen(float w, float[] dash) {
@@ -446,11 +474,18 @@ final class RoverInstruments {
                 g.translate(x, y);
                 g.scale(s, s);
                 g.translate(-BOX_X, -BOX_Y);
+                // the dial lower in its box by RING_DY (its value above or below it); the value where it is
+                AffineTransform down = AffineTransform.getTranslateInstance(0, RING_DY);
+                List<Part> moved = new ArrayList<>();
+                for (Part p : parts) moved.add(new Part(down.createTransformedShape(p.shape()), p.fill(), p.width(), p.stroke(), p.dash()));
                 List<Object[]> glyphs = new ArrayList<>();
-                for (Object[] t : texts) glyphs.add(new Object[]{outline(g, t), t[5]});
+                for (Object[] t : texts) {
+                    Shape o = outline(g, t);
+                    glyphs.add(new Object[]{Boolean.TRUE.equals(t[6]) ? o : down.createTransformedShape(o), t[5]});
+                }
                 // the halo of everything first
                 g.setColor(HALO);
-                for (Part p : parts) {
+                for (Part p : moved) {
                     if (p.stroke() != null) {
                         g.setStroke(pen(p.width() + grow, p.dash()));
                         g.draw(p.shape());
@@ -466,7 +501,7 @@ final class RoverInstruments {
                     g.fill((Shape) gl[0]);
                 }
                 // then the parts
-                for (Part p : parts) {
+                for (Part p : moved) {
                     if (p.fill() != null) {
                         g.setColor(p.fill());
                         g.fill(p.shape());
@@ -493,7 +528,7 @@ final class RoverInstruments {
             // readable at 720p: the label never under LABEL_MIN_PX on the screen, the ring's figures never under
             // FIGURE_MIN_PX - drawn smaller than the SVG, its 13 and 11 shrink below that
             double scale = Math.abs(g.getTransform().getScaleY());
-            if (scale > 0) size = (float) Math.max(size, (size >= 13 ? LABEL_MIN_PX : FIGURE_MIN_PX) / scale);
+            if (scale > 0) size = (float) Math.max(size, (Boolean.TRUE.equals(t[6]) ? VALUE_MIN_PX : size >= 13 ? LABEL_MIN_PX : FIGURE_MIN_PX) / scale);
             Font f = Theme.monoFont((Boolean) t[4] ? Font.BOLD : Font.PLAIN, size);
             GlyphVector gv = f.createGlyphVector(g.getFontRenderContext(), text);
             Rectangle2D logical = gv.getLogicalBounds();
