@@ -54,7 +54,7 @@ class StandbyPilotTest {
         PiVideo video = PiVideo.external(d -> {}, null);
         Link link = new Link();
         link.pilot = new InetSocketAddress(InetAddress.getLoopbackAddress(), 9);
-        ParkPart park = new ParkPart(video, null, null, link, CommandRunner.NONE);
+        ParkPart park = new ParkPart(video, null, null, link);
         park.start(host);
         try {
             video.start();
@@ -93,7 +93,7 @@ class StandbyPilotTest {
         PiVideo video = PiVideo.external(d -> {}, null);
         Link link = new Link();
         link.pilot = new InetSocketAddress(InetAddress.getLoopbackAddress(), 9);
-        ParkPart park = new ParkPart(video, null, null, link, CommandRunner.NONE);
+        ParkPart park = new ParkPart(video, null, null, link);
         park.start(host);
         try {
             video.start();

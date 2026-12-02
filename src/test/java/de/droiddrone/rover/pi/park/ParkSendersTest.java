@@ -22,10 +22,10 @@ import static de.droiddrone.testing.Waits.waitFor;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * H's review, items 1 and 2: the overwatch and the deep sleep's check-in have no socket of their own - they speak from
- * the Pi's link port (PiLink: Tailscale peers only) - and take answers only from the PC they belong to. A stranger
- * (another address: 127.0.0.2 here, another tailnet machine on the rover) must not stop an overwatch with a
- * SLEEP_ANSWER or a CONNECT, fetch its clip, nor keep the rover asleep with a "sleep on".
+ * H's review, item 1: the overwatch has no socket of its own - it speaks from the Pi's link port (PiLink: Tailscale
+ * peers only) - and takes answers only from the PC that asked for the watch. A stranger (another address: 127.0.0.2
+ * here, another tailnet machine on the rover) must not stop an overwatch with a SLEEP_ANSWER or a CONNECT, nor fetch
+ * its clip. (Round 4: a rover has no deep sleep; its check-in went with it.)
  */
 class ParkSendersTest {
     static final InetAddress STRANGER;
@@ -94,64 +94,27 @@ class ParkSendersTest {
     }
 
     @Test
-    void aStrangersSleepOnDoesNotKeepTheRoverAsleep(@TempDir Path dir) throws Exception {
-        try (FakePiPort port = new FakePiPort();
-             DatagramSocket pc = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
-             DatagramSocket stranger = new DatagramSocket(new InetSocketAddress(STRANGER, 0))) {
-            pc.setSoTimeout(5000);
-            Files.writeString(dir.resolve(DeepSleep.STATE_FILE), "pc=" + InetAddress.getLoopbackAddress().getHostAddress()
-                    + "\nport=" + pc.getLocalPort() + "\ninterval=7\n");
-            ParkHost host = new ParkHost(dir);
-            host.fc = OverwatchTest.fc(new boolean[]{true});
-            List<List<String>> halted = Collections.synchronizedList(new ArrayList<>());
-            DeepSleepTest.Env env = new DeepSleepTest.Env();
-            env.port = port;
-            DeepSleep s = new DeepSleep(env, (cmd, ms) -> {
-                halted.add(cmd);
-                return new CommandRunner.Result(0, "");
-            });
-            port.target = s::onPacket;
-            s.start(host);
-            DatagramPacket hello = new DatagramPacket(new byte[64], 64);
-            pc.receive(hello);
-            assertEquals(port.address(), hello.getSocketAddress(), "the check-in from the link's port");
-            byte[] sleepOn = {PacketIds.SLEEP_ANSWER, 0};
-            stranger.send(new DatagramPacket(sleepOn, sleepOn.length, port.address()));
-            Thread.sleep(800);
-            assertTrue(halted.isEmpty(), "a stranger's sleep on halts nothing");
-            assertTrue(s.checkingIn(), "still listening for its own PC");
-            byte[] wake = {PacketIds.SLEEP_ANSWER, 1};
-            pc.send(new DatagramPacket(wake, wake.length, port.address()));
-            waitFor(() -> !s.checkingIn(), 3000, "the window closed");
-            assertTrue(halted.isEmpty(), "the PC's own wake: awake");
-            assertFalse(Files.exists(dir.resolve(DeepSleep.STATE_FILE)));
-        }
-    }
-
-    @Test
-    void sleepAndOverwatchAreRefusedUntilPiLinkHandsTheAnswersOver(@TempDir Path dir) throws Exception {
+    void overwatchIsRefusedUntilPiLinkHandsTheAnswersOverAndDeepSleepAlways(@TempDir Path dir) throws Exception {
         ParkHost host = new ParkHost(dir);
         host.fc = OverwatchTest.fc(new boolean[]{true});
         PiVideo video = PiVideo.external(d -> {}, null);
         Overwatch o = new Overwatch(OverwatchTest.env(video.source(), null, "ffmpeg"), new OverwatchTest.Aim(), (c, ms) -> new CommandRunner.Result(0, ""));
-        List<List<String>> ran = Collections.synchronizedList(new ArrayList<>());
-        ParkPart park = new ParkPart(video, null, o, OverwatchTest.parkLink(null), (cmd, ms) -> {
-            ran.add(cmd);
-            return new CommandRunner.Result(0, "");
-        });
+        ParkPart park = new ParkPart(video, null, o, OverwatchTest.parkLink(null));
         try {
             park.start(host);
             byte[] ask = OverwatchProtocol.request(PacketIds.POWER_MODE, 5, 3, 0, 777);
             host.fromPilot(PacketIds.POWER_MODE, java.util.Arrays.copyOfRange(ask, 1, ask.length));
             assertFalse(o.running(), "no way for the PC's answers yet: no overwatch");
-            host.fromPilot(PacketIds.POWER_MODE, new byte[]{2, 5});
-            Thread.sleep(300);
-            assertFalse(park.deepSleep().sleeping(), "nor deep sleep");
-            assertEquals(0, host.toPilot.get(host.toPilot.size() - 1)[2], "PHONE_POWER: normal");
-            assertTrue(String.join("\n", host.log).contains("park hook missing"), String.join("\n", host.log));
+            assertTrue(String.join(" | ", host.log).contains("park hook missing"), String.join(" | ", host.log));
             park.wired();
+            host.fromPilot(PacketIds.POWER_MODE, new byte[]{2, 5});
+            assertEquals(0, host.toPilot.get(host.toPilot.size() - 1)[2], "DEEP SLEEP: refused, PHONE_POWER normal - a rover has none");
+            assertTrue(String.join(" | ", host.log).contains("a rover has none"), String.join(" | ", host.log));
             host.fromPilot(PacketIds.POWER_MODE, java.util.Arrays.copyOfRange(ask, 1, ask.length));
             assertTrue(o.running(), "wired: the overwatch runs");
+            byte[] rec = host.toPilot.get(host.toPilot.size() - 1);
+            assertEquals(3, rec[2], "PHONE_POWER: overwatching");
+            assertEquals((byte) de.droiddrone.common.SleepCheck.ALWAYS, rec[3], "always the constant kind, whatever CHECK EVERY the PC sent (5)");
         } finally {
             park.close();
             video.close();

@@ -169,7 +169,8 @@ final class OsdLayout {
     static final java.util.Set<OsdElement> FLYING_ONLY = java.util.EnumSet.of(OsdElement.CROSSHAIR, OsdElement.HORIZON,
             OsdElement.ALTITUDE, OsdElement.VARIO, OsdElement.FLOOR, OsdElement.GROUP, OsdElement.FORMATION,
             OsdElement.LANDING, OsdElement.LEAD_DOWN, OsdElement.RESERVES, OsdElement.MINI_VIEWS, OsdElement.TRAFFIC,
-            OsdElement.HOME_NOW, OsdElement.THROTTLE);
+            OsdElement.HOME_NOW, OsdElement.THROTTLE,
+            OsdElement.EFFICIENCY, OsdElement.DEBUG); // round 4 (N, the pilot): no mAh/km, no video text at the bottom middle
 
     /** Rover work: this layout for a ground vehicle - the flying-only elements off, the rest as the pilot set them. */
     static OsdLayout forGround(OsdLayout layout) {

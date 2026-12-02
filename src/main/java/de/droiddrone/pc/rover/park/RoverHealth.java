@@ -42,13 +42,9 @@ public final class RoverHealth {
         else if (s.piTempC > 0) ok.add(0, "Pi " + s.piTempC + "°C");
         RoverParkWire.Router r = RoverParkWire.Router.decode(s.extra(RoverParkWire.EXTRA_ROUTER));
         if (r != null) {
-            if (r.has(RoverParkWire.Router.NO_CREDENTIALS)) {
-                ok.add("mobile not read");
-            } else if (r.has(RoverParkWire.Router.LOGIN_REFUSED)) {
+            if (r.has(RoverParkWire.Router.LOGIN_REFUSED)) {
                 bad.add("ROUTER LOGIN REFUSED");
-            } else if (!r.has(RoverParkWire.Router.READ_OK)) {
-                ok.add("mobile ?");
-            } else {
+            } else if (r.has(RoverParkWire.Router.READ_OK)) { // round 4 (the pilot): nothing about the mobile network until it has been read
                 String sig = r.rsrp() != RoverParkWire.Router.NONE ? r.rsrp() + " dBm" : r.rssi() != RoverParkWire.Router.NONE ? r.rssi() + " dBm" : "?";
                 String used = gb(r.txMb() + r.rxMb());
                 String t = "mobile " + sig + " " + RoverParkWire.Router.networkName(r.network()) + (used.isEmpty() ? "" : " " + used)
@@ -60,7 +56,7 @@ public final class RoverHealth {
         RoverParkWire.Video v = RoverParkWire.Video.decode(s.extra(RoverParkWire.EXTRA_VIDEO));
         if (v != null) {
             String rate = String.format(Locale.ROOT, "%.1f Mbit/s", v.kbpsSent() / 1000.0);
-            ok.add((v.path() == RoverParkWire.Video.PATH_SMALL ? "small video " : "video ") + rate);
+            if (v.path() == RoverParkWire.Video.PATH_SMALL) ok.add("small video " + rate); // round 4: the camera's own stream says nothing
             // a warning is said in capitals only (the OSD's painter colours those): no seconds in it
             if (v.cameraAgeMs() == RoverParkWire.Video.AGE_NONE) bad.add("NO CAMERA");
             else if (v.cameraAgeMs() > CAMERA_LATE_MS) bad.add("CAMERA LATE");
