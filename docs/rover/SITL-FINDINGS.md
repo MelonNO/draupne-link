@@ -403,3 +403,31 @@ smaller errors are not caught and leave the heading off by about that much.
 - `RC_FS_TIMEOUT` on the real Pixhawk (assumed the default 1.0).
 - Timings come from SITL at real time on a loaded PC (several simulators side by side): the same values gave
   2.52 and 2.54 s for HOLD, so they repeat to a few tens of ms; the real Pixhawk's USB link adds its own delay.
+
+## Self-driving speed (round 3, 2026-12-02): what ArduRover 4.7.3 honours
+
+What I did (`RoverSpeedExperiments` s1/s2, logs `s1-*.log`, `s2-*.log`): WP_SPEED 4 m/s, then GUIDED to a target,
+AUTO on a route, RTL and SMART_RTL, each with and without MAV_CMD_DO_CHANGE_SPEED (178) before / after the mode
+change, RTL_SPEED, DO_REPOSITION's speed. Then the Pi program itself (`RoverDriveSitlTest`), WP_SPEED 4 and
+RTL_SPEED 3 set on the simulator at the start.
+
+What it showed:
+- **GUIDED, AUTO and SMART_RTL drive at WP_SPEED from the moment they are entered; RTL at RTL_SPEED (0 = WP_SPEED).**
+  RTL_SPEED 1.5 with WP_SPEED 4: RTL at 1.5. WP_SPEED 1.0: GUIDED 0.98, AUTO 0.97 m/s at most.
+- **DO_CHANGE_SPEED lasts only until the next mode change:** 1.0 m/s in AUTO slowed it to 1.0, but AUTO entered again
+  after HOLD drove at WP_SPEED (4.26 m/s). In HOLD it is refused (result 4), so it cannot be sent "before".
+- **GUIDED refuses DO_CHANGE_SPEED and DO_REPOSITION with a speed (result 4) before its first target** (and GUIDED
+  itself is refused until the EKF uses the GPS, ~40 s after a SITL boot, though a 3D fix and a position came earlier).
+- A route's own DO_CHANGE_SPEED item sets the speed while the route runs (3.0 m/s asked, then a command 1.0 won).
+- **ArduRover's speed controller overshoots while it speeds up**: asked 1.67 m/s, GUIDED peaked at 1.81 and AUTO at
+  1.86 m/s for 1-3 s, then held 1.64-1.66 (+9 to +12 %).
+
+So the Pi (`RoverPi.keepSelfDrivingSpeed`): keeps **WP_SPEED = 85 % of the pilot's self-driving limit** and RTL_SPEED
+at 0 when it is above that (written while unlocked, read back before any self-driving is allowed), sends a
+DO_CHANGE_SPEED to the same on every change into a self-driving mode and every change of the limit, caps every speed
+from the PC (route items, DO_CHANGE_SPEED, DO_REPOSITION) and refuses a route whose speed item is above a lowered limit.
+Because the limit lives in WP_SPEED, it also holds when the Pi is dead.
+
+**Proof** (`RoverDriveSitlTest`, limit 6 km/h = 1.67 m/s, cruise 1.42): GUIDED peak 1.54, AUTO with a 5 m/s route
+item 1.54, RTL 1.64, SMART_RTL 1.54 m/s; steady 1.37-1.43; the limit lowered to 3 km/h on the way: 0.71 m/s 4 s later.
+The real rover's controller may overshoot differently: check the peak on its first self-driving run.
