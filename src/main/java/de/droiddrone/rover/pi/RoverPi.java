@@ -722,6 +722,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      * override frames hold the rover's sticks from the start, so no radio of its own drives it meanwhile.
      */
     private long mapHoldAt;
+    private boolean armedSeen;
     private volatile long holdCmdAt;
     private volatile int holdCmdSession = -1;
 
@@ -733,6 +734,12 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 long lastFrame = sticks.lastFrameAt(), session = sticks.sessionAt();
                 long base = lastFrame != 0 ? lastFrame : session != 0 ? session : startedAt;
                 boolean wasActive = linkLoss.active();
+                // the pilot drove again (fresh frames in a stick mode, armed) or armed anew: a later loss may drive back again
+                boolean armedNow = fc.armed();
+                if (armedNow && (!armedSeen || lastFrame != 0 && now - lastFrame < RoverRules.LINK_LOST_MS && RoverRules.isStickMode(fc.mode()))) {
+                    linkLoss.pilotDroveOrArmed();
+                }
+                armedSeen = armedNow;
                 linkLossAsk(linkLoss.step(now, base, fc.armed(), fc.mode(), drive.waitS(), drive.continueWithoutLink(),
                         () -> canDriveBack(FcLink.now()), arrivedBack(now)));
                 // the stick map changed on the Pixhawk: HOLD, asked again every 1.5 s until shown
@@ -1014,6 +1021,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             return;
         }
         if (!link.roverAware()) return; // a watcher sets nothing
+        linkLoss.pilotPresent(); // during a loss: the pilot is there - no drive back (review 3, 2)
         synchronized (this) {
             // unnumbered and sent again until answered: only a NEWER seq runs (16-bit serial numbers); an older or the
             // same one is answered from the stored result - a late copy of SET 9 never runs after SET 10
@@ -1143,6 +1151,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     /** The PC's mode bar and route buttons (FcCommand), as the phone's Mavlink.command - with ArduRover's modes. */
     private void fcCommand(byte[] d, int off, int len) {
         if (!link.roverAware()) return; // PiLink keeps them from a watcher already; never a copter's mode numbers
+        linkLoss.pilotPresent(); // during a loss: the pilot is there - no drive back (review 3, 2-3)
         FcCommand k = FcCommand.read(d, d.length);
         if (k == null) return;
         switch (k.kind) {
@@ -1505,6 +1514,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     /** The PC's MAVLink frames for the Pixhawk: MavTunnel's filter, then FcLink's lock. */
     private void tunnelFromPc(byte[] d, int off, int len) {
         if (!link.roverAware()) return;
+        linkLoss.pilotPresent(); // during a loss: the pilot is there - no drive back
         tunnelUsedAt = FcLink.now();
         boolean disarmed = fc.disarmedKnown();
         MavTunnel.split(d, off, len, (f, o, l) -> {

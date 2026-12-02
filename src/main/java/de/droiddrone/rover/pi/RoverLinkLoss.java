@@ -56,6 +56,11 @@ public final class RoverLinkLoss {
     private int drivesBack;
     /** When it arrived at the end of a drive back (PHASE_BACK), 0: not. */
     private long backAt;
+    /**
+     * The pilot showed up during a loss (a STOP, a mode, a SET from the session while the frames are away): no drive back
+     * starts, a running one is stopped, and none starts again until the pilot has driven or armed anew (review 3, 2-3).
+     */
+    private boolean pilotThere;
 
     /**
      * Today's rule alone (driving back off): true when HOLD is to be asked now.
@@ -119,6 +124,14 @@ public final class RoverLinkLoss {
             askedAt = 0;
         }
         if (handedOver) return Ask.NONE;
+        // driving back switched OFF, or the pilot is there: no drive back starts, a running one ends in HOLD
+        boolean off = waitS == RoverDriveWire.WAIT_NEVER || pilotThere;
+        if (off && (phase == RoverDriveWire.PHASE_WAITING || phase == RoverDriveWire.PHASE_DRIVING_BACK)) {
+            phase = RoverDriveWire.PHASE_HOLDING;
+            confirmed = mode == RoverRules.MODE_HOLD;
+            askedAt = 0;
+            return holdAsk(now, mode);
+        }
         switch (phase) {
             case RoverDriveWire.PHASE_DRIVING_BACK -> {
                 if (mode == backMode) {
@@ -166,7 +179,8 @@ public final class RoverLinkLoss {
                     handedOver = true;
                     return Ask.NONE;
                 }
-                if (now - holdShownAt < this.waitS * 1000L) return Ask.NONE;
+                this.waitS = waitS; // the setting as it is now, every tick
+                if (now - holdShownAt < waitS * 1000L) return Ask.NONE;
                 if (canDriveBack.getAsBoolean()) {
                     phase = RoverDriveWire.PHASE_DRIVING_BACK;
                     backMode = RoverRules.MODE_SMART_RTL;
@@ -186,7 +200,7 @@ public final class RoverLinkLoss {
                     latched = true;
                     holdShownAt = now;
                     this.waitS = waitS;
-                    phase = waitS == RoverDriveWire.WAIT_NEVER ? RoverDriveWire.PHASE_HOLDING : RoverDriveWire.PHASE_WAITING;
+                    phase = off ? RoverDriveWire.PHASE_HOLDING : RoverDriveWire.PHASE_WAITING;
                     return Ask.NONE;
                 }
                 if (confirmed) {
@@ -225,6 +239,24 @@ public final class RoverLinkLoss {
     public synchronized void pilotPickedMode() {
         latched = false;
         holdOnReturn = false;
+    }
+
+    /**
+     * A command from the pilot's session while the frames are away (STOP, a mode, a SET, a tunnel frame): the pilot is
+     * there. No drive back starts; a running one ends in HOLD at the next tick; none again until {@link #pilotDroveOrArmed}.
+     */
+    public synchronized void pilotPresent() {
+        if (active) pilotThere = true;
+    }
+
+    /** The pilot drove again (fresh frames in a stick mode, armed) or armed anew: a later loss may drive back again. */
+    public synchronized void pilotDroveOrArmed() {
+        pilotThere = false;
+    }
+
+    /** The pilot showed up during this loss: no drive back. */
+    public synchronized boolean pilotThere() {
+        return pilotThere;
     }
 
     /** How often HOLD was asked since start. */
