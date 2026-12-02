@@ -164,7 +164,7 @@ class RoverScreenTest {
                 Double.NaN, false, false, false);
         assertTrue(rover.ground());
         assertFalse(drone.ground());
-        assertEquals(DroneIcons.AP_LOITER, DroneIcons.apCodeOf(RoverRules.MODE_HOLD, true), "a rover's HOLD holds");
+        assertEquals(DroneIcons.AP_HOLD, DroneIcons.apCodeOf(RoverRules.MODE_HOLD, true), "a rover's HOLD holds (round 4: its own form)");
         assertEquals(DroneIcons.AP_NONE, DroneIcons.apCodeOf(RoverRules.MODE_MANUAL, true), "driven: no chip");
         BufferedImage img = new BufferedImage(60, 60, BufferedImage.TYPE_INT_ARGB);
         java.awt.Graphics2D g = img.createGraphics();

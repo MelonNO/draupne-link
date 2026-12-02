@@ -10,7 +10,7 @@ import de.droiddrone.testing.Waits;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-/** A virtual rover's parked parts, joined once by RoverPi: DEEP SLEEP runs nothing on this PC; SWEEP turns its camera. */
+/** A virtual rover's parked parts, joined once by RoverPi: SWEEP turns its camera (round 4: a rover has no DEEP SLEEP). */
 class VirtualRoverParkTest {
     private VirtualRover rover;
 
@@ -41,16 +41,6 @@ class VirtualRoverParkTest {
         }
         assertEquals(1, n, "N's park part joined once (by RoverPi, not by the virtual camera too)");
         return found;
-    }
-
-    @Test
-    void deepSleepRunsNothingAndLeavesTheVirtualRoverAwake() throws Exception {
-        up();
-        ParkPart p = park();
-        assertTrue(p.deepSleep().request(1), "taken: known DISARMED");
-        Waits.waitFor(() -> !p.deepSleep().sleeping(), 10_000, "after the countdown: no halt run, awake again");
-        assertTrue(rover.pi().fcLink().alive(), "the Pi program runs on");
-        assertTrue(rover.pi().link().localPort() > 0);
     }
 
     @Test
