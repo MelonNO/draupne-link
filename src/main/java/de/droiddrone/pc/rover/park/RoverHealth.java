@@ -10,8 +10,9 @@ import java.util.Locale;
 /**
  * The rover's health in one short line for the OSD (builder G's hook: {@code RoverHealth.line(link.getRoverState())}),
  * read from ROVER_STATE's extras - the Pi's, the router's and the video's. Only what is worth a look: what is wrong
- * comes first and in capitals, the rest is terse. Empty when the rover sends none of it (an older Pi).
- * <p>Examples: {@code "PI UNDER-VOLTAGE · PI 71°C · mobile -97 dBm LTE · video SMALL 640x360 0.9 Mbit/s"},
+ * comes first and in capitals only (the OSD's painter warns on an all-capitals part), the rest is terse. Round 3: an OSD
+ * line only; with every warning at once it fits a 1280-wide picture (RoverHealthShotTest: about 800 px at 720p). Empty when the rover sends none of it (an older Pi).
+ * <p>Examples: {@code "PI UNDER-VOLTAGE · PI 71°C · mobile -97 dBm LTE · small video 0.9 Mbit/s"},
  * {@code "Pi 48°C · disk 11 GB · mobile -85 dBm LTE 1.2 GB · video 1.5 Mbit/s"}. The mobile network is never named by
  * its generation (the pilot's word is "mobile network"; DocsTest): its radio, LTE or NR, is.
  */
@@ -59,10 +60,10 @@ public final class RoverHealth {
         RoverParkWire.Video v = RoverParkWire.Video.decode(s.extra(RoverParkWire.EXTRA_VIDEO));
         if (v != null) {
             String rate = String.format(Locale.ROOT, "%.1f Mbit/s", v.kbpsSent() / 1000.0);
-            if (v.path() == RoverParkWire.Video.PATH_SMALL) ok.add("video SMALL " + v.smallWidth() + "x" + v.smallHeight() + " " + rate);
-            else ok.add("video " + rate);
+            ok.add((v.path() == RoverParkWire.Video.PATH_SMALL ? "small video " : "video ") + rate);
+            // a warning is said in capitals only (the OSD's painter colours those): no seconds in it
             if (v.cameraAgeMs() == RoverParkWire.Video.AGE_NONE) bad.add("NO CAMERA");
-            else if (v.cameraAgeMs() > CAMERA_LATE_MS) bad.add("CAMERA " + String.format(Locale.ROOT, "%.1f", v.cameraAgeMs() / 1000.0) + " s");
+            else if (v.cameraAgeMs() > CAMERA_LATE_MS) bad.add("CAMERA LATE");
             if (v.observers() > 0) ok.add(v.observers() + " watching");
         }
         List<String> all = new ArrayList<>(bad);
