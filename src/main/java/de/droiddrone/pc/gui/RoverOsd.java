@@ -153,6 +153,94 @@ final class RoverOsd extends JComponent {
         return true;
     }
 
+    // ------------------------------------------------------------------ round 3: the OSD is the rover's screen
+
+    /** The connection's driving the OSD shows (set each window tick by the rover's screen; null: none). */
+    static volatile de.droiddrone.pc.rover.RoverDriving current;
+
+    /**
+     * Round 3: everything the rover's OSD adds over the picture - the pad menu and every other part's painter
+     * (RoverUiPart) - for VideoView, one line beside paintRoverLine: {@code if (ground) RoverOsd.paintOverlay(g, pictureRect,
+     * roverState.get());}. A part that throws is skipped for the frame.
+     */
+    static void paintOverlay(Graphics2D g, java.awt.Rectangle picture, RoverWire.State s) {
+        de.droiddrone.pc.rover.RoverDriving d = current;
+        if (d == null || picture == null || picture.width <= 0) return;
+        for (de.droiddrone.pc.rover.RoverUiPart p : de.droiddrone.pc.rover.RoverUiPart.all()) {
+            Graphics2D r = (Graphics2D) g.create();
+            try {
+                p.paintOsd(r, picture, d, s);
+            } catch (RuntimeException e) {
+                // its own problem: the rest of the OSD is drawn
+            } finally {
+                r.dispose();
+            }
+        }
+        paintMenu(g, picture, d.menu().view());
+    }
+
+    /**
+     * The pad menu (D-pad left) on the picture's left third, out of its centre: headings, lines, values; the selected line
+     * marked, a disabled one grey. Scales with the picture. @return true if drawn
+     */
+    static boolean paintMenu(Graphics2D g, java.awt.Rectangle picture, de.droiddrone.pc.rover.PadMenu.View v) {
+        if (v == null || !v.open() || picture == null || picture.width <= 0) return false;
+        Graphics2D r = Theme.smooth((Graphics2D) g.create());
+        try {
+            float size = Math.max(11f, Math.min(22f, picture.height / 40f));
+            java.awt.Font plain = Theme.font(java.awt.Font.PLAIN, size), head = Theme.headingFont(size * 0.85f);
+            r.setFont(plain);
+            FontMetrics fm = r.getFontMetrics();
+            int lineH = Math.round(fm.getHeight() * 1.25f), pad = Math.round(size * 0.7f);
+            int labelW = 0, valueW = fm.stringWidth("00000000"), rows = 1;
+            String sec = null;
+            for (de.droiddrone.pc.rover.PadMenu.Line l : v.lines()) {
+                labelW = Math.max(labelW, fm.stringWidth(l.label()));
+                valueW = Math.max(valueW, fm.stringWidth(l.value()));
+                if (!l.section().equals(sec)) {
+                    rows++;
+                    sec = l.section();
+                }
+                rows++;
+            }
+            int w = Math.min(picture.width / 3, pad * 3 + labelW + valueW), h = rows * lineH + pad * 2;
+            int x = picture.x + Math.round(picture.width * 0.03f), y = picture.y + Math.round(picture.height * 0.12f);
+            r.setColor(new Color(0, 0, 0, 200));
+            r.fillRoundRect(x, y, w, h, 10, 10);
+            r.setColor(Theme.LINE);
+            r.drawRoundRect(x, y, w, h, 10, 10);
+            r.setClip(x, y, w, h);
+            int ty = y + pad + fm.getAscent();
+            r.setFont(head);
+            r.setColor(Theme.TEXT);
+            r.drawString("MENU", x + pad, ty);
+            ty += lineH;
+            sec = null;
+            for (int i = 0; i < v.lines().size(); i++) {
+                de.droiddrone.pc.rover.PadMenu.Line l = v.lines().get(i);
+                if (!l.section().equals(sec)) {
+                    sec = l.section();
+                    r.setFont(head);
+                    r.setColor(Theme.ACCENT);
+                    r.drawString(sec, x + pad, ty);
+                    ty += lineH;
+                }
+                r.setFont(plain);
+                if (i == v.selected()) {
+                    r.setColor(new Color(Theme.WARN.getRed(), Theme.WARN.getGreen(), Theme.WARN.getBlue(), 70));
+                    r.fillRect(x + 2, ty - fm.getAscent() - 2, w - 4, lineH - 2);
+                }
+                r.setColor(!l.enabled() ? Theme.MUTED : i == v.selected() ? Theme.WARN : Theme.TEXT);
+                r.drawString(l.label(), x + pad, ty);
+                r.drawString(l.value(), x + w - pad - fm.stringWidth(l.value()), ty);
+                ty += lineH;
+            }
+        } finally {
+            r.dispose();
+        }
+        return true;
+    }
+
     /** Colour of a mark: on lit, between yellow, off dim, unknown muted. */
     static Color markColor(int pos) {
         return switch (pos) {
