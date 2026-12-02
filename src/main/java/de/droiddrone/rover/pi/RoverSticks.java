@@ -324,6 +324,11 @@ public final class RoverSticks {
     static final long MANUAL_GRANT_MS = 3000;
     private long manualGrantedAt;
 
+    /** A change into MANUAL was seen that the Pi did not ask for: neutral until a centred frame. */
+    public synchronized boolean centreOwed() {
+        return centreOwed;
+    }
+
     /** The Pi sends MANUAL now, its frames centred (modeAllowed): the change it brings owes no centred frame. */
     public synchronized void manualGranted(long now) {
         manualGrantedAt = now;

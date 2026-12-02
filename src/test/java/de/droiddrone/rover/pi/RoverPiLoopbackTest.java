@@ -113,12 +113,18 @@ class RoverPiLoopbackTest {
     @Test
     void sticksOnTheRoversMapModeFromTheModeBarAndTheLinkLostAndBack() throws Exception {
         up(true);
+        // the pilot's frames flow (centred) BEFORE the rover is armed: an armed rover whose session sends no sticks for
+        // RoverRules.LINK_LOST_MS is put in HOLD by the Pi's link-loss rule (as it must be), and in HOLD the sticks are
+        // neutral - the test raced that rule when the waits below took more than a second
+        radio = new short[]{1500, 1500, 1500, 1500, 1000, 1500, 1500, 1500};
+        startSticks();
+        Waits.waitFor(() -> pi.sticks().frames() > 0, 5000, "the pilot's frames at the Pi");
         rover.armed = true;
         Waits.waitFor(() -> pi.fcLink().armed() && pi.sticks().mapKnown(), 5000, "the Pixhawk armed, its map read");
         Waits.waitFor(() -> pc.getTelemetry().getPhonePcBuild() == RoverPi.PHONE_LEVEL, 5000, "the app version");
+        assertEquals(RoverRules.MODE_MANUAL, rover.mode, "frames flowing: no link-loss HOLD");
         // steering, pitch, yaw above the toggle trigger, throttle, AUX1..4 high
         radio = new short[]{1700, 1950, 1990, 1600, 1000, 2000, 2000, 2000};
-        startSticks();
         Waits.waitFor(() -> {
             msg_rc_channels_override o = rover.lastOverride();
             return o != null && o.chan1_raw == 1700 && o.chan2_raw == 1600;
