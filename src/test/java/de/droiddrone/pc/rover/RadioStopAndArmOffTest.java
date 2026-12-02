@@ -36,12 +36,18 @@ class RadioStopAndArmOffTest {
     }
 
     @Test
-    void thePadDrivesTheRadiosStopStops() {
+    void thePadDrivesTheRadiosStopCancelsASelfDrivingAction() {
         poll(20);
         assertEquals(RoverDriving.Use.PAD, driving.using(), "the pad drives");
         radio = button(radio, 9, true);
         poll(5);
-        assertEquals(1, port.stops, "STOP from the radio");
+        assertEquals(0, port.stops, "round 4: the driver's own driving - nothing to cancel, no STOP");
+        radio = button(radio, 9, false);
+        poll(5);
+        port.mode = de.droiddrone.rover.RoverRules.MODE_RTL; // HOME
+        radio = button(radio, 9, true);
+        poll(5);
+        assertEquals(1, port.stops, "while it drives itself: the radio's STOP control cancels it (HOLD)");
         port.mode = de.droiddrone.rover.RoverRules.MODE_HOLD; // the rover holds (else the STOP is sent again, A4)
         poll(100);
         assertEquals(1, port.stops, "once per press");

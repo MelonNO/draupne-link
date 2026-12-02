@@ -92,9 +92,9 @@ class RoverDriveOsdTest {
         BufferedImage img = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         Rectangle p = new Rectangle(0, 0, 1280, 720);
-        assertEquals(List.of("diff both", "gear H", "lights"),
+        assertEquals(List.of("diff both", "lights"),
                 RoverDriveOsd.paintLights(g, p, state(ON, ON, ON, ON, true), false, 0), "LOCKED is its own element (round 3)");
-        assertEquals(List.of("gear L"), RoverDriveOsd.paintLights(g, p, state(OFF, OFF, OFF, OFF, false), false, 0), "nothing locked: only the gear");
+        assertEquals(List.of(), RoverDriveOsd.paintLights(g, p, state(OFF, OFF, OFF, OFF, false), false, 0), "nothing locked, lights off: nothing (round 4: no gear)");
         assertEquals("diff moving", RoverDriveOsd.paintLights(g, p, state(BETWEEN, OFF, OFF, OFF, false), false, 0).get(0));
         assertEquals("diff moving (off)", RoverDriveOsd.paintLights(g, p, state(BETWEEN, OFF, OFF, OFF, false), false,
                 RoverDriveOsd.BLINK_MS).get(0), "blinks");
@@ -109,21 +109,23 @@ class RoverDriveOsdTest {
         driving.drive().onRoverState(s);
         RoverDriveOsd osd = new RoverDriveOsd();
         List<String> words = osd.lines(driving, s, now).stream().map(RoverDriveOsd.Line::text).toList();
-        assertTrue(words.contains("PAD"), words.toString());
-        assertTrue(words.contains("THROTTLE 40 %"));
+        // round 4: no PAD line (who drives only when it is not the pad), the throttle limit only after a change
+        assertFalse(words.contains("PAD"), words.toString());
+        assertFalse(words.stream().anyMatch(w -> w.startsWith("THROTTLE ")), "unchanged: not shown");
         assertTrue(words.contains("DRIVE BACK 30 s"));
-        assertFalse(words.stream().anyMatch(w -> w.startsWith("HAND")), "unchanged: not shown");
-        RoverDriveWire.State d = new RoverDriveWire.State();
-        d.waitS = 30;
-        d.handLimitX10 = 120;
-        s.extras.put(RoverDriveWire.EXTRA_ID, d.encode());
-        now += 100;
-        assertTrue(osd.lines(driving, s, now).stream().anyMatch(l -> l.text().equals("HAND 12 km/h")), "changed: shown");
-        now += RoverDriveOsd.LIMIT_SHOWN_MS + 1;
-        assertFalse(osd.lines(driving, s, now).stream().anyMatch(l -> l.text().startsWith("HAND")), "for 5 s");
-        driving.drive().onRoverState(s);
-        driving.drive().go(); // refused: already driving -> a note
-        assertTrue(osd.lines(driving, s, now).stream().anyMatch(l -> l.text().startsWith("No GO")), "refusals shown");
+        RoverWire.State t = state(OFF, OFF, OFF, OFF, false);
+        t.throttleLimitPct = 55;
+        driving.drive().onRoverState(t);
+        assertTrue(osd.lines(driving, t, now).stream().anyMatch(l -> l.text().equals("THROTTLE 55 %")), "changed: shown");
+        now += de.droiddrone.pc.rover.DriveInput.LIMIT_SHOWN_MS + 1;
+        assertFalse(osd.lines(driving, t, now).stream().anyMatch(l -> l.text().startsWith("THROTTLE ")), "for 3 s");
+        assertFalse(osd.lines(driving, t, now).stream().anyMatch(l -> l.text().startsWith("HAND") || l.text().startsWith("SELF")),
+                "no hand or self limit on the OSD");
+        driving.drive().onRoverState(t);
+        assertTrue(driving.drive().stepThrottleLimit(1, "Pad"));
+        assertTrue(osd.lines(driving, t, now).stream().anyMatch(l -> l.text().equals("THROTTLE 60 %")), "a step: shown at once");
+        driving.drive().noteNow("ARM refused: centre steering");
+        assertTrue(osd.lines(driving, t, now).stream().anyMatch(l -> l.text().startsWith("ARM refused")), "refusals shown");
     }
 
     @Test

@@ -7,12 +7,10 @@ import de.droiddrone.rover.RoverRules;
  * <ul>
  * <li>right trigger forward, left trigger reverse: throttle = 1500 + 500 * (RT - LT), exactly 1500 with both out;</li>
  * <li>left stick X steers: 1500 +/- 500, a small dead zone, exactly 1500 at rest;</li>
- * <li>right stick aims the camera (dead zone, slight expo), LB / RB zoom out / in while held, right-stick click looks
- * forward;</li>
- * <li>A lights, X front diff, B rear diff, Y gear: one press each;</li>
- * <li>Menu and View: pressed, and how long held (DriveInput judges ARM, STOP and disarm);</li>
- * <li>D-pad up: MANUAL / SPEED (the left thumb has to leave the steering stick for it: never pressed by a steering
- * move; DriveInput asks only with the sticks at rest).</li>
+ * <li>right stick aims the camera (dead zone, slight expo), LB / RB zoom out / in while held;</li>
+ * <li>every button pressed once does what PadButtons' one table says (round 4: the D-pad the throttle limit and the
+ * camera forward / back, Y PHOTO, the stick clicks MANUAL / SPEED and REC, A / X / B lights and diffs);</li>
+ * <li>Menu and View: pressed, and how long held (DriveInput judges ARM / DISARM, LOCK and the self-driving's cancel).</li>
  * </ul>
  * Not thread-safe: the joystick thread only.
  */
@@ -89,10 +87,11 @@ public final class PadMapper {
         if (!menu) menuDownAt = -1;
         if (viewPressed) viewDownAt = now;
         if (!view) viewDownAt = -1;
-        PadReading r = new PadReading(steeringUs, throttleUs, released, yaw, pitch, zoom,
-                pressed(s, PadState.RIGHT_THUMB), pressed(s, PadState.A), pressed(s, PadState.B), pressed(s, PadState.X),
-                pressed(s, PadState.Y), menuPressed, menu, menuDownAt < 0 ? 0 : Math.max(0, now - menuDownAt),
-                viewPressed, view, viewDownAt < 0 ? 0 : Math.max(0, now - viewDownAt), usable, pressed(s, PadState.DPAD_UP));
+        java.util.EnumSet<PadButtons.Act> acts = java.util.EnumSet.noneOf(PadButtons.Act.class);
+        for (PadButtons.Act a : PadButtons.Act.values()) if (pressed(s, PadButtons.button(a))) acts.add(a);
+        PadReading r = new PadReading(steeringUs, throttleUs, released, yaw, pitch, zoom, acts, menuPressed, menu,
+                menuDownAt < 0 ? 0 : Math.max(0, now - menuDownAt), viewPressed, view,
+                viewDownAt < 0 ? 0 : Math.max(0, now - viewDownAt), usable);
         boolean[] b = new boolean[PadState.BUTTONS];
         for (int i = 0; i < b.length; i++) b[i] = s.button(i);
         last = b;

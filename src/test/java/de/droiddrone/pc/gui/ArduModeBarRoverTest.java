@@ -21,24 +21,15 @@ import static org.junit.jupiter.api.Assertions.*;
 class ArduModeBarRoverTest {
     private static final FcTelemetry.Status ARDU = new FcTelemetry.Status(false, List.of("HOLD"), List.of(), 0, 0, 0, true, "HOLD");
 
+    /** Rover round 4 (the pilot: no STOP, no GO for the driver): a rover gets no mode bar - no MAN, no STP; nothing sent. */
     @Test
-    void aRoverGetsManualAndStop() {
+    void aRoverGetsNoBar() {
         List<byte[]> sent = new ArrayList<>();
         ArduModeBar bar = new ArduModeBar(sent::add);
         bar.update(ARDU, RoverRules.MODE_HOLD, null, 0, true, ArduVehicle.ROVER);
-        assertTrue(bar.isVisible());
-        assertTrue(bar.groundBar());
-        assertTrue(bar.lit(ArduModeBar.Action.STOP), "HOLD lights STOP");
-        assertFalse(bar.lit(ArduModeBar.Action.LOITER), "Copter's GUIDED number 4 is HOLD: no Copter button lit");
-        bar.press(ArduModeBar.Action.MANUAL);
-        assertEquals(RoverRules.MODE_MANUAL, FcCommand.read(sent.get(0), sent.get(0).length).mode);
-        bar.press(ArduModeBar.Action.STOP);
-        assertEquals(RoverRules.MODE_HOLD, FcCommand.read(sent.get(1), sent.get(1).length).mode);
-        for (ArduModeBar.Action copter : new ArduModeBar.Action[]{ArduModeBar.Action.LOITER, ArduModeBar.Action.RTL,
-                ArduModeBar.Action.LAND, ArduModeBar.Action.START}) {
-            bar.press(copter);
-        }
-        assertEquals(2, sent.size(), "no Copter button sends to a rover");
+        assertFalse(bar.isVisible());
+        for (ArduModeBar.Action a : ArduModeBar.Action.values()) bar.press(a);
+        assertTrue(sent.isEmpty(), "nothing from the bar goes to a rover");
     }
 
     @Test

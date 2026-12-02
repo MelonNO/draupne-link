@@ -25,7 +25,8 @@ import org.junit.jupiter.api.Test;
 /**
  * Round 3 (B) end to end on a virtual rover (DEMO's kind): the pad's readings into the real DriveInput, its frames and
  * packets over the PC's own link to the real Pi program and the made-up ArduRover - Menu held: UNLOCK, ARM (then MANUAL
- * by itself), after a STOP GO; View: tap STOP, held 2 s DISARM, then held 2 s LOCK.
+ * by itself); round 4 (the pilot: no STOP, no GO): View's tap and View held do nothing to a rover the driver drives,
+ * Menu held DISARMs, then View held 2 s LOCKs.
  */
 class PadLadderOnVirtualRoverTest {
     private VirtualRover rover;
@@ -128,12 +129,10 @@ class PadLadderOnVirtualRoverTest {
         hold(PadState.MENU, 1300);
         until(() -> s().armed() && s().mode() == RoverRules.MODE_MANUAL, "Menu held: ARM, then MANUAL by itself");
         hold(PadState.VIEW, 100);
-        until(() -> s().mode() == RoverRules.MODE_HOLD, "View: STOP");
-        Thread.sleep(1200); // the Pi's guard after a STOP
-        hold(PadState.MENU, 1300);
-        until(() -> s().mode() == RoverRules.MODE_MANUAL, "armed in HOLD, Menu held: GO");
         hold(PadState.VIEW, 2400);
-        until(() -> !s().armed(), "View held 2 s: DISARM");
+        assertTrue(s().armed() && s().mode() == RoverRules.MODE_MANUAL, "View's tap and hold: no STOP, no DISARM");
+        hold(PadState.MENU, 1300);
+        until(() -> !s().armed(), "Menu held 1 s: DISARM");
         Thread.sleep(400);
         hold(PadState.VIEW, 2400);
         until(() -> rover.state().has(RoverWire.FLAG_LOCKED), "disarmed, View held 2 s: LOCK");

@@ -178,13 +178,14 @@ final class ArduModeBar extends JPanel {
     }
 
     /**
-     * As above; vehicle (rover work: ControlLink.vehicle): a ground vehicle's bar is MANUAL and STOP; null - a rover's
+     * As above; vehicle (rover work: ControlLink.vehicle): a ground vehicle gets no bar (round 4); null - a rover's
      * link whose FC isn't known yet - no bar.
      */
     void update(FcTelemetry.Status s, int arduMode, FcTelemetry.CommandAck ack, long now, boolean ownDrone, ArduVehicle vehicle) {
         lastNow = now;
-        boolean ardu = ownDrone && s != null && s.isArduPilot() && vehicle != null;
         boolean ground = vehicle != null && vehicle.ground();
+        // rover round 4 (the pilot: no STOP, no GO for the driver): a ground vehicle gets no bar - no MAN, no STP
+        boolean ardu = ownDrone && s != null && s.isArduPilot() && vehicle != null && !ground;
         if (ardu && ground != groundBar) {
             showButtons(ground);
             paused = false;

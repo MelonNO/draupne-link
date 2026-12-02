@@ -60,22 +60,17 @@ class RefusalLogTest {
         hold(PadState.rest().with(RIGHT_TRIGGER, 0.5f), 50);
         hold(PadState.rest().with(RIGHT_TRIGGER, 0.5f).press(MENU, true), 1500);
         assertEquals(1, count("Pad: ARM refused - release triggers."), port.events.toString());
-        // armed by the pad, then STOP: Menu with a trigger pressed is a refused GO
+        // round 4: a refused MANUAL / SPEED says why too (the left-stick click with a trigger pressed)
         hold(PadState.rest(), 100);
         hold(PadState.rest().press(MENU, true), 1100);
         says(DriveModeTest.state(true, false, true));
-        port.mode = RoverRules.MODE_HOLD;
-        hold(PadState.rest(), 3200); // past the ARM's own GO window
+        port.mode = RoverRules.MODE_MANUAL;
+        hold(PadState.rest(), 3200);
         hold(PadState.rest().with(RIGHT_TRIGGER, 0.5f), 50);
-        hold(PadState.rest().with(RIGHT_TRIGGER, 0.5f).press(MENU, true), 1500);
-        assertEquals(1, count("Pad: GO refused - centre sticks."), port.events.toString());
-    }
-
-    @Test
-    void theScreensGoRefusedIsLogged() {
-        says(DriveModeTest.state(false, false, true));
-        assertFalse(drive.go());
-        assertEquals(1, count("Screen: GO refused - not armed."), port.events.toString());
+        hold(PadState.rest().with(RIGHT_TRIGGER, 0.5f).press(LEFT_THUMB, true), 50);
+        assertEquals(1, count("Pad: SPEED not asked - centre sticks."), port.events.toString());
+        assertEquals("SPEED: centre sticks", drive.modeRefusal(now));
+        assertTrue(port.events.stream().noneMatch(e -> e.contains("GO")), "never a GO: " + port.events);
     }
 
     @Test

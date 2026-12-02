@@ -9,9 +9,10 @@ import static java.awt.event.KeyEvent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Round 3 (B): Menu, held 1 s, is the one "more live" button - LOCKED -> UNLOCK, disarmed -> ARM (then GO by itself),
- * armed in HOLD -> GO; View the one "more safe" - tap STOP, held 2 s armed DISARM, held 2 s disarmed LOCK; one act a
- * press; no trigger step; the keys the same ladder (Enter, Backspace).
+ * Round 4 (the pilot: "Dont use stop, its either dissarmed or not giving any throttle"): Menu, held 1 s, arms AND
+ * disarms - a LOCKED rover is unlocked by the first hold and armed by the next; after the ARM the driver's stick mode is
+ * asked (no GO); one act a press. View: held 2 s on a disarmed rover LOCK; a tap only cancels a self-driving action;
+ * nothing else. No trigger step. The keys the same ladder (Enter, Backspace).
  */
 class PadLadderTest {
     final DriveModeTest.ModePort port = new DriveModeTest.ModePort();
@@ -53,25 +54,44 @@ class PadLadderTest {
         hold(PadState.rest(), 50);
         says(true, false);
         hold(PadState.rest(), 50);
-        assertEquals(1, port.gos, "GO by itself after the ARM");
+        assertEquals(java.util.List.of(RoverRules.MODE_MANUAL), port.asked, "the driver's stick mode asked after the ARM");
+        assertEquals(0, port.gos, "no GO");
         port.mode = RoverRules.MODE_MANUAL;
         hold(PadState.rest().press(VIEW, true), 50);
-        assertEquals(1, port.stops, "View tap: STOP");
         hold(PadState.rest(), 50);
-        port.mode = RoverRules.MODE_HOLD;
-        hold(PadState.rest(), 1000);
-        hold(PadState.rest().press(MENU, true), 1100);
-        assertEquals(2, port.gos, "armed in HOLD: Menu is GO");
-        hold(PadState.rest(), 50);
+        assertEquals(0, port.stops, "View's tap while the driver drives: nothing (no STOP)");
         hold(PadState.rest().press(VIEW, true), 2100);
-        assertTrue(asked(RoverWire.SET_DISARM, 1), "View held 2 s, armed: DISARM");
+        assertFalse(asked(RoverWire.SET_DISARM, 1), "View held 2 s, armed: nothing (only Menu disarms)");
         assertFalse(asked(RoverWire.SET_LOCK, 1));
-        says(false, false); // disarmed - View still held
-        hold(PadState.rest().press(VIEW, true), 2100);
-        assertFalse(asked(RoverWire.SET_LOCK, 1), "one act a press: a DISARM never runs on into a LOCK");
+        hold(PadState.rest(), 50);
+        hold(PadState.rest().with(RIGHT_TRIGGER, 0.5f).press(MENU, true), 1100);
+        assertTrue(asked(RoverWire.SET_DISARM, 1), "Menu held 1 s, armed: DISARM - whatever the sticks do");
+        assertFalse(drive.armOn());
+        says(false, false); // disarmed - Menu still held
+        hold(PadState.rest().press(MENU, true), 1100);
+        assertFalse(drive.armOn(), "one act a press: a DISARM never runs on into an ARM");
         hold(PadState.rest(), 100);
         hold(PadState.rest().press(VIEW, true), 2100);
         assertTrue(asked(RoverWire.SET_LOCK, 1), "View held 2 s, disarmed: LOCK");
+        assertEquals(0, port.stops, "never a STOP from the pad");
+    }
+
+    @Test
+    void viewsTapCancelsASelfDrivingActionAndNothingElse() {
+        says(true, false);
+        port.mode = RoverRules.MODE_GUIDED; // GO HERE
+        hold(PadState.rest(), 50);
+        hold(PadState.rest().press(VIEW, true), 50);
+        assertEquals(1, port.stops, "View's tap while it drives itself: HOLD");
+        assertTrue(port.events.contains("Pad: self-driving cancelled (HOLD)."), port.events.toString());
+        port.mode = RoverRules.MODE_HOLD;
+        hold(PadState.rest(), 400);
+        hold(PadState.rest().press(VIEW, true), 50);
+        hold(PadState.rest(), 50);
+        assertEquals(1, port.stops, "in HOLD: nothing");
+        port.mode = RoverRules.MODE_ACRO;
+        hold(PadState.rest().press(VIEW, true), 50);
+        assertEquals(1, port.stops, "in SPEED: nothing");
     }
 
     @Test
@@ -109,9 +129,16 @@ class PadLadderTest {
         hold(PadState.rest().press(VIEW, true), 1000);
         assertEquals("LOCK", drive.hold().what());
         assertEquals(0.5f, drive.hold().fraction(), 0.02f);
+        hold(PadState.rest(), 50);
+        hold(PadState.rest().press(MENU, true), 500);
+        assertEquals("ARM", drive.hold().what());
+        hold(PadState.rest(), 50);
         says(true, false);
         hold(PadState.rest(), 50);
-        hold(PadState.rest().press(VIEW, true), 500);
+        hold(PadState.rest().press(VIEW, true), 1000);
+        assertNull(drive.hold(), "armed: View holds nothing");
+        hold(PadState.rest(), 50);
+        hold(PadState.rest().press(MENU, true), 500);
         assertEquals("DISARM", drive.hold().what());
     }
 
@@ -131,42 +158,29 @@ class PadLadderTest {
             if (now % 200 < 4) drive.onRoverState(says);
             drive.tick(keys.reading(now));
         }
-        assertTrue(port.stops >= 1, "Backspace: STOP on the press");
+        assertEquals(0, port.stops, "Backspace: no STOP");
         assertTrue(asked(RoverWire.SET_LOCK, 1), "Backspace held 2 s, disarmed: LOCK");
-    }
-
-    @Test
-    void keysMOpensTheMenuArrowsAndEnterWorkInIt() {
-        PadMenu menu = new PadMenu();
-        int[] turned = {0};
-        menu.add(new PadMenu.Item() {
-            public String section() {
-                return "DRIVING";
-            }
-
-            public String label() {
-                return "X";
-            }
-
-            public String value() {
-                return "" + turned[0];
-            }
-
-            public boolean right() {
-                turned[0]++;
-                return true;
-            }
-        });
-        KeyDrive keys = new KeyDrive();
-        keys.on(true, 0);
-        assertTrue(de.droiddrone.pc.gui.RoverPanelKeysAccess.key(keys, menu, VK_M));
-        assertTrue(menu.isOpen());
-        assertTrue(de.droiddrone.pc.gui.RoverPanelKeysAccess.key(keys, menu, VK_RIGHT));
-        assertEquals(1, turned[0]);
-        assertFalse(keys.anyDown(), "the arrow went to the menu, not the camera");
-        assertTrue(de.droiddrone.pc.gui.RoverPanelKeysAccess.key(keys, menu, VK_M));
-        assertFalse(menu.isOpen());
-        assertTrue(de.droiddrone.pc.gui.RoverPanelKeysAccess.key(keys, menu, VK_RIGHT));
-        assertTrue(keys.anyDown(), "closed: the arrow aims again");
+        keys.release(VK_BACK_SPACE);
+        drive.tick(keys.reading(now));
+        says(false, false);
+        keys.press(VK_SPACE, now);
+        for (long end = now + 2100; now < end; now += 4) {
+            drive.tick(keys.reading(now));
+            assertNull(drive.hold(), "Space held: no hold, never a LOCK (it only cancels a self-driving action)");
+        }
+        keys.release(VK_SPACE);
+        says(true, false);
+        port.mode = RoverRules.MODE_AUTO;
+        keys.press(VK_SPACE, now);
+        drive.tick(keys.reading(now));
+        assertEquals(1, port.stops, "Space while it drives a route: cancelled (HOLD)");
+        keys.release(VK_SPACE);
+        port.mode = RoverRules.MODE_MANUAL;
+        keys.press(VK_ENTER, now);
+        for (long end = now + 1100; now < end; now += 4) {
+            if (now % 200 < 4) drive.onRoverState(says);
+            drive.tick(keys.reading(now));
+        }
+        assertTrue(asked(RoverWire.SET_DISARM, 1), "Enter held, armed: DISARM");
     }
 }

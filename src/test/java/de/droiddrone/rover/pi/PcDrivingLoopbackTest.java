@@ -161,7 +161,7 @@ class PcDrivingLoopbackTest {
     }
 
     void dpadUp() throws Exception {
-        pad = PadState.rest().press(PadState.DPAD_UP, true);
+        pad = PadState.rest().press(PadState.LEFT_THUMB, true);
         Thread.sleep(80);
         pad = PadState.rest();
         Thread.sleep(40);
@@ -188,7 +188,7 @@ class PcDrivingLoopbackTest {
         Waits.waitFor(() -> rover.lastOverride() != null && rover.lastOverride().chan2_raw > 1550, 3000, "throttle in SPEED");
         // off centre: the PC asks nothing
         long manualAsks = asks(RoverRules.MODE_MANUAL);
-        pad = PadState.rest().with(PadState.RIGHT_TRIGGER, 0.2f).press(PadState.DPAD_UP, true);
+        pad = PadState.rest().with(PadState.RIGHT_TRIGGER, 0.2f).press(PadState.LEFT_THUMB, true);
         Thread.sleep(80);
         pad = PadState.rest().with(PadState.RIGHT_TRIGGER, 0.2f);
         Thread.sleep(300);
@@ -337,7 +337,7 @@ class PcDrivingLoopbackTest {
         armed[4] = 1f; // the ARM switch on, sticks at rest
         radioAxes = armed;
         Waits.waitFor(() -> rover.armed, 5000, "armed by the radio's ARM switch");
-        Waits.waitFor(() -> rover.mode == RoverRules.MODE_MANUAL, 5000, "GO by itself: MANUAL");
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_MANUAL, 5000, "MANUAL by itself after the ARM");
         Thread.sleep(400); // a centred frame after the change into MANUAL
         float[] forward = armed.clone();
         forward[2] = 0.5f; // throttle stick up half

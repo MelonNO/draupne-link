@@ -1,7 +1,6 @@
 package de.droiddrone.pc.gui;
 
 import de.droiddrone.pc.rover.DriveInput;
-import de.droiddrone.pc.rover.PadMenu;
 import de.droiddrone.pc.rover.RoverDriving;
 import de.droiddrone.pc.rover.RoverOsdElement;
 import de.droiddrone.rover.RoverDriveWire;
@@ -16,20 +15,22 @@ import java.util.function.Function;
 
 /**
  * Round 3 (the pilot: "make everything OSD elements so they all can be moved"): the rover's movable OSD elements that
- * builder G places - its own (the lights, LOCKED with the hold ring, the words on the right, the link-loss banner, the
- * pad menu) and, by the coordinator's word, builder N's health and parked lines and builder I's self-driving approval.
+ * builder G places - its own (the lights, LOCKED with the hold ring, the words on the right, the link-loss banner; round
+ * 4: the arm hint, no pad menu any more) and, by the coordinator's word, builder N's health and parked lines and builder I's self-driving approval.
  * Each keeps today's place as its default (its standard box, exactly) and is drawn where the driver drags it: the
  * painter moves today's drawing from its standard box to the element's box, clipped to that box (so never outside the
  * picture). The safety words - LOCKED and the hold ring, the words (THROTTLE BLOCKED, refusals, warnings), the link-loss
- * banner, the health line's warnings, the approval box, the menu - can be moved, never switched off ({@link
+ * banner, the health line's warnings, the approval box, the arm hint - can be moved, never switched off ({@link
  * RoverOsdElement#alwaysOn}); the lights and the parked line may be hidden.
  */
 final class RoverDriveElements {
     private RoverDriveElements() {}
 
     static final String LIGHTS = "roverLights", LOCK = "roverLock", WORDS = "roverWords", LINK_LOSS = "roverLinkLoss",
-            MENU = "roverMenu", HEALTH = "roverHealth", PARKED = "roverParked", APPROVAL = "roverApproval",
-            AUTO_STATUS = "roverAutoStatus";
+            HEALTH = "roverHealth", PARKED = "roverParked", APPROVAL = "roverApproval", AUTO_STATUS = "roverAutoStatus",
+            ARM_HINT = "roverArmHint";
+    /** Round 4: the pad menu is gone - no element under this key any more (a saved line of it is ignored). */
+    static final String MENU = "roverMenu";
 
     /** One light's size on this picture (RoverDriveOsd's u). */
     static float u(Rectangle p) {
@@ -60,9 +61,10 @@ final class RoverDriveElements {
         return new Rectangle2D.Double(p.x + p.width / 3.0 + 4, p.y + Math.round(p.height * 0.68f), Math.round(p.width * 0.27f), h);
     }
 
-    static Rectangle2D menuBox(Rectangle p) {
-        double x = p.x + Math.round(p.width * 0.03f), y = p.y + Math.round(p.height * 0.145f);
-        return new Rectangle2D.Double(x, y, p.width / 3.0 - (x - p.x) - 4, p.y + p.height * 0.54 - y);
+    /** Round 4: the arm hint - where the pad menu was (the left third, under the camera's lights), large. */
+    static Rectangle2D armHintBox(Rectangle p) {
+        double x = p.x + Math.round(p.width * 0.03f), y = p.y + Math.round(p.height * 0.16f);
+        return new Rectangle2D.Double(x, y, p.width * 0.29, p.height * 0.2);
     }
 
     static Rectangle2D healthBox(Rectangle p) {
@@ -91,7 +93,7 @@ final class RoverDriveElements {
 
     static List<RoverOsdElement> all() {
         return List.of(
-                element(LIGHTS, "Rover: lights", "Diff lock (front / rear / both), gear L / H, the lamp.", lightsBox(REF), RoverDriveElements::lightsBox,
+                element(LIGHTS, "Rover: lights", "Diff lock (front / rear / both) and the lamp.", lightsBox(REF), RoverDriveElements::lightsBox,
                         (g, p, c) -> RoverDriveOsd.paintLights(g, p, c.preview() ? sample() : state(c),
                                 c.driving() != null && (c.driving().drive().sets().pending(RoverWire.FRONT_DIFF)
                                         || c.driving().drive().sets().pending(RoverWire.REAR_DIFF)), System.currentTimeMillis()), true),
@@ -102,10 +104,11 @@ final class RoverDriveElements {
                             DriveInput.Hold h = c.preview() ? new DriveInput.Hold("UNLOCK", 0.6f) : c.driving() == null ? null : c.driving().drive().hold();
                             RoverDriveOsd.paintHold(g, p, h);
                         }, false),
-                element(WORDS, "Rover: words", "Who drives, limits, DRIVE BACK, THROTTLE BLOCKED, warnings, refusals. Always on.",
+                element(WORDS, "Rover: words", "THROTTLE BLOCKED, the throttle limit for 3 s after a change, DRIVE BACK, keys or "
+                                + "radio driving, warnings, refusals. Always on.",
                         wordsBox(REF), RoverDriveElements::wordsBox, (g, p, c) -> {
-                            List<RoverDriveOsd.Line> l = c.preview() ? List.of(new RoverDriveOsd.Line("PAD", Theme.TEXT),
-                                    new RoverDriveOsd.Line("THROTTLE 40 %", Theme.TEXT), new RoverDriveOsd.Line("NO GPS", Theme.WARN),
+                            List<RoverDriveOsd.Line> l = c.preview() ? List.of(new RoverDriveOsd.Line("THROTTLE 40 %", Theme.TEXT),
+                                    new RoverDriveOsd.Line("NO GPS", Theme.WARN),
                                     new RoverDriveOsd.Line("ARM refused: centre steering", Theme.BAD))
                                     : c.driving() == null ? List.of() : WORDS_STATE.lines(c.driving(), state(c), c.driving().drive().now());
                             RoverDriveOsd.paintText(g, p, l);
@@ -113,10 +116,12 @@ final class RoverDriveElements {
                 element(LINK_LOSS, "Rover: link lost", "What the rover does without its link, and its countdown. Always on.",
                         linkLossBox(REF), RoverDriveElements::linkLossBox,
                         (g, p, c) -> RoverOsd.paintBanner(g, p, c.preview() ? sampleLinkLoss() : c.state()), false),
-                element(MENU, "Rover: pad menu", "The pad menu (D-pad left; keys: M). Always on.", menuBox(REF), RoverDriveElements::menuBox,
-                        (g, p, c) -> {
-                            PadMenu.View v = c.preview() ? SAMPLE_MENU : c.driving() == null ? null : c.driving().menu().view();
-                            RoverOsd.paintMenu(g, p, v);
+                element(ARM_HINT, "Rover: not armed", "The throttle asked of a rover that is not armed: hold Menu to arm "
+                                + "(to unlock when LOCKED). Always on.", armHintBox(REF), RoverDriveElements::armHintBox, (g, p, c) -> {
+                            DriveInput.ArmHint h = c.preview() ? DriveInput.ArmHint.NOT_ARMED
+                                    : c.driving() == null ? null : c.driving().drive().armHint(c.driving().drive().now());
+                            String who = c.preview() || c.driving() == null ? "Pad" : c.driving().drive().armHintSource();
+                            RoverDriveOsd.paintArmHint(g, armHintBox(p), h, who);
                         }, false),
                 element(HEALTH, "Rover: health", "The Pi, the mobile network, the video; faults in the warning colour. Always on.",
                         healthBox(REF), RoverDriveElements::healthBox,
@@ -226,8 +231,4 @@ final class RoverDriveElements {
         s.extras.put(RoverParkWire.EXTRA_HEALTH, new RoverParkWire.Health(0, 9000, 10, 900, 100).encode());
         return s;
     }
-
-    static final PadMenu.View SAMPLE_MENU = new PadMenu.View(true, List.of(
-            new PadMenu.Line("DRIVING", "THROTTLE LIMIT", "40 %", true), new PadMenu.Line("DRIVING", "HAND LIMIT", "10 km/h", true),
-            new PadMenu.Line("SWITCHES", "LIGHTS", "ON", true)), 0);
 }

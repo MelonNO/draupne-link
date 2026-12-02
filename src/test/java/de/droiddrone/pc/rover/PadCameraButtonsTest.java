@@ -1,6 +1,5 @@
 package de.droiddrone.pc.rover;
 
-import de.droiddrone.pc.rover.cam.RoverCamPad;
 import de.droiddrone.rover.RoverCamWire;
 import de.droiddrone.rover.RoverWire;
 import org.junit.jupiter.api.Test;
@@ -11,8 +10,10 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * The pad's camera buttons wired through the driving (builder L's RoverCamPad): D-pad RIGHT a PHOTO, D-pad DOWN LOOK
- * BACK, one press each, only while the pad drives; the camera row shares the same control; no button does two things.
+ * Round 4: the pad's buttons by the pilot's one table (PadButtons) - D-pad left / right the throttle limit, D-pad up
+ * the camera forward, D-pad down back, left-stick click MANUAL / SPEED, Y PHOTO, right-stick click REC, A / X / B the
+ * lights and diffs; one press each, only while the pad drives; the camera row shares the same control; no button does
+ * two things.
  */
 class PadCameraButtonsTest {
     final DriveInputTest.FakePort port = new DriveInputTest.FakePort();
@@ -27,23 +28,32 @@ class PadCameraButtonsTest {
         return driving.poll(null, null);
     }
 
-    long photos() {
-        return port.sets.stream().filter(x -> x.item == RoverCamWire.SET_PHOTO).count();
+    long sets(int item) {
+        return port.sets.stream().filter(x -> x.item == item).count();
     }
 
     long lookBacks() {
         return port.aims.stream().map(p -> RoverWire.Aim.decode(p, 0, p.length)).filter(a -> a.lookBack).count();
     }
 
+    long lookForwards() {
+        return port.aims.stream().map(p -> RoverWire.Aim.decode(p, 0, p.length)).filter(a -> a.lookForward).count();
+    }
+
     @Test
-    void dpadRightPhotoDpadDownLookBackOncePerPress() {
+    void yPhotoDpadDownLookBackDpadUpLookForwardRightClickRecOncePerPress() {
         poll(PadState.rest());
-        for (int i = 0; i < 50; i++) poll(PadState.rest().press(PadState.DPAD_RIGHT, true)); // held
-        assertEquals(1, photos(), "one PHOTO per press");
+        for (int i = 0; i < 50; i++) poll(PadState.rest().press(PadState.Y, true)); // held
+        assertEquals(1, sets(RoverCamWire.SET_PHOTO), "one PHOTO per press");
         poll(PadState.rest());
         for (int i = 0; i < 50; i++) poll(PadState.rest().press(PadState.DPAD_DOWN, true));
         assertEquals(1, lookBacks(), "one LOOK BACK per press");
-        assertNotNull(driving.cam());
+        poll(PadState.rest());
+        for (int i = 0; i < 50; i++) poll(PadState.rest().press(PadState.DPAD_UP, true));
+        assertEquals(1, lookForwards(), "one LOOK FORWARD per press");
+        poll(PadState.rest());
+        for (int i = 0; i < 50; i++) poll(PadState.rest().press(PadState.RIGHT_THUMB, true));
+        assertTrue(driving.cam().pending(RoverCamWire.SET_RECORD), "REC asked (queued behind the PHOTO: one ROVER_SET at a time)");
         assertSame(driving.cam(), driving.cam(), "one control per connection, for the camera row too");
     }
 
@@ -51,41 +61,40 @@ class PadCameraButtonsTest {
     void notWhileTheKeysDrive() {
         pads.there = false;
         driving.keys().on(true, now);
-        poll(PadState.rest().press(PadState.DPAD_RIGHT, true));
+        poll(PadState.rest().press(PadState.Y, true));
         poll(PadState.rest());
-        assertEquals(0, photos());
+        assertEquals(0, sets(RoverCamWire.SET_PHOTO));
         assertEquals(RoverDriving.Use.KEYS, driving.using());
     }
 
-    /** Which of the pad's acts a button alone does (the driving's and the camera's). */
+    /** Which of the pad's acts a button alone does (PadMapper's reading: the table, Menu, View, zoom). */
     static List<String> acts(int button) {
         PadMapper m = new PadMapper();
         m.next(PadState.rest(), 0);
         PadReading r = m.next(PadState.rest().press(button, true), 4);
         List<String> a = new ArrayList<>();
-        if (r.lookForward()) a.add("look forward");
-        if (r.lights()) a.add("lights");
-        if (r.rearDiff()) a.add("rear diff");
-        if (r.frontDiff()) a.add("front diff");
-        if (r.gear()) a.add("gear");
+        for (PadButtons.Act x : r.acts()) a.add(x.words);
         if (r.menuPressed()) a.add("menu");
         if (r.viewPressed()) a.add("view");
-        if (r.speedToggle()) a.add("speed");
         if (r.zoomRate() != 0) a.add("zoom");
-        RoverCamPad cam = new RoverCamPad();
-        cam.next(PadState.rest());
-        RoverCamPad.Presses p = cam.next(PadState.rest().press(button, true));
-        if (p.photo()) a.add("photo");
-        if (p.lookBack()) a.add("look back");
         return a;
     }
 
     @Test
-    void noButtonDoesTwoThings() {
+    void noButtonDoesTwoThingsAndTheTableIsThePilots() {
         for (int b = 0; b < PadState.BUTTONS; b++) assertTrue(acts(b).size() <= 1, "button " + b + ": " + acts(b));
-        assertEquals(List.of("speed"), acts(PadState.DPAD_UP));
-        assertEquals(List.of("photo"), acts(PadState.DPAD_RIGHT));
-        assertEquals(List.of("look back"), acts(PadState.DPAD_DOWN));
-        assertEquals(List.of("look forward"), acts(PadState.RIGHT_THUMB));
+        assertEquals(List.of("throttle limit down"), acts(PadState.DPAD_LEFT));
+        assertEquals(List.of("throttle limit up"), acts(PadState.DPAD_RIGHT));
+        assertEquals(List.of("camera forward"), acts(PadState.DPAD_UP));
+        assertEquals(List.of("camera back"), acts(PadState.DPAD_DOWN));
+        assertEquals(List.of("MANUAL / SPEED"), acts(PadState.LEFT_THUMB));
+        assertEquals(List.of("photo"), acts(PadState.Y));
+        assertEquals(List.of("REC on / off"), acts(PadState.RIGHT_THUMB));
+        assertEquals(List.of("lights"), acts(PadState.A));
+        assertEquals(List.of("front diff"), acts(PadState.X));
+        assertEquals(List.of("rear diff"), acts(PadState.B));
+        assertEquals(List.of("menu"), acts(PadState.MENU));
+        assertEquals(List.of("view"), acts(PadState.VIEW));
+        assertEquals(List.of(), acts(PadState.GUIDE));
     }
 }

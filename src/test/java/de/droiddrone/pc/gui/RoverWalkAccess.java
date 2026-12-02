@@ -66,12 +66,10 @@ public final class RoverWalkAccess {
         return b.toString();
     }
 
-    /** Round 3: a switched output's word as the pad menu shows it (OPEN, LOCKED, BETWEEN, ?; " ..." while asked). */
+    /** A switched output's word (OPEN, LOCKED, BETWEEN, ?; " ..." while asked) - round 4: DriveInput's, no pad menu. */
     public static String aux(Window main, int item) {
         RoverDriving d = driving(main);
-        if (d == null) return "-";
-        String label = de.droiddrone.pc.rover.DriveMenuItemsAccess.auxLabel(item);
-        return d.menu().items().stream().filter(i -> i.label().equals(label)).findFirst().map(i -> i.value()).orElse("-");
+        return d == null ? "-" : d.drive().auxWord(item);
     }
 
     /** The rover's newest state as this PC has it (null: none, or no rover connected). Any thread. */

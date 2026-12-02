@@ -20,10 +20,10 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class RoverDriveElementsTest {
     static final List<String> KEYS = List.of(RoverDriveElements.LIGHTS, RoverDriveElements.LOCK, RoverDriveElements.WORDS,
-            RoverDriveElements.LINK_LOSS, RoverDriveElements.MENU, RoverDriveElements.HEALTH, RoverDriveElements.PARKED,
+            RoverDriveElements.LINK_LOSS, RoverDriveElements.ARM_HINT, RoverDriveElements.HEALTH, RoverDriveElements.PARKED,
             RoverDriveElements.APPROVAL, RoverDriveElements.AUTO_STATUS);
     static final List<String> ALWAYS_ON = List.of(RoverDriveElements.LOCK, RoverDriveElements.WORDS, RoverDriveElements.LINK_LOSS,
-            RoverDriveElements.MENU, RoverDriveElements.HEALTH, RoverDriveElements.APPROVAL, RoverDriveElements.AUTO_STATUS);
+            RoverDriveElements.ARM_HINT, RoverDriveElements.HEALTH, RoverDriveElements.APPROVAL, RoverDriveElements.AUTO_STATUS);
 
     static RoverOsdItems.Item item(String key) {
         RoverOsdItems.Item i = RoverOsdItems.find(key);
@@ -38,7 +38,7 @@ class RoverDriveElementsTest {
             assertEquals(RoverDriveElements.lightsBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.LIGHTS));
             assertEquals(RoverDriveElements.lockBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.LOCK));
             assertEquals(RoverDriveElements.wordsBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.WORDS));
-            assertEquals(RoverDriveElements.menuBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.MENU));
+            assertEquals(RoverDriveElements.armHintBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.ARM_HINT));
             assertEquals(RoverDriveElements.approvalBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.APPROVAL));
         }
     }
@@ -106,7 +106,7 @@ class RoverDriveElementsTest {
                 .with(item(RoverDriveElements.LOCK), new OsdLayout.Placement(true, 0.05, 0.62))
                 .with(item(RoverDriveElements.LIGHTS), new OsdLayout.Placement(true, 0.5, 0.05))
                 .with(item(RoverDriveElements.WORDS), new OsdLayout.Placement(true, 0.03, 0.05))
-                .with(item(RoverDriveElements.MENU), new OsdLayout.Placement(true, 0.97, 0.2))
+                .with(item(RoverDriveElements.ARM_HINT), new OsdLayout.Placement(true, 0.97, 0.2))
                 .with(item(RoverDriveElements.LINK_LOSS), new OsdLayout.Placement(true, 0.5, 0.86));
         for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
             BufferedImage img = RoverMenuShots.picture(size[0], size[1], true);

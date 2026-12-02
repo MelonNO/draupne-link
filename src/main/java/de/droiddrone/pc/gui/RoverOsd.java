@@ -148,68 +148,6 @@ final class RoverOsd extends JComponent {
         // round 3: the pad menu is a movable OSD element now (RoverDriveElements.MENU)
     }
 
-    /**
-     * The pad menu (D-pad left) on the picture's left third, out of its centre: headings, lines, values; the selected line
-     * marked, a disabled one grey. Scales with the picture. @return true if drawn
-     */
-    static boolean paintMenu(Graphics2D g, java.awt.Rectangle picture, de.droiddrone.pc.rover.PadMenu.View v) {
-        if (v == null || !v.open() || picture == null || picture.width <= 0) return false;
-        Graphics2D r = Theme.smooth((Graphics2D) g.create());
-        try {
-            float size = Math.max(11f, Math.min(22f, picture.height / 40f));
-            java.awt.Font plain = Theme.font(java.awt.Font.PLAIN, size), head = Theme.headingFont(size * 0.85f);
-            r.setFont(plain);
-            FontMetrics fm = r.getFontMetrics();
-            int lineH = Math.round(fm.getHeight() * 1.25f), pad = Math.round(size * 0.7f);
-            int labelW = 0, valueW = fm.stringWidth("00000000"), rows = 1;
-            String sec = null;
-            for (de.droiddrone.pc.rover.PadMenu.Line l : v.lines()) {
-                labelW = Math.max(labelW, fm.stringWidth(l.label()));
-                valueW = Math.max(valueW, fm.stringWidth(l.value()));
-                if (!l.section().equals(sec)) {
-                    rows++;
-                    sec = l.section();
-                }
-                rows++;
-            }
-            int w = Math.min(picture.width / 3, pad * 3 + labelW + valueW), h = rows * lineH + pad * 2;
-            int x = picture.x + Math.round(picture.width * 0.03f), y = picture.y + Math.round(picture.height * 0.145f); // under L's REC
-            r.setColor(new Color(0, 0, 0, 200));
-            r.fillRoundRect(x, y, w, h, 10, 10);
-            r.setColor(Theme.LINE);
-            r.drawRoundRect(x, y, w, h, 10, 10);
-            r.setClip(x, y, w, h);
-            int ty = y + pad + fm.getAscent();
-            r.setFont(head);
-            r.setColor(Theme.TEXT);
-            r.drawString("MENU", x + pad, ty);
-            ty += lineH;
-            sec = null;
-            for (int i = 0; i < v.lines().size(); i++) {
-                de.droiddrone.pc.rover.PadMenu.Line l = v.lines().get(i);
-                if (!l.section().equals(sec)) {
-                    sec = l.section();
-                    r.setFont(head);
-                    r.setColor(Theme.ACCENT);
-                    r.drawString(sec, x + pad, ty);
-                    ty += lineH;
-                }
-                r.setFont(plain);
-                if (i == v.selected()) {
-                    r.setColor(new Color(Theme.WARN.getRed(), Theme.WARN.getGreen(), Theme.WARN.getBlue(), 70));
-                    r.fillRect(x + 2, ty - fm.getAscent() - 2, w - 4, lineH - 2);
-                }
-                r.setColor(!l.enabled() ? Theme.MUTED : i == v.selected() ? Theme.WARN : Theme.TEXT);
-                r.drawString(l.label(), x + pad, ty);
-                r.drawString(l.value(), x + w - pad - fm.stringWidth(l.value()), ty);
-                ty += lineH;
-            }
-        } finally {
-            r.dispose();
-        }
-        return true;
-    }
-
     /** Colour of a mark: on lit, between yellow, off dim, unknown muted. */
     static Color markColor(int pos) {
         return switch (pos) {

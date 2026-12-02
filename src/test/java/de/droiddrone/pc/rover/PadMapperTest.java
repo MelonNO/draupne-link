@@ -107,8 +107,8 @@ class PadMapperTest {
         assertTrue(m.next(a, 30).lights());
         assertTrue(m.next(PadState.rest().press(X, true), 40).frontDiff());
         assertTrue(m.next(PadState.rest().press(B, true), 50).rearDiff());
-        assertTrue(m.next(PadState.rest().press(Y, true), 60).gear());
-        assertTrue(m.next(PadState.rest().press(RIGHT_THUMB, true), 70).lookForward());
+        assertTrue(m.next(PadState.rest().press(Y, true), 60).pressed(PadButtons.Act.PHOTO), "round 4: Y is PHOTO");
+        assertTrue(m.next(PadState.rest().press(DPAD_UP, true), 70).lookForward(), "round 4: D-pad up looks forward");
     }
 
     @Test

@@ -16,7 +16,9 @@ import java.util.function.Consumer;
  * the moment the key is let go; both held: the centre.</li>
  * <li>A left, D right: the steering, over {@link #STEER_RAMP_MS}; let go: straight at once.</li>
  * <li>Arrows aim the camera, Page Up / Page Down zoom in / out, Home looks forward.</li>
- * <li>Space: STOP at once; held 2 s: disarm (the pad's View). Enter held 1 s: ARM, then GO (the pad's Menu).</li>
+ * <li>Round 4 (the pilot: no STOP, no GO): Enter held 1 s arms / disarms (the pad's Menu; a locked rover: unlocks).
+ * Space cancels a self-driving action (and nothing else). Backspace is the pad's View: held 2 s on a disarmed rover
+ * LOCK, a tap cancels a self-driving action too.</li>
  * </ul>
  * In doubt - the window loses the focus, a key comes with Ctrl, Alt or the Windows key (its release may come as another
  * key), the typing goes to a text field, KEYS switched off - every key is let go at once ({@link #clear}): neutral.
@@ -214,11 +216,11 @@ public final class KeyDrive {
     }
 
     /**
-     * Round 3 (G): KEYS is on but a pad or a radio drives - Space (or Backspace, View) still is STOP: whether one was
-     * pressed since the last look. The other presses of that time are dropped, so none acts later when the keys drive
+     * KEYS is on but a pad or a radio drives - Space (or Backspace, View) still cancels a self-driving action: whether one
+     * was pressed since the last look. The other presses of that time are dropped, so none acts later when the keys drive
      * (one reader: the joystick thread, as reading).
      */
-    public boolean takeStop() {
+    public boolean takeCancel() {
         int e = enters.get(), sp = spaces.get(), h = homes.get();
         boolean stop = sp != lastSpaces;
         lastEnters = e;
@@ -240,15 +242,16 @@ public final class KeyDrive {
         int pitch = (held(KeyEvent.VK_UP) ? AIM_RATE : 0) - (held(KeyEvent.VK_DOWN) ? AIM_RATE : 0);
         boolean in = held(KeyEvent.VK_PAGE_UP), out = held(KeyEvent.VK_PAGE_DOWN);
         int zoom = in == out ? 0 : in ? 100 : -100;
-        boolean enter = held(KeyEvent.VK_ENTER), space = held(KeyEvent.VK_SPACE) || held(KeyEvent.VK_BACK_SPACE); // round 3: Backspace = View
+        // round 4: Backspace = View (held: LOCK); Space only its tap (the self-driving's cancel), never a hold
+        boolean enter = held(KeyEvent.VK_ENTER), view = held(KeyEvent.VK_BACK_SPACE);
         int e = enters.get(), sp = spaces.get(), h = homes.get();
         boolean enterPressed = e != lastEnters, spacePressed = sp != lastSpaces, homePressed = h != lastHomes;
         lastEnters = e;
         lastSpaces = sp;
         lastHomes = h;
-        return new PadReading(us(steer), us(throttle), !w && !s, yaw, pitch, zoom, homePressed, false, false, false, false,
-                enterPressed, enter, heldMs(KeyEvent.VK_ENTER, now), spacePressed, space,
-                Math.max(heldMs(KeyEvent.VK_SPACE, now), heldMs(KeyEvent.VK_BACK_SPACE, now)), true, false);
+        return new PadReading(us(steer), us(throttle), !w && !s, yaw, pitch, zoom,
+                homePressed ? java.util.Set.of(PadButtons.Act.CAM_FORWARD) : java.util.Set.of(),
+                enterPressed, enter, heldMs(KeyEvent.VK_ENTER, now), spacePressed, view, heldMs(KeyEvent.VK_BACK_SPACE, now), true);
     }
 
     private static int us(double v) {

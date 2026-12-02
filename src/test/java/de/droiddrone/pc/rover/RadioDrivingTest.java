@@ -90,7 +90,8 @@ class RadioDrivingTest {
         assertEquals(2000, o.frame()[4]);
         says(DriveModeTest.state(true, false, true)); // the rover says ARMED
         poll();
-        assertEquals(1, port.gos, "GO by itself: MANUAL (the switch says MANUAL)");
+        assertEquals(java.util.List.of(RoverRules.MODE_MANUAL), port.asked, "round 4: the switch's mode asked (MANUAL), no GO");
+        assertEquals(0, port.gos);
         port.mode = RoverRules.MODE_MANUAL;
         pollFor(100);
         radio = with(radio, 4, -1f); // ARM off: DISARM
@@ -139,30 +140,31 @@ class RadioDrivingTest {
         radio = with(radio, 4, 1f);
         poll();
         says(DriveModeTest.state(true, false, true));
-        poll(); // GO (MANUAL)
+        poll(); // MANUAL asked (round 4: no GO)
         port.mode = RoverRules.MODE_MANUAL;
         pollFor(1200);
         radio = button(radio, 3, true); // SPEED
         poll();
-        assertEquals(java.util.List.of(RoverRules.MODE_ACRO), port.asked);
+        assertEquals(java.util.List.of(RoverRules.MODE_MANUAL, RoverRules.MODE_ACRO), port.asked);
         port.mode = RoverRules.MODE_ACRO;
         pollFor(100);
         radio = with(button(radio, 3, false), 2, 0.4f); // MANUAL with the throttle on: refused
         poll();
-        assertEquals(1, port.asked.size());
+        assertEquals(2, port.asked.size());
         assertEquals("MANUAL: centre sticks", driving.drive().modeRefusal(now));
-        // a STOP from the screen, then the switch is the radio's GO
+        // the map's STOP (HOLD), then the switch asks its mode from HOLD (round 4: no GO, just the mode)
         radio = with(radio, 2, 0f);
-        driving.drive().stop("Screen");
+        driving.drive().stop("Map");
         port.mode = RoverRules.MODE_HOLD;
         pollFor(1200);
         radio = button(radio, 3, true);
         poll();
-        assertEquals(java.util.List.of(RoverRules.MODE_ACRO, RoverRules.MODE_ACRO), port.asked, "from HOLD: SPEED asked");
+        assertEquals(java.util.List.of(RoverRules.MODE_MANUAL, RoverRules.MODE_ACRO, RoverRules.MODE_ACRO), port.asked, "from HOLD: SPEED asked");
         radio = button(radio, 3, false);
         int gos = port.gos;
         poll();
-        assertEquals(gos + 1, port.gos, "from HOLD into MANUAL: GO itself");
+        assertEquals(RoverRules.MODE_MANUAL, port.asked.get(port.asked.size() - 1), "from HOLD into MANUAL: MANUAL asked");
+        assertEquals(gos, port.gos, "no GO");
     }
 
     @Test

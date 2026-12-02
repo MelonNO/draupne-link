@@ -191,29 +191,6 @@ class DriveInputTest {
     }
 
     @Test
-    void viewIsStopAtOnceAndHeldTwoSecondsDisarms() {
-        drive.onRoverState(state(false, false));
-        hold(PadState.rest().press(MENU, true), 1000);
-        assertTrue(drive.armOn());
-        drive.onRoverState(state(true, false));
-        hold(PadState.rest(), 20);
-        PadState view = PadState.rest().press(VIEW, true);
-        short[] f = tick(view);
-        assertEquals(1, port.stops, "STOP on the press");
-        assertEquals(2000, f[4]);
-        f = hold(view, 1990);
-        assertEquals(2000, f[4], "not disarmed before two seconds");
-        assertEquals(1, port.stops, "STOP once per press");
-        now += 10;
-        f = tick(view);
-        assertEquals(1000, f[4], "held two seconds: ARM low");
-        assertFalse(drive.armOn());
-        hold(PadState.rest(), 20);
-        tick(view);
-        assertEquals(2, port.stops);
-    }
-
-    @Test
     void armNotTakenByTheRoverGoesLowAgain() {
         drive.onRoverState(state(false, false));
         hold(PadState.rest().press(MENU, true), 1000);
@@ -239,7 +216,6 @@ class DriveInputTest {
         s.aux[RoverWire.LIGHTS] = RoverWire.POS_ON;
         s.aux[RoverWire.FRONT_DIFF] = RoverWire.POS_OFF;
         s.aux[RoverWire.REAR_DIFF] = RoverWire.POS_BETWEEN;
-        s.aux[RoverWire.GEAR] = RoverWire.POS_UNKNOWN;
         drive.onRoverState(s);
         port.sets.clear();
         tick(PadState.rest().press(A, true));
@@ -249,7 +225,6 @@ class DriveInputTest {
         RoverWire.State answered = state(false, false);
         answered.aux[RoverWire.LIGHTS] = RoverWire.POS_OFF;
         answered.aux[RoverWire.REAR_DIFF] = RoverWire.POS_BETWEEN;
-        answered.aux[RoverWire.GEAR] = RoverWire.POS_UNKNOWN;
         answered.lastSetSeq = port.sets.get(0).seq;
         answered.lastSetResult = RoverWire.RESULT_DONE;
         drive.onRoverState(answered);
@@ -267,8 +242,8 @@ class DriveInputTest {
         drive.onRoverState(answered);
         int before = port.sets.size();
         tick(PadState.rest().press(Y, true));
-        assertEquals(before, port.sets.size(), "gear position unknown: nothing asked");
-        assertEquals("Gear: position unknown", drive.note(now));
+        assertEquals(before, port.sets.size(), "round 4: Y is PHOTO (the camera's) - no output asked, no gear");
+        assertFalse(drive.toggle(RoverWire.GEAR), "the gear's output is no more");
     }
 
     /**
@@ -372,8 +347,8 @@ class DriveInputTest {
         assertEquals(100, port.lastAim().zoomRate);
         hold(PadState.rest(), 100);
         int n = port.aims.size();
-        tick(PadState.rest().press(RIGHT_THUMB, true));
-        hold(PadState.rest().press(RIGHT_THUMB, true), 100);
+        tick(PadState.rest().press(DPAD_UP, true)); // round 4: D-pad up looks forward
+        hold(PadState.rest().press(DPAD_UP, true), 100);
         assertEquals(n + 1, port.aims.size(), "one LOOK FORWARD per click");
         assertTrue(port.lastAim().lookForward);
         drive.lookForward(); // the screen's button, the pad still in use
@@ -411,123 +386,38 @@ class DriveInputTest {
     // ------------------------------------------------------------------ round 2: GO, DISARM
 
     /** ARM by the pad: Menu held a second, let go; the rover says ARMED in HOLD - then GO, once. */
+    /** Round 4: no STOP, no DISARM from View - Menu held 1 s disarms (whatever the sticks do). */
     @Test
-    void oneHoldArmsAndThenGoesOnce() {
+    void viewNeitherStopsNorDisarmsMenuHeldDisarms() {
         drive.onRoverState(state(false, false));
-        hold(PadState.rest().press(MENU, true), 1100);
+        hold(PadState.rest().press(MENU, true), 1000);
         assertTrue(drive.armOn());
-        assertEquals(0, port.gos, "no GO while Menu is still held");
-        hold(PadState.rest(), 100);
-        assertEquals(0, port.gos, "no GO before the rover says ARMED");
         drive.onRoverState(state(true, false));
-        hold(PadState.rest(), 100);
-        assertEquals(1, port.gos, "ARMED, Menu let go, sticks at rest, in HOLD: GO");
+        hold(PadState.rest(), 20);
         port.mode = RoverRules.MODE_MANUAL;
-        for (int i = 0; i < 10; i++) {
-            drive.onRoverState(state(true, false));
-            hold(PadState.rest(), 300);
-        }
-        assertEquals(1, port.gos, "GO never again by itself");
-        assertNotEquals("GO refused", drive.note(now));
-    }
-
-    @Test
-    void goNeverWithATriggerPressedOrTheSteeringOff() {
-        drive.onRoverState(state(false, false));
-        hold(PadState.rest().press(MENU, true), 1000);
-        drive.onRoverState(state(true, false));
-        hold(PadState.rest().with(RIGHT_TRIGGER, 0f), 200); // let go of Menu with a trigger pressed
-        assertEquals(0, port.gos);
-        assertEquals("No GO: centre sticks", drive.note(now));
-        hold(PadState.rest(), 500);
-        assertEquals(0, port.gos, "the automatic GO is over: Menu again for GO");
-        // Menu held for GO, the steering off centre: refused for the whole press
-        drive.onRoverState(state(true, false));
-        hold(PadState.rest().press(MENU, true).with(LEFT_X, 0.6f), 1500);
-        assertEquals(0, port.gos);
-        assertEquals("No GO: centre sticks", drive.note(now));
+        short[] f = hold(PadState.rest().press(VIEW, true), 2500);
+        assertEquals(0, port.stops, "no STOP");
+        assertEquals(2000, f[4], "no DISARM from View");
         hold(PadState.rest(), 20);
         drive.onRoverState(state(true, false));
-        hold(PadState.rest().press(MENU, true).with(LEFT_TRIGGER, 1f), 1500);
-        assertEquals(0, port.gos, "nor with the reverse trigger");
-        hold(PadState.rest(), 20);
-        drive.onRoverState(state(true, false));
-        hold(PadState.rest().press(MENU, true), 1000);
-        assertEquals(1, port.gos, "at rest a full second: GO");
+        f = hold(PadState.rest().with(RIGHT_TRIGGER, 0.6f).press(MENU, true), 990);
+        assertEquals(2000, f[4], "not before the full second");
+        now += 10;
+        f = tick(PadState.rest().with(RIGHT_TRIGGER, 0.6f).press(MENU, true));
+        assertEquals(1000, f[4], "Menu held 1 s: ARM low, the trigger pressed or not");
+        assertFalse(drive.armOn());
+        assertEquals(1, port.disarms());
     }
 
     @Test
-    void afterAStopMenuIsGoAgain() {
-        drive.onRoverState(state(false, false));
-        hold(PadState.rest().press(MENU, true), 1000);
-        drive.onRoverState(state(true, false));
-        hold(PadState.rest(), 100);
-        assertEquals(1, port.gos);
-        port.mode = RoverRules.MODE_MANUAL;
-        hold(PadState.rest().press(VIEW, true), 100); // STOP
-        assertEquals(1, port.stops);
-        port.mode = RoverRules.MODE_HOLD;
-        hold(PadState.rest(), 20);
-        drive.onRoverState(state(true, false));
-        hold(PadState.rest().press(MENU, true), 999);
-        assertEquals(1, port.gos, "not before the full second");
-        now += 1;
-        tick(PadState.rest().press(MENU, true));
-        assertEquals(2, port.gos);
-        assertTrue(drive.armOn(), "GO leaves ARM as it is");
-        hold(PadState.rest().press(MENU, true), 2000);
-        assertEquals(2, port.gos, "one GO per press");
-    }
-
-    @Test
-    void aStopRightAfterArmEndsTheGoToCome() {
-        drive.onRoverState(state(false, false));
-        hold(PadState.rest().press(MENU, true), 1000);
-        tick(PadState.rest().press(VIEW, true));
-        drive.onRoverState(state(true, false));
-        hold(PadState.rest(), 500);
-        assertEquals(0, port.gos, "STOP pressed: no GO by itself after it");
-    }
-
-    @Test
-    void goRefusedWhenTheModeStaysHold() {
-        drive.onRoverState(state(false, false));
-        hold(PadState.rest().press(MENU, true), 1000);
-        drive.onRoverState(state(true, false));
-        hold(PadState.rest(), 20);
-        assertEquals(1, port.gos);
-        hold(PadState.rest(), 1900);
-        assertNotEquals("GO refused", drive.note(now));
-        drive.onRoverState(state(true, false));
-        hold(PadState.rest(), 200);
-        assertEquals("GO refused", drive.note(now));
-        assertEquals(1, port.gos, "refused: not sent again");
-    }
-
-    @Test
-    void noGoWithTheModeUnknownOrAlreadyDriving() {
-        port.mode = -1;
-        drive.onRoverState(state(false, false));
-        hold(PadState.rest().press(MENU, true), 1000);
-        drive.onRoverState(state(true, false));
-        hold(PadState.rest(), 100);
-        assertEquals(0, port.gos);
-        assertEquals("No GO: mode unknown", drive.note(now));
-        port.mode = RoverRules.MODE_MANUAL;
-        assertFalse(drive.goOffered());
-        assertFalse(drive.go());
-        assertEquals("No GO: already driving", drive.note(now));
-    }
-
-    @Test
-    void viewHeldDisarmsBySetAlsoWhenOurArmIsOff() {
+    void menuHeldDisarmsBySetAlsoWhenOurArmIsOff() {
         drive.onRoverState(state(true, false)); // armed by someone else (a take-over, a restart): our ARM is off
         assertFalse(drive.armOn());
         port.sets.clear();
-        hold(PadState.rest().press(VIEW, true), 2000);
+        hold(PadState.rest().press(MENU, true), 1000);
         assertEquals(1, port.disarms(), "SET_DISARM goes: the ARM channel has no edge to give");
         RoverWire.Set d = port.sets.get(port.sets.size() - 1);
-        hold(PadState.rest().press(VIEW, true), 400);
+        hold(PadState.rest(), 2400);
         assertTrue(port.disarms() >= 2, "repeated until answered");
         RoverWire.State answered = state(false, false);
         answered.lastSetSeq = d.seq;
@@ -539,44 +429,69 @@ class DriveInputTest {
     }
 
     @Test
-    void disarmGoesAheadOfAnythingAsked() {
-        RoverWire.State s = state(true, false);
-        drive.onRoverState(s);
-        drive.toggle(RoverWire.LIGHTS);
-        drive.toggle(RoverWire.GEAR);
-        port.sets.clear();
-        drive.disarm("Screen");
-        assertEquals(RoverWire.SET_DISARM, port.sets.get(0).item, "sent at once, not after the lights");
-        assertFalse(drive.armOn());
-    }
-
-    @Test
-    void theScreensGoTakesTheRadiosSticksWhenTheRadioDrives() {
-        drive.onRoverState(state(true, false));
-        assertFalse(drive.goOffered(), "no sticks known: no GO");
-        short[] radio = new short[8];
-        java.util.Arrays.fill(radio, (short) 1500);
-        drive.radioSticks(radio);
-        assertTrue(drive.goOffered());
-        radio = radio.clone();
-        radio[3] = 1000; // full reverse on a rover
-        drive.radioSticks(radio);
-        assertFalse(drive.goOffered());
-        assertFalse(drive.go());
-        assertEquals(0, port.gos);
-        radio[3] = 1500;
-        drive.radioSticks(radio);
-        assertTrue(drive.go());
-        assertEquals(1, port.gos);
-    }
-
-    @Test
-    void noArmWhileStopIsHeld() {
+    void noArmWhileViewIsHeld() {
         drive.onRoverState(state(false, false));
         short[] f = hold(PadState.rest().press(VIEW, true).press(MENU, true), 1500);
         assertEquals(1000, f[4]);
         assertFalse(drive.armOn());
-        assertEquals(1, port.stops, "the STOP goes, the ARM does not");
+        assertEquals(0, port.stops, "and no STOP (round 4)");
+        assertTrue(port.events.contains("Pad: ARM refused - View held."), port.events.toString());
+    }
+
+    /** Round 4: after the ARM the driver's mode is asked only with the sticks at rest; else the Pi's rule takes it. */
+    @Test
+    void theModeAfterTheArmOnlyWithTheSticksAtRestAndNoGoWords() {
+        drive.onRoverState(state(false, false));
+        hold(PadState.rest().press(MENU, true), 1000);
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest().with(RIGHT_TRIGGER, 0f), 200); // let go of Menu with a trigger pressed
+        assertEquals(0, port.gos, "nothing asked");
+        hold(PadState.rest(), 500);
+        assertEquals(0, port.gos, "and not later either: the rover takes the driver's mode itself once centred");
+        assertFalse(port.events.stream().anyMatch(e -> e.contains("GO")), port.events.toString());
+        String n = drive.note(now);
+        assertTrue(n == null || !n.contains("GO"), n);
+    }
+
+    @Test
+    void aHoldRightAfterArmEndsTheModeAskToCome() {
+        drive.onRoverState(state(false, false));
+        hold(PadState.rest().press(MENU, true), 1000);
+        drive.stop("Map"); // the self-driving's STOP (the map's) right after the ARM
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest(), 500);
+        assertEquals(0, port.gos, "no mode asked over it");
+    }
+
+    @Test
+    void oneHoldArmsAndThenGoesOnce() {
+        drive.onRoverState(state(false, false));
+        hold(PadState.rest().press(MENU, true), 1100);
+        assertTrue(drive.armOn());
+        assertEquals(0, port.gos, "no GO while Menu is still held");
+        hold(PadState.rest(), 100);
+        assertEquals(0, port.gos, "no GO before the rover says ARMED");
+        drive.onRoverState(state(true, false));
+        hold(PadState.rest(), 100);
+        assertEquals(1, port.gos, "ARMED, Menu let go, sticks at rest, in HOLD: MANUAL asked (the link's MANUAL)");
+        port.mode = RoverRules.MODE_MANUAL;
+        for (int i = 0; i < 10; i++) {
+            drive.onRoverState(state(true, false));
+            hold(PadState.rest(), 300);
+        }
+        assertEquals(1, port.gos, "never again by itself");
+    }
+
+    @Test
+    void disarmGoesAheadOfAnythingAsked() {
+        RoverWire.State s = state(true, false);
+        drive.onRoverState(s);
+        drive.toggle(RoverWire.LIGHTS);
+        drive.toggle(RoverWire.FRONT_DIFF);
+        port.sets.clear();
+        drive.disarm("Screen");
+        assertEquals(RoverWire.SET_DISARM, port.sets.get(0).item, "sent at once, not after the lights");
+        assertFalse(drive.armOn());
     }
 
     @Test

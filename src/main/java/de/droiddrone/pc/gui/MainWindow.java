@@ -770,12 +770,8 @@ public class MainWindow extends JFrame {
     /** Fleet PRD AP-6: LOITER / RTL / LAND / GO for an ArduPilot drone, the backup to the radio's mode switch. */
     private final ArduModeBar arduModes = new ArduModeBar(c -> {
         Connection k = connection;
-        // Rover: the bar's MAN is GO - the same rule (armed, stopped, sticks at rest) and the same "GO refused"
-        de.droiddrone.pc.rover.RoverDriving rd = this.roverDriving;
-        boolean groundBar = k != null && rd != null && k.getLink().isGroundVehicle();
-        if (groundBar && isRoverManual(c, true)) return rd.drive().go();
-        // A1 (review 2026-12-02): STP as every STOP - it ends the pad's GO still to come and is sent until HOLD is read
-        if (groundBar && isRoverHold(c, true)) return rd.drive().stop("Mode bar");
+        // rover round 4: a rover has no mode bar (no MAN, no STP) - nothing from it ever goes to a ground vehicle
+        if (k != null && k.getLink().isGroundVehicle()) return false;
         boolean sent = k != null && k.getLink().sendFcCommand(c);
         if (!sent) logLine("Mode buttons: no ArduPilot drone of this PC's own connected (drone app pc."
                 + ControlLink.FC_COMMAND_MIN_PC_BUILD + " or newer).");

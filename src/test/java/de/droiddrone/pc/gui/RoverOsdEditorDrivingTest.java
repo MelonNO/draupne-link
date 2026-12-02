@@ -22,8 +22,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Round 3 (G): the OSD editor open (SETTINGS > OSD, a window of its own that takes the focus) changes nothing for the
- * rover's pad - its stick frames keep coming, View still STOPs - and Space typed in the editor while KEYS is on is
- * STOP, whoever drives. The editor is made and painted offscreen, never shown, as the drone side's window tests do.
+ * rover's pad - its stick frames keep coming, View's tap still cancels a self-driving action (round 4: no STOP for the
+ * driver) - and Space typed in the editor while KEYS is on is that cancel too, whoever drives. The editor is made and painted offscreen, never shown, as the drone side's window tests do.
  */
 class RoverOsdEditorDrivingTest {
     long now = 60_000;
@@ -135,7 +135,7 @@ class RoverOsdEditorDrivingTest {
     }
 
     @Test
-    void thePadKeepsDrivingAndViewKeepsStoppingWithTheEditorOpen() throws Exception {
+    void thePadKeepsDrivingAndViewStillCancelsWithTheEditorOpen() throws Exception {
         roverSays();
         polls(100); // the pad at rest first: its triggers trusted
         pad = PadState.rest().with(PadState.RIGHT_TRIGGER, 0.5f).with(PadState.LEFT_X, 0.4f);
@@ -152,17 +152,23 @@ class RoverOsdEditorDrivingTest {
         }
         assertEquals(0, stops);
 
-        pad = pad.press(PadState.VIEW, true); // a tap of View, the sticks still out
+        pad = pad.press(PadState.VIEW, true); // a tap of View while the driver drives: nothing (round 4)
+        polls(60);
+        pad = pad.press(PadState.VIEW, false);
+        polls(100);
+        assertEquals(0, stops, "no STOP for the driver");
+        mode = RoverRules.MODE_GUIDED; // GO HERE: the rover drives itself
+        pad = pad.press(PadState.VIEW, true);
         List<short[]> tap = polls(60);
         pad = pad.press(PadState.VIEW, false);
         tap.addAll(polls(100));
-        assertEquals(1, stops, "View tap: STOP, with the editor open");
+        assertEquals(1, stops, "View tap: the self-driving cancelled (HOLD), with the editor open");
         assertTrue(tap.stream().allMatch(f -> f != null), "and the frames go on");
-        assertTrue(drive.note(now) != null && drive.note(now).startsWith("STOP"), "the OSD says STOP: " + drive.note(now));
+        assertTrue(drive.note(now) != null && drive.note(now).startsWith("CANCELLED"), "the OSD says so: " + drive.note(now));
     }
 
     @Test
-    void spaceInTheEditorIsStopWhileThePadDrivesWithKeysOn() throws Exception {
+    void spaceInTheEditorCancelsWhileThePadDrivesWithKeysOn() throws Exception {
         roverSays();
         polls(100);
         KeyDrive keys = driving.keys();
@@ -183,14 +189,20 @@ class RoverOsdEditorDrivingTest {
         List<short[]> f = polls(20);
         assertTrue(RoverPanel.anotherWindowsKey(keys, KeyEvent.KEY_RELEASED, KeyEvent.VK_SPACE, ' ', now));
         f.addAll(polls(100));
-        assertEquals(1, stops, "Space: STOP, though the pad drives and the editor has the focus");
+        assertEquals(0, stops, "the driver's own driving: nothing to cancel");
+        mode = RoverRules.MODE_RTL; // HOME
+        assertTrue(RoverPanel.anotherWindowsKey(keys, KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, ' ', now));
+        f.addAll(polls(20));
+        assertTrue(RoverPanel.anotherWindowsKey(keys, KeyEvent.KEY_RELEASED, KeyEvent.VK_SPACE, ' ', now));
+        f.addAll(polls(100));
+        assertEquals(1, stops, "Space: HOME cancelled, though the pad drives and the editor has the focus");
         assertTrue(f.stream().allMatch(x -> x != null && x[3] > RoverRules.NEUTRAL_US), "the pad's frames go on");
         polls(500);
         assertEquals(1, stops, "one STOP a press");
     }
 
     @Test
-    void theKeysLetGoWhenTheEditorTakesTheFocusAndSpaceStaysStop() throws Exception {
+    void theKeysLetGoWhenTheEditorTakesTheFocusAndSpaceStaysTheCancel() throws Exception {
         padThere = false;
         KeyDrive keys = driving.keys();
         keys.on(true, now);
@@ -208,10 +220,11 @@ class RoverOsdEditorDrivingTest {
         assertEquals("the window lost the focus", keys.doubt(), "the OSD says why");
         assertFalse(RoverPanel.anotherWindowsKey(keys, KeyEvent.KEY_PRESSED, KeyEvent.VK_W, 'w', now), "W in the editor drives nothing");
         assertEquals(RoverRules.NEUTRAL_US, polls(100).get(24)[3]);
+        mode = RoverRules.MODE_AUTO; // a route
         assertTrue(RoverPanel.anotherWindowsKey(keys, KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, ' ', now));
         polls(20);
         RoverPanel.anotherWindowsKey(keys, KeyEvent.KEY_RELEASED, KeyEvent.VK_SPACE, ' ', now);
         polls(100);
-        assertEquals(1, stops, "Space in the editor: STOP");
+        assertEquals(1, stops, "Space in the editor: the route cancelled");
     }
 }

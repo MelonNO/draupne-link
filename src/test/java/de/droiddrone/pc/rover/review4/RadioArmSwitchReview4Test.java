@@ -92,7 +92,8 @@ class RadioArmSwitchReview4Test {
         assertTrue(rig.driving.drive().armOn());
         rig.says(state(true));
         rig.pollFor(50);
-        assertEquals(1, rig.port.gos, "GO by itself after the radio's ARM");
+        assertEquals(java.util.List.of(RoverRules.MODE_MANUAL), rig.port.asked,
+                "round 4: the switch's mode asked after the radio's ARM (no GO)");
         rig.port.mode = RoverRules.MODE_MANUAL;
         rig.pollFor(200);
         rig.radio = null; // the radio's USB lost

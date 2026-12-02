@@ -102,9 +102,9 @@ class DriveModeTest {
         drive.tick(mapper.next(p, now));
     }
 
-    /** D-pad up pressed and let go, one poll each. */
+    /** The left-stick click (round 4: MANUAL / SPEED) pressed and let go, one poll each. */
     void dpad() {
-        tick(PadState.rest().press(DPAD_UP, true));
+        tick(PadState.rest().press(LEFT_THUMB, true));
         now += 4;
         tick(PadState.rest());
     }
@@ -128,7 +128,7 @@ class DriveModeTest {
     @Test
     void heldDownItAsksOnce() {
         for (int i = 0; i < 100; i++) {
-            tick(PadState.rest().press(DPAD_UP, true));
+            tick(PadState.rest().press(LEFT_THUMB, true));
             now += 4;
         }
         assertEquals(1, port.asked.size());
@@ -137,25 +137,27 @@ class DriveModeTest {
     @Test
     void neverWithATriggerOrTheSteeringOff() {
         tick(PadState.rest().with(RIGHT_TRIGGER, 0.2f));
-        tick(PadState.rest().with(RIGHT_TRIGGER, 0.2f).press(DPAD_UP, true));
+        tick(PadState.rest().with(RIGHT_TRIGGER, 0.2f).press(LEFT_THUMB, true));
         assertTrue(port.asked.isEmpty());
         assertEquals("SPEED: centre sticks", drive.modeRefusal(now));
         now += 4;
         tick(PadState.rest().with(LEFT_X, 0.5f));
-        tick(PadState.rest().with(LEFT_X, 0.5f).press(DPAD_UP, true));
+        tick(PadState.rest().with(LEFT_X, 0.5f).press(LEFT_THUMB, true));
         assertTrue(port.asked.isEmpty());
         now += 4;
         tick(PadState.rest().with(LEFT_X, 0.08f)); // inside the steering's dead zone: at rest
-        tick(PadState.rest().with(LEFT_X, 0.08f).press(DPAD_UP, true));
+        tick(PadState.rest().with(LEFT_X, 0.08f).press(LEFT_THUMB, true));
         assertEquals(List.of(RoverRules.MODE_ACRO), port.asked);
     }
 
     @Test
-    void onlyWhileItDrivesInManualOrSpeed() {
-        port.mode = RoverRules.MODE_HOLD;
+    void onlyWhileItDrivesInManualOrSpeedOrStandsInHold() {
+        port.mode = RoverRules.MODE_GUIDED;
         assertFalse(drive.askDriveMode(RoverRules.MODE_ACRO, "Screen"));
-        assertEquals("SPEED: GO first", drive.modeRefusal(now));
+        assertEquals("SPEED: self-driving (View cancels it)", drive.modeRefusal(now), "round 4: no GO first - a cancel");
         assertFalse(drive.driveModeOffered());
+        port.mode = RoverRules.MODE_HOLD;
+        assertTrue(drive.driveModeOffered(), "round 4: from HOLD it is simply asked (no GO)");
         port.mode = RoverRules.MODE_MANUAL;
         assertTrue(drive.driveModeOffered());
         drive.onRoverState(state(false, false, true));
@@ -279,14 +281,6 @@ class DriveModeTest {
         assertFalse(drive.askDriveMode(RoverRules.MODE_ACRO, "Screen"));
         assertEquals("SPEED: not sent - no link", drive.modeRefusal(now));
         assertEquals(-1, drive.modeAsked());
-    }
-
-    @Test
-    void goStaysManual() {
-        port.mode = RoverRules.MODE_HOLD;
-        assertTrue(drive.go());
-        assertEquals(1, port.gos);
-        assertTrue(port.asked.isEmpty(), "GO drives in MANUAL; SPEED is picked while driving");
     }
 
     @Test

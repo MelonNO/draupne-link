@@ -147,7 +147,7 @@ final class RoverPanel extends JPanel {
      * this panel's window go to the keys and nowhere else (S never saves a still, Space never presses a focused button);
      * typing in a text field is not driving (every key let go); a key with Ctrl, Alt or the Windows key lets every key go
      * (its release may come as another key). In another window of the app (the OSD editor, a settings window) only Space
-     * is the rover's: STOP (anotherWindowsKey).
+     * is the rover's: the self-driving's cancel (anotherWindowsKey).
      * @return true when the event was the rover's
      */
     boolean dispatchKey(java.awt.event.KeyEvent e) {
@@ -162,14 +162,14 @@ final class RoverPanel extends JPanel {
         watchFocus(w);
         java.awt.Component f = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
         boolean typing = f instanceof javax.swing.text.JTextComponent t && t.isEditable();
-        return handleKey(k, d.menu(), e.getID(), e.getKeyCode(), e.getModifiersEx(), e.getKeyChar(), typing, d.drive().now());
+        return keyEvent(k, e.getID(), e.getKeyCode(), e.getModifiersEx(), e.getKeyChar(), typing, d.drive().now());
     }
 
     /**
      * Round 3 (G): a key event of another window of the app while KEYS is on - the OSD editor, a settings window, a menu.
      * The driving keys were let go when this window lost the focus (focusLost) and stay that window's: W, S, A, D, the
-     * arrows, Enter, Backspace and M neither drive, arm nor open anything there. Space is the one exception: STOP, as
-     * everywhere (it never presses that window's focused button or types a space then).
+     * arrows, Enter and Backspace neither drive, arm nor lock anything there. Space is the one exception: the self-driving's
+     * cancel, as everywhere (it never presses that window's focused button or types a space then).
      * @return true when the event is the rover's (Space)
      */
     static boolean anotherWindowsKey(KeyDrive k, int id, int code, char ch, long now) {
@@ -186,39 +186,20 @@ final class RoverPanel extends JPanel {
      * @return true when the event is the rover's (nothing else gets it)
      */
     static boolean handleKey(KeyDrive k, int id, int code, int modifiersEx, char ch, boolean typing, long now) {
-        return handleKey(k, null, id, code, modifiersEx, ch, typing, now);
+        return keyEvent(k, id, code, modifiersEx, ch, typing, now);
     }
 
-    /**
-     * Round 3: with the pad menu - M opens or closes it (KEYS on), and while it is open the arrows move and turn and Enter
-     * acts in it (they neither aim the camera nor arm then).
-     */
+    /** Round 4: no pad menu any more - the same as {@link #handleKey(KeyDrive, int, int, int, char, boolean, long)}. */
     static boolean handleKey(KeyDrive k, de.droiddrone.pc.rover.PadMenu menu, int id, int code, int modifiersEx, char ch,
                              boolean typing, long now) {
-        if (menu != null && !typing && id == java.awt.event.KeyEvent.KEY_PRESSED && modifiersEx == 0) {
-            if (code == java.awt.event.KeyEvent.VK_M) {
-                menu.toggle(now);
-                return true;
-            }
-            if (menu.isOpen()) {
-                int dir = switch (code) {
-                    case java.awt.event.KeyEvent.VK_UP -> -2;
-                    case java.awt.event.KeyEvent.VK_DOWN -> 2;
-                    case java.awt.event.KeyEvent.VK_LEFT -> -1;
-                    case java.awt.event.KeyEvent.VK_RIGHT -> 1;
-                    case java.awt.event.KeyEvent.VK_ENTER -> 0;
-                    default -> 99;
-                };
-                if (dir != 99 && menu.key(dir, now)) return true;
-            }
-        }
-        if (menu != null && menu.isOpen() && (code == java.awt.event.KeyEvent.VK_M || code == java.awt.event.KeyEvent.VK_UP
-                || code == java.awt.event.KeyEvent.VK_DOWN || code == java.awt.event.KeyEvent.VK_LEFT
-                || code == java.awt.event.KeyEvent.VK_RIGHT || code == java.awt.event.KeyEvent.VK_ENTER)
-                && id != java.awt.event.KeyEvent.KEY_RELEASED) return !typing;
+        return keyEvent(k, id, code, modifiersEx, ch, typing, now);
+    }
+
+    private static boolean keyEvent(KeyDrive k, int id, int code, int modifiersEx, char ch, boolean typing, long now) {
         boolean space = code == java.awt.event.KeyEvent.VK_SPACE || id == java.awt.event.KeyEvent.KEY_TYPED && ch == ' ';
         if (space) {
-            // R4-9: Space is STOP whenever KEYS is on and this window has the focus - also in a text field, with Ctrl or Alt
+            // R4-9: Space is the self-driving's cancel (round 4: no STOP) whenever KEYS is on and this window has the focus -
+            // also in a text field, with Ctrl or Alt
             if (id == java.awt.event.KeyEvent.KEY_PRESSED) {
                 if (typing) k.clear("typing in a field");
                 k.press(java.awt.event.KeyEvent.VK_SPACE, now);

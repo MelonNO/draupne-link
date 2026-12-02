@@ -60,8 +60,9 @@ class RadioSwitchesTest {
         poll(60);
         radio = button(radio, 8, true);
         poll(60);
-        for (int item : new int[]{RoverWire.REAR_DIFF, RoverWire.GEAR, RoverWire.LIGHTS})
+        for (int item : new int[]{RoverWire.REAR_DIFF, RoverWire.LIGHTS})
             assertTrue(!asked(item).isEmpty() || driving.drive().sets().pending(item), "asked (one in flight at a time): " + item);
+        assertTrue(asked(RoverWire.GEAR).isEmpty() && !driving.drive().sets().pending(RoverWire.GEAR), "round 4: no gear");
         radio = with(radio, 5, -1f); // back to OPEN: OFF asked
         poll(2000); // the others given up meanwhile (nobody answers here)
         List<RoverWire.Set> f = asked(RoverWire.FRONT_DIFF);

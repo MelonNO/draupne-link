@@ -25,22 +25,18 @@ import java.util.List;
  * <ul>
  * <li>the diff warning light (the drive-line from above, front axle at the top, an X on a locked axle) in warning amber
  * only while a diff is locked; blinking while one moves or stands between its ends; a small grey "?" while unknown;</li>
- * <li>small lights beside it: gear (L / H), lights on; LOCKED large until unlocked;</li>
- * <li>short text on the right: who drives (PAD / KEYS / RADIO), the throttle limit, a speed limit for 5 s after it
- * changed, DRIVE BACK, the warnings (warn only), every refusal for 4 s;</li>
- * <li>the Menu / View hold ring (what it will do).</li>
+ * <li>a small light beside it: lights on (round 4: no gear any more); LOCKED large until unlocked;</li>
+ * <li>short text on the right: who drives only when it is not the pad (KEYS / RADIO), the throttle limit for 3 s after
+ * it changed (round 4), DRIVE BACK, the warnings (warn only), every refusal for 4 s;</li>
+ * <li>the Menu / View hold ring (what it will do); round 4: "NOT ARMED - hold [Menu] to arm" while the throttle is
+ * asked of a rover that is not armed.</li>
  * </ul>
  * Everything right of the picture's middle and above its lower fifth: the centre stays clear. Scales with the picture.
  */
 public final class RoverDriveOsd implements RoverUiPart {
     /** Warning amber (the diff light, the small lights' "on"). */
     static final Color AMBER = new Color(255, 176, 0);
-    static final long LIMIT_SHOWN_MS = 5000, BLINK_MS = 400;
-
-    /** The speed limits last seen, and when one changed (shown 5 s then); for one connection at a time. */
-    private RoverDriving limitsFor;
-    private int lastHand = -1, lastAuto = -1;
-    private long handChangedAt = Long.MIN_VALUE / 2, autoChangedAt = Long.MIN_VALUE / 2;
+    static final long BLINK_MS = 400;
 
     public RoverDriveOsd() {
     }
@@ -78,7 +74,7 @@ public final class RoverDriveOsd implements RoverUiPart {
         return fl && rl ? Diff.BOTH : fl ? Diff.FRONT : rl ? Diff.REAR : Diff.NONE;
     }
 
-    /** The light cluster, upper right: diff, gear, lights; LOCKED large at the top. @return the lights drawn (tests) */
+    /** The light cluster: diff, lights (round 4: no gear); LOCKED is its own element. @return the lights drawn (tests) */
     static List<String> paintLights(Graphics2D g, Rectangle picture, RoverWire.State s, boolean diffAsking, long wallMs) {
         List<String> drawn = new ArrayList<>();
         if (picture == null || picture.width <= 0) return drawn;
@@ -112,14 +108,6 @@ public final class RoverDriveOsd implements RoverUiPart {
                 }
                 x -= u * 0.25f;
             }
-            // gear
-            int gear = s == null ? RoverWire.POS_UNKNOWN : s.aux[RoverWire.GEAR];
-            String gw = gear == RoverWire.POS_ON ? "H" : gear == RoverWire.POS_OFF ? "L" : "G?";
-            x -= u * 0.8f;
-            badge(r, x, top + u * 0.1f, u * 0.8f, gw, gear == RoverWire.POS_BETWEEN ? (blinkOn ? AMBER : null)
-                    : gear == RoverWire.POS_ON ? Theme.TEXT : gear == RoverWire.POS_OFF ? Theme.TEXT : Theme.MUTED);
-            drawn.add("gear " + gw);
-            x -= u * 0.25f;
             // the lights
             if (s != null && s.aux[RoverWire.LIGHTS] == RoverWire.POS_ON) {
                 x -= u * 0.8f;
@@ -213,30 +201,16 @@ public final class RoverDriveOsd implements RoverUiPart {
         List<Line> l = new ArrayList<>();
         DriveInput in = d.drive();
         RoverDriving.Use u = d.using();
+        // round 4: who drives only when it is not the pad (and a lost controller, always)
         String who = u == RoverDriving.Use.KEYS ? "KEYS" : u == RoverDriving.Use.RADIO ? (d.radioPresent() ? "RADIO" : "NO RADIO")
-                : u == RoverDriving.Use.PAD ? (d.padPresent() ? "PAD" : "PAD LOST") : d.padPresent() ? "PAD" : "NO CONTROLLER";
-        l.add(new Line(who, who.startsWith("NO") || who.endsWith("LOST") ? Theme.BAD : Theme.TEXT));
+                : u == RoverDriving.Use.PAD ? (d.padPresent() ? null : "PAD LOST") : d.padPresent() ? null : "NO CONTROLLER";
+        if (who != null) l.add(new Line(who, who.startsWith("NO") || who.endsWith("LOST") ? Theme.BAD : Theme.TEXT));
         if (s != null && s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) l.add(new Line("THROTTLE BLOCKED", Theme.BAD));
-        if (s != null) l.add(new Line("THROTTLE " + s.throttleLimitPct + " %", Theme.TEXT));
+        int limit = in.limitShown(now); // round 4: 3 s after a change, then gone
+        if (limit >= 0) l.add(new Line("THROTTLE " + limit + " %", Theme.TEXT));
         RoverDriveWire.State dw = RoverDriveWire.State.of(s);
-        if (dw != null) {
-            if (d != limitsFor) {
-                limitsFor = d;
-                lastHand = dw.handLimitX10;
-                lastAuto = dw.autoLimitX10;
-            }
-            if (dw.handLimitX10 != lastHand) {
-                lastHand = dw.handLimitX10;
-                handChangedAt = now;
-            }
-            if (dw.autoLimitX10 != lastAuto) {
-                lastAuto = dw.autoLimitX10;
-                autoChangedAt = now;
-            }
-            if (now - handChangedAt < LIMIT_SHOWN_MS) l.add(new Line("HAND " + DriveSettings.kmh(dw.handLimitX10), AMBER));
-            if (now - autoChangedAt < LIMIT_SHOWN_MS) l.add(new Line("SELF " + DriveSettings.kmh(dw.autoLimitX10), AMBER));
+        if (dw != null)
             l.add(new Line("DRIVE BACK " + DriveSettings.waitWords(dw.waitS), DriveSettings.driveBackOn(dw) ? AMBER : Theme.MUTED));
-        }
         boolean beat = (System.currentTimeMillis() / BLINK_MS) % 2 == 0;
         for (RoverWarnings.Warning w : d.warnings().now(d.port().telemetry(), now)) // TILT past red: red and blinking
             l.add(new Line(w.text(), w.blink() && !beat ? new Color(110, 30, 30) : w.level() == RoverWarnings.Level.ALARM ? Theme.BAD : Theme.WARN));
@@ -276,6 +250,90 @@ public final class RoverDriveOsd implements RoverUiPart {
         } finally {
             r.dispose();
         }
+    }
+
+    // ------------------------------------------------------------------ round 4: the arm hint
+
+    /** The hint's two lines for whose throttle it is: its title, and how that one arms (\u2261: the Menu sign, drawn). */
+    static String[] hintWords(DriveInput.ArmHint h, String source) {
+        boolean locked = h == DriveInput.ArmHint.LOCKED;
+        String how = switch (source == null ? "Pad" : source) {
+            case "Keys" -> locked ? "hold Enter to unlock" : "hold Enter to arm";
+            case "Radio" -> locked ? "unlock it first" : "switch ARM on";
+            default -> locked ? "hold \u2261 to unlock" : "hold \u2261 to arm";
+        };
+        return new String[]{locked ? "LOCKED" : "NOT ARMED", how};
+    }
+
+    /**
+     * "NOT ARMED" large over "hold [Menu sign] to arm" (LOCKED: to unlock), on a dark plate with an amber edge, fitted
+     * into the box, centred in it. Warn only. Nothing for no hint.
+     */
+    static void paintArmHint(Graphics2D g, java.awt.geom.Rectangle2D box, DriveInput.ArmHint h, String source) {
+        if (h == null || box == null || box.getWidth() <= 0) return;
+        String[] w = hintWords(h, source);
+        Graphics2D r = Theme.smooth((Graphics2D) g.create());
+        try {
+            float big = (float) Math.min(box.getHeight() * 0.42, 60), small = big * 0.6f;
+            java.awt.Font f1 = Theme.headingFont(big), f2 = Theme.headingFont(small);
+            float pad = small * 0.5f;
+            for (int i = 0; i < 8; i++) { // smaller until both lines fit the box's width
+                float need = Math.max(r.getFontMetrics(f1).stringWidth(w[0]), lineWidth(r, f2, w[1])) + 2 * pad;
+                if (need <= box.getWidth()) break;
+                big *= 0.88f;
+                small *= 0.88f;
+                pad *= 0.88f;
+                f1 = Theme.headingFont(big);
+                f2 = Theme.headingFont(small);
+            }
+            FontMetrics m1 = r.getFontMetrics(f1), m2 = r.getFontMetrics(f2);
+            float tw = Math.max(m1.stringWidth(w[0]), lineWidth(r, f2, w[1])) + 2 * pad;
+            float th = m1.getAscent() + m1.getDescent() + m2.getAscent() + m2.getDescent() + 2 * pad;
+            float x = (float) (box.getCenterX() - tw / 2), y = (float) box.getY();
+            r.setColor(new Color(0, 0, 0, 200));
+            r.fill(new RoundRectangle2D.Float(x, y, tw, th, pad, pad));
+            r.setColor(Theme.WARN);
+            r.setStroke(new BasicStroke(Math.max(1.5f, small * 0.1f)));
+            r.draw(new RoundRectangle2D.Float(x, y, tw, th, pad, pad));
+            r.setFont(f1);
+            r.drawString(w[0], (float) (box.getCenterX() - m1.stringWidth(w[0]) / 2.0), y + pad + m1.getAscent());
+            r.setColor(Theme.TEXT);
+            drawWithSign(r, f2, w[1], (float) (box.getCenterX() - lineWidth(r, f2, w[1]) / 2.0),
+                    y + pad + m1.getAscent() + m1.getDescent() + m2.getAscent());
+        } finally {
+            r.dispose();
+        }
+    }
+
+    /** A line's width with the Menu sign (\u2261) drawn as a small square of three bars. */
+    private static float lineWidth(Graphics2D r, java.awt.Font f, String s) {
+        FontMetrics m = r.getFontMetrics(f);
+        int at = s.indexOf('\u2261');
+        if (at < 0) return m.stringWidth(s);
+        return m.stringWidth(s.substring(0, at)) + m.getAscent() * 1.1f + m.stringWidth(s.substring(at + 1));
+    }
+
+    private static void drawWithSign(Graphics2D r, java.awt.Font f, String s, float x, float baseline) {
+        r.setFont(f);
+        FontMetrics m = r.getFontMetrics();
+        int at = s.indexOf('\u2261');
+        if (at < 0) {
+            r.drawString(s, x, baseline);
+            return;
+        }
+        String a = s.substring(0, at), b = s.substring(at + 1);
+        r.drawString(a, x, baseline);
+        float k = m.getAscent(), sx = x + m.stringWidth(a) + k * 0.05f, sy = baseline - k;
+        Color c = r.getColor();
+        r.setStroke(new BasicStroke(Math.max(1.2f, k * 0.08f)));
+        r.draw(new RoundRectangle2D.Float(sx, sy, k, k, k * 0.3f, k * 0.3f));
+        r.setStroke(new BasicStroke(Math.max(1.4f, k * 0.11f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        for (int i = 0; i < 3; i++) {
+            float ly = sy + k * (0.3f + 0.2f * i);
+            r.draw(new Line2D.Float(sx + k * 0.25f, ly, sx + k * 0.75f, ly));
+        }
+        r.setColor(c);
+        r.drawString(b, sx + k * 1.05f, baseline);
     }
 
     // ------------------------------------------------------------------ where things are (the tour's spots use these)

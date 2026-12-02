@@ -56,8 +56,7 @@ public final class RoverDriving {
         this.clock = clock;
         this.cam = new de.droiddrone.pc.rover.cam.RoverCamControl(port, drive.sets(), clock);
         this.driveSettings = new DriveSettings(drive);
-        for (PadMenu.Item i : DriveMenuItems.of(this)) menu.add(i);
-        for (RoverUiPart p : RoverUiPart.all()) {
+        for (RoverUiPart p : RoverUiPart.all()) { // round 4: no pad menu - the parts' settings, kept for TOOLS > Rover settings
             try {
                 for (PadMenu.Item i : p.menuItems(this)) menu.add(i);
             } catch (RuntimeException e) {
@@ -81,7 +80,7 @@ public final class RoverDriving {
 
     private final RoverWarnings warnings = new RoverWarnings();
 
-    /** The pad menu of this connection (round 3: D-pad left). */
+    /** Round 4: the parts' setting items of this connection (the pad menu is gone: nothing opens or draws them here). */
     public PadMenu menu() {
         return menu;
     }
@@ -163,7 +162,7 @@ public final class RoverDriving {
                 // A5: and its last word is a centred frame (ARM as it went) - the rover never keeps its last throttle
                 centredFirst = drive.centredFrame();
             }
-            drive.cancelGo(); // a controller change is no time for the ARM's own GO
+            drive.cancelAfterArm(); // a controller change is no time for the ARM's own mode ask
             using = want;
         }
         RadioControls controls = st.radio();
@@ -175,10 +174,12 @@ public final class RoverDriving {
             java.util.Arrays.fill(guardAuxWas, -1);
         }
         boolean radioMappedNow = radioPresent && controls.complete() && controls.matches(selected);
-        // R4-10: the radio's STOP, and its ARM switch turned OFF, work whoever drives (the pad, the keys, the radio itself)
+        // R4-10: the radio's STOP control (round 4: the self-driving's cancel) and its ARM switch turned OFF work whoever
+        // drives (the pad, the keys, the radio itself)
         radioGuard(controls, radioMappedNow ? radioState : null, want == Use.RADIO);
-        // round 3: Space is STOP whenever KEYS is on - also while the pad or the radio drives (at this poll: no delay added)
-        if (want != Use.KEYS && keys.on() && keys.takeStop()) drive.stop("Keys STOP");
+        // round 4: Space cancels a self-driving action whenever KEYS is on - also while the pad or the radio drives (at
+        // this poll: no delay added)
+        if (want != Use.KEYS && keys.on() && keys.takeCancel()) drive.cancelSelfDriving("Keys");
         if (want == Use.KEYS) {
             hadInput = true;
             drive.source("Keys");
@@ -216,11 +217,8 @@ public final class RoverDriving {
         }
         hadInput = r != null;
         drive.source("Pad");
-        // round 3: the pad menu (D-pad left) takes the face buttons and the D-pad while open - sticks, triggers, Menu, View live
-        boolean menuTakes = menu.poll(r == null ? null : pad.lastState(), now);
-        if (menuTakes && r != null) r = r.withoutMenuButtons();
         short[] frame = drive.tick(r);
-        if (r != null) camPad.apply(menuTakes ? null : pad.lastState(), cam); // D-pad RIGHT: PHOTO, D-pad DOWN: LOOK BACK
+        if (r != null) camera(r); // round 4: Y PHOTO, D-pad down LOOK BACK, right-stick click REC (PadButtons)
         if (frame != null && r == null) return new Out(frame); // the pad gone: the centred frame goes, gap or not
         if (centredFirst != null) return new Out(centredFirst);
         return now < gapUntil ? NO_FRAME : new Out(frame);
@@ -230,9 +228,17 @@ public final class RoverDriving {
     private boolean hadInput;
     /** The keyboard as a controller (KEYS); when a pad or a radio was last there (the keys never take over from one). */
     private final KeyDrive keys = new KeyDrive();
-    /** The pad's camera buttons (builder L's), to this connection's camera control. */
-    private final de.droiddrone.pc.rover.cam.RoverCamPad camPad = new de.droiddrone.pc.rover.cam.RoverCamPad();
     private final de.droiddrone.pc.rover.cam.RoverCamControl cam;
+
+    /** Round 4: the pad's camera presses (PadButtons' table) to this connection's camera control (builder L's). */
+    private void camera(PadReading r) {
+        if (r.pressed(PadButtons.Act.PHOTO)) cam.photo();
+        if (r.pressed(PadButtons.Act.CAM_BACK)) cam.lookBack();
+        if (r.pressed(PadButtons.Act.REC)) {
+            de.droiddrone.rover.RoverCamWire.State c = de.droiddrone.pc.rover.cam.RoverCamControl.cam(drive.freshState());
+            cam.record(!de.droiddrone.pc.rover.cam.RoverCamControl.recording(c));
+        }
+    }
     private final PadMenu menu = new PadMenu();
     private long otherSeenAt = Long.MIN_VALUE + 1;
     private volatile boolean radioThere;
@@ -279,7 +285,8 @@ public final class RoverDriving {
     private int guardArmWas = -1, guardStopWas = -1;
 
     /**
-     * R4-10: whoever drives, the radio's STOP control turned on is STOP (HOLD) and its ARM switch turned OFF is DISARM -
+     * R4-10: whoever drives, the radio's STOP control turned on cancels a self-driving action (round 4: HOLD only then)
+     * and its ARM switch turned OFF is DISARM -
      * ARM OFF from any source always works. Edges only (a radio plugged in with its switch off disarms nothing); while
      * the radio itself drives its ARM is DriveInput's (radioTick), its STOP still here.
      */
@@ -289,16 +296,16 @@ public final class RoverDriving {
             java.util.Arrays.fill(guardAuxWas, -1);
             return;
         }
-        if (c.stop() != null) {
+        if (c.stop() != null) { // round 4: the radio's STOP control cancels a self-driving action (nothing else)
             int on = c.stop().on(s) ? 1 : 0;
-            if (guardStopWas == 0 && on == 1) drive.stop("Radio STOP");
+            if (guardStopWas == 0 && on == 1) drive.cancelSelfDriving("Radio");
             guardStopWas = on;
         }
         int arm = c.arm().on(s) ? 1 : 0;
         if (guardArmWas == 1 && arm == 0 && !radioDrives) drive.disarm("Radio ARM off");
         guardArmWas = arm;
-        // round 3: the radio's four switches (front diff, rear diff, gear, lights) ask their position on a change, as
-        // the pad's X / B / Y / A ask theirs - a first look (after a learning, a SAVE, the radio's return) only notes
+        // round 3: the radio's switches (front diff, rear diff, lights; round 4: no gear) ask their position on a change,
+        // as the pad's X / B / A ask theirs - a first look (after a learning, a SAVE, the radio's return) only notes
         for (int i = 0; i < guardAuxWas.length; i++) {
             RadioControls.Binding b = c.aux(i);
             if (b == null) {
@@ -326,7 +333,7 @@ public final class RoverDriving {
      * no GO by itself any more. Returns at once; finished() says when the frame has gone.
      */
     public void finish() {
-        drive.cancelGo();
+        drive.cancelAfterArm();
         finishing = true;
     }
 

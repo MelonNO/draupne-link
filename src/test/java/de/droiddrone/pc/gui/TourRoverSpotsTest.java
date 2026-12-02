@@ -58,15 +58,12 @@ class TourRoverSpotsTest {
         for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
             int w = size[0], h = size[1];
             Rectangle pic = new Rectangle(0, 0, w, h);
-            // LOCKED alone (no diff light, no lamp): its word
-            RoverWire.State locked = state(true, false, false);
-            locked.aux[RoverWire.LIGHTS] = RoverWire.POS_OFF;
-            double lockedIn = inside(w, h, g -> RoverDriveOsd.paintLights(g, pic, locked, false, 0), union(
-                    TourRover.spot(TourRover.Osd.LOCKED, pic), TourRover.spot(TourRover.Osd.LIGHTS, pic)));
-            assertTrue(lockedIn > 0.97, "LOCKED and the gear badge inside the two spots: " + lockedIn);
+            // LOCKED alone: its word (round 4: no gear badge beside the lights any more)
+            double lockedIn = inside(w, h, g -> RoverDriveOsd.paintLocked(g, pic), TourRover.spot(TourRover.Osd.LOCKED, pic));
+            assertTrue(lockedIn > 0.97, "LOCKED inside its spot: " + lockedIn);
             double lightsIn = inside(w, h, g -> RoverDriveOsd.paintLights(g, pic, state(false, true, true), false, 0),
                     TourRover.spot(TourRover.Osd.LIGHTS, pic));
-            assertTrue(lightsIn > 0.97, "the diff light, gear and lamp inside LIGHTS at " + w + ": " + lightsIn);
+            assertTrue(lightsIn > 0.97, "the diff light and lamp inside LIGHTS at " + w + ": " + lightsIn);
             double holdIn = inside(w, h, g -> RoverDriveOsd.paintHold(g, pic, new DriveInput.Hold("ARM", 0.6f)),
                     TourRover.spot(TourRover.Osd.HOLD, pic));
             assertTrue(holdIn > 0.97, "the hold ring and its word inside HOLD at " + w + ": " + holdIn);
@@ -83,8 +80,6 @@ class TourRoverSpotsTest {
                 RoverInstruments.paintRoll(g, at[2][0], at[2][1], at[2][2], -8, de.droiddrone.pc.rover.cam.RoverCamView.tilt());
             }, TourRover.spot(TourRover.Osd.TILT, pic));
             assertTrue(pitchRollIn > 0.97, "pitch and roll inside TILT at " + w + ": " + pitchRollIn);
-            double menuIn = inside(w, h, g -> RoverOsd.paintMenu(g, pic, RoverMenuShots.VIEW), TourRover.spot(TourRover.Osd.MENU, pic));
-            assertTrue(menuIn > 0.97, "the pad menu inside MENU at " + w + ": " + menuIn);
             for (TourRover.Osd o : TourRover.Osd.values()) assertTrue(pic.contains(TourRover.spot(o, pic)), o + " on the picture");
         }
     }
@@ -101,8 +96,7 @@ class TourRoverSpotsTest {
         boolean locked = step == TourRover.S_UNLOCK;
         RoverDriveOsd.paintLights(g, pic, state(locked, false, step == TourRover.S_SWITCHES), false, 0);
         if (step == TourRover.S_ARM) RoverDriveOsd.paintHold(g, pic, new DriveInput.Hold("ARM", 0.6f));
-        if (step == TourRover.S_STOP) RoverDriveOsd.paintHold(g, pic, new DriveInput.Hold("DISARM", 0.4f));
-        if (step == TourRover.S_MENU) RoverOsd.paintMenu(g, pic, RoverMenuShots.VIEW);
+        if (step == TourRover.S_DISARM) RoverDriveOsd.paintHold(g, pic, new DriveInput.Hold("DISARM", 0.4f));
         RoverInstruments.paint(g, pic, new RoverInstruments.Values(30, 45, 12, -8), de.droiddrone.pc.rover.cam.RoverCamView.tilt());
         g.dispose();
         return img;

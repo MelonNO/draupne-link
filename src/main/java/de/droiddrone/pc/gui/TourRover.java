@@ -127,16 +127,16 @@ final class TourRover implements AutoCloseable {
                         .live(main::tourVideo).skip(none).waitFor(this::armed, "Hold Menu", true).of(FEATURE),
                 new Tour.Step(S_DRIVE.title(), S_DRIVE.text(), osd(S_DRIVE.osd()))
                         .live(main::tourVideo).skip(none).of(FEATURE),
-                new Tour.Step(S_STOP.title(), S_STOP.text(), osd(S_STOP.osd()))
+                new Tour.Step(S_DISARM.title(), S_DISARM.text(), osd(S_DISARM.osd()))
                         .live(main::tourVideo).skip(none)
-                        .waitFor(this::stoppedOrDisarmed, "Press View", true).of(FEATURE),
+                        .waitFor(this::disarmed, "Hold Menu", true).of(FEATURE),
                 new Tour.Step(S_SWITCHES.title(), S_SWITCHES.text(), osd(S_SWITCHES.osd()))
                         .live(main::tourVideo).skip(none).of(FEATURE),
                 new Tour.Step(S_CAMERA.title(), S_CAMERA.text(), osd(S_CAMERA.osd()))
                         .live(main::tourVideo).skip(none).of(FEATURE),
                 new Tour.Step(S_TILT.title(), S_TILT.text(), osd(S_TILT.osd()))
                         .live(main::tourVideo).skip(none).of(FEATURE),
-                new Tour.Step(S_MENU.title(), S_MENU.text(), osd(S_MENU.osd()))
+                new Tour.Step(S_LIMIT.title(), S_LIMIT.text(), osd(S_LIMIT.osd()))
                         .live(main::tourVideo).skip(none).of(FEATURE),
                 new Tour.Step("DISCONNECT", "Ends the link. Press it.", main::tourConnectButton).skip(none)
                         .waitFor(() -> !main.tourConnected(), "Press it", true).of(FEATURE));
@@ -149,36 +149,36 @@ final class TourRover implements AutoCloseable {
     static final OsdStep S_ARM = new OsdStep("ARM", "Hold Menu 1 s again: ARM, then MANUAL. Triggers released, stick centred. The ring fills.", Osd.HOLD);
     static final OsdStep S_DRIVE = new OsdStep("DRIVE", "Right trigger forward, left back, left stick steers (keys: W S A D). Mode, limit and "
             + "refusals show here.", Osd.WORDS);
-    static final OsdStep S_STOP = new OsdStep("STOP", "View: STOP, it holds (keys: Space). Hold View 2 s: DISARM; disarmed, 2 s more: LOCK. "
-            + "After a STOP, hold Menu: GO.", Osd.HOLD);
-    static final OsdStep S_SWITCHES = new OsdStep("SWITCHES", "X front diff, B rear diff, Y gear, A lights. A locked diff lights here. Diffs and gear "
+    // round 4 (G, the pilot: no STOP, no GO): triggers released, it stands; Menu held disarms
+    static final OsdStep S_DISARM = new OsdStep("DISARM", "Let go of the triggers: it stands. Hold Menu 1 s: DISARM (keys: Enter). "
+            + "Disarmed, hold View 2 s: LOCK.", Osd.HOLD);
+    static final OsdStep S_SWITCHES = new OsdStep("SWITCHES", "X front diff, B rear diff, A lights. A locked diff lights here. Diffs "
             + "move only when almost stopped.", Osd.LIGHTS);
-    static final OsdStep S_CAMERA = new OsdStep("ROVER CAMERA", "Where it looks, 12 = ahead. Right stick aims, LB / RB zoom, stick "
-            + "click looks forward. D-pad down looks back, right takes a photo.", Osd.CAMERA);
+    static final OsdStep S_CAMERA = new OsdStep("ROVER CAMERA", "Where it looks, 12 = ahead. Right stick aims, LB / RB zoom. D-pad up "
+            + "looks forward, down looks back. Y: photo. Right-stick click: REC.", Osd.CAMERA);
     static final OsdStep S_TILT = new OsdStep("TILT", "The rover's pitch and roll. Amber and red warn; they never stop it.", Osd.TILT);
-    static final OsdStep S_MENU = new OsdStep("PAD MENU", "D-pad left (keys: M): limits, DRIVE BACK, recording, HOME. Up / down moves, left / "
-            + "right changes, B closes.", Osd.MENU);
+    static final OsdStep S_LIMIT = new OsdStep("THROTTLE LIMIT", "D-pad left / right: the throttle limit down / up, 5 % a press. "
+            + "It shows here for 3 s. Left-stick click: MANUAL / SPEED.", Osd.WORDS);
 
     /** The OSD steps in their order. */
-    static final List<OsdStep> OSD_STEPS = List.of(S_UNLOCK, S_ARM, S_DRIVE, S_STOP, S_SWITCHES, S_CAMERA, S_TILT, S_MENU);
+    static final List<OsdStep> OSD_STEPS = List.of(S_UNLOCK, S_ARM, S_DRIVE, S_DISARM, S_SWITCHES, S_CAMERA, S_TILT, S_LIMIT);
 
-    /** STOP shows: armed in HOLD, or disarmed (View held). */
-    boolean stoppedOrDisarmed() {
+    /** DISARM shows: the rover disarmed (Menu held). */
+    boolean disarmed() {
         VirtualRover r = rover();
         if (r == null) return false;
-        VirtualArduRover.Snapshot s = r.fc().snapshot();
-        return !s.armed() || s.mode() == RoverRules.MODE_HOLD;
+        return !r.fc().snapshot().armed();
     }
 
     // ------------------------------------------------------------------ the OSD's places (round 3: no buttons, the pad)
 
     /** The OSD elements the rover steps point at. */
-    enum Osd { LOCKED, LIGHTS, WORDS, HOLD, MENU, CAMERA, TILT }
+    enum Osd { LOCKED, LIGHTS, WORDS, HOLD, CAMERA, TILT }
 
     /**
      * Where an OSD element is drawn on the picture (RoverDriveOsd / RoverOsd draw them in these proportions; they scale
-     * with the picture): LOCKED large, top right of the middle; the lights (diff, gear, lamp) top right; the words (mode,
-     * limit, refusals) under them; the hold ring lower right; the pad menu on the left third; builder L's instruments
+     * with the picture): LOCKED large, top right of the middle; the lights (diff, lamp) top right; the words (mode,
+     * limit, refusals) under them; the hold ring lower right; builder L's instruments
      * lower right: the yaw ring (the camera), pitch and roll (the tilt).
      */
     static java.awt.Rectangle spot(Osd what, java.awt.Rectangle picture) {
@@ -215,12 +215,6 @@ final class TourRover implements AutoCloseable {
                 sw = b.width;
                 sh = b.height;
             }
-            case MENU -> {
-                x = x0 + w * 0.03;
-                y = y0 + h * 0.145; // round 3 (G): under L's REC / PHOTO lights
-                sw = w * 0.24; // its width follows its words, at most a third: about this with every part's items
-                sh = h * 0.55;
-            }
             default -> { // CAMERA: L's yaw instrument; TILT: its pitch and roll beside it (RoverInstruments.layout)
                 double[][] at = RoverInstruments.layout(picture);
                 double bh = at[0][2], bw = bh * RoverInstruments.BOX_W / RoverInstruments.BOX_H;
@@ -247,7 +241,6 @@ final class TourRover implements AutoCloseable {
             case LOCKED, HOLD -> RoverDriveElements.LOCK;
             case LIGHTS -> RoverDriveElements.LIGHTS;
             case WORDS -> RoverDriveElements.WORDS;
-            case MENU -> RoverDriveElements.MENU;
             default -> null;
         };
         java.awt.geom.Rectangle2D b = key == null ? null : RoverOsdItems.boxNow(picture, key);

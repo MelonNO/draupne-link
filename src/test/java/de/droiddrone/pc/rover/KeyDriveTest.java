@@ -84,19 +84,24 @@ class KeyDriveTest {
     }
 
     @Test
-    void spaceIsStopEvenATapBetweenTwoReadingsAndHeldIsDisarm() {
+    void spaceIsATapEvenBetweenTwoReadingsNeverAHoldBackspaceHolds() {
         keys.on(true, now);
         keys.reading(now);
         keys.press(VK_SPACE, now);
         keys.release(VK_SPACE); // shorter than a poll
         PadReading r = keys.reading(now + 4);
-        assertTrue(r.viewPressed(), "the STOP is not missed");
+        assertTrue(r.viewPressed(), "the cancel is not missed");
         assertFalse(r.viewDown());
         assertFalse(keys.reading(now + 8).viewPressed(), "once");
         keys.press(VK_SPACE, now + 100);
         r = keys.reading(now + 2100);
-        assertTrue(r.viewDown());
+        assertFalse(r.viewDown(), "round 4: Space held is no hold (no LOCK from it)");
+        keys.release(VK_SPACE);
+        keys.press(VK_BACK_SPACE, now + 2100);
+        r = keys.reading(now + 4100);
+        assertTrue(r.viewDown(), "Backspace is View");
         assertEquals(2000, r.viewHeldMs());
+        keys.release(VK_BACK_SPACE);
         keys.press(VK_ENTER, now + 3000);
         r = keys.reading(now + 4000);
         assertTrue(r.menuPressed());
@@ -147,7 +152,7 @@ class KeyDriveTest {
     }
 
     @Test
-    void theKeysDriveAloneArmByEnterStopBySpace() {
+    void theKeysDriveAloneArmByEnterSpaceCancelsASelfDrivingAction() {
         pads.there = false;
         driving.keys().on(true, now);
         now += 4;
@@ -171,14 +176,20 @@ class KeyDriveTest {
         now += KeyDrive.THROTTLE_RAMP_MS;
         o = driving.poll(null, null);
         assertEquals(2000, o.frame()[3]);
-        // Space: STOP at once, and the throttle centred the moment W goes
+        // round 4: W let go - the throttle centred at once (it stands); Space no STOP while the driver drives
         driving.keys().press(VK_SPACE, now);
         driving.keys().release(VK_SPACE);
         driving.keys().release(VK_W);
         now += 4;
         o = driving.poll(null, null);
         assertEquals(1500, o.frame()[3]);
-        assertEquals(1, port.stops, "STOP");
+        assertEquals(0, port.stops, "no STOP");
+        port.mode = de.droiddrone.rover.RoverRules.MODE_GUIDED; // GO HERE
+        driving.keys().press(VK_SPACE, now);
+        driving.keys().release(VK_SPACE);
+        now += 4;
+        driving.poll(null, null);
+        assertEquals(1, port.stops, "Space while it drives itself: cancelled (HOLD)");
     }
 
     @Test
