@@ -137,6 +137,29 @@ class RoverCamControlTest {
         assertEquals("REC FAILED", RoverCamControl.recordAnswerWords(4));
     }
 
+    /** Round 4: the calls G's pad table makes - LOOK FORWARD (D-pad UP) and REC by hand (the right-stick click). */
+    @Test
+    void lookForwardAndRecordByHandForThePadsTable() {
+        assertTrue(c.lookForward());
+        RoverWire.Aim a = port.aims.get(port.aims.size() - 1);
+        assertTrue(a.lookForward);
+        assertFalse(a.lookBack);
+        c.toggleRecord(cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN));
+        RoverWire.Set start = port.sets.get(port.sets.size() - 1);
+        assertEquals(RoverCamWire.SET_RECORD, start.item);
+        assertEquals(1, start.value, "not recording: start");
+        RoverWire.State answer = new RoverWire.State();
+        answer.lastSetSeq = start.seq;
+        answer.lastSetResult = RoverWire.RESULT_DONE;
+        sets.onState(answer, now.get());
+        c.onState(cam(RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORDING, 4), now.get());
+        c.toggleRecord(null); // the camera's last word: it records
+        RoverWire.Set stop = port.sets.get(port.sets.size() - 1);
+        assertEquals(0, stop.value, "recording: stop");
+        port.ground = false;
+        assertFalse(c.lookForward(), "a drone: nothing");
+    }
+
     @Test
     void thePadsPhotoAndLookBackOnThePress() {
         RoverCamPad pad = new RoverCamPad();

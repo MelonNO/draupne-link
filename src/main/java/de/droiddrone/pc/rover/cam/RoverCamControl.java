@@ -25,6 +25,8 @@ public final class RoverCamControl {
     private String photoWords, recordWords;
     private long photoWordsAt, recordWordsAt;
     private boolean photoAsked, recordAsked;
+    /** The camera entry last seen (for REC by hand without one given). */
+    private RoverCamWire.State lastCam;
     /** The newest photo answer for the OSD's flash: when (clock ms; MIN: none), good or not, the count then. */
     private long flashAt = Long.MIN_VALUE / 2;
     private boolean flashGood;
@@ -53,6 +55,32 @@ public final class RoverCamControl {
         RoverWire.Aim a = new RoverWire.Aim();
         a.lookBack = true;
         return port.send(RoverWire.ROVER_AIM, a.encode());
+    }
+
+    /**
+     * LOOK FORWARD (round 4: the pad's D-pad UP): one ROVER_AIM with the look-forward bit - the camera back to the nose,
+     * level (the Pi takes a later press as a new one once 300 ms passed without an aim).
+     * @return false: not sent (no link, not a rover)
+     */
+    public boolean lookForward() {
+        if (!port.isGroundVehicle()) return false;
+        RoverWire.Aim a = new RoverWire.Aim();
+        a.lookForward = true;
+        return port.send(RoverWire.ROVER_AIM, a.encode());
+    }
+
+    /**
+     * REC by hand (round 4: the pad's right-stick click): stops a recording the camera says it makes, else starts one.
+     * @param cam the rover's camera entry now (null: the last one seen by {@link #onState})
+     */
+    public void toggleRecord(RoverCamWire.State cam) {
+        RoverCamWire.State c = cam;
+        if (c == null) {
+            synchronized (this) {
+                c = lastCam;
+            }
+        }
+        record(!recording(c));
     }
 
     /** PHOTO: one photo on the camera's card. */
@@ -94,6 +122,7 @@ public final class RoverCamControl {
      */
     public synchronized void onState(RoverCamWire.State c, long now) {
         if (c == null) return;
+        lastCam = c;
         if (seenPhotoAnswers >= 0 && c.photoAnswers != seenPhotoAnswers && photoAsked) {
             photoWords = photoWords(c.photoResult);
             photoWordsAt = now;
