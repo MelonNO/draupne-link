@@ -19,11 +19,12 @@ package de.droiddrone.pc.rover;
  * @param viewPressed       View (Back) pressed since the last poll; viewDown down now; viewHeldMs how long
  * @param triggersUsable    both triggers have read released (at or near -1) since the pad (re)appeared - until then the
  *                          throttle is 1500 whatever they say (A2: some drivers report 0 until first used)
+ * @param speedToggle       D-pad up pressed since the last poll: MANUAL / SPEED (asked only with the sticks at rest)
  */
 public record PadReading(int steeringUs, int throttleUs, boolean triggersReleased, int yawRate, int pitchRate,
                          int zoomRate, boolean lookForward, boolean lights, boolean rearDiff, boolean frontDiff,
                          boolean gear, boolean menuPressed, boolean menuDown, long menuHeldMs, boolean viewPressed,
-                         boolean viewDown, long viewHeldMs, boolean triggersUsable) {
+                         boolean viewDown, long viewHeldMs, boolean triggersUsable, boolean speedToggle) {
 
     /** The camera is asked to move (any rate not zero). */
     public boolean aiming() {

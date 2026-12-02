@@ -84,7 +84,7 @@ MOUNT_ORIENTATION (265) is used only when no 285 came for 2 s (UNVERIFIED that A
 is a PERCENT of the range: 0.0 at wide, 2.76 after 1 s of zooming in. focusLevel is NaN. CAMERA_INFORMATION reports
 vendor Siyi, model ZR10, focal length 5.15 (all MEASURED). GimbalControl asks once a second while zooming, once 300 ms
 after the zoom stops, and once at `fcLinkUp()`. The ZR10 has 10x optical zoom, so it reports
-zoomX10 = 10 + round(zoomLevel / 100 * 90), that is 1.0x to 10.0x. 0 means unknown, before the first answer.
+zoomX10 = 10 + round(zoomLevel / 100 * 90), that is 1.0x to 10.0x. (Round 2: that scale is wrong, ArduRover reports 100 % as 30x for the ZR10; see "Zoom and field of view" below.) 0 means unknown, before the first answer.
 
 ## Still to check on the rover
 
@@ -130,3 +130,153 @@ please" in bad coverage mode is ignored. Set the camera's own bitrate for the li
 
 Still to check on the rover: ffmpeg against the real camera on the Pi (the delay it adds, and that `dump_extra` and
 `-f rawvideo` behave there as on this PC's ffmpeg 7.1); the idle guess on the Pi (`RtspSource.wrongCuts()` must stay 0).
+
+## Round 2 (2 Dec): what ArduRover 4.7.3's SIYI driver really does
+
+Read in ArduPilot's source at tag `Rover-4.7.3` (https://github.com/ArduPilot/ardupilot/tree/Rover-4.7.3, files under
+`libraries/AP_Mount`, `libraries/AP_Camera`, `libraries/GCS_MAVLink`, `libraries/AP_Arming`) and in SIYI's "ZR10
+Optical Pod User Manual" v1.7 (2025.6, SDK and web server chapters; pages as printed "n/144"). Marked **SOURCE** (read in
+ArduPilot's code), **DOC** (read in SIYI's manual or ArduPilot's wiki), **NOT PROVEN** (needs the real camera).
+
+### A dead gimbal looks like a still one (SOURCE)
+
+When the gimbal loses power the Pixhawk goes on sending GIMBAL_DEVICE_ATTITUDE_STATUS (285, once a second in Rover's
+default streams) with the LAST angles and the LAST rates: `AP_Mount_Siyi::get_attitude_quaternion` always returns true
+with the stored angles, `get_angular_velocity` the stored rates; `time_boot_ms` is the autopilot's own `millis()`,
+`failure_flags` is always 0 (`AP_Mount_Backend::send_gimbal_device_attitude_status`). The driver knows better
+(`AP_Mount_Siyi::healthy()`: no attitude reply for 1 s = unhealthy), but that reaches MAVLink only as the pre-arm text
+"PreArm: Mount: not healthy" (disarmed only, every 30 s, ARMING_SKIPCHK bit 16 not set, ARMING_REQUIRE not 0). There is
+no SYS_STATUS bit, no gimbal heartbeat, no GIMBAL_DEVICE_INFORMATION for a SIYI.
+
+So `GimbalControl` takes the gimbal as dead (FLAG_GIMBAL off, no view on the map, no NOSE mark; the camera entry says
+FLAG_GIMBAL_FROZEN, the PC shows CAMERA NOT ANSWERING) when:
+- the report's quaternion AND rates stand still bit for bit for `FROZEN_MS` = 5 s (3 messages at least), or
+- the Pixhawk said "Mount: not healthy" within 35 s and the report has not moved since.
+Any change in the report brings it back. **NOT PROVEN:** that a live gimbal standing still stirs its 0.1-degree angles or
+rates within 5 s. If it does not, a parked rover's view disappears after 5 s (only the drawing; aim and zoom still go).
+
+The Pixhawk also accepts a zoom for a dead camera (it only writes its serial port), so an accepted zoom no longer sets
+FLAG_CAMERA while the gimbal looks dead.
+
+### The camera follows the nose (SOURCE, and the rover's own report)
+
+Every aim goes without GIMBAL_MANAGER_FLAGS_YAW_LOCK: the rate stream (287) with flags 0, the look commands (1000) with
+p5 = 0. ArduPilot then keeps the yaw target in the vehicle's frame (`AP_Mount::handle_command_do_gimbal_manager_pitchyaw`
+and `handle_gimbal_manager_set_pitchyaw`: `yaw_is_earth_frame = flags & YAW_LOCK`), and the SIYI driver puts the gimbal in
+FOLLOW (`mode = yaw_is_ef ? LOCK : FOLLOW`). The rover's attitude report says the same: flags 44 have no YAW_LOCK bit.
+Rate targets run out after 3 s without a new one (`AP_Mount_Backend`), longer than the Pi's 300 ms watchdog.
+
+### LOOK BACK needs the mount's limits opened (DOC)
+
+The ZR10 turns -160..+160 in yaw (spec, p.14), its own angle command takes -135..+135 (SDK 0x0E, p.49), and ArduPilot's
+wiki sets MNT1_YAW_MIN / MAX to -135 / 135 for it. The rover has -80 / 80 (READ FROM THE ROVER), so LOOK BACK (by button
+or while reversing) does nothing there: the PC shows LOOK BACK greyed with "the mount turns only 80°". With -135 / 135
+LOOK BACK aims 135 (as far as the mount turns; `GimbalControl.lookBackYaw`): with the 61.5-degree picture it sees from
+104 to 166 degrees round, the rover's right-rear. **Needs the pilot's word:** MNT1_YAW_MIN -135, MNT1_YAW_MAX 135 (a
+parameter write). Pitch stays -90 / 25.
+
+### Look back while reversing (built)
+
+The Pi's `CamPart`: the throttle output (the output whose SERVOn_FUNCTION is 70, or the mean of 73 / 74) against its
+SERVOn_TRIM, SERVOn_REVERSED undone, beyond 30 us = a direction. Reverse for more than 0.5 s: LOOK BACK; forward for more
+than 0.5 s: back to the nose if the camera is still where the rule put it. Neutral changes nothing. A pilot's stick move or
+look button wins until the next change of direction; a move while a change is confirmed cancels that change's turn.
+Switch: ROVER_SET 100 (on by default, kept in the Pi's state folder, `rover-cam.properties`). If the wheels turn the wrong
+way for the output (the open question of SERVO2_REVERSED on the rover), the rule looks back while driving forward: fix
+the output direction first.
+
+### Photo and recording (SOURCE)
+
+| Command | What ArduRover 4.7.3 does with CAM1_TYPE 4 and the SIYI |
+|---|---|
+| MAV_CMD_IMAGE_START_CAPTURE (2000), p1 0, p2 0, p3 1 | one picture: SIYI 0x0C value 0; ACCEPTED when the serial write went, FAILED when too soon after the last (CAM1_INTRVAL_MIN; taken later) |
+| MAV_CMD_VIDEO_START_CAPTURE (2500) / STOP (2501), p1 0 | `AP_Mount_Siyi::record_video` sends the camera's one record TOGGLE (0x0C value 2) only when its own copy of the camera's state differs; start with "no card": FAILED and "Siyi: can't start recording: No Card" |
+| MAV_CMD_DO_DIGICAM_CONTROL (203) | always ACCEPTED; not used |
+
+The camera's record state comes from its config reply (0x0A, `record_sta`), asked once a second and after every record
+command. ArduRover reports it ONLY as CAMERA_SETTINGS.mode_id (VIDEO while recording); CAMERA_CAPTURE_STATUS (262) is
+never sent for a SIYI (the request is ACCEPTED, nothing comes) and CAMERA_IMAGE_CAPTURED (263) never at all. The camera's
+failures come as STATUSTEXT: "Mount: Siyi failed to take picture", "Mount: Siyi failed to record video", "Siyi: recording
+ON / OFF / NO CARD! / DATA LOSS!". A successful photo says nothing (0x0B code 0 is a debug line). CAMERA_FEEDBACK (180)
+follows each trigger, but it is an ArduPilot-dialect message the Pi's MAVLink library cannot parse.
+
+So the Pi (`CamPart`) asks CAMERA_SETTINGS once a second (REQUEST_MESSAGE, a read the lock lets by), shows REC only from
+it, sends a record command only when the camera's word differs from the wish and never within 3 s of the last one (two
+toggles before the camera's next word would undo each other), and records from arming to disarming unless switched off
+(ROVER_SET 98). PHOTO / REC are ROVER_SET 96 / 97.
+
+**The lock:** IMAGE_START_CAPTURE, VIDEO_START_CAPTURE and VIDEO_STOP_CAPTURE are not on LockRule's list, so while the Pi
+is LOCKED they are refused (CamLockTest). Recording at arming is unaffected (arming needs the lock off); PHOTO and REC on a
+locked, parked rover are refused. They cannot move the rover; letting them by is the core's decision (asked, not changed).
+
+### Zoom and field of view (SOURCE, DOC)
+
+CAMERA_SETTINGS.zoomLevel is `(zoom - 1) / (max - 1) * 100` with max 30 for the ZR10, ZR30 and ZT30 ("30x hybrid zoom")
+and 6 for the A8, A2 and ZT6 (`AP_Mount_Siyi::get_zoom_mult_max`, `send_camera_settings`). Not 10 as first thought: the
+measured 2.76 % after 1 s of zooming in is 1.8x, not 1.25x. The Pi now takes the scale from the camera's model
+(CAMERA_INFORMATION, "ZR10"); until that comes, the old 10x scale stands. The ZR10's picture is 61.5 degrees across at
+1x and 7 at 10x optical (spec, p.15); ArduPilot has no field-of-view table of its own (CAM1_HFOV / CAM1_VFOV, default 0).
+The PC's view on the map uses 61.5 at 1x (`rover.cam.hfovDeg`) narrowed by the zoom, the camera `rover.cam.mastM` (1.0 m)
+over the ground.
+
+## The camera's files over the network
+
+**DOC (ZR10 manual v1.7, 3.5.7 "Interface Documentation for SIYI Gimbal Camera's Web Server", p.69-75):** the camera
+runs a web server on port 82. All calls are GET:
+
+| Call | Parameters | Answer (`data`) |
+|---|---|---|
+| `/cgi-bin/media.cgi/api/v1/getdirectories` | `media_type` (0 pictures, 1 videos) | `{"media_type":0,"directories":[{"name":"aa","path":"photo/aa"}]}` |
+| `/cgi-bin/media.cgi/api/v1/getmediacount` | `media_type`, `path` (empty: all) | `{"media_type","count","path"}` |
+| `/cgi-bin/media.cgi/api/v1/getmedialist` | `media_type`, `path` (empty: all), `start`, `count` | `{"media_type","path","list":[{"name":"aa.jpg","url":"http://xxx/yyy/aa.jpg"}]}` |
+
+Every answer is `{"code":200,"data":{...},"success":true}`, an error `{"code":400,"message":"...","success":false}`. A
+file is fetched from its `url`; the manual shows its form only as a placeholder. The manual prints the base with a double
+slash (`:82//cgi-bin/...`). No log-in is described. ArduPilot's own tool
+(`Tools/cameras_gimbals/siyi-download/siyi-download.py`, linked from the wiki's SIYI page) calls
+`http://<ip>:82/cgi-bin/media.cgi/api/v1/getdirectories?media_type=N` and
+`.../getmedialist?media_type=N&path=<dir>&start=0&count=9999`, fetches each `url`, and puts the camera's address into the
+returned URLs ("correct incorrect ip address in returned url"). Known trouble (ArduPilot forum, 2025-03-20): a ZR10 with
+gimbal firmware 0.4.0 answered getmedialist with 400 "invalid parameter" for `path=101SIYI_IMG`; a community SDK says
+`media_type` must come first in the query. The SIYI SDK (UDP 37260) has no file list or card space; 0x48 formats the card
+(never used here). No FTP, SMB or recorded-file RTSP is described.
+
+**What is built:** FILES in the camera row opens the list (PHOTOS / VIDEOS, 20 a page, MORE) and DOWNLOAD saves into this PC's downloads folder, `rover-camera`. The Pi lists the card (getmediacount and getmedialist with `path` empty, `media_type` first) and fetches
+one file at a time from its `url` (the camera's address put into it, as ArduPilot's tool does) into memory, at most 64 MB;
+the PC asks over ROVER_CAM (0x4B, `RoverCamWire`) and pulls the file in 1000-byte pieces. **NOT PROVEN:** every call
+against the real ZR10 (its firmware may want a directory `path`, the 400 above), the `url` form, whether the server takes
+HTTP Range, the speed. Videos over 64 MB are refused (take the card out, or SIYI's own app); a file goes over the same 4G
+link as the picture.
+
+### Probe plan for the coordinator (read only, from the Pi, the camera powered)
+
+Each is a plain HTTP GET to the camera at `<camera>`, the host of the Pi's `--camera` RTSP URL (run them on the Pi). None changes anything on
+the camera.
+
+1. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getdirectories?media_type=0"`, then `media_type=1`.
+   Expect `"code":200` and the directories; note the `path` values. If 404: the same with `:82//cgi-bin/...`.
+2. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getmediacount?media_type=1&path="` (empty path: all
+   videos). Then with `path=<a path from 1>`.
+3. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getmedialist?media_type=0&path=&start=0&count=5"`.
+   If 400 "invalid parameter": the same with `path=<a path from 1>`. Note the `url` form (host, port, path).
+4. With one photo's `url` from 3: `curl -s -I -m 5 "<url>"` (Content-Length, Content-Type, Accept-Ranges), then
+   `curl -s -m 10 -r 0-999 -o /dev/null -w "%{http_code} %{size_download}\n" "<url>"`: 206 1000 = Range works, 200 with
+   the whole size = it does not.
+5. The time for a whole photo: `curl -s -m 60 -o /tmp/p.jpg -w "%{time_total} %{size_download}\n" "<url>"`, then
+   `rm /tmp/p.jpg`.
+
+Send the answers (with the camera's firmware if known) to builder L: the Pi's `SiyiMedia` is written to the manual's
+samples and needs them checked.
+
+## Still to check on the real camera (round 2)
+
+| What | The check |
+|---|---|
+| A live, still gimbal's 285 stirs within 5 s | rover still, camera on, 60 s of GIMBAL_DEVICE_ATTITUDE_STATUS (the Pi's tunnel or Mission Planner's MAVLink inspector): count runs where q and the three rates are identical for 5 s or more. Any: tell L (FROZEN_MS goes up or the rule changes) |
+| A dead gimbal is shown as dead | camera's power off (or the pack flat as on 2 Dec): within 5 s the PC's map loses the view and the camera row says CAMERA NOT ANSWERING; power on: back within 2 s |
+| The zoom scale | zoom fully in for 15 s, then the Pi's ROVER_STATE zoom: 10.0x at the optical end means CAMERA_SETTINGS stopped at 31 %; 30.0x means digital zoom went on to 100 % |
+| CAMERA_SETTINGS' mode follows recording | REC on the PC (unlocked, disarmed is fine): within 2 s the row shows REC 00:01...; the camera's own light / OSD records; REC again: NOT RECORDING |
+| A photo lands on the card | PHOTO, then probe 3 (getmedialist) shows one more picture |
+| LOOK BACK | after MNT1_YAW_MIN -135 / MAX 135 (the pilot's word): LOOK BACK turns the camera right-rear and the map's view and NOSE arrow follow; LOOK FORWARD returns |
+| Look back while reversing | wheels off the ground, the pilot's word: reverse for 1 s - the camera turns back; forward 1 s - it returns; a stick move during reverse - it stays |
+| Recording while armed | arm (wheels off the ground): REC within 2 s; disarm: NOT RECORDING |

@@ -124,6 +124,7 @@ final class DemoMode implements AutoCloseable {
         // demo, shared world: on the ground by the launch point, with the six and the scenario (WedgeDemo.Host.place)
         WedgeDemo w = new WedgeDemo(main.wedgeHost(() -> fleet));
         wedge = w.start() ? w : null;
+        rovers = startRovers(); // rover work (K): two virtual rovers beside the drones
         main.logLine("DEMO: six drones with scenes and a virtual pilot PC are up. FLEET in the map window: the scenario."
                 // 2026-11-27 Q-99 demo, shared world: the real count (as many as names were free), on the ground now
                 + (wedge != null && wedge.running() ? " The wedge: " + wedge.drones().names().size() + " ArduPilot drones on the ground." : ""));
@@ -136,6 +137,44 @@ final class DemoMode implements AutoCloseable {
      */
     private int ownDrones() {
         return parts.showcaseNames().size() + (otherPilot.failed() ? 0 : 1) + TourScenario.PLACES.size();
+    }
+
+    // ------------------------------------------------------------------ rover work (K): DEMO's virtual rovers
+
+    /** DEMO's virtual rovers (the real Pi program on loopback, a made-up Pixhawk and camera), or null: not up. */
+    private volatile de.droiddrone.pc.rover.demo.DemoRovers rovers;
+
+    /**
+     * Two virtual rovers south of the wedge's row, on DEMO's one ground, each with its camera - the same safety as the
+     * wedge (DemoGate): not up while a link to a real vehicle or PC is open; while they are up the window opens none.
+     */
+    private de.droiddrone.pc.rover.demo.DemoRovers startRovers() {
+        if (main.wedgeHost(() -> fleet).realLinked()) {
+            main.logLine(PREFIX + "rovers held back: " + DemoGate.REAL_LINKED);
+            return null;
+        }
+        try {
+            double[] at = de.droiddrone.pc.fleet.WedgeDrones.rowPlace(de.droiddrone.pc.fleet.FleetLayout.launch());
+            de.droiddrone.pc.rover.demo.DemoRovers r = new de.droiddrone.pc.rover.demo.DemoRovers(fleet, at[0], at[1],
+                    de.droiddrone.pc.rover.demo.DemoRovers.COUNT, true, de.droiddrone.pc.fleet.WedgeDrones.GROUND,
+                    line -> SwingUtilities.invokeLater(() -> main.logLine(PREFIX + line)));
+            main.tourHost().begin(r.names()); // their traces go with DEMO's at its end
+            main.tourScanNames();
+            return r;
+        } catch (java.io.IOException | RuntimeException e) {
+            main.logLine(PREFIX + "rovers not started: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** DEMO's rovers are up (the window opens no link to a real vehicle meanwhile: DemoGate). */
+    boolean roversUp() {
+        de.droiddrone.pc.rover.demo.DemoRovers r = rovers;
+        return r != null && r.running();
+    }
+
+    de.droiddrone.pc.rover.demo.DemoRovers rovers() {
+        return rovers;
     }
 
     /** 2026-11-26 (Q-99 flyable demo): the wedge's part, or null (not up); the radio's thread reads it (its keys). */
@@ -278,6 +317,9 @@ final class DemoMode implements AutoCloseable {
         WedgeDemo w = wedge; // Q-99: its group, link, marks and drones first - its names and settings go with the rest below
         wedge = null;
         if (w != null) w.close();
+        de.droiddrone.pc.rover.demo.DemoRovers r = rovers; // rover work (K): before the clean-up below takes their traces
+        rovers = null;
+        if (r != null) r.close();
         otherPilot.close();
         parts.close(); // the six, the four, their traces and settings (TourHost.cleanUp), flights and units
         if (observeSetBefore != null) main.tourRestoreObserveSet(observeSetBefore);

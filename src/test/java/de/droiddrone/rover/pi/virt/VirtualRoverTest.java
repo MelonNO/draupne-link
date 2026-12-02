@@ -1,0 +1,49 @@
+package de.droiddrone.rover.pi.virt;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import de.droiddrone.pc.ControlLink;
+import de.droiddrone.pc.PcConfig;
+import de.droiddrone.rover.RoverRules;
+import de.droiddrone.rover.RoverWire;
+import de.droiddrone.testing.Waits;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The helper other builders use: a virtual rover on loopback in three lines, reached by the PC's own link
+ * (ControlLink), the real Pi program in between - LOCKED at the start, a rover to the PC, driven when unlocked.
+ */
+class VirtualRoverTest {
+    private VirtualRover rover;
+    private ControlLink pc;
+
+    @AfterEach
+    void down() {
+        if (pc != null) pc.close();
+        if (rover != null) rover.close();
+    }
+
+    @Test
+    void threeLinesGiveALockedRoverThePcsLinkSeesAsAGroundVehicle() throws Exception {
+        PcConfig config = PcConfig.defaults();
+        rover = VirtualRover.onLoopback(config.getKey(), "RoverZulu");
+        pc = new ControlLink(config, rover.address(), rover.port(), 0);
+        pc.start();
+        Waits.waitFor(() -> pc.getState() == ControlLink.State.READY, 10_000, "the link READY");
+        Waits.waitFor(pc::isGroundVehicle, 10_000, "the PC knows a rover");
+        assertEquals("RoverZulu", rover.name());
+        assertTrue(rover.state().has(RoverWire.FLAG_LOCKED), "LOCKED, as a real rover starts");
+        Waits.waitFor(() -> rover.fc().snapshot().mode() == RoverRules.MODE_HOLD, 5000, "HOLD by the Pixhawk's own boot failsafe");
+        assertFalse(rover.fc().snapshot().armed());
+    }
+
+    @Test
+    void onlyALoopbackAddressIsTaken() throws Exception {
+        VirtualRover.Options o = new VirtualRover.Options();
+        o.key = PcConfig.defaults().getKey();
+        o.bind = java.net.InetAddress.getByName("192.0.2.10");
+        assertThrows(IllegalArgumentException.class, () -> VirtualRover.start(o));
+    }
+}
