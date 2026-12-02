@@ -841,10 +841,10 @@ final class FleetManagementPanel extends JPanel {
         // the sign, a little smaller than on the map: the pilot's SIGNAL icons (2026-11-24) with their corner badges -
         // SAFE TO AUTOLAUNCH, LOW BATTERY, CHECK-IN OVERDUE or LISTENING, VIRTUAL
         double s = signScale(h);
-        DroneIcons.paintSign(g, FleetCards.sign(c), SIGN_CX, cy, s, Double.NaN, FleetCards.signColor(c));
-        if (c.ground()) { // rover work: wheels under it, in the sign's colour (signColor null: the sign's own)
-            java.awt.Color gc = FleetCards.signColor(c);
-            DroneIcons.paintGroundMark(g, SIGN_CX, cy, s, gc != null ? gc : FleetCards.sign(c).color());
+        if (c.ground()) { // round 4: a rover's own sign (the pilot's rover pack), its form from its mode
+            RoverIcons.paint(g, RoverIcons.of(FleetCards.sign(c), c.autopilot()), SIGN_CX, cy, s, Double.NaN, FleetCards.signColor(c));
+        } else {
+            DroneIcons.paintSign(g, FleetCards.sign(c), SIGN_CX, cy, s, Double.NaN, FleetCards.signColor(c));
         }
         if (c.blind()) { // 1.0.64: overwatching, seeing nothing - the eye crossed out
             AffineTransform saved = g.getTransform();
