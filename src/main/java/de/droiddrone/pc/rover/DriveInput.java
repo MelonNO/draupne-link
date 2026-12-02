@@ -126,20 +126,15 @@ public final class DriveInput {
             port.event(source + " lost: sticks centred, then stopped.");
             return frame(RoverRules.NEUTRAL_US, RoverRules.NEUTRAL_US); // once: centred at once, then no frames
         }
-        if (!padWasPresent) {
-            port.event(source + " in use.");
-            if (padSeenBefore && !r.triggersUsable()) { // the pilot's test: say what to do, on screen and in the log
-                note(PAD_BACK);
-                port.event(source + ": " + PAD_BACK + ".");
-            }
-        }
+        if (!padWasPresent) port.event(source + " in use.");
         if (!triggersUsable && r.triggersUsable() && padWasPresent) port.event(source + ": triggers seen released.");
         padWasPresent = true;
-        padSeenBefore = true;
         steeringUs = r.steeringUs();
         throttleUs = r.throttleUs();
-        triggersOut = r.triggersReleased() && r.triggersUsable();
+        triggersOut = r.triggersReleased(); // round 3: an untrusted trigger counts as released (no throttle from it)
         triggersUsable = r.triggersUsable();
+        menuHeldMs = r.menuDown() ? r.menuHeldMs() : 0;
+        viewHeldMs = r.viewDown() ? r.viewHeldMs() : 0;
         padActive = true;
         radioFrame = null;
         armRule(r, now);
@@ -183,8 +178,25 @@ public final class DriveInput {
         RoverWire.State s = freshState(now);
         boolean go = armOn && s != null && s.has(RoverWire.FLAG_ARMED);
         if (armOn && !go) return; // ARM on, the rover not armed yet: nothing to add
-        boolean centred = !r.viewDown() && r.triggersUsable() && r.triggersReleased() && RoverRules.centred(r.steeringUs());
-        String why = !r.triggersUsable() ? firstWords()
+        // round 3, the Menu ladder: LOCKED -> UNLOCK, unlocked and disarmed -> ARM (then GO by itself), armed in HOLD -> GO
+        if (s != null && s.has(RoverWire.FLAG_LOCKED) && !s.has(RoverWire.FLAG_ARMED)) {
+            if (r.viewDown()) {
+                armHoldBroken = true;
+                note("UNLOCK refused: STOP held");
+                port.event(source + ": UNLOCK refused - STOP held.");
+                return;
+            }
+            if (r.menuHeldMs() < ARM_HOLD_MS) return;
+            holdActed = true;
+            if (setLock(false)) {
+                note("UNLOCK");
+                port.event(source + ": UNLOCK.");
+            }
+            return;
+        }
+        boolean radioFirst = "Radio".equals(source) && !r.triggersUsable(); // the pad's per-trigger rule is silent (round 3)
+        boolean centred = !r.viewDown() && !radioFirst && r.triggersReleased() && RoverRules.centred(r.steeringUs());
+        String why = radioFirst ? firstWords()
                 : go ? goWhy(s, centred)
                 : r.viewDown() ? "STOP held"
                 : !r.triggersReleased() ? ("Keys".equals(source) ? "let go of W and S" : "release triggers")
@@ -239,10 +251,7 @@ public final class DriveInput {
         port.event(who + ": GO refused - " + why + ".");
     }
 
-    /** After a pad came back: what to do (the pilot's test, 2 Dec: the refusal was only on screen). */
-    public static final String PAD_BACK = "pad is back: press and release both triggers once";
-    /** A pad has been in use on this connection before (its return says PAD_BACK). */
-    private boolean padSeenBefore;
+
 
     private void stopRule(PadReading r, long now) {
         if (r.viewPressed()) {
@@ -250,8 +259,17 @@ public final class DriveInput {
             stop(source);
         }
         if (r.viewDown() && !disarmDone && r.viewHeldMs() >= DISARM_HOLD_MS) {
-            disarmDone = true;
-            disarm(source);
+            disarmDone = true; // one act per press: a DISARM never runs on into a LOCK
+            // round 3, the View ladder: held 2 s while armed (or not known) -> DISARM; while known disarmed -> LOCK
+            RoverWire.State s = freshState(now);
+            if (armOn || s == null || s.has(RoverWire.FLAG_ARMED)) {
+                disarm(source);
+            } else if (!s.has(RoverWire.FLAG_LOCKED)) {
+                if (setLock(true)) {
+                    note("LOCK");
+                    port.event(source + ": LOCK.");
+                }
+            }
         }
     }
 
@@ -346,9 +364,38 @@ public final class DriveInput {
         return alarm;
     }
 
-    /** A2: the pad's triggers have both read released since it (re)appeared; until then throttle stays centred. */
+    /**
+     * The controller's throttle is trusted. Round 3: the pad's per-trigger rule is silent (an untrusted trigger gives no
+     * throttle and asks nothing of the pilot): always true for the pad and the keys; the radio's throttle must have been
+     * seen at the centre.
+     */
     public boolean triggersUsable() {
-        return !padActive || triggersUsable;
+        return !radioUntrusted();
+    }
+
+    private boolean radioUntrusted() {
+        return padActive && !triggersUsable && "Radio".equals(source);
+    }
+
+    /** Round 3: how far a Menu or View hold has gone and what it will do (null: none) - the OSD's ring. */
+    public record Hold(String what, float fraction) {}
+
+    private volatile long menuHeldMs, viewHeldMs;
+
+    public Hold hold() {
+        long m = menuHeldMs, v = viewHeldMs;
+        if (m > 0 && !armHoldBroken && !holdActed) {
+            RoverWire.State s = freshState();
+            String what = s != null && s.has(RoverWire.FLAG_LOCKED) && !s.has(RoverWire.FLAG_ARMED) ? "UNLOCK"
+                    : armOn && s != null && s.has(RoverWire.FLAG_ARMED) ? "GO" : "ARM";
+            return new Hold(what, Math.min(1f, m / (float) ARM_HOLD_MS));
+        }
+        if (v > 150 && !disarmDone) {
+            RoverWire.State s = freshState();
+            boolean armedNow = armOn || s == null || s.has(RoverWire.FLAG_ARMED);
+            return new Hold(armedNow ? "DISARM" : "LOCK", Math.min(1f, v / (float) DISARM_HOLD_MS));
+        }
+        return null;
     }
 
     /**
@@ -371,7 +418,7 @@ public final class DriveInput {
     public boolean go() {
         long now = clock.getAsLong();
         synchronized (goLock) { // A1: decided and sent under the STOP's lock
-            String why = padActive && !triggersUsable ? firstWords() : goWhy(freshState(now), sticksCentred());
+            String why = radioUntrusted() ? firstWords() : goWhy(freshState(now), sticksCentred());
             if (why != null) {
                 refuseGo("Screen", why);
                 return false;
@@ -428,7 +475,7 @@ public final class DriveInput {
 
     /** The sticks in use are at rest: the pad's (triggers out, steering centred), else the radio's last frame. */
     public boolean sticksCentred() {
-        if (padActive) return triggersUsable && triggersOut && RoverRules.safeToArm(steeringUs, throttleUs);
+        if (padActive) return triggersOut && RoverRules.safeToArm(steeringUs, throttleUs); // the radio's triggersOut: seen centred too
         short[] f = radioFrame;
         int st = layout.steeringIndex(), th = layout.throttleIndex();
         return f != null && f.length > Math.max(st, th) && RoverRules.safeToArm(f[st], f[th]);
@@ -583,7 +630,7 @@ public final class DriveInput {
         if (m < 0) return "mode unknown";
         if (m == mode) return ALREADY;
         if (!RoverRules.isStickMode(m) && !(fromHold && m == RoverRules.MODE_HOLD)) return "GO first";
-        if (padActive && !triggersUsable) return firstWords();
+        if (radioUntrusted()) return firstWords();
         if (!sticksCentred()) return "centre sticks";
         if (mode == RoverRules.MODE_ACRO && !positionOk(s)) return "needs GPS";
         return null;

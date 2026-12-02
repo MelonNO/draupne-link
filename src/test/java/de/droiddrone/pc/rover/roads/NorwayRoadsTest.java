@@ -71,7 +71,6 @@ class NorwayRoadsTest {
         assertNull(NorwayRoads.nvdbTags(seg("Bilferje", "R", "V")), "a ferry");
         assertNull(NorwayRoads.nvdbTags(seg("Passasjerferje", "K", "V")));
         assertNull(NorwayRoads.nvdbTags(seg("Enkel bilveg", "K", "P")), "only planned");
-        assertNull(NorwayRoads.nvdbTags(seg("Enkel bilveg", "K", "A")), "being built");
         // one-way from the lanes: odd numbers with the line, even against it
         assertEquals("yes", NorwayRoads.nvdbTags(seg("Kanalisert veg", "E", "V", "1", "3")).get("oneway"));
         assertEquals("-1", NorwayRoads.nvdbTags(seg("Rampe", "R", "V", "2")).get("oneway"));
@@ -103,7 +102,7 @@ class NorwayRoadsTest {
         assertEquals(Map.of("highway", "path"), NorwayRoads.turTags("ST", "", ""));
         assertEquals(Map.of("highway", "track", "tracktype", "grade2", "surface", "gravel"), NorwayRoads.turTags("SB", "2", "H"));
         assertEquals(Map.of("highway", "path", "sac_scale", "mountain_hiking", "surface", "ground"), NorwayRoads.turTags("US", "3", "S"));
-        for (String never : new String[]{"VV", "IT", "SF"}) assertNull(NorwayRoads.turTags(never, "", ""), never);
+        for (String never : new String[]{"VV", "SF"}) assertNull(NorwayRoads.turTags(never, "", ""), never);
         assertNull(NorwayRoads.turTags("ST", "", "V"), "winter only");
     }
 

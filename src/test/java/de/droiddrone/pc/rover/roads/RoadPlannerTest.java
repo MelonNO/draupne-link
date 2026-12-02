@@ -131,7 +131,8 @@ class RoadPlannerTest {
         // one-way the other way: no way back along it
         B one = new B().node(1, 0, 0).node(2, 1000, 0);
         one.way(tags("highway", "service", "oneway", "yes"), 1, 2);
-        assertEquals(RoadPath.Status.NO_PATH, new RoadPlanner(one.g).plan(at(800, 0), at(200, 0)).status());
+        // round 3: against it too, marked
+        assertEquals(600, new RoadPlanner(one.g).plan(at(800, 0), at(200, 0)).metres(Mark.AGAINST_ONEWAY), 0.5);
         assertTrue(new RoadPlanner(one.g).plan(at(200, 0), at(800, 0)).found());
     }
 
@@ -176,8 +177,8 @@ class RoadPlannerTest {
         assertEquals(500, gate.fromM(), 1);
         assertEquals("lift gate", gate.note());
         assertEquals("1.0 km, 10 min, 1 gate", p.summary());
-        for (String[] shut : new String[][]{{"barrier", "stile"}, {"barrier", "kissing_gate"}, {"barrier", "gate", "locked", "yes"},
-                {"barrier", "block"}, {"barrier", "gate", "access", "no"}}) {
+        // round 3: a locked gate and a gate closed to everyone are passed and marked (RoadRulesAllWaysTest)
+        for (String[] shut : new String[][]{{"barrier", "stile"}, {"barrier", "kissing_gate"}, {"barrier", "block"}}) {
             B s = new B().node(1, 0, 0).node(2, 500, 0, shut).node(3, 1000, 0);
             s.way(TRACK, 1, 2, 3);
             assertEquals(RoadPath.Status.NO_PATH, new RoadPlanner(s.g).plan(at(0, 0), at(1000, 0)).status(), String.join("=", shut));
@@ -247,10 +248,9 @@ class RoadPlannerTest {
     }
 
     @Test
-    void closedWaysAndMotorwaysAreLeftOut() {
-        for (Map<String, String> t : List.of(tags("highway", "track", "access", "no"), tags("highway", "motorway"),
-                tags("highway", "trunk", "motorroad", "yes"), tags("highway", "construction"),
-                tags("highway", "path", "sac_scale", "demanding_mountain_hiking"), tags("highway", "track", "smoothness", "impassable"),
+    void whatWheelsCannotUseIsLeftOut() {
+        // round 3: closed, motorways, motor roads, under construction and hard trails are used and marked (RoadRulesAllWaysTest)
+        for (Map<String, String> t : List.of(tags("highway", "steps"), tags("highway", "proposed"), tags("highway", "track", "smoothness", "impassable"),
                 tags("highway", "pedestrian", "area", "yes"), tags("building", "yes"))) {
             B b = new B().node(1, 0, 0).node(2, 1000, 0);
             b.way(t, 1, 2);

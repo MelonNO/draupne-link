@@ -1700,6 +1700,12 @@ public class MainWindow extends JFrame {
         addMenuItem(menu, "ArduPilot drone setup", "ArduPilot board on USB", () -> ArduSetupPages.open(this));
         addMenuItem(menu, "Controller calibration", "Drone or rover: radio, pad, warnings", this::calibrateAsk); // round 3 (M)
         addMenuItem(menu, "Set up a new rover", "Router, Pi, Pixhawk on USB, camera, controls", () -> RoverSetupPages.open(this)); // rover
+        de.droiddrone.pc.rover.RoverDriving rd = roverDriving; // round 3: the rover's window things from the menu, not buttons
+        if (rd != null && rd.port().isGroundVehicle()) {
+            addMenuItem(menu, "Rover controls", "Radio, pad feel, tilt - on a disarmed rover", roverPanel::openControls); // TODO(calibration owner): into CALIBRATE > ROVER
+            addMenuItem(menu, "Rover keys: " + (rd.keys().on() ? "ON" : "OFF"), "Drive with the keyboard (W/S, A/D, M the menu)",
+                    () -> rd.keys().on(!rd.keys().on(), rd.drive().now()));
+        }
         addMenuItem(menu, "ArduPilot flight logs", "After landing: the drone's own log", () -> ArduLogsDialog.open(this)); // fleet AP-10
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));
@@ -2423,11 +2429,11 @@ public class MainWindow extends JFrame {
         videoBar.add(Box.createVerticalStrut(8));
         arduModes.setAlignmentX(CENTER_ALIGNMENT);
         videoBar.add(arduModes); // shown only while an ArduPilot drone is connected
-        videoBar.add(roverAuto); // rover round 2: shown only while a rover is flown from here
+        videoBar.add(roverAuto); // rover round 2: shown only while a rover is flown from here - TODO(builder I): the strip goes when the map's right-click menu and the pad's HOME have it (round 3, D; G removes this line)
         videoBar.add(Box.createVerticalGlue());
         video.add(videoBar, BorderLayout.EAST);
         video.add(roverPanel, BorderLayout.SOUTH); // Rover: shown only while a ground vehicle is connected
-        roverPanel.add(roverCamBar); // Rover: the camera's row under the rover's two (L)
+        roverPanel.add(roverCamBar); // Rover: the camera's row (L) - TODO(builder L): goes when its pad-menu items and OSD land (round 3, D; G removes this line)
         videoView.setToolTipText("Double-click: video only    F11: full screen    F2: OSD    M: sound    P: mark    S: still");
         videoView.addMouseListener(new MouseAdapter() {
             @Override

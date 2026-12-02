@@ -68,15 +68,29 @@ public record RoadPath(Status status, String message, List<double[]> points, dou
         List<String> parts = new ArrayList<>();
         parts.add(distance(lengthM));
         parts.add(duration(timeS));
-        for (Mark m : new Mark[]{Mark.GATE, Mark.BARRIER, Mark.FORD}) {
+        parts.addAll(marksInWords());
+        return String.join(", ", parts);
+    }
+
+    /** The point marks counted, in the order the short list says them. */
+    public static final List<Mark> COUNTED = List.of(Mark.GATE, Mark.LOCKED_GATE, Mark.BARRIER, Mark.FORD);
+    /** The stretch marks in metres, in the order the short list says them. */
+    public static final List<Mark> MEASURED = List.of(Mark.PUBLIC_ROAD, Mark.MOTORWAY, Mark.MOTOR_ROAD, Mark.AGAINST_ONEWAY,
+            Mark.NO_ACCESS, Mark.CONSTRUCTION, Mark.HARD_TRAIL, Mark.OFF_WAY, Mark.PRIVATE, Mark.UNKNOWN_SURFACE);
+
+    /** The marks as the short list says them, without length and time: "1 gate", "300 m public road". */
+    public List<String> marksInWords() {
+        List<String> parts = new ArrayList<>();
+        if (!found()) return parts;
+        for (Mark m : COUNTED) {
             int c = count(m);
             if (c > 0) parts.add(c + " " + m.word + (c > 1 ? "s" : ""));
         }
-        for (Mark m : new Mark[]{Mark.PUBLIC_ROAD, Mark.OFF_WAY, Mark.PRIVATE, Mark.UNKNOWN_SURFACE}) {
+        for (Mark m : MEASURED) {
             double d = metres(m);
             if (d >= 1) parts.add(distance(d) + " " + m.word);
         }
-        return String.join(", ", parts);
+        return parts;
     }
 
     /** "850 m", "2.3 km" (metres to the nearest ten below a kilometre). */

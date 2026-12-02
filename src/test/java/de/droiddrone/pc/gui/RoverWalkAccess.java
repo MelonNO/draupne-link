@@ -37,23 +37,41 @@ public final class RoverWalkAccess {
         return panel(main).isVisible();
     }
 
-    /** Its state words: LOCKED, DISARMED, ARMED - HOLD ... */
+    private static RoverDriving driving(Window main) {
+        return field(MainWindow.class, "roverDriving", main);
+    }
+
+    /** Round 3 (no panel): the state in a few words as the OSD has it - LOCKED, DISARMED, ARMED - HOLD ... */
     public static String state(Window main) {
-        return panel(main).stateText();
+        RoverDriving d = driving(main);
+        return d == null ? "NO STATE" : RoverDriveOsd.stateWords(d.drive().freshState(), d.drive().modeNow());
     }
 
+    /** No pad there (the OSD says NO CONTROLLER / PAD LOST). */
     public static boolean noPad(Window main) {
-        return panel(main).noPadShown();
+        RoverDriving d = driving(main);
+        return d == null || !d.padPresent();
     }
 
-    /** Its status word (a refusal, ARM, GO, who drives). */
+    /** Round 3: the OSD's right column (who drives, limits, refusals, notes), one line, " | " between. */
     public static String status(Window main) {
-        return panel(main).statusText();
+        RoverDriving d = driving(main);
+        if (d == null) return "";
+        RoverDriveOsd osd = new RoverDriveOsd();
+        StringBuilder b = new StringBuilder();
+        for (RoverDriveOsd.Line l : osd.lines(d, d.drive().freshState(), d.drive().now())) {
+            if (b.length() > 0) b.append(" | ");
+            b.append(l.text());
+        }
+        return b.toString();
     }
 
-    /** The word on a switched output's button (OPEN, LOCKED, BETWEEN, ?), and whether it is being asked. */
+    /** Round 3: a switched output's word as the pad menu shows it (OPEN, LOCKED, BETWEEN, ?; " ..." while asked). */
     public static String aux(Window main, int item) {
-        return panel(main).auxWord(item) + (panel(main).auxAsking(item) ? " ..." : "");
+        RoverDriving d = driving(main);
+        if (d == null) return "-";
+        String label = de.droiddrone.pc.rover.DriveMenuItemsAccess.auxLabel(item);
+        return d.menu().items().stream().filter(i -> i.label().equals(label)).findFirst().map(i -> i.value()).orElse("-");
     }
 
     /** The rover's newest state as this PC has it (null: none, or no rover connected). Any thread. */

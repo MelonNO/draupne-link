@@ -184,8 +184,10 @@ class DriveInputTest {
         hold(PadState.rest(), 20);
         drive.onRoverState(state(false, true));
         f = hold(PadState.rest().press(MENU, true), 1200);
-        assertEquals(1000, f[4]);
-        assertEquals("ARM refused: locked", drive.note(now));
+        assertEquals(1000, f[4], "locked: never armed");
+        // round 3 (the Menu ladder): Menu held on a locked rover is UNLOCK, not ARM - one act per press
+        assertEquals("UNLOCK", drive.note(now));
+        assertTrue(port.sets.stream().anyMatch(x -> x.item == RoverWire.SET_LOCK && x.value == 0));
     }
 
     @Test

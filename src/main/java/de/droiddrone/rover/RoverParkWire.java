@@ -121,10 +121,19 @@ public final class RoverParkWire {
         }
     }
 
-    /** Parked: the power state, who watches, the overwatch. */
-    public record Park(int power, int watchers, int overwatch, int view, int views, int alerts, int sweepS) {
+    /**
+     * Parked: the power state, who watches, the overwatch (its mode while it runs, else OFF), the views, the alerts;
+     * round 3 appends {@code chosen}: the mode the next watch takes (HOLD / SWEEP, as last set) - an older reader stops
+     * before it, an older Pi's entry reads 0 there.
+     */
+    public record Park(int power, int watchers, int overwatch, int view, int views, int alerts, int sweepS, int chosen) {
         /** NORMAL (somebody watches), STANDBY (nobody: the picture closed), OVERWATCH, SLEEP_SOON (deep sleep asked, counting down). */
         public static final int NORMAL = 0, STANDBY = 1, OVERWATCH = 2, SLEEP_SOON = 3;
+
+        /** Without the chosen mode (round 2's entry). */
+        public Park(int power, int watchers, int overwatch, int view, int views, int alerts, int sweepS) {
+            this(power, watchers, overwatch, view, views, alerts, sweepS, 0);
+        }
 
         public byte[] encode() {
             return write(o -> {
@@ -136,12 +145,13 @@ public final class RoverParkWire {
                 o.writeByte(views);
                 o.writeShort(Math.min(65535, alerts));
                 o.writeShort(Math.min(65535, sweepS));
+                o.writeByte(chosen);
             });
         }
 
         public static Park decode(byte[] b) {
             return read(b, i -> new Park(i.readUnsignedByte(), i.readUnsignedByte(), i.readUnsignedByte(), i.readUnsignedByte(),
-                    i.readUnsignedByte(), i.readUnsignedShort(), i.readUnsignedShort()));
+                    i.readUnsignedByte(), i.readUnsignedShort(), i.readUnsignedShort(), i.available() > 0 ? i.readUnsignedByte() : 0));
         }
     }
 
