@@ -68,6 +68,8 @@ final class RoverPanel extends JPanel {
     private final JSlider auto = kmhSlider(RoverDriveWire.DEFAULT_AUTO_LIMIT_X10 / 10, "Speed limit when it drives itself");
     private final JButton driveBack = small("DRIVE BACK: OFF");
     private final JButton waitShorter = small("-"), waitLonger = small("+");
+    /** DRIVE BACK's words as shown (the button holds them as html, to keep "30 s" lower-case). */
+    private String driveBackWords = "DRIVE BACK: OFF";
     private boolean settingKmh;
     /** Battery LOW / CRITICAL, TILT, NO GPS: warnings only (they stop nothing); this connection's pack count with them. */
     private RoverWarnings warnings;
@@ -572,8 +574,13 @@ final class RoverPanel extends JPanel {
         boolean asking = in.sets().pending(RoverDriveWire.SET_LINKLOSS_WAIT);
         boolean confirm = st != null && st.confirming();
         driveBack.setEnabled(known);
-        driveBack.setText(!known ? "DRIVE BACK: -" : confirm ? "PRESS AGAIN: ON"
-                : "DRIVE BACK: " + DriveSettings.waitWords(d.waitS) + (asking ? " ..." : ""));
+        String words = !known ? "DRIVE BACK: -" : confirm ? "PRESS AGAIN: ON"
+                : "DRIVE BACK: " + DriveSettings.waitWords(d.waitS) + (asking ? " ..." : "");
+        if (!words.equals(driveBackWords)) {
+            driveBackWords = words;
+            // as html: the button style capitalises plain text, and the wait reads "30 s", not "30 S"
+            driveBack.setText("<html>" + words.replace("&", "&amp;").replace("<", "&lt;") + "</html>");
+        }
         driveBack.setForeground(confirm ? Theme.WARN : known ? Theme.TEXT : Theme.MUTED);
         waitShorter.setVisible(on);
         waitLonger.setVisible(on);
@@ -741,7 +748,13 @@ final class RoverPanel extends JPanel {
         return autoText.getText();
     }
 
+    /** DRIVE BACK's words as the pilot reads them. */
     String driveBackText() {
+        return driveBackWords;
+    }
+
+    /** The button's own text (html). */
+    String driveBackButtonText() {
         return driveBack.getText();
     }
 
