@@ -955,11 +955,13 @@ public class MainWindow extends JFrame {
 
             @Override
             public boolean stop() {
+                roverAuto.auto().pilotActed("STOP"); // rover round 2: STOP wins over a self-driving start on its way
                 return link.sendFcCommand(de.droiddrone.common.FcCommand.mode(de.droiddrone.rover.RoverRules.MODE_HOLD));
             }
 
             @Override
             public boolean go() {
+                roverAuto.auto().pilotActed("GO"); // rover round 2: so does the pilot's GO (MANUAL)
                 return link.sendFcCommand(de.droiddrone.common.FcCommand.mode(de.droiddrone.rover.RoverRules.MODE_MANUAL));
             }
 

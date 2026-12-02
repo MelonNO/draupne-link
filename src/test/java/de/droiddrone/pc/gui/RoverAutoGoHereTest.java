@@ -134,6 +134,12 @@ class RoverAutoGoHereTest {
             return true;
         }
 
+        final List<double[]> places = new ArrayList<>();
+
+        public void goTo(double lat, double lon, double speedMs, java.util.function.BooleanSupplier wanted, Consumer<String> done) {
+            places.add(new double[]{lat, lon, speedMs});
+        }
+
         public boolean stop() {
             stops++;
             return true;
@@ -200,10 +206,9 @@ class RoverAutoGoHereTest {
         port.state = Port.ready();
         onSwing(box::refresh);
         onSwing(box::clickGo);
-        assertEquals(1, port.sent.size());
-        FcCommand c = FcCommand.read(port.sent.get(0), port.sent.get(0).length);
-        assertEquals(FcCommand.GO_LOOK, c.kind);
-        assertEquals(59.901, c.lat, 1e-7);
+        assertTrue(port.sent.isEmpty());
+        assertEquals(1, port.places.size(), "GO: the place, through the rover's tunnel");
+        assertArrayEquals(new double[]{59.901, 10.7, 4.5 / 3.6}, port.places.get(0), 1e-9);
         onSwing(() -> {
             assertNull(s.box(), "GO closes the box");
             assertEquals("GO HERE: ASKED", s.words());
@@ -266,10 +271,9 @@ class RoverAutoGoHereTest {
             assertTrue(s.box().texts().contains("59.90200, 10.70100"), s.box().texts().toString());
             s.box().clickGo();
         });
-        FcCommand c = FcCommand.read(port.sent.get(2), port.sent.get(2).length);
-        assertEquals(FcCommand.GO_LOOK, c.kind);
-        assertEquals(59.902, c.lat, 1e-7);
-        assertEquals(10.701, c.lon, 1e-7);
+        assertEquals(2, port.sent.size());
+        assertEquals(59.902, port.places.get(0)[0], 1e-9);
+        assertEquals(10.701, port.places.get(0)[1], 1e-9);
     }
 
     private static List<Component> allButtons(java.awt.Container root) {

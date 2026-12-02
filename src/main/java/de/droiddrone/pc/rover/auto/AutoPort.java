@@ -42,6 +42,13 @@ public interface AutoPort {
     /** A self-driving command (FcCommand bytes) to the rover's Pi. False: not sent. */
     boolean send(byte[] fcCommand);
 
+    /**
+     * Click-to-go's place: GUIDED there at speedMs (the Pi caps it at the self-driving limit), judged by the Pi's GUIDED
+     * rule. Runs off the caller's thread; stillWanted is asked right before the place goes (false: not sent); done gets
+     * null when ArduRover took it, else why not in a few words (RoverGuided.STOPPED when stillWanted said no).
+     */
+    void goTo(double lat, double lon, double speedMs, java.util.function.BooleanSupplier stillWanted, Consumer<String> done);
+
     /** STOP: HOLD, as the rover's STOP button sends it (repeated until the rover shows it). False: not sent. */
     boolean stop();
 

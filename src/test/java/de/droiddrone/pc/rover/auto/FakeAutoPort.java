@@ -96,6 +96,32 @@ class FakeAutoPort implements AutoPort {
         return true;
     }
 
+    /** Click-to-go's places asked {lat, lon, speedMs}; the one waiting for its answer, and those that really went. */
+    final List<double[]> places = new ArrayList<>();
+    final List<double[]> placesSent = new ArrayList<>();
+    java.util.function.BooleanSupplier wanted;
+    Consumer<String> answer;
+
+    @Override
+    public void goTo(double lat, double lon, double speedMs, java.util.function.BooleanSupplier stillWanted, Consumer<String> done) {
+        places.add(new double[]{lat, lon, speedMs});
+        wanted = stillWanted;
+        answer = done;
+    }
+
+    /** The tunnel opened: as RoverGuided, the pilot's wish asked right before the place goes, then ArduRover's answer. */
+    void tunnelAnswers(String why) {
+        Consumer<String> d = answer;
+        answer = null;
+        if (!wanted.getAsBoolean()) {
+            d.accept(RoverGuided.STOPPED);
+            return;
+        }
+        double[] p = places.get(places.size() - 1);
+        placesSent.add(p);
+        d.accept(why);
+    }
+
     @Override
     public boolean stop() {
         stops++;

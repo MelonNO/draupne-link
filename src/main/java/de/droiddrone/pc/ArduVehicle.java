@@ -207,6 +207,48 @@ public enum ArduVehicle {
         return null;
     }
 
+    /** MAV_CMD_DO_REPOSITION: GUIDED to a place (its param2 bit 1: change to GUIDED). */
+    static final int CMD_DO_REPOSITION = 192;
+
+    /**
+     * Rover round 2, click-to-go: why these frames may not go through the rover's tunnel for the self-driving controls;
+     * null: they may. As {@link #tunnelRefusal}, plus one thing: DO_REPOSITION (COMMAND_INT / COMMAND_LONG 192), the place
+     * to drive to in GUIDED, which the rover's Pi judges by GUIDED's own rule (unlocked, the pilot's fresh frames, a
+     * position, diffs and gear at an end, not just after a STOP) and caps at the self-driving limit. A copter: never.
+     */
+    public String autoTunnelRefusal(byte[] frames, boolean disarmed) {
+        if (!ground()) return "not a rover";
+        if (frames == null) return "no frames";
+        int i = 0;
+        while (i < frames.length) {
+            int stx = frames[i] & 0xff, len, msgId, payload, total;
+            if (stx == 0xFE) {
+                if (i + 6 > frames.length) return "a frame cut short";
+                len = frames[i + 1] & 0xff;
+                msgId = frames[i + 5] & 0xff;
+                payload = i + 6;
+                total = len + 8;
+            } else if (stx == 0xFD) {
+                if (i + 10 > frames.length) return "a frame cut short";
+                len = frames[i + 1] & 0xff;
+                msgId = (frames[i + 7] & 0xff) | (frames[i + 8] & 0xff) << 8 | (frames[i + 9] & 0xff) << 16;
+                payload = i + 10;
+                total = len + 12 + ((frames[i + 2] & 1) != 0 ? 13 : 0);
+            } else {
+                return "not MAVLink";
+            }
+            if (i + total > frames.length) return "a frame cut short";
+            boolean reposition = (msgId == MSG_COMMAND_INT || msgId == MSG_COMMAND_LONG)
+                    && ((len > 28 ? frames[payload + 28] & 0xff : 0) | (len > 29 ? frames[payload + 29] & 0xff : 0) << 8) == CMD_DO_REPOSITION;
+            if (!reposition) {
+                String why = tunnelRefusal(java.util.Arrays.copyOfRange(frames, i, i + total), disarmed);
+                if (why != null) return why;
+            }
+            i += total;
+        }
+        return null;
+    }
+
     /** A parameter write to a rover: only DISARMED, never a protected one. */
     private static String paramRefusal(String name, boolean disarmed) {
         String n = name.trim().toUpperCase(java.util.Locale.ROOT);

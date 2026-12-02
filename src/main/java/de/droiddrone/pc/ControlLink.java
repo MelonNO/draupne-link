@@ -2293,6 +2293,31 @@ public class ControlLink {
         }
     }
 
+    /**
+     * Rover round 2, click-to-go: MAVLink frames through a rover's tunnel for the self-driving controls - what
+     * {@link #sendTunnel} takes, plus DO_REPOSITION (ArduVehicle.autoTunnelRefusal), which the rover's Pi judges by GUIDED's
+     * rule. This PC's pilot session, a ground vehicle only. @return false: not sent
+     */
+    public boolean sendRoverTunnel(byte[] frames) {
+        if (frames == null || frames.length == 0 || spectator != null || watchOnly || !isConnected() || !isGroundVehicle()) return false;
+        FcInfo fc = fcInfo;
+        if (fc == null || fc.getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT) return false;
+        String refusal = ArduVehicle.ROVER.autoTunnelRefusal(frames, telemetry.isDisarmedNow(MonoClock.ms(), RcSession.FC_ARMED_FRESH_MS));
+        if (refusal != null) {
+            refusedForGround("Rover tunnel: " + refusal);
+            return false;
+        }
+        try {
+            UdpPacketData p = new UdpPacketData(de.droiddrone.common.MavTunnel.PACKET);
+            p.daos.write(frames, 0, frames.length);
+            byte[] data = p.getData();
+            socket.send(new DatagramPacket(data, data.length, remoteIp, remotePort));
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     private boolean sendTunnelLike(byte[] packet) {
         if (packet == null || spectator != null || watchOnly || !isConnected()) return false;
         if (telemetry.getPhonePcBuild() < FC_COMMAND_MIN_PC_BUILD) return false;

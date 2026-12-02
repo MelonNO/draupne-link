@@ -96,15 +96,15 @@ class RoverAutoGoToTest {
     void goSendsOnePlaceThenDrivesArrivesAndHolds() {
         RoverAuto.Plan p = auto.planGoTo(LAT, LON);
         assertNull(auto.start(p));
-        assertEquals(1, rover.sent.size());
-        FcCommand c = rover.commands().get(0);
-        assertEquals(FcCommand.GO_LOOK, c.kind, "the place, for the Pi to drive to in GUIDED by its rules");
-        assertEquals(LAT, c.lat, 1e-7);
-        assertEquals(LON, c.lon, 1e-7);
+        assertTrue(rover.sent.isEmpty(), "no command: the place goes through the rover's tunnel (DO_REPOSITION)");
+        assertEquals(1, rover.places.size());
+        assertArrayEquals(new double[]{LAT, LON, 6.0 / 3.6}, rover.places.get(0), 1e-9, "at the self-driving limit, m/s");
         assertEquals("GO HERE: ASKED", auto.status());
         assertArrayEquals(new double[]{LAT, LON}, auto.target());
         tick(500);
         assertTrue(auto.busy());
+        rover.tunnelAnswers(null); // ArduRover took it
+        assertEquals(1, rover.placesSent.size());
         rover.mode = RoverRules.MODE_GUIDED;
         tick(200);
         assertEquals("GO HERE: 111 m TO GO", auto.status());
@@ -114,11 +114,13 @@ class RoverAutoGoToTest {
         rover.fix = new AutoPort.Fix(LAT - 0.00001, LON, true, 0.3, 0, 0); // 1 m left, stopped
         tick(200);
         assertEquals("ARRIVED", auto.status());
-        assertEquals(2, rover.sent.size());
-        assertEquals(RoverRules.MODE_HOLD, rover.commands().get(1).mode, "HOLD on arrival");
+        assertEquals(1, rover.sent.size());
+        assertEquals(RoverRules.MODE_HOLD, rover.commands().get(0).mode, "HOLD on arrival");
         assertFalse(auto.busy());
+        rover.mode = RoverRules.MODE_HOLD;
         for (int i = 0; i < 30; i++) tick(200);
-        assertEquals(2, rover.sent.size(), "nothing after");
+        assertEquals(1, rover.sent.size(), "nothing after");
+        assertEquals(1, rover.places.size());
     }
 
     @Test
@@ -136,37 +138,100 @@ class RoverAutoGoToTest {
         rover.state.flags |= RoverWire.FLAG_LOCKED;
         assertNotNull(auto.start(refused));
         assertTrue(rover.sent.isEmpty());
+        assertTrue(rover.places.isEmpty());
     }
 
     @Test
     void refusedByThePiIsSaidAndNeverSentAgain() {
         assertNull(auto.start(auto.planGoTo(LAT, LON)));
         tick(300);
-        rover.ack = new AutoPort.Ack(192, 2, now); // DENIED
         rover.state.aux[RoverWire.GEAR] = RoverWire.POS_BETWEEN;
-        tick(100);
-        assertEquals("REFUSED: Gear still moving: not at an end", auto.status());
+        rover.tunnelAnswers("the rover said no, or did not answer"); // the Pi kept it from the Pixhawk
+        assertEquals("REFUSED: Gear still moving: not at an end", auto.status(), "the PC's own reading of why");
         assertFalse(auto.busy());
+        rover.state = FakeAutoPort.ready();
+        assertNull(auto.start(auto.planGoTo(LAT, LON)));
+        rover.tunnelAnswers("ArduRover refused (4)");
+        assertEquals("REFUSED: ArduRover refused (4)", auto.status(), "nothing the PC sees: ArduRover's own word");
         for (int i = 0; i < 30; i++) tick(200);
-        assertEquals(1, rover.sent.size());
+        assertEquals(2, rover.places.size(), "never sent again by itself");
+        assertTrue(rover.sent.isEmpty());
     }
 
     @Test
-    void anOldAnswerIsNotThisOnesRefusal() {
-        rover.ack = new AutoPort.Ack(192, 2, now - 1); // before this GO
-        assertNull(auto.start(auto.planGoTo(LAT, LON)));
+    void aRefusedModeCommandIsKnownByItsAnswer() {
+        rover.ack = new AutoPort.Ack(176, 2, now - 1); // an answer from before this HOME: not its refusal
+        assertNull(auto.start(auto.planHome()));
         tick(200);
         assertTrue(auto.busy());
-        assertEquals("GO HERE: ASKED", auto.status());
+        assertEquals("HOME: ASKED", auto.status());
+        rover.ack = new AutoPort.Ack(176, 2, now); // DENIED
+        tick(100);
+        assertEquals("REFUSED: the rover's rules", auto.status());
+        assertFalse(auto.busy());
     }
 
     @Test
     void notTakenIsSaidAndNeverSentAgain() {
         assertNull(auto.start(auto.planGoTo(LAT, LON)));
-        for (int i = 0; i < 25; i++) tick(200);
+        for (int i = 0; i < 39; i++) tick(200);
+        assertTrue(auto.busy(), "the tunnel's answer waited for up to 8 s");
+        tick(300);
         assertEquals("NOT TAKEN: still HOLD", auto.status());
         assertFalse(auto.busy());
-        assertEquals(1, rover.sent.size());
+        assertEquals(1, rover.places.size());
+        // answered (taken by ArduRover) but the mode never shows GUIDED
+        assertNull(auto.start(auto.planGoTo(LAT, LON)));
+        rover.tunnelAnswers(null);
+        for (int i = 0; i < 20; i++) tick(200);
+        assertTrue(auto.busy());
+        tick(300);
+        assertEquals("NOT TAKEN: still HOLD", auto.status());
+        assertEquals(2, rover.places.size());
+    }
+
+    @Test
+    void stopBeforeThePlaceWentKeepsItFromGoing() {
+        assertNull(auto.start(auto.planGoTo(LAT, LON)));
+        auto.stop("screen"); // while the tunnel still opens
+        rover.tunnelAnswers(null);
+        assertTrue(rover.placesSent.isEmpty(), "asked right before it goes: not wanted, not sent");
+        assertEquals("STOPPED", auto.status());
+    }
+
+    @Test
+    void thePilotsStopOrGoElsewhereEndsItToo() {
+        assertNull(auto.start(auto.planGoTo(LAT, LON)));
+        auto.pilotActed("STOP"); // the pad's View, the rover's own STOP button, the mode bar
+        rover.tunnelAnswers(null);
+        assertTrue(rover.placesSent.isEmpty());
+        assertEquals("STOPPED", auto.status());
+        assertNull(auto.start(auto.planGoTo(LAT, LON)));
+        auto.pilotActed("GO"); // the pilot drives by hand
+        rover.tunnelAnswers(null);
+        assertTrue(rover.placesSent.isEmpty());
+        assertEquals("ENDED: GO", auto.status());
+    }
+
+    @Test
+    void aStartThatOvertookTheStopIsHeldAgain() {
+        assertNull(auto.start(auto.planGoTo(LAT, LON)));
+        rover.tunnelAnswers(null);
+        auto.stop("screen");
+        assertEquals(1, rover.stops);
+        rover.mode = RoverRules.MODE_GUIDED; // the place overtook the HOLD on the way
+        tick(200);
+        assertEquals(2, rover.stops, "held again");
+        tick(200);
+        assertEquals(2, rover.stops, "not more than twice a second");
+        tick(400);
+        assertEquals(3, rover.stops);
+        rover.mode = RoverRules.MODE_HOLD;
+        for (int i = 0; i < 30; i++) tick(200);
+        assertEquals(3, rover.stops);
+        rover.mode = RoverRules.MODE_RTL; // long after the STOP: not this guard's (the rover's own drive back)
+        tick(200);
+        assertEquals(3, rover.stops);
     }
 
     @Test
@@ -176,9 +241,9 @@ class RoverAutoGoToTest {
         assertEquals(1, rover.stops);
         assertEquals("STOPPED", auto.status());
         assertNull(auto.target());
-        rover.mode = RoverRules.MODE_GUIDED; // the place arrived late at the rover: the STOP's HOLD is what goes on
+        rover.mode = RoverRules.MODE_HOLD;
         for (int i = 0; i < 30; i++) tick(200);
-        assertEquals(1, rover.sent.size(), "nothing sent again after STOP");
+        assertTrue(rover.sent.isEmpty(), "nothing sent again after STOP");
         assertEquals("STOPPED", auto.status());
         auto.stop("again"); // STOP with nothing under way: still goes
         assertEquals(2, rover.stops);
@@ -190,6 +255,7 @@ class RoverAutoGoToTest {
     @Test
     void anyOtherModeEndsIt() {
         assertNull(auto.start(auto.planGoTo(LAT, LON)));
+        rover.tunnelAnswers(null);
         rover.mode = RoverRules.MODE_GUIDED;
         tick(200);
         rover.mode = RoverRules.MODE_MANUAL; // the pilot's GO on the pad
@@ -197,25 +263,27 @@ class RoverAutoGoToTest {
         assertEquals("ENDED: now MANUAL", auto.status());
         rover.mode = RoverRules.MODE_GUIDED;
         for (int i = 0; i < 10; i++) tick(200);
-        assertEquals(1, rover.sent.size());
+        assertTrue(rover.sent.isEmpty());
+        assertEquals(1, rover.places.size());
         assertFalse(auto.busy());
     }
 
     @Test
     void anotherLinkEndsIt() {
         assertNull(auto.start(auto.planGoTo(LAT, LON)));
+        rover.tunnelAnswers(null);
         rover.mode = RoverRules.MODE_GUIDED;
         tick(200);
         rover.name = "RoverBravo";
         tick(200);
         assertEquals("ENDED: link changed", auto.status());
-        assertEquals(1, rover.sent.size());
+        assertTrue(rover.sent.isEmpty());
     }
 
     @Test
     void noLinkNoJob() {
         rover.linkUp = false;
-        assertEquals("Not sent: no link to the rover", auto.start(auto.planGoTo(LAT, LON)));
+        assertEquals("Not sent: no link to the rover", auto.start(auto.planHome()));
         assertFalse(auto.busy());
     }
 

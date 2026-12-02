@@ -94,6 +94,18 @@ public final class LinkAutoPort implements AutoPort {
     }
 
     @Override
+    public void goTo(double lat, double lon, double speedMs, java.util.function.BooleanSupplier stillWanted, Consumer<String> done) {
+        ControlLink l = link.get();
+        if (l == null) {
+            done.accept("No link to the rover");
+            return;
+        }
+        Thread t = new Thread(() -> done.accept(RoverGuided.send(RoverGuided.wire(l), lat, lon, speedMs, stillWanted)), "roverGoTo");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    @Override
     public boolean stop() {
         RoverDriving d = driving.get();
         if (d != null) return d.drive().stop("Self-driving"); // the rover's own STOP: again until the rover says HOLD

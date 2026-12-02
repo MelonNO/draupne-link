@@ -72,12 +72,17 @@ public final class RoverAuto {
     private long seenAt = Long.MIN_VALUE / 2;
     /** The home point the pilot set on the map, {lat, lon}; null: none. */
     private double[] homePoint;
+    /** The pilot's last STOP (clock ms), and when the guard last held a late start after it. */
+    private long stoppedAt = Long.MIN_VALUE / 2, guardAt = Long.MIN_VALUE / 2;
 
     private static final class Job {
         final Plan plan;
         final long sentAt;
         boolean taken;
         long takenAt;
+        /** Click-to-go's place goes through the rover's tunnel and has its own answer (RoverGuided). */
+        boolean viaTunnel, answered;
+        long answeredAt;
 
         Job(Plan plan, long sentAt) {
             this.plan = plan;
@@ -156,11 +161,43 @@ public final class RoverAuto {
         Plan now = p.kind() == Kind.HOME ? planHome() : p.kind() == Kind.HOME_TRACK ? planHomeTrack()
                 : plan(p.kind(), p.lat(), p.lon(), p.lines());
         if (now.refusal() != null) return now.refusal();
-        byte[] command = switch (p.kind()) {
-            case GO_TO, HOME_POINT -> FcCommand.goLook(p.lat(), p.lon());
-            default -> FcCommand.mode(p.kind().mode);
-        };
-        return send(now, command);
+        if (p.kind() == Kind.GO_TO || p.kind() == Kind.HOME_POINT) return sendPlace(now);
+        return send(now, FcCommand.mode(p.kind().mode));
+    }
+
+    /** Click-to-go's place through the rover's tunnel: the job stands from now; the tunnel's answer comes later. */
+    private String sendPlace(Plan p) {
+        Job j;
+        synchronized (this) {
+            j = new Job(p, clock.getAsLong());
+            j.viaTunnel = true;
+            job = j;
+            say(p.kind().word + ": ASKED");
+        }
+        port.log(p.kind().word + " asked of " + p.rover() + (Double.isNaN(p.distanceM()) ? "" : ", " + AutoCheck.distance(p.distanceM())) + ".");
+        port.goTo(p.lat(), p.lon(), p.speedKmh() / 3.6, () -> current(j), why -> answered(j, why));
+        return null;
+    }
+
+    /** The job is still the one under way (no STOP, no other start since): its place may still go. */
+    private synchronized boolean current(Job j) {
+        return job == j;
+    }
+
+    /** The tunnel's answer to click-to-go's place (any thread). */
+    private void answered(Job j, String why) {
+        String said;
+        synchronized (this) {
+            if (job != j) return; // stopped or replaced meanwhile: nothing to say
+            j.answered = true;
+            j.answeredAt = clock.getAsLong();
+            if (why == null) return; // ArduRover took it: GUIDED shows soon
+            job = null;
+            String own = AutoCheck.refusal(facts(), true);
+            said = own != null ? own : why;
+            say("REFUSED: " + said);
+        }
+        port.log(j.plan.kind().word + " refused by " + j.plan.rover() + ": " + said + ".");
     }
 
     /** A route on the rover, started (AUTO): from its box only. Null: sent; else why not. */
@@ -195,11 +232,14 @@ public final class RoverAuto {
 
     /** STOP: HOLD now, the job forgotten, nothing goes on by itself. Always does something. */
     public void stop(String who) {
-        boolean sent = port.stop();
         Job was;
         synchronized (this) {
             was = job;
-            job = null;
+            job = null; // first: a place still on its way through the tunnel is not sent (RoverGuided asks)
+            stoppedAt = clock.getAsLong();
+        }
+        boolean sent = port.stop();
+        synchronized (this) {
             if (was != null && was.plan.kind() == Kind.ROUTE) paused = was.plan; // CONTINUE offered - pressed, never by itself
             say(sent ? "STOPPED" : "STOP NOT SENT");
         }
@@ -208,14 +248,34 @@ public final class RoverAuto {
 
     /** PAUSE a route: HOLD where it is; CONTINUE goes on with it, only when pressed. */
     public void pause(String who) {
-        boolean sent = port.stop(); // PAUSE is HOLD: AUTO again goes on from the point it was driving to
         synchronized (this) {
             Job j = job;
             job = null;
+            stoppedAt = clock.getAsLong();
             if (j != null && j.plan.kind() == Kind.ROUTE) paused = j.plan;
+        }
+        boolean sent = port.stop(); // PAUSE is HOLD: AUTO again goes on from the point it was driving to
+        synchronized (this) {
             say(sent ? "PAUSED" : "PAUSE NOT SENT");
         }
         port.log("PAUSE (" + who + ").");
+    }
+
+    /**
+     * The pilot's STOP or GO from anywhere else (the rover's STOP button, the pad, the mode bar): the start under way is
+     * over, a place still on its way through the tunnel is not sent, and for STOP_GUARD_MS a self-driving mode the rover
+     * shows is held again. Any thread; quick.
+     */
+    public void pilotActed(String what) {
+        synchronized (this) {
+            Job j = job;
+            job = null;
+            stoppedAt = clock.getAsLong();
+            if (j == null) return;
+            if (j.plan.kind() == Kind.ROUTE) paused = j.plan;
+            say("STOP".equals(what) ? "STOPPED" : "ENDED: " + what);
+        }
+        port.log(what + " by the pilot: self-driving ended.");
     }
 
     /** The route paused (CONTINUE takes it on); null: none. */
@@ -227,11 +287,30 @@ public final class RoverAuto {
 
     // ------------------------------------------------------------------ watching
 
-    /** Called a few times a second: taken, refused, arrived (then HOLD), or ended. */
+    /** After STOP this long, a self-driving mode the rover shows is held again (a start that arrived late). */
+    public static final long STOP_GUARD_MS = 4000;
+    /** Click-to-go: the tunnel's answer waited for this long at most. */
+    static final long ANSWER_WAIT_MS = 8000;
+
+    /** Called a few times a second: taken, refused, arrived (then HOLD), or ended; after STOP, the guard. */
     public void tick() {
         long now = clock.getAsLong();
         AutoCheck.Facts f = facts();
         boolean hold = false;
+        synchronized (this) {
+            Job j = job;
+            if (j == null) {
+                if (now - stoppedAt < STOP_GUARD_MS && RoverRules.isSelfDriving(f.mode()) && now - guardAt >= 500) {
+                    guardAt = now;
+                    hold = true; // STOP always wins: a start that overtook it is held again
+                }
+            }
+        }
+        if (hold) {
+            port.stop();
+            port.log("STOP held again: the rover showed " + AutoCheck.modeWord(f.mode()) + " after it.");
+            return;
+        }
         synchronized (this) {
             Job j = job;
             if (j == null) return;
@@ -241,6 +320,14 @@ public final class RoverAuto {
             if (!f.pilotOfRover() || name == null || !name.equalsIgnoreCase(j.plan.rover())) {
                 job = null;
                 say("ENDED: link changed");
+                return;
+            }
+            if (!j.taken && j.viaTunnel && mode != k.mode) {
+                boolean late = j.answered ? now - j.answeredAt > TAKE_MS : now - j.sentAt > ANSWER_WAIT_MS;
+                if (!late) return;
+                job = null;
+                say("NOT TAKEN: still " + AutoCheck.modeWord(mode));
+                port.log(k.word + " not taken by " + j.plan.rover() + (j.answered ? " (mode " + AutoCheck.modeWord(mode) + ")" : ": no answer") + ".");
                 return;
             }
             if (!j.taken) {

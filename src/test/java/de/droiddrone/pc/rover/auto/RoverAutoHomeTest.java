@@ -71,10 +71,9 @@ class RoverAutoHomeTest {
         RoverAuto.Plan p = auto.planHomePoint();
         assertEquals(RoverAuto.Kind.HOME_POINT, p.kind());
         assertNull(auto.start(p));
-        FcCommand c = rover.commands().get(0);
-        assertEquals(FcCommand.GO_LOOK, c.kind);
-        assertEquals(59.903, c.lat, 1e-7);
-        assertEquals(10.701, c.lon, 1e-7);
+        assertTrue(rover.sent.isEmpty());
+        assertEquals(59.903, rover.places.get(0)[0], 1e-9, "GUIDED to the point through the rover's tunnel");
+        assertEquals(10.701, rover.places.get(0)[1], 1e-9);
         auto.clearHomePoint();
         assertNull(auto.planHomePoint());
         auto.setHomePoint(91, 0);
