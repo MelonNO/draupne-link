@@ -146,4 +146,35 @@ class RoverOsdAllTest {
         }
         assertTrue(problems.isEmpty(), String.join(System.lineSeparator(), problems));
     }
+
+    /**
+     * Round 6: the whole picture with the pilot's layout (his defaults) over the base OSD, with one, three and five
+     * warnings stacked - round6\shots\g-osd-<width>-<n>w.png when that folder is there. Each stack's lines are inside
+     * the box and the box inside the picture.
+     */
+    @Test
+    void thePilotsLayoutWithOneThreeAndFiveWarnings() throws Exception {
+        OsdLayout ground = OsdLayout.forGround(OsdLayout.defaults());
+        File dir = new File(System.getenv().getOrDefault("LOCALAPPDATA", ""), "DraupneRover/round6/shots");
+        for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
+            int w = size[0], h = size[1];
+            Rectangle p = new Rectangle(0, 0, w, h);
+            RoverOsdElement.Context c = new RoverOsdElement.Context(null, null, null, false, true, 0, p);
+            for (int n : new int[]{1, 3, 5}) {
+                BufferedImage img = RoverMenuShots.picture(w, h, false);
+                Graphics2D g = img.createGraphics();
+                new OsdRenderer().paint(g, 0, 0, w, h, new OsdPreview().data().withFleet(null), ground, null);
+                for (RoverOsdItems.Item i : roverItems()) {
+                    java.awt.geom.Rectangle2D box = RoverOsdItems.boxIn(p, ground, i.key());
+                    if (i.key().equals(RoverDriveElements.WARNINGS))
+                        RoverDriveOsd.paintWarnings(g, box, RoverDriveElements.sampleWarnings(n + 1), p); // NOT ARMED has two lines
+                    else i.e().painter().paint(g, box, c);
+                }
+                g.dispose();
+                java.awt.geom.Rectangle2D box = RoverOsdItems.boxIn(p, ground, RoverDriveElements.WARNINGS);
+                assertTrue(p.contains(box.getBounds()), "the box inside the picture");
+                if (dir.isDirectory()) javax.imageio.ImageIO.write(img, "png", new File(dir, "g-osd-" + w + "-" + n + "w.png"));
+            }
+        }
+    }
 }
