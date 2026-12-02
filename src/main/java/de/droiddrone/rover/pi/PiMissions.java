@@ -52,7 +52,11 @@ final class PiMissions {
         switch (missionType) {
             case MissionUpload.TYPE_MISSION -> {
                 if (!ROUTE_ITEMS.contains(command)) return "route item " + command + " is not one a rover route takes";
-                if (command == DO_CHANGE_SPEED && !(param2 <= capMs + 1e-3)) {
+                if (command == DO_CHANGE_SPEED && (!Float.isFinite(param2) || param2 < 0)) {
+                    // ArduRover drives a negative speed in REVERSE, its size uncapped (builder I): reverse only by DO_SET_REVERSE
+                    return "a route speed of " + param2 + " m/s: not a speed (reverse only by DO_SET_REVERSE)";
+                }
+                if (command == DO_CHANGE_SPEED && param2 > capMs + 1e-3) {
                     return "a route speed of " + param2 + " m/s, above the self-driving speed " + Math.round(capMs * 36) / 10.0 + " km/h";
                 }
                 return null;
@@ -105,8 +109,10 @@ final class PiMissions {
         MissionBlock b = parts.offer(p);
         if (b != null) {
             for (MissionItem m : b.items) {
-                String why = itemRefused(b.missionType, m.command, m.command == DO_CHANGE_SPEED ? -1 : m.param2, cruiseMs.getAsDouble());
-                if (why != null) { // the speed is capped below, never refused here
+                // a speed above the self-driving speed is capped below, never refused here; a negative or non-finite one is
+                boolean plainSpeed = m.command == DO_CHANGE_SPEED && Float.isFinite(m.param2) && m.param2 >= 0;
+                String why = itemRefused(b.missionType, m.command, plainSpeed ? 0f : m.param2, cruiseMs.getAsDouble());
+                if (why != null) {
                     telemetry.queueRecord(MissionBlock.STATUS_RECORD, MissionBlock.status(b.blockId, MissionUpload.FAILED, 0, why));
                     RoverPi.logLine("route " + b.blockId + " refused: item " + m.seq + ": " + why);
                     return;

@@ -1345,7 +1345,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             }
             case 178: { // DO_CHANGE_SPEED
                 if (lock.locked()) return "DO_CHANGE_SPEED: the rover is LOCKED";
-                if (p2 < 0) return "DO_CHANGE_SPEED below 0";
+                if (!Float.isFinite(p2) || p2 < 0) return "DO_CHANGE_SPEED of " + p2 + ": not a speed (reverse only by DO_SET_REVERSE)";
                 return null;
             }
             default:
