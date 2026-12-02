@@ -1,7 +1,11 @@
 package de.droiddrone.pc.gui;
 
 import de.droiddrone.pc.rover.DriveInput;
+import de.droiddrone.pc.rover.DriveSettings;
+import de.droiddrone.pc.rover.KeyDrive;
 import de.droiddrone.pc.rover.RoverDriving;
+import de.droiddrone.pc.rover.RoverWarnings;
+import de.droiddrone.rover.RoverDriveWire;
 import de.droiddrone.rover.RoverRules;
 import de.droiddrone.rover.RoverWire;
 
@@ -50,16 +54,132 @@ final class RoverPanel extends JPanel {
     private final JButton stopButton = small("STOP");
     private final JButton disarmButton = small("DISARM");
     private final JButton goButton = small("GO");
+    /** MANUAL and SPEED: the one the rover reports is lit; the other asks for it (D-pad up on the pad). */
+    private final ModeButton manualButton = new ModeButton(RoverRules.MODE_MANUAL), speedButton = new ModeButton(RoverRules.MODE_ACRO);
     private boolean settingLimit;
+    /** The driving settings of this connection's rover (made again for each connection: its DRIVE BACK confirm with it). */
+    private DriveSettings settings;
+    private RoverDriving settingsFor;
+    /** A link loss in progress, large: the rover's phase and countdown, or - no word from it - what it was set to do. */
+    private final JLabel banner = Theme.label(" ", Theme.headingFont(20f), Theme.BG);
+    private final JLabel handText = Theme.label("HAND -", Theme.headingFont(11.5f), Theme.TEXT);
+    private final JLabel autoText = Theme.label("SELF -", Theme.headingFont(11.5f), Theme.TEXT);
+    private final JSlider hand = kmhSlider(RoverDriveWire.DEFAULT_HAND_LIMIT_X10 / 10, "Speed limit driving by hand");
+    private final JSlider auto = kmhSlider(RoverDriveWire.DEFAULT_AUTO_LIMIT_X10 / 10, "Speed limit when it drives itself");
+    private final JButton driveBack = small("DRIVE BACK: OFF");
+    private final JButton waitShorter = small("-"), waitLonger = small("+");
+    /** DRIVE BACK's words as shown (the button holds them as html, to keep "30 s" lower-case). */
+    private String driveBackWords = "DRIVE BACK: OFF";
+    private boolean settingKmh;
+    /** Battery LOW / CRITICAL, TILT, NO GPS: warnings only (they stop nothing); this connection's pack count with them. */
+    private RoverWarnings warnings;
+    private final JLabel warningsLabel = Theme.label(" ", Theme.headingFont(13f), Theme.BG);
+    private final JLabel batteryLabel = Theme.label(" ", Theme.headingFont(12f), Theme.TEXT);
+    /** KEYS: the keyboard drives - only when switched on here, and never while a pad or a radio is there. */
+    private final JButton keysButton = small("KEYS: OFF");
+    /** CONTROLS: the radio's assignment, the pad's feel, the tilt (only on a disarmed rover). */
+    private final JButton controlsButton = small("CONTROLS");
+    private RoverControlsDialog controls;
+    /** Every key event of the app passes here first: while KEYS is on, the driving keys of this window are the rover's. */
+    private final java.awt.KeyEventDispatcher keyDispatcher = this::dispatchKey;
+    private final java.awt.event.WindowFocusListener focusLost = new java.awt.event.WindowAdapter() {
+        @Override
+        public void windowLostFocus(java.awt.event.WindowEvent e) {
+            clearKeys("the window lost the focus"); // a key let go in another window never comes here: it would drive on
+        }
+    };
+    private java.awt.Window keyWindow;
+    /**
+     * The window's thread stamps the keys every 50 ms: frozen, it stops, and the keys are let go after KeyDrive.ALIVE_MS
+     * (their release could not come). Runs while the panel is in the window.
+     */
+    private final javax.swing.Timer keysAlive = new javax.swing.Timer(50, e -> {
+        RoverDriving d = driving;
+        if (d != null) d.keys().alive(d.drive().now());
+    });
 
     RoverPanel() {
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setBackground(Theme.PANEL);
         setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.LINE));
-        JPanel top = row(), bottom = row();
+        JPanel bannerRow = new JPanel(new java.awt.BorderLayout());
+        bannerRow.setOpaque(false);
+        bannerRow.setAlignmentX(LEFT_ALIGNMENT);
+        banner.setOpaque(true);
+        banner.setHorizontalAlignment(JLabel.CENTER);
+        banner.setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 10));
+        banner.setVisible(false);
+        bannerRow.add(banner, java.awt.BorderLayout.CENTER);
+        bannerRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        add(bannerRow);
+        JPanel top = row(), bottom = row(), third = row();
         add(top);
         add(bottom);
+        add(third);
+        third.add(handText);
+        third.add(hand);
+        third.add(Box.createHorizontalStrut(6));
+        third.add(autoText);
+        third.add(auto);
+        third.add(Box.createHorizontalStrut(6));
+        hand.addChangeListener(e -> {
+            if (settingKmh || hand.getValueIsAdjusting()) {
+                handText.setText("HAND " + hand.getValue() + " km/h");
+                return;
+            }
+            DriveSettings st = settings;
+            if (st != null) st.setHandKmh(hand.getValue());
+        });
+        auto.addChangeListener(e -> {
+            if (settingKmh || auto.getValueIsAdjusting()) {
+                autoText.setText("SELF " + auto.getValue() + " km/h");
+                return;
+            }
+            DriveSettings st = settings;
+            if (st != null) st.setAutoKmh(auto.getValue());
+        });
+        driveBack.setToolTipText("Link lost: the rover holds, then drives back along its track after the wait. OFF: it only holds");
+        driveBack.addActionListener(e -> {
+            DriveSettings st = settings;
+            if (st != null) st.pressDriveBack();
+            refresh();
+        });
+        waitShorter.setToolTipText("Wait shorter before driving back");
+        waitShorter.addActionListener(e -> {
+            DriveSettings st = settings;
+            if (st != null) st.stepWait(-1);
+            refresh();
+        });
+        waitLonger.setToolTipText("Wait longer before driving back");
+        waitLonger.addActionListener(e -> {
+            DriveSettings st = settings;
+            if (st != null) st.stepWait(1);
+            refresh();
+        });
+        third.add(driveBack);
+        third.add(waitShorter);
+        third.add(waitLonger);
+        third.add(Box.createHorizontalStrut(6));
+        keysButton.setToolTipText("KEYS: W/S throttle, A/D steer, arrows camera, PgUp/PgDn zoom, Home forward, Space STOP"
+                + " (held 2 s: disarm), Enter held 1 s: ARM / GO. Not with a pad or radio plugged in");
+        keysButton.addActionListener(e -> {
+            RoverDriving d = driving;
+            if (d == null) return;
+            KeyDrive k = d.keys();
+            k.on(!k.on(), d.drive().now());
+            refresh();
+        });
+        third.add(keysButton);
+        controlsButton.setToolTipText("CONTROLS: assign the radio (TX16S) by moving each control; the pad's throttle curve and steering expo; tilt");
+        controlsButton.addActionListener(e -> openControls());
+        third.add(controlsButton);
         top.add(stateWords);
+        warningsLabel.setOpaque(true);
+        warningsLabel.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+        warningsLabel.setVisible(false);
+        top.add(warningsLabel);
+        batteryLabel.setToolTipText("The rover's pack: cells (4S or 6S Li-ion, from its voltage) and volts");
+        top.add(batteryLabel);
         top.add(noPad);
         top.add(Box.createHorizontalStrut(4));
         top.add(new RoverOsd(() -> shown));
@@ -84,6 +204,14 @@ final class RoverPanel extends JPanel {
         top.add(stopButton);
         top.add(disarmButton);
         top.add(goButton);
+        for (ModeButton m : new ModeButton[]{manualButton, speedButton}) {
+            m.addActionListener(e -> {
+                RoverDriving d = driving;
+                if (d != null) d.drive().askDriveMode(m.mode, "Screen");
+                refresh();
+            });
+            top.add(m);
+        }
         top.add(status);
         for (int i = 0; i < aux.length; i++) {
             int item = i;
@@ -125,11 +253,79 @@ final class RoverPanel extends JPanel {
             if (d != null) d.drive().lookForward();
         });
         bottom.add(lookButton);
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent e) {
+                revalidate(); // the rows wrap at the new width
+            }
+        });
         setVisible(false);
     }
 
+    /**
+     * A row that wraps onto a second line when the window is too narrow for it (a FlowLayout whose preferred height counts
+     * the lines it will really use), so no button is ever cut off at the right edge.
+     */
+    static final class Wrap extends FlowLayout {
+        Wrap() {
+            super(FlowLayout.LEFT, 6, 3);
+        }
+
+        @Override
+        public Dimension preferredLayoutSize(java.awt.Container target) {
+            return size(target, true);
+        }
+
+        @Override
+        public Dimension minimumLayoutSize(java.awt.Container target) {
+            Dimension d = size(target, false);
+            d.width -= getHgap() + 1;
+            return d;
+        }
+
+        private Dimension size(java.awt.Container target, boolean preferred) {
+            synchronized (target.getTreeLock()) {
+                int width = target.getSize().width;
+                java.awt.Container c = target;
+                while (width == 0 && c.getParent() != null) {
+                    c = c.getParent();
+                    width = c.getSize().width;
+                }
+                if (width == 0) width = Integer.MAX_VALUE;
+                java.awt.Insets in = target.getInsets();
+                int max = width - in.left - in.right - getHgap() * 2;
+                int rowW = 0, rowH = 0, w = 0, h = 0;
+                for (java.awt.Component m : target.getComponents()) {
+                    if (!m.isVisible()) continue;
+                    Dimension d = preferred ? m.getPreferredSize() : m.getMinimumSize();
+                    if (rowW > 0 && rowW + getHgap() + d.width > max) {
+                        w = Math.max(w, rowW);
+                        h += rowH + getVgap();
+                        rowW = 0;
+                        rowH = 0;
+                    }
+                    if (rowW > 0) rowW += getHgap();
+                    rowW += d.width;
+                    rowH = Math.max(rowH, d.height);
+                }
+                w = Math.max(w, rowW);
+                h += rowH;
+                return new Dimension(w + in.left + in.right + getHgap() * 2, h + in.top + in.bottom + getVgap() * 2);
+            }
+        }
+    }
+
+    private static JSlider kmhSlider(int value, String tip) {
+        JSlider s = new JSlider(DriveSettings.MIN_KMH, DriveSettings.MAX_KMH, value);
+        s.setOpaque(false);
+        s.setFocusable(false); // the keys drive: never a slider's arrows
+        s.setPreferredSize(new Dimension(100, 24));
+        s.setToolTipText(tip + ", km/h");
+        return s;
+    }
+
     private static JPanel row() {
-        JPanel r = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
+        JPanel r = new JPanel(new Wrap());
         r.setOpaque(false);
         r.setAlignmentX(LEFT_ALIGNMENT);
         return r;
@@ -158,13 +354,125 @@ final class RoverPanel extends JPanel {
         return b;
     }
 
+    @Override
+    public void addNotify() {
+        super.addNotify();
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keyDispatcher);
+        keysAlive.start();
+    }
+
+    @Override
+    public void removeNotify() {
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keyDispatcher);
+        keysAlive.stop();
+        watchFocus(null);
+        clearKeys(null);
+        super.removeNotify();
+    }
+
+    /** CONTROLS, on a disarmed rover only (its learning stops every controller's frames). */
+    void openControls() {
+        RoverDriving d = driving;
+        if (d == null) return;
+        RoverWire.State s = d.drive().freshState();
+        if (s != null && s.has(RoverWire.FLAG_ARMED)) {
+            d.drive().noteNow("CONTROLS: disarm first");
+            refresh();
+            return;
+        }
+        if (controls != null && controls.isDisplayable()) {
+            controls.toFront();
+            return;
+        }
+        controls = new RoverControlsDialog(javax.swing.SwingUtilities.getWindowAncestor(this), d);
+        controls.setVisible(true);
+    }
+
+    /** Let go of every key (in doubt). */
+    private void clearKeys(String why) {
+        RoverDriving d = driving;
+        if (d != null) d.keys().clear(why);
+    }
+
+    /** The window whose focus the keys follow (the panel's own). */
+    private void watchFocus(java.awt.Window w) {
+        if (w == keyWindow) return;
+        if (keyWindow != null) keyWindow.removeWindowFocusListener(focusLost);
+        keyWindow = w;
+        if (w != null) w.addWindowFocusListener(focusLost);
+    }
+
+    /**
+     * A key event of the app, before anything else sees it. While KEYS is on and this panel shows: the driving keys of
+     * this panel's window go to the keys and nowhere else (S never saves a still, Space never presses a focused button);
+     * typing in a text field is not driving (every key let go); a key with Ctrl, Alt or the Windows key lets every key go
+     * (its release may come as another key).
+     * @return true when the event was the rover's
+     */
+    boolean dispatchKey(java.awt.event.KeyEvent e) {
+        RoverDriving d = driving;
+        if (d == null || !d.keys().on() || !isShowing()) return false;
+        KeyDrive k = d.keys();
+        java.awt.Window w = javax.swing.SwingUtilities.getWindowAncestor(this);
+        java.awt.Component src = e.getComponent();
+        java.awt.Window from = src instanceof java.awt.Window sw ? sw : src == null ? null : javax.swing.SwingUtilities.getWindowAncestor(src);
+        if (w == null || from != w) return false;
+        watchFocus(w);
+        java.awt.Component f = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        boolean typing = f instanceof javax.swing.text.JTextComponent t && t.isEditable();
+        return handleKey(k, e.getID(), e.getKeyCode(), e.getModifiersEx(), e.getKeyChar(), typing, d.drive().now());
+    }
+
+    /**
+     * One key event for the keys (KEYS on, this window's): pressed, released or typed. Pure but for the keys it feeds.
+     * @param typing an editable text field has the focus
+     * @return true when the event is the rover's (nothing else gets it)
+     */
+    static boolean handleKey(KeyDrive k, int id, int code, int modifiersEx, char ch, boolean typing, long now) {
+        switch (id) {
+            case java.awt.event.KeyEvent.KEY_PRESSED -> {
+                if (typing) {
+                    k.clear("typing in a field");
+                    return false;
+                }
+                int chord = java.awt.event.InputEvent.CTRL_DOWN_MASK | java.awt.event.InputEvent.ALT_DOWN_MASK
+                        | java.awt.event.InputEvent.META_DOWN_MASK | java.awt.event.InputEvent.ALT_GRAPH_DOWN_MASK;
+                if ((modifiersEx & chord) != 0 || code == java.awt.event.KeyEvent.VK_WINDOWS) {
+                    k.clear("a key with Ctrl, Alt or Windows");
+                    return false;
+                }
+                if (!KeyDrive.isDriveKey(code)) return false;
+                k.press(code, now);
+                return true;
+            }
+            case java.awt.event.KeyEvent.KEY_RELEASED -> {
+                k.release(code); // also while typing: a release is never wrong
+                return !typing && KeyDrive.isDriveKey(code);
+            }
+            case java.awt.event.KeyEvent.KEY_TYPED -> {
+                char c = Character.toLowerCase(ch);
+                return !typing && (c == 'w' || c == 's' || c == 'a' || c == 'd' || c == ' ' || c == '\n');
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
     /** Each tick of the window: this connection's rover (null: none); shown only for a ground vehicle. */
     void follow(RoverDriving d) {
+        if (d != driving && driving != null) driving.keys().on(false, driving.drive().now()); // a new connection: KEYS off
         driving = d;
+        if (d != settingsFor) {
+            settingsFor = d;
+            settings = d == null ? null : new DriveSettings(d.drive());
+            warnings = d == null ? null : new RoverWarnings();
+        }
         boolean ground = d != null && d.port().isGroundVehicle();
         if (ground != isVisible()) setVisible(ground);
         if (!ground) {
             shown = null;
+            if (d != null && d.keys().on()) d.keys().on(false, d.drive().now()); // hidden: the keys never drive unseen
             return;
         }
         d.drive().service(); // repeats and the camera's stop also when no joystick thread runs
@@ -207,25 +515,128 @@ final class RoverPanel extends JPanel {
         stateWords.setForeground(locked ? Theme.ACCENT : armed ? (words.endsWith("HOLD") ? Theme.WARN : Theme.OK) : Theme.MUTED);
         noPad.setVisible(!d.padPresent());
         goButton.setEnabled(in.goOffered()); // armed, stopped, the sticks in use at rest
+        int modeNow = armed ? in.modeNow() : -1;
+        boolean modeOffered = in.driveModeOffered();
+        for (ModeButton m : new ModeButton[]{manualButton, speedButton}) {
+            m.lit = modeNow == m.mode; // what the rover REPORTS, never what was asked
+            m.asking = in.modeAsked() == m.mode;
+            m.setEnabled(modeOffered && !m.lit);
+            m.repaint();
+        }
         // red first: STOP NOT CONFIRMED (A4), a refused request; then the pad's untrusted triggers (A2), a note, who drives
         String alarm = in.alarm();
-        String refused = in.refusal(now);
+        String refused = in.modeRefusal(now);
+        if (refused == null) refused = in.refusal(now);
         String text = alarm != null ? alarm : refused;
         if (text == null && !in.triggersUsable()) text = PAD_TRIGGERS_FIRST;
         if (text == null) text = in.note(now);
         if (text == null) text = who(d);
+        refreshSettings(in, s, now);
+        refreshWarnings(d, now);
+        KeyDrive k = d.keys();
+        keysButton.setText(keysWords(k.on(), d.using() == RoverDriving.Use.KEYS, d.padPresent(), d.radioPresent()));
+        keysButton.setForeground(k.on() && d.using() != RoverDriving.Use.KEYS ? Theme.WARN : k.on() ? Theme.OK : Theme.TEXT);
+        if (d.using() == RoverDriving.Use.KEYS && k.doubt() != null && alarm == null && refused == null && !k.anyDown()
+                && in.note(now) == null) text = "Keys released: " + k.doubt();
         status.setText(text);
         status.setForeground(alarm != null || refused != null ? Theme.BAD : PAD_TRIGGERS_FIRST.equals(text) ? Theme.WARN : Theme.MUTED);
     }
 
+    /**
+     * The two speed limits and DRIVE BACK as the rover reports them (a slider follows the rover except while the pilot
+     * moves it or a change is on its way), and the link-loss banner.
+     */
+    private void refreshSettings(DriveInput in, RoverWire.State s, long now) {
+        DriveSettings st = settings;
+        RoverDriveWire.State d = RoverDriveWire.State.of(s);
+        boolean known = d != null;
+        hand.setEnabled(known);
+        auto.setEnabled(known);
+        if (known) {
+            settingKmh = true;
+            try {
+                if (!hand.getValueIsAdjusting() && !in.sets().pending(RoverDriveWire.SET_SPEED_LIMIT_HAND)) {
+                    hand.setValue(d.handLimitX10 <= 0 ? DriveSettings.MAX_KMH : Math.round(d.handLimitX10 / 10f));
+                    handText.setText("HAND " + DriveSettings.kmh(d.handLimitX10));
+                }
+                if (!auto.getValueIsAdjusting() && !in.sets().pending(RoverDriveWire.SET_SPEED_LIMIT_AUTO)) {
+                    auto.setValue(Math.round(d.autoLimitX10 / 10f));
+                    autoText.setText("SELF " + DriveSettings.kmh(d.autoLimitX10));
+                }
+            } finally {
+                settingKmh = false;
+            }
+        } else {
+            handText.setText("HAND -");
+            autoText.setText("SELF -");
+        }
+        boolean on = DriveSettings.driveBackOn(d);
+        boolean asking = in.sets().pending(RoverDriveWire.SET_LINKLOSS_WAIT);
+        boolean confirm = st != null && st.confirming();
+        driveBack.setEnabled(known);
+        String words = !known ? "DRIVE BACK: -" : confirm ? "PRESS AGAIN: ON"
+                : "DRIVE BACK: " + DriveSettings.waitWords(d.waitS) + (asking ? " ..." : "");
+        if (!words.equals(driveBackWords)) {
+            driveBackWords = words;
+            // as html: the button style capitalises plain text, and the wait reads "30 s", not "30 S"
+            driveBack.setText("<html>" + words.replace("&", "&amp;").replace("<", "&lt;") + "</html>");
+        }
+        driveBack.setForeground(confirm ? Theme.WARN : known ? Theme.TEXT : Theme.MUTED);
+        waitShorter.setVisible(on);
+        waitLonger.setVisible(on);
+        DriveSettings.Banner b = s != null ? DriveSettings.linkLoss(d) : DriveSettings.noLink(in.lastState(), in.lastStateAt(), now);
+        if (b == null) {
+            banner.setVisible(false);
+        } else {
+            banner.setText(b.text());
+            banner.setBackground(b.level() == DriveSettings.Level.ALARM ? Theme.ACCENT : Theme.WARN);
+            banner.setForeground(b.level() == DriveSettings.Level.ALARM ? Theme.TEXT : Theme.BG);
+            banner.setVisible(true);
+        }
+    }
+
+    /** The warnings in a few words, the worst one's colour (red: CRITICAL; yellow: the rest), and the pack. */
+    private void refreshWarnings(RoverDriving d, long now) {
+        RoverWarnings w = warnings;
+        de.droiddrone.pc.FcTelemetry t = d.port().telemetry();
+        if (w != null) w.tiltDeg(d.settings().tiltDeg());
+        java.util.List<RoverWarnings.Warning> list = w == null ? java.util.List.of() : w.now(t, now);
+        if (list.isEmpty()) {
+            warningsLabel.setVisible(false);
+        } else {
+            StringBuilder b = new StringBuilder();
+            boolean alarm = false;
+            for (RoverWarnings.Warning x : list) {
+                if (b.length() > 0) b.append("   ");
+                b.append(x.text());
+                alarm |= x.level() == RoverWarnings.Level.ALARM;
+            }
+            warningsLabel.setText(b.toString());
+            warningsLabel.setBackground(alarm ? Theme.ACCENT : Theme.WARN);
+            warningsLabel.setForeground(alarm ? Theme.TEXT : Theme.BG);
+            warningsLabel.setVisible(true);
+        }
+        String battery = w == null ? null : w.batteryText(t);
+        batteryLabel.setText(battery == null ? "" : battery);
+        batteryLabel.setVisible(battery != null);
+    }
+
     /** A2: the pad's triggers not trusted yet (some drivers say 0 until first used). */
     static final String PAD_TRIGGERS_FIRST = "PAD: PRESS AND RELEASE BOTH TRIGGERS";
+
+    /** The KEYS button's words: off, on and driving, or on and not driving (and why: one source at a time). */
+    static String keysWords(boolean on, boolean driving, boolean pad, boolean radio) {
+        if (!on) return "KEYS: OFF";
+        if (driving) return "KEYS: ON";
+        return pad ? "KEYS: PAD IN USE" : radio ? "KEYS: RADIO IN USE" : "KEYS: SWITCH ON AGAIN";
+    }
 
     /** Who drives: the pad, the radio, or nothing yet. */
     static String who(RoverDriving d) {
         RoverDriving.Use u = d.using();
         if (u == RoverDriving.Use.PAD) return d.padPresent() ? "Pad drives" : "Pad lost";
         if (u == RoverDriving.Use.RADIO) return "Radio drives";
+        if (u == RoverDriving.Use.KEYS) return "Keys drive";
         return d.padPresent() ? "Pad ready" : " ";
     }
 
@@ -294,6 +705,120 @@ final class RoverPanel extends JPanel {
 
     int limitShown() {
         return limit.getValue();
+    }
+
+    /** MANUAL (0) or SPEED (1): lit (the rover reports it), asking, enabled. */
+    boolean modeLit(int which) {
+        return (which == 0 ? manualButton : speedButton).lit;
+    }
+
+    boolean modeAsking(int which) {
+        return (which == 0 ? manualButton : speedButton).asking;
+    }
+
+    boolean modeEnabled(int which) {
+        return (which == 0 ? manualButton : speedButton).isEnabled();
+    }
+
+    String keysText() {
+        return keysButton.getText();
+    }
+
+    void pressKeys() {
+        keysButton.doClick(0);
+    }
+
+    String warningsText() {
+        return warningsLabel.isVisible() ? warningsLabel.getText() : null;
+    }
+
+    String batteryText() {
+        return batteryLabel.isVisible() ? batteryLabel.getText() : null;
+    }
+
+    String bannerText() {
+        return banner.isVisible() ? banner.getText() : null;
+    }
+
+    String handShown() {
+        return handText.getText();
+    }
+
+    String autoShown() {
+        return autoText.getText();
+    }
+
+    /** DRIVE BACK's words as the pilot reads them. */
+    String driveBackText() {
+        return driveBackWords;
+    }
+
+    /** The button's own text (html). */
+    String driveBackButtonText() {
+        return driveBack.getText();
+    }
+
+    boolean waitStepsShown() {
+        return waitShorter.isVisible() && waitLonger.isVisible();
+    }
+
+    void pressDriveBack() {
+        driveBack.doClick(0);
+    }
+
+    void pressWaitLonger() {
+        waitLonger.doClick(0);
+    }
+
+    void moveHand(int kmh) {
+        hand.setValue(kmh);
+    }
+
+    void pressMode(int which) {
+        (which == 0 ? manualButton : speedButton).doClick(0);
+    }
+
+    /**
+     * MANUAL or SPEED: filled when the rover reports it (never because it was asked), outlined in yellow while asked. Only
+     * while the rover drives in one of them (armed, unlocked); a press asks for it, with the sticks at rest.
+     */
+    private static final class ModeButton extends JButton {
+        final int mode;
+        boolean lit, asking;
+
+        ModeButton(int mode) {
+            super(RoverRules.modeName(mode));
+            this.mode = mode;
+            Dimension d = new Dimension(70, 26);
+            setPreferredSize(d);
+            setMinimumSize(d);
+            setFocusable(false);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setOpaque(false);
+            setToolTipText(mode == RoverRules.MODE_ACRO ? "SPEED: the rover holds the speed the stick asks (needs GPS). Sticks at rest (pad: D-pad up)"
+                    : "MANUAL: the stick is the throttle. Sticks at rest (pad: D-pad up)");
+        }
+
+        @Override
+        protected void paintComponent(Graphics graphics) {
+            Graphics2D g = Theme.smooth((Graphics2D) graphics.create());
+            try {
+                if (lit) {
+                    g.setColor(Theme.OK);
+                    g.fillRect(0, 0, getWidth() - 1, getHeight() - 1);
+                }
+                g.setColor(asking ? Theme.WARN : lit ? Theme.OK : isEnabled() ? Theme.ACCENT : Theme.LINE);
+                g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
+                g.setColor(lit ? Theme.BG : isEnabled() ? Theme.TEXT : Theme.MUTED);
+                g.setFont(Theme.headingFont(11.5f));
+                String w = getText() + (asking ? " ..." : "");
+                java.awt.FontMetrics fm = g.getFontMetrics();
+                g.drawString(w, (getWidth() - fm.stringWidth(w)) / 2, (getHeight() + fm.getAscent()) / 2 - 2);
+            } finally {
+                g.dispose();
+            }
+        }
     }
 
     /** A switched output's button: its name, and where the rover says it is. */
