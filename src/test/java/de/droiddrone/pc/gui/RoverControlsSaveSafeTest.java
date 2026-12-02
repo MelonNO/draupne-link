@@ -39,4 +39,36 @@ class RoverControlsSaveSafeTest {
             }
         });
     }
+
+    @Test
+    void theFourSwitchesLearntOnTheirOwn() throws Exception {
+        RoverControlsDialogTest t = new RoverControlsDialogTest();
+        RoverSettings settings = RoverSettings.inMemory();
+        settings.radio(RadioControls.parse("steer=a0+;throttle=a2+;arm=a4+"));
+        t.driving.settings(settings);
+        t.driving.drive().onRoverState(RoverControlsDialogTest.disarmed());
+        SwingUtilities.invokeAndWait(() -> {
+            RoverControlsDialog d = new RoverControlsDialog(null, t.driving);
+            try {
+                t.axes[2] = 0;
+                t.radio(d);
+                d.startSwitchLearning();
+                assertTrue(t.driving.learning());
+                t.axes[6] = 1f; // the front diff switch to LOCKED
+                t.radio(d);
+                d.nextStep(true);
+                d.nextStep(false); // rear diff: none
+                d.nextStep(false); // gear: none
+                d.nextStep(false); // lights: none
+                assertFalse(t.driving.learning());
+                assertTrue(d.switchesText().contains("FRONT DIFF axis 7"), d.switchesText());
+                t.axes[6] = -1f;
+                t.radio(d);
+                d.saveAll();
+            } finally {
+                d.dispose();
+            }
+        });
+        assertEquals(new RadioControls.Binding(false, 6, false), settings.radio().frontDiff());
+    }
 }

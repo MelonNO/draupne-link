@@ -30,7 +30,7 @@ public final class KeyDrive {
     public static final int AIM_RATE = 60;
     static final int[] KEYS = {KeyEvent.VK_W, KeyEvent.VK_S, KeyEvent.VK_A, KeyEvent.VK_D, KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT,
             KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_SPACE, KeyEvent.VK_ENTER, KeyEvent.VK_PAGE_UP, KeyEvent.VK_PAGE_DOWN,
-            KeyEvent.VK_HOME};
+            KeyEvent.VK_HOME, KeyEvent.VK_BACK_SPACE};
 
     /** The window's thread must have proved itself alive within this, or every key is let go (a frozen window). */
     public static final long ALIVE_MS = 250;
@@ -128,7 +128,7 @@ public final class KeyDrive {
         if (stale.contains(code)) return; // held through a stall: let go first
         if (down.putIfAbsent(code, now) == null) {
             if (code == KeyEvent.VK_ENTER) enters.incrementAndGet();
-            if (code == KeyEvent.VK_SPACE) spaces.incrementAndGet();
+            if (code == KeyEvent.VK_SPACE || code == KeyEvent.VK_BACK_SPACE) spaces.incrementAndGet(); // View: STOP on the press
             if (code == KeyEvent.VK_HOME) homes.incrementAndGet();
         }
         doubt = null;
@@ -226,14 +226,15 @@ public final class KeyDrive {
         int pitch = (held(KeyEvent.VK_UP) ? AIM_RATE : 0) - (held(KeyEvent.VK_DOWN) ? AIM_RATE : 0);
         boolean in = held(KeyEvent.VK_PAGE_UP), out = held(KeyEvent.VK_PAGE_DOWN);
         int zoom = in == out ? 0 : in ? 100 : -100;
-        boolean enter = held(KeyEvent.VK_ENTER), space = held(KeyEvent.VK_SPACE);
+        boolean enter = held(KeyEvent.VK_ENTER), space = held(KeyEvent.VK_SPACE) || held(KeyEvent.VK_BACK_SPACE); // round 3: Backspace = View
         int e = enters.get(), sp = spaces.get(), h = homes.get();
         boolean enterPressed = e != lastEnters, spacePressed = sp != lastSpaces, homePressed = h != lastHomes;
         lastEnters = e;
         lastSpaces = sp;
         lastHomes = h;
         return new PadReading(us(steer), us(throttle), !w && !s, yaw, pitch, zoom, homePressed, false, false, false, false,
-                enterPressed, enter, heldMs(KeyEvent.VK_ENTER, now), spacePressed, space, heldMs(KeyEvent.VK_SPACE, now), true, false);
+                enterPressed, enter, heldMs(KeyEvent.VK_ENTER, now), spacePressed, space,
+                Math.max(heldMs(KeyEvent.VK_SPACE, now), heldMs(KeyEvent.VK_BACK_SPACE, now)), true, false);
     }
 
     private static int us(double v) {

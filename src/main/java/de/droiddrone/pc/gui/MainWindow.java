@@ -827,6 +827,23 @@ public class MainWindow extends JFrame {
         return ground && (s == null || s.extra(de.droiddrone.rover.RoverParkWire.EXTRA_PARK) == null);
     }
 
+    /** Round 3: a rover is connected from here (its driving made: not a spectator's or a watcher's link). */
+    private boolean roverConnected() {
+        de.droiddrone.pc.rover.RoverDriving rd = roverDriving;
+        return connection != null && rd != null && rd.port().isGroundVehicle();
+    }
+
+    /** Round 3: CALIBRATE opens the ROVER calibration while connected - only on a rover known disarmed. */
+    private boolean roverCalibrationOffered() {
+        de.droiddrone.pc.rover.RoverDriving rd = roverDriving;
+        return roverConnected() && roverCalibrationOffered(rd.drive().freshState());
+    }
+
+    /** Round 3: a rover's state that lets CALIBRATE (ROVER) open while connected: fresh and not armed. */
+    static boolean roverCalibrationOffered(de.droiddrone.rover.RoverWire.State s) {
+        return s != null && !s.has(de.droiddrone.rover.RoverWire.FLAG_ARMED);
+    }
+
     /** Rover work (A1): this mode command is HOLD for a ground vehicle (the mode bar's STP), which goes as STOP. */
     static boolean isRoverHold(byte[] command, boolean ground) {
         de.droiddrone.common.FcCommand k = command == null ? null : de.droiddrone.common.FcCommand.read(command, command.length);
@@ -873,8 +890,7 @@ public class MainWindow extends JFrame {
     /** Rover: its buttons and OSD line under the video (shown for a ground vehicle only), and the pad's driving (per connection). */
     private final RoverPanel roverPanel = new RoverPanel();
     /** Rover round 2: self-driving (GO HERE, HOME, routes, earlier drives, STOP) beside the video, for a rover flown here. */
-    final RoverAutoStrip roverAuto = new RoverAutoStrip(this, this::flownLink, () -> this.flownName, () -> this.roverDriving, this::logLine);
-    private final RoverCamBar roverCamBar = new RoverCamBar(() -> this.roverDriving, this::save); // Rover: the camera's row (L)
+    final RoverAutoUi roverAuto = new RoverAutoUi(this, this::flownLink, () -> this.flownName, () -> this.roverDriving, this::logLine);
     private volatile de.droiddrone.pc.rover.RoverDriving roverDriving;
     static final String AUDIO_MUTED_KEY = "audio.muted";
     private boolean audioMuted;
@@ -1728,7 +1744,13 @@ public class MainWindow extends JFrame {
         addMenuItem(menu, "Set up a new drone", "Another drone and its device", () -> DroneSetup.openNewDrone(this));
         // fleet PRD area H: an ArduPilot flight controller on USB (a Betaflight board goes through Drone setup as before)
         addMenuItem(menu, "ArduPilot drone setup", "ArduPilot board on USB", () -> ArduSetupPages.open(this));
+        addMenuItem(menu, "Controller calibration", "Drone or rover: radio, pad, warnings", this::calibrateAsk); // round 3 (M)
         addMenuItem(menu, "Set up a new rover", "Router, Pi, Pixhawk on USB, camera, controls", () -> RoverSetupPages.open(this)); // rover
+        de.droiddrone.pc.rover.RoverDriving rd = roverDriving; // round 3: the rover's window things from the menu, not buttons
+        if (rd != null && rd.port().isGroundVehicle()) {
+            addMenuItem(menu, "Rover keys: " + (rd.keys().on() ? "ON" : "OFF"), "Drive with the keyboard (W/S, A/D, M the menu)",
+                    () -> rd.keys().on(!rd.keys().on(), rd.drive().now()));
+        }
         addMenuItem(menu, "ArduPilot flight logs", "After landing: the drone's own log", () -> ArduLogsDialog.open(this)); // fleet AP-10
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));
@@ -1812,6 +1834,9 @@ public class MainWindow extends JFrame {
                         logLine("Recording stopped.");
                     }
                 }));
+        // Rover (round 3): the camera card's photos and videos - the camera row went; only while a rover is connected
+        if (roverDriving != null) menu.add(new MenuRows.WindowRow(RoverCamFilesDialog.MENU_TITLE, RoverCamFilesDialog.MENU_LINE,
+                () -> RoverCamFilesDialog.open(this, () -> this.roverDriving)));
         if (!advanced) return menu; // the rest: TOOLS > Advanced (POP OUT VIDEO and FULL SCREEN are on the video card)
         menu.add(new MenuRows.SwitchRow("Hardware video decoding", "GPU, from the next connection",
                 hardwareDecode, on -> {
@@ -2453,11 +2478,9 @@ public class MainWindow extends JFrame {
         videoBar.add(Box.createVerticalStrut(8));
         arduModes.setAlignmentX(CENTER_ALIGNMENT);
         videoBar.add(arduModes); // shown only while an ArduPilot drone is connected
-        videoBar.add(roverAuto); // rover round 2: shown only while a rover is flown from here
         videoBar.add(Box.createVerticalGlue());
         video.add(videoBar, BorderLayout.EAST);
         video.add(roverPanel, BorderLayout.SOUTH); // Rover: shown only while a ground vehicle is connected
-        roverPanel.add(roverCamBar); // Rover: the camera's row under the rover's two (L)
         videoView.setToolTipText("Double-click: video only    F11: full screen    F2: OSD    M: sound    P: mark    S: still");
         videoView.addMouseListener(new MouseAdapter() {
             @Override
@@ -2526,17 +2549,23 @@ public class MainWindow extends JFrame {
                 "Plug the radio in by USB, choose 'USB Joystick (HID)' on it, then CALIBRATE again.");
         calibrateButton.addActionListener(e -> {
             if (hasController()) {
-                calibrate();
+                calibrateAsk(); // round 3 (M): DRONE or ROVER first
                 return;
             }
             logLine("CALIBRATE: plug the radio in by USB, choose 'USB Joystick (HID)'.");
             calibrateLocked.values().forEach(LockedNotice::dismiss);
-            if (!noController.pop()) calibrate(); // no room for the notice: calibrate() says it in a message box
+            if (!noController.pop()) calibrateAsk(); // no room for the notice: the choice, then calibrate() says it
         });
         calibrateButton.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
                 if (calibrateButton.isEnabled()) return;
+                if (roverConnected()) { // round 3: a rover's own calibration while connected - only on a disarmed rover
+                    logLine("CALIBRATE: disarm the rover first.");
+                    calibrateLocked.computeIfAbsent("rover armed", b -> new LockedNotice(calibrateButton, video, "DISARM FIRST",
+                            "The rover is armed (or not heard): disarm it, then CALIBRATE (ROVER).")).pop();
+                    return;
+                }
                 String end = endLinkButton();
                 logLine("CALIBRATE locked while connected: " + end + " first.");
                 noController.dismiss();
@@ -2838,6 +2867,15 @@ public class MainWindow extends JFrame {
         return snap.selected() != null && snap.state() != null;
     }
 
+    /** Round 3 (M): the rover's calibration window and its lifetime (RoverCalibration). */
+    final RoverCalibration roverCalibration = new RoverCalibration();
+
+    /** Round 3 (M): CALIBRATE asks DRONE or ROVER first - DRONE is calibrate() as before, ROVER the rover's own. */
+    void calibrateAsk() {
+        roverCalibration.choose(this, () -> connection != null, roverDriving, service,
+                new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save), () -> calibrate());
+    }
+
     boolean calibrate() {
         if (connection != null) return false;
         JoystickService.Snapshot snap = service.getSnapshot();
@@ -3024,7 +3062,7 @@ public class MainWindow extends JFrame {
         de.droiddrone.pc.rover.RoverDriving rover = watch ? null : roverDriving(connection.getLink());
         roverDriving = rover;
         if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);
-        connection.getLink().setRoverCamSink(roverCamBar::onRoverCam); // Rover: the camera card's files (L)
+        connection.getLink().setRoverCamSink(de.droiddrone.pc.rover.cam.RoverCamFiles.sink(() -> this.roverDriving)); // Rover: the camera card's files (L)
         if (rover != null) rover.settings(new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)); // Rover: CONTROLS, the pad's feel, tilt
         ControlLink roverLink = connection.getLink();
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)
@@ -7290,6 +7328,11 @@ public class MainWindow extends JFrame {
         public java.util.List<double[]> path() {
             return roverAuto.mapPath(); // rover round 2: the route the rover's box shows or it drives
         }
+
+        @Override
+        public java.util.List<javax.swing.JMenuItem> moreItems(double lat, double lon) {
+            return roverAuto.menuItems(lat, lon); // rover round 3: ROUTE TO HERE, HOME, DRIVES ... (no strip any more)
+        }
     };
 
     /** The ArduPilot drone flown here that may get a guided point: not while watching, nor in a DISCARD hand-over. */
@@ -8189,6 +8232,7 @@ public class MainWindow extends JFrame {
             refreshPhoneApp(null);
             arduModes.update(null, -1, null, MonoClock.ms());
             roverPanel.follow(null);
+            roverCalibration.follow(null, false); // round 3 (M): the rover's calibration ends with its link
             if (sleepButtonsRow != null && !sleepButtonsRow.isVisible()) sleepButtonsRow.setVisible(true); // a rover's link over
             if (checkEveryRow != null && !checkEveryRow.isVisible()) checkEveryRow.setVisible(true);
             mpBridge.follow(null); // fleet AP-11: no link, no bridge
@@ -8208,6 +8252,8 @@ public class MainWindow extends JFrame {
             logLine("Rover: ARM on AUX1, centred sticks to arm.");
         }
         roverPanel.follow(roverDriving); // Rover: none for a spectator or a watcher (no driving made for them)
+        if (roverConnected() && calibrateButton.isEnabled() != roverCalibrationOffered()) calibrateButton.setEnabled(roverCalibrationOffered()); // round 3
+        roverCalibration.follow(roverDriving, true); // round 3 (M): never outlives its connection (R4-6)
         String stateText = connection.describe(state);
         if (state != lastState || !Objects.equals(stateText, lastStateText)) {
             // 1.0.64: not "Waiting for the phone... (DRAUPNE Flight open? ...)" while a sleeper is waited for, nor

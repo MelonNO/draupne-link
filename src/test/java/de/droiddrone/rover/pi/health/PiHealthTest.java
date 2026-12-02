@@ -103,7 +103,7 @@ class PiHealthTest {
                 | RoverParkWire.Router.UNPROVEN, -61, -97, -11, 8, RoverParkWire.Router.NET_4G, "Telia", 3, 400, 800).encode());
         s.extras.put(RoverParkWire.EXTRA_VIDEO, new RoverParkWire.Video(RoverParkWire.Video.PATH_SMALL, 910, 40, 640, 360, 30, 1000, 22,
                 0, 1480, 30).encode());
-        assertEquals("PI UNDER-VOLTAGE · PI THROTTLED · Pi 52°C · disk 11 GB · mobile -97 dBm LTE 1.2 GB · video SMALL 640x360 0.9 Mbit/s",
+        assertEquals("PI UNDER-VOLTAGE · PI THROTTLED · Pi 52°C · disk 11 GB · mobile -97 dBm LTE 1.2 GB · small video 0.9 Mbit/s",
                 RoverHealth.line(s));
         s.piTempC = 78;
         s.extras.put(RoverParkWire.EXTRA_HEALTH, new RoverParkWire.Health(0, 500, 10, 7000, 3600).encode());

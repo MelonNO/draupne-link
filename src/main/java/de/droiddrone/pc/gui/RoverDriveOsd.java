@@ -1,0 +1,323 @@
+package de.droiddrone.pc.gui;
+
+import de.droiddrone.pc.rover.DriveInput;
+import de.droiddrone.pc.rover.DriveSettings;
+import de.droiddrone.pc.rover.RoverDriving;
+import de.droiddrone.pc.rover.RoverUiPart;
+import de.droiddrone.pc.rover.RoverWarnings;
+import de.droiddrone.rover.RoverDriveWire;
+import de.droiddrone.rover.RoverWire;
+
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.Rectangle;
+import java.awt.geom.Arc2D;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Builder G's part of the rover's OSD (round 3, C), everything the rover panel's buttons and words showed:
+ * <ul>
+ * <li>the diff warning light (the drive-line from above, front axle at the top, an X on a locked axle) in warning amber
+ * only while a diff is locked; blinking while one moves or stands between its ends; a small grey "?" while unknown;</li>
+ * <li>small lights beside it: gear (L / H), lights on; LOCKED large until unlocked;</li>
+ * <li>short text on the right: who drives (PAD / KEYS / RADIO), the throttle limit, a speed limit for 5 s after it
+ * changed, DRIVE BACK, the warnings (warn only), every refusal for 4 s;</li>
+ * <li>the Menu / View hold ring (what it will do).</li>
+ * </ul>
+ * Everything right of the picture's middle and above its lower fifth: the centre stays clear. Scales with the picture.
+ */
+public final class RoverDriveOsd implements RoverUiPart {
+    /** Warning amber (the diff light, the small lights' "on"). */
+    static final Color AMBER = new Color(255, 176, 0);
+    static final long LIMIT_SHOWN_MS = 5000, BLINK_MS = 400;
+
+    /** The speed limits last seen, and when one changed (shown 5 s then); for one connection at a time. */
+    private RoverDriving limitsFor;
+    private int lastHand = -1, lastAuto = -1;
+    private long handChangedAt = Long.MIN_VALUE / 2, autoChangedAt = Long.MIN_VALUE / 2;
+
+    public RoverDriveOsd() {
+    }
+
+    @Override
+    public void paintOsd(Graphics2D g, Rectangle picture, RoverDriving d, RoverWire.State any) {
+        long now = d.drive().now();
+        RoverWire.State s = d.drive().freshState(now);
+        paintLights(g, picture, s, d.drive().sets().pending(RoverWire.FRONT_DIFF) || d.drive().sets().pending(RoverWire.REAR_DIFF),
+                System.currentTimeMillis());
+        paintText(g, picture, lines(d, s, now));
+        paintHold(g, picture, d.drive().hold());
+    }
+
+    /** The rover's state in a few words: LOCKED, DISARMED, ARMED - HOLD / MANUAL ... (mode -1: just ARMED). */
+    static String stateWords(RoverWire.State s, int mode) {
+        if (s == null) return "NO STATE";
+        if (s.has(RoverWire.FLAG_LOCKED)) return "LOCKED";
+        if (!s.has(RoverWire.FLAG_ARMED)) return "DISARMED";
+        return mode < 0 ? "ARMED" : "ARMED - " + de.droiddrone.rover.RoverRules.modeName(mode);
+    }
+
+    // ------------------------------------------------------------------ the lights
+
+    /** How the diff light shows now. */
+    enum Diff { NONE, FRONT, REAR, BOTH, MOVING, UNKNOWN }
+
+    /** The diff light's state from where the rover SAYS the diffs are (never what was asked). */
+    static Diff diff(RoverWire.State s, boolean asking) {
+        if (s == null) return Diff.UNKNOWN;
+        int f = s.aux[RoverWire.FRONT_DIFF], r = s.aux[RoverWire.REAR_DIFF];
+        if (f == RoverWire.POS_BETWEEN || r == RoverWire.POS_BETWEEN || asking) return Diff.MOVING;
+        if (f == RoverWire.POS_UNKNOWN || r == RoverWire.POS_UNKNOWN) return Diff.UNKNOWN;
+        boolean fl = f == RoverWire.POS_ON, rl = r == RoverWire.POS_ON;
+        return fl && rl ? Diff.BOTH : fl ? Diff.FRONT : rl ? Diff.REAR : Diff.NONE;
+    }
+
+    /** The light cluster, upper right: diff, gear, lights; LOCKED large at the top. @return the lights drawn (tests) */
+    static List<String> paintLights(Graphics2D g, Rectangle picture, RoverWire.State s, boolean diffAsking, long wallMs) {
+        List<String> drawn = new ArrayList<>();
+        if (picture == null || picture.width <= 0) return drawn;
+        Graphics2D r = Theme.smooth((Graphics2D) g.create());
+        try {
+            float u = Math.max(18f, Math.min(56f, picture.height / 13f)); // one light's size
+            float right = picture.x + picture.width * 0.97f, top = picture.y + picture.height * 0.06f;
+            float x = right;
+            boolean blinkOn = (wallMs / BLINK_MS) % 2 == 0;
+            // the diff light
+            Diff dl = diff(s, diffAsking);
+            if (dl != Diff.NONE) {
+                x -= u;
+                if (dl == Diff.UNKNOWN) {
+                    float k = u * 0.6f;
+                    drawDriveLine(r, x + (u - k) / 2, top + (u - k) / 2, k, false, false, Theme.MUTED);
+                    r.setFont(Theme.headingFont(k * 0.5f));
+                    r.setColor(Theme.MUTED);
+                    r.drawString("?", x + u * 0.72f, top + u * 0.95f);
+                    drawn.add("diff ?");
+                } else if (dl != Diff.MOVING || blinkOn) {
+                    boolean front = dl == Diff.FRONT || dl == Diff.BOTH, rear = dl == Diff.REAR || dl == Diff.BOTH;
+                    if (dl == Diff.MOVING) {
+                        front = s != null && s.aux[RoverWire.FRONT_DIFF] != RoverWire.POS_OFF;
+                        rear = s != null && s.aux[RoverWire.REAR_DIFF] != RoverWire.POS_OFF;
+                    }
+                    drawDriveLine(r, x, top, u, front, rear, AMBER);
+                    drawn.add("diff " + dl.name().toLowerCase());
+                } else {
+                    drawn.add("diff moving (off)");
+                }
+                x -= u * 0.25f;
+            }
+            // gear
+            int gear = s == null ? RoverWire.POS_UNKNOWN : s.aux[RoverWire.GEAR];
+            String gw = gear == RoverWire.POS_ON ? "H" : gear == RoverWire.POS_OFF ? "L" : "G?";
+            x -= u * 0.8f;
+            badge(r, x, top + u * 0.1f, u * 0.8f, gw, gear == RoverWire.POS_BETWEEN ? (blinkOn ? AMBER : null)
+                    : gear == RoverWire.POS_ON ? Theme.TEXT : gear == RoverWire.POS_OFF ? Theme.TEXT : Theme.MUTED);
+            drawn.add("gear " + gw);
+            x -= u * 0.25f;
+            // the lights
+            if (s != null && s.aux[RoverWire.LIGHTS] == RoverWire.POS_ON) {
+                x -= u * 0.8f;
+                drawLamp(r, x, top + u * 0.1f, u * 0.8f);
+                drawn.add("lights");
+            }
+            // LOCKED, large, top middle (until unlocked); the Menu / View ring comes right under it
+            if (s != null && s.has(RoverWire.FLAG_LOCKED)) {
+                r.setFont(Theme.headingFont(u * 0.9f));
+                FontMetrics fm = r.getFontMetrics();
+                String w = "LOCKED";
+                float lw = fm.stringWidth(w) + u * 0.6f, lx = picture.x + picture.width * 0.5f - lw / 2, ly = top;
+                r.setColor(new Color(0, 0, 0, 170));
+                r.fill(new RoundRectangle2D.Float(lx, ly, lw, u * 1.2f, 10, 10));
+                r.setColor(Theme.ACCENT);
+                r.setStroke(new BasicStroke(Math.max(2f, u * 0.06f)));
+                r.draw(new RoundRectangle2D.Float(lx, ly, lw, u * 1.2f, 10, 10));
+                r.drawString(w, lx + u * 0.3f, ly + u * 0.6f + fm.getAscent() / 2f - 2);
+                drawn.add("LOCKED");
+            }
+        } finally {
+            r.dispose();
+        }
+        return drawn;
+    }
+
+    /** The drive-line from above in a box of size u: front axle at the top, rear at the bottom, wheels, an X when locked. */
+    static void drawDriveLine(Graphics2D r, float x, float y, float u, boolean frontX, boolean rearX, Color c) {
+        float w = Math.max(1.5f, u * 0.09f);
+        r.setColor(new Color(0, 0, 0, 140));
+        r.fill(new RoundRectangle2D.Float(x - u * 0.08f, y - u * 0.08f, u * 1.16f, u * 1.16f, u * 0.2f, u * 0.2f));
+        r.setColor(c);
+        r.setStroke(new BasicStroke(w, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        float cx = x + u / 2, fy = y + u * 0.2f, ry = y + u * 0.8f, half = u * 0.36f;
+        r.draw(new Line2D.Float(cx - half, fy, cx + half, fy)); // front axle
+        r.draw(new Line2D.Float(cx - half, ry, cx + half, ry)); // rear axle
+        r.draw(new Line2D.Float(cx, fy, cx, ry)); // the shaft
+        float ww = u * 0.11f, wh = u * 0.28f;
+        for (float ay : new float[]{fy, ry})
+            for (float ax : new float[]{cx - half, cx + half})
+                r.fill(new RoundRectangle2D.Float(ax - ww / 2, ay - wh / 2, ww, wh, ww, ww)); // wheels
+        float k = u * 0.1f;
+        r.setStroke(new BasicStroke(w * 1.1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        if (frontX) {
+            r.draw(new Line2D.Float(cx - k, fy - k, cx + k, fy + k));
+            r.draw(new Line2D.Float(cx - k, fy + k, cx + k, fy - k));
+        }
+        if (rearX) {
+            r.draw(new Line2D.Float(cx - k, ry - k, cx + k, ry + k));
+            r.draw(new Line2D.Float(cx - k, ry + k, cx + k, ry - k));
+        }
+    }
+
+    private static void badge(Graphics2D r, float x, float y, float u, String w, Color c) {
+        r.setColor(new Color(0, 0, 0, 140));
+        r.fill(new RoundRectangle2D.Float(x, y, u, u, u * 0.25f, u * 0.25f));
+        if (c == null) return; // blinking: off this beat
+        r.setColor(c);
+        r.setStroke(new BasicStroke(Math.max(1.2f, u * 0.06f)));
+        r.draw(new RoundRectangle2D.Float(x, y, u, u, u * 0.25f, u * 0.25f));
+        r.setFont(Theme.headingFont(u * (w.length() > 1 ? 0.45f : 0.62f)));
+        FontMetrics fm = r.getFontMetrics();
+        r.drawString(w, x + (u - fm.stringWidth(w)) / 2, y + (u + fm.getAscent()) / 2 - fm.getDescent() / 2f);
+    }
+
+    private static void drawLamp(Graphics2D r, float x, float y, float u) {
+        r.setColor(new Color(0, 0, 0, 140));
+        r.fill(new RoundRectangle2D.Float(x, y, u, u, u * 0.25f, u * 0.25f));
+        r.setColor(Theme.OK);
+        r.setStroke(new BasicStroke(Math.max(1.2f, u * 0.07f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        r.draw(new Arc2D.Float(x + u * 0.15f, y + u * 0.25f, u * 0.4f, u * 0.5f, 90, 180, Arc2D.CHORD)); // the lamp
+        for (int i = -1; i <= 1; i++) { // its beams
+            float by = y + u * 0.5f + i * u * 0.18f;
+            r.draw(new Line2D.Float(x + u * 0.55f, by, x + u * 0.85f, by + i * u * 0.05f));
+        }
+    }
+
+    // ------------------------------------------------------------------ the text
+
+    /** One text line and its colour. */
+    record Line(String text, Color color) {}
+
+    /** The right column's lines now. */
+    List<Line> lines(RoverDriving d, RoverWire.State s, long now) {
+        List<Line> l = new ArrayList<>();
+        DriveInput in = d.drive();
+        RoverDriving.Use u = d.using();
+        String who = u == RoverDriving.Use.KEYS ? "KEYS" : u == RoverDriving.Use.RADIO ? (d.radioPresent() ? "RADIO" : "NO RADIO")
+                : u == RoverDriving.Use.PAD ? (d.padPresent() ? "PAD" : "PAD LOST") : d.padPresent() ? "PAD" : "NO CONTROLLER";
+        l.add(new Line(who, who.startsWith("NO") || who.endsWith("LOST") ? Theme.BAD : Theme.TEXT));
+        if (s != null && s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) l.add(new Line("THROTTLE BLOCKED", Theme.BAD));
+        if (s != null) l.add(new Line("THROTTLE " + s.throttleLimitPct + " %", Theme.TEXT));
+        RoverDriveWire.State dw = RoverDriveWire.State.of(s);
+        if (dw != null) {
+            if (d != limitsFor) {
+                limitsFor = d;
+                lastHand = dw.handLimitX10;
+                lastAuto = dw.autoLimitX10;
+            }
+            if (dw.handLimitX10 != lastHand) {
+                lastHand = dw.handLimitX10;
+                handChangedAt = now;
+            }
+            if (dw.autoLimitX10 != lastAuto) {
+                lastAuto = dw.autoLimitX10;
+                autoChangedAt = now;
+            }
+            if (now - handChangedAt < LIMIT_SHOWN_MS) l.add(new Line("HAND " + DriveSettings.kmh(dw.handLimitX10), AMBER));
+            if (now - autoChangedAt < LIMIT_SHOWN_MS) l.add(new Line("SELF " + DriveSettings.kmh(dw.autoLimitX10), AMBER));
+            l.add(new Line("DRIVE BACK " + DriveSettings.waitWords(dw.waitS), DriveSettings.driveBackOn(dw) ? AMBER : Theme.MUTED));
+        }
+        boolean beat = (System.currentTimeMillis() / BLINK_MS) % 2 == 0;
+        for (RoverWarnings.Warning w : d.warnings().now(d.port().telemetry(), now)) // TILT past red: red and blinking
+            l.add(new Line(w.text(), w.blink() && !beat ? new Color(110, 30, 30) : w.level() == RoverWarnings.Level.ALARM ? Theme.BAD : Theme.WARN));
+        String alarm = in.alarm();
+        if (alarm != null) l.add(new Line(alarm, Theme.BAD));
+        String refused = in.modeRefusal(now);
+        if (refused == null) refused = in.refusal(now);
+        if (refused != null) l.add(new Line(refused, Theme.BAD));
+        String note = in.note(now); // ARM refused: ..., UNLOCK, STOP ... - for 4 s
+        if (note != null) l.add(new Line(note, note.contains("refused") || note.startsWith("No ") ? Theme.BAD : Theme.TEXT));
+        if (d.keys().on() && d.keys().doubt() != null && !d.keys().anyDown() && u == RoverDriving.Use.KEYS)
+            l.add(new Line("KEYS RELEASED: " + d.keys().doubt(), Theme.WARN));
+        return l;
+    }
+
+    /** The right column, under the lights. */
+    static void paintText(Graphics2D g, Rectangle picture, List<Line> lines) {
+        if (lines.isEmpty() || picture == null || picture.width <= 0) return;
+        Graphics2D r = Theme.smooth((Graphics2D) g.create());
+        try {
+            float size = Math.max(11f, Math.min(24f, picture.height / 38f));
+            r.setFont(Theme.headingFont(size));
+            FontMetrics fm = r.getFontMetrics();
+            float right = picture.x + picture.width * 0.97f;
+            float y = picture.y + picture.height * 0.06f + Math.max(18f, Math.min(56f, picture.height / 13f)) * 1.4f;
+            float limit = picture.y + picture.height * 0.69f; // above L's instruments (from about 0.71 h)
+            for (Line line : lines) {
+                if (y + fm.getHeight() > limit) break;
+                int w = fm.stringWidth(line.text());
+                float x = right - w;
+                r.setColor(new Color(0, 0, 0, 150));
+                r.fill(new RoundRectangle2D.Float(x - 5, y, w + 10, fm.getHeight() + 2, 6, 6));
+                r.setColor(line.color());
+                r.drawString(line.text(), x, y + fm.getAscent() + 1);
+                y += fm.getHeight() + 4;
+            }
+        } finally {
+            r.dispose();
+        }
+    }
+
+    // ------------------------------------------------------------------ where things are (the tour's spots use these)
+
+    /** LOCKED's box: top middle, about this wide (its word at its size plus its margins). */
+    static Rectangle lockedBox(Rectangle picture) {
+        float u = Math.max(18f, Math.min(56f, picture.height / 13f)), lw = 4.3f * u;
+        return new Rectangle(Math.round(picture.x + picture.width * 0.5f - lw / 2), Math.round(picture.y + picture.height * 0.06f),
+                Math.round(lw), Math.round(1.2f * u));
+    }
+
+    /** The hold ring's box with its word: right under LOCKED's place. */
+    static Rectangle holdBox(Rectangle picture) {
+        float u = Math.max(18f, Math.min(56f, picture.height / 13f)), size = u * 0.9f;
+        float cx = picture.x + picture.width * 0.5f, cy = picture.y + picture.height * 0.06f + u * 1.2f + u * 0.25f + size * 0.62f;
+        return new Rectangle(Math.round(cx - size * 0.7f), Math.round(cy - size * 0.65f), Math.round(size * 1.4f), Math.round(size * 1.65f));
+    }
+
+    // ------------------------------------------------------------------ the hold ring
+
+    /** The hold ring, lower right; null hold: nothing. @return true if drawn */
+    static boolean paintHold(Graphics2D g, Rectangle picture, DriveInput.Hold h) {
+        if (h == null || picture == null || picture.width <= 0) return false;
+        Graphics2D r = Theme.smooth((Graphics2D) g.create());
+        try {
+            // top middle, right under the place of LOCKED: the lock-and-arm state's own place (round 3, the coordinator)
+            float u = Math.max(18f, Math.min(56f, picture.height / 13f)), size = u * 0.9f;
+            float cx = picture.x + picture.width * 0.5f, cy = picture.y + picture.height * 0.06f + u * 1.2f + u * 0.25f + size * 0.62f;
+            boolean safer = h.what().equals("DISARM") || h.what().equals("LOCK");
+            Color c = safer ? Theme.ACCENT : Theme.OK;
+            r.setColor(new Color(0, 0, 0, 200));
+            r.fill(new Ellipse2D.Float(cx - size * 0.62f, cy - size * 0.62f, size * 1.24f, size * 1.24f));
+            r.setStroke(new BasicStroke(size * 0.12f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            r.setColor(new Color(255, 255, 255, 70));
+            r.draw(new Ellipse2D.Float(cx - size / 2, cy - size / 2, size, size));
+            r.setColor(c);
+            r.draw(new Arc2D.Float(cx - size / 2, cy - size / 2, size, size, 90, -360f * h.fraction(), Arc2D.OPEN));
+            r.setFont(Theme.headingFont(size * 0.32f));
+            FontMetrics fm = r.getFontMetrics();
+            String w = h.what();
+            float tx = cx - fm.stringWidth(w) / 2f, ty = cy + size * 0.62f + fm.getAscent() + 2;
+            r.setColor(new Color(0, 0, 0, 160));
+            r.fillRoundRect(Math.round(tx - 4), Math.round(ty - fm.getAscent() - 1), fm.stringWidth(w) + 8, fm.getHeight() + 2, 6, 6);
+            r.setColor(Theme.TEXT);
+            r.drawString(w, tx, ty);
+        } finally {
+            r.dispose();
+        }
+        return true;
+    }
+}

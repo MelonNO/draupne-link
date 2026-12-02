@@ -1806,6 +1806,11 @@ class MapView extends JComponent {
         default List<double[]> path() {
             return null;
         }
+
+        /** Rover round 3: more items for the place clicked, under GO HERE (ROUTE TO HERE, HOME, DRIVES ...); empty: none. */
+        default List<JMenuItem> moreItems(double lat, double lon) {
+            return List.of();
+        }
     }
 
     private GuidedHost guided;
@@ -1851,6 +1856,11 @@ class MapView extends JComponent {
             if (flies) menu.add(h);
             menu.addSeparator();
         }
+        List<JMenuItem> more = gh == null ? List.of() : gh.moreItems(toLatLon(x, y)[0], toLatLon(x, y)[1]);
+        if (!more.isEmpty()) { // rover round 3: the rover's self-driving items (the strip under the video is gone)
+            for (JMenuItem i : more) menu.add(i);
+            menu.addSeparator();
+        }
         RouteHost rh = routeHost;
         if (rh != null) { // fleet RT-1: the route's points and legs, and "fly to here"
             int point = MapRouteLayer.pointAt(route, projection(), x, y);
@@ -1877,9 +1887,9 @@ class MapView extends JComponent {
                 menu.add(insert);
                 menu.addSeparator();
             }
-            JMenuItem fly = new JMenuItem(flies ? "Fly to here" : "Route to here");
+            JMenuItem fly = new JMenuItem("Fly to here");
             fly.addActionListener(e -> rh.flyToHere(ll[0], ll[1]));
-            menu.add(fly);
+            if (flies) menu.add(fly); // rover round 3: a rover's ROUTE TO HERE is among its own items above
             if (route != null && route.size() > 0) {
                 JMenuItem add = new JMenuItem("Route: add a point here");
                 add.addActionListener(e -> {

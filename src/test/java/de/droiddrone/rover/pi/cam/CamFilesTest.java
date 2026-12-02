@@ -22,19 +22,14 @@ class CamFilesTest {
     Path dir;
 
     private final AtomicLong now = new AtomicLong(1000);
-    private final Map<String, byte[]> server = new HashMap<>();
-    private final List<String> asked = new ArrayList<>();
+    /** The camera's web server as the real ZR10 answered (round 3): an empty path refused, a folder's path needed. */
+    private final FakeZr10 cam = new FakeZr10();
+    private final List<String> asked = cam.asked;
     private FakeCamHost host;
 
     private CamPart make(String camera) {
         host = new FakeCamHost(dir);
-        CamPart part = new CamPart(null, camera, now::get, (url, max) -> {
-            asked.add(url);
-            byte[] b = server.get(url);
-            if (b == null) throw new IOException("HTTP 404");
-            if (b.length > max) throw new SiyiMedia.TooBig(b.length + " bytes");
-            return b;
-        });
+        CamPart part = new CamPart(null, camera, now::get, cam);
         part.start(host);
         return part;
     }
@@ -61,13 +56,10 @@ class CamFilesTest {
         return r;
     }
 
+    /** Two photos in the camera's picture folder; the first is listed but its file cannot be had. */
     private void serveTwoPhotos(byte[] second) {
-        String base = "http://192.0.2.25:82/cgi-bin/media.cgi/api/v1/";
-        server.put(base + "getmediacount?media_type=0&path=", "{\"code\":200,\"data\":{\"media_type\":0,\"count\":2,\"path\":\"\"},\"success\":true}".getBytes(StandardCharsets.UTF_8));
-        server.put(base + "getmedialist?media_type=0&path=&start=0&count=20", ("{\"code\":200,\"data\":{\"media_type\":0,\"path\":\"\",\"list\":["
-                + "{\"name\":\"IMG_0001.jpg\",\"url\":\"http://198.51.100.7:82/photo/IMG_0001.jpg\"},"
-                + "{\"name\":\"IMG_0002.jpg\",\"url\":\"http://198.51.100.7:82/photo/IMG_0002.jpg\"}]},\"success\":true}").getBytes(StandardCharsets.UTF_8));
-        server.put("http://192.0.2.25:82/photo/IMG_0002.jpg", second);
+        cam.folder(0, "101SIYI_IMG").put("IMG_0001.jpg", null);
+        cam.folder(0, "101SIYI_IMG").put("IMG_0002.jpg", second);
     }
 
     @Test
@@ -85,7 +77,8 @@ class CamFilesTest {
         assertEquals(List.of("IMG_0001.jpg", "IMG_0002.jpg"), l.names());
         ask(new RoverCamWire.FetchAsk(6, RoverCamWire.MEDIA_PHOTO, 1, 0, 8).encode());
         assertEquals(RoverCamWire.FILE_LOADING, pieces().get(0).result(), "first it comes from the camera");
-        assertTrue(asked.contains("http://192.0.2.25:82/photo/IMG_0002.jpg"), "fetched with the camera's address put in");
+        assertTrue(asked.contains("http://192.0.2.25:82/photo/101SIYI_IMG/IMG_0002.jpg"), "fetched with the camera's address put in");
+        assertTrue(asked.stream().noneMatch(u -> u.contains("path=&") || u.endsWith("path=")), "never an empty path (the real ZR10 refuses it)");
         host.toPilot.clear();
         ask(new RoverCamWire.FetchAsk(7, RoverCamWire.MEDIA_PHOTO, 1, 0, 8).encode());
         List<RoverCamWire.Data> d = pieces();
@@ -120,10 +113,52 @@ class CamFilesTest {
         assertEquals(RoverCamWire.FILE_CAMERA_FAILED, pieces().get(1).result());
         host.toPilot.clear();
         ask(new RoverCamWire.ListAsk(7, RoverCamWire.MEDIA_VIDEO, 0, 20).encode());
-        assertEquals(RoverCamWire.FILE_CAMERA_FAILED, lastList().result(), "the server said no");
+        assertEquals(RoverCamWire.FILE_OK, lastList().result(), "no video: count -1 and an empty list, as the real ZR10 says it");
+        assertEquals(0, lastList().total(), "no files on the card");
+        assertTrue(lastList().names().isEmpty());
+        cam.down = true;
+        host.toPilot.clear();
+        ask(new RoverCamWire.ListAsk(9, RoverCamWire.MEDIA_PHOTO, 0, 20).encode());
+        assertEquals(RoverCamWire.FILE_CAMERA_FAILED, lastList().result(), "the camera's server gone");
+        cam.down = false;
         host.toPilot.clear();
         ask(new RoverCamWire.ListAsk(8, 7, 0, 20).encode());
         assertEquals(RoverCamWire.FILE_BAD, lastList().result());
+    }
+
+    /** Pages run across the camera's folders in its order; each folder asked by its own path. */
+    @Test
+    void pagesAcrossTheCamerasFolders() {
+        make("rtsp://192.0.2.25:8554/main.264");
+        for (int i = 1; i <= 15; i++) cam.folder(0, "101SIYI_IMG").put(String.format("A%02d.jpg", i), new byte[]{(byte) i});
+        for (int i = 1; i <= 10; i++) cam.folder(0, "102SIYI_IMG").put(String.format("B%02d.jpg", i), new byte[]{(byte) (100 + i)});
+        ask(new RoverCamWire.ListAsk(1, RoverCamWire.MEDIA_PHOTO, 0, 20).encode());
+        RoverCamWire.ListReply l = lastList();
+        assertEquals(RoverCamWire.FILE_OK, l.result());
+        assertEquals(25, l.total(), "both folders' counts");
+        assertEquals(20, l.names().size());
+        assertEquals("A15.jpg", l.names().get(14));
+        assertEquals("B05.jpg", l.names().get(19), "the page goes on in the next folder");
+        ask(new RoverCamWire.ListAsk(2, RoverCamWire.MEDIA_PHOTO, 20, 20).encode());
+        l = lastList();
+        assertEquals(20, l.start());
+        assertEquals(java.util.List.of("B06.jpg", "B07.jpg", "B08.jpg", "B09.jpg", "B10.jpg"), l.names());
+        assertTrue(cam.asked.stream().anyMatch(u -> u.contains("getmedialist?media_type=0&path=102SIYI_IMG&start=5&count=5")));
+        host.toPilot.clear();
+        ask(new RoverCamWire.FetchAsk(3, RoverCamWire.MEDIA_PHOTO, 21, 0, 1).encode()); // B07.jpg
+        ask(new RoverCamWire.FetchAsk(4, RoverCamWire.MEDIA_PHOTO, 21, 0, 1).encode());
+        RoverCamWire.Data d = pieces().get(pieces().size() - 1);
+        assertEquals(RoverCamWire.FILE_OK, d.result());
+        assertArrayEquals(new byte[]{107}, d.bytes(), "index 21 is the second folder's seventh");
+    }
+
+    @Test
+    void anEmptyCardIsNoFilesNotAFault() {
+        make("rtsp://192.0.2.25:8554/main.264");
+        ask(new RoverCamWire.ListAsk(1, RoverCamWire.MEDIA_PHOTO, 0, 20).encode());
+        assertEquals(RoverCamWire.FILE_OK, lastList().result());
+        assertEquals(0, lastList().total(), "count -1 in the only folder: none");
+        assertTrue(cam.asked.stream().noneMatch(u -> u.contains("path=&") || u.endsWith("path=")), "never an empty path");
     }
 
     @Test

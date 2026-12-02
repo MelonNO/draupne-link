@@ -47,6 +47,26 @@ public final class RoverCamFiles {
     private String words;
     private boolean done, failed;
 
+    /** One per connection (round 3: the camera row went; the VIDEO menu's window and the link's sink share it). */
+    private static final java.util.Map<de.droiddrone.pc.rover.RoverDriving, RoverCamFiles> BY =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /** This connection's card files (made at the first ask). */
+    public static RoverCamFiles of(de.droiddrone.pc.rover.RoverDriving d) {
+        return d == null ? null : BY.computeIfAbsent(d, k -> new RoverCamFiles(k.port(), k.drive()::now));
+    }
+
+    /**
+     * For the link's ROVER_CAM sink (MainWindow): {@code link.setRoverCamSink(RoverCamFiles.sink(() -> roverDriving))} -
+     * each answer to the connection's files now.
+     */
+    public static java.util.function.Consumer<byte[]> sink(java.util.function.Supplier<de.droiddrone.pc.rover.RoverDriving> driving) {
+        return p -> {
+            RoverCamFiles f = of(driving.get());
+            if (f != null) f.onPacket(p);
+        };
+    }
+
     public RoverCamFiles(RoverLinkPort port, LongSupplier clock) {
         this.port = port;
         this.clock = clock;
@@ -84,6 +104,9 @@ public final class RoverCamFiles {
         return listTotal;
     }
 
+    /** The camera's answer for a card with no file of the kind (the real ZR10: count -1, an empty list). */
+    public static final String NO_FILES = "No files on the camera's card";
+
     /** As {@link #listWords(long)} now. */
     public String listWords() {
         return listWords(clock.getAsLong());
@@ -93,7 +116,8 @@ public final class RoverCamFiles {
     public synchronized String listWords(long now) {
         if (listReq < 0) return null;
         if (listResult < 0) return now - listAskedAt > 5000 ? "NO ANSWER FROM THE ROVER" : "ASKING THE CAMERA...";
-        return listResult == RoverCamWire.FILE_OK ? null : resultWords(listResult);
+        if (listResult == RoverCamWire.FILE_OK) return listTotal == 0 && names.isEmpty() ? NO_FILES : null;
+        return resultWords(listResult);
     }
 
     // ------------------------------------------------------------------ the download

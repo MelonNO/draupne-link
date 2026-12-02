@@ -155,17 +155,20 @@ class RoverWalkScenario {
                 step(rig, "rover panel shown, LOCKED; mode bar " + bar + "; OSD without horizon; DRIVE timer; rows PI / ROVER ON TAILSCALE / ROVER PROGRAM; "
                         + "DISCONNECT; video \"No camera stream\"; controller \"Xbox Controller (pad)\"");
 
-                // 3. UNLOCK
-                ui.click("UNLOCK");
+                // 3. UNLOCK - round 3: Menu held 1 s on a locked rover (no button under the video any more)
+                pad.state = PadState.rest().press(PadState.MENU, true);
+                Ui.pause(1300);
+                pad.state = PadState.rest();
                 until(ui, "DISARMED", 8000, () -> "DISARMED".equals(Ui.edt(() -> RoverWalkAccess.state(main))));
-                step(rig, "UNLOCK -> DISARMED");
+                Ui.pause(400);
+                step(rig, "Menu 1 s on the locked rover: UNLOCK -> DISARMED");
 
                 // 4. ARM refused with a trigger pressed
                 pad.state = PadState.rest().with(PadState.RIGHT_TRIGGER, -0.5f).press(PadState.MENU, true);
                 Ui.pause(1400);
                 String said = Ui.edt(() -> RoverWalkAccess.status(main));
                 rig.check(!r.armed(), "not armed with a trigger pressed");
-                rig.check(said.startsWith("ARM refused"), "the panel says why: " + said);
+                rig.check(said.contains("ARM refused"), "the OSD says why: " + said);
                 pad.state = PadState.rest();
                 Ui.pause(400);
                 step(rig, "Menu 1 s with a trigger pressed: refused (\"" + said + "\")");
@@ -271,8 +274,11 @@ class RoverWalkScenario {
                 until(ui, "DISARMED", 5000, () -> !r.armed() && "DISARMED".equals(Ui.edt(() -> RoverWalkAccess.state(main))));
                 step(rig, "View 2 s: DISARMED");
 
-                // 13. LOCK
-                ui.click("LOCK");
+                // 13. LOCK - round 3: View held 2 s on a disarmed rover
+                Ui.pause(400);
+                pad.state = PadState.rest().press(PadState.VIEW, true);
+                Ui.pause(2300);
+                pad.state = PadState.rest();
                 until(ui, "LOCKED", 8000, () -> "LOCKED".equals(Ui.edt(() -> RoverWalkAccess.state(main))));
                 ui.shot("locked again");
                 step(rig, "LOCK -> LOCKED");

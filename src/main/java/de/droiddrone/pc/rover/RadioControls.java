@@ -15,15 +15,33 @@ import java.util.Map;
  * ({@code -}). Steering, throttle and ARM are needed for it to drive; the rest may be left out.
  */
 public record RadioControls(String device, Binding steer, Binding throttle, Binding arm, Binding speed, Binding yaw,
-                            Binding pitch, Binding zoom, Binding stop) {
+                            Binding pitch, Binding zoom, Binding stop, Binding frontDiff, Binding rearDiff, Binding gear,
+                            Binding lights) {
     public static final String KEY = "rover.radio";
-    /** The functions in the order the dialog asks for them; STOP (review R4-10, optional) learnt on its own. */
-    public static final String[] NAMES = {"steer", "throttle", "arm", "speed", "yaw", "pitch", "zoom", "stop"};
+    /**
+     * The functions in the order the dialog asks for them; STOP (review R4-10) and the four switches (round 3: front diff,
+     * rear diff, gear, lights - each optional) learnt on their own.
+     */
+    public static final String[] NAMES = {"steer", "throttle", "arm", "speed", "yaw", "pitch", "zoom", "stop", "fdiff", "rdiff",
+            "gear", "lights"};
+    /** The four switches' names, in RoverWire's output order (FRONT_DIFF, REAR_DIFF, GEAR, LIGHTS). */
+    public static final String[] SWITCHES = {"fdiff", "rdiff", "gear", "lights"};
 
     /** As before STOP was offered (an assignment without one). */
     public RadioControls(String device, Binding steer, Binding throttle, Binding arm, Binding speed, Binding yaw,
                          Binding pitch, Binding zoom) {
-        this(device, steer, throttle, arm, speed, yaw, pitch, zoom, null);
+        this(device, steer, throttle, arm, speed, yaw, pitch, zoom, null, null, null, null, null);
+    }
+
+    /** As before the four switches were offered. */
+    public RadioControls(String device, Binding steer, Binding throttle, Binding arm, Binding speed, Binding yaw,
+                         Binding pitch, Binding zoom, Binding stop) {
+        this(device, steer, throttle, arm, speed, yaw, pitch, zoom, stop, null, null, null, null);
+    }
+
+    /** The switch for this output (RoverWire.FRONT_DIFF ... LIGHTS), or null. */
+    public Binding aux(int item) {
+        return item >= 0 && item < SWITCHES.length ? get(SWITCHES[item]) : null;
     }
 
     /** One control: an axis or a button, its index, and its way round. */
@@ -85,6 +103,10 @@ public record RadioControls(String device, Binding steer, Binding throttle, Bind
             case "pitch" -> pitch;
             case "zoom" -> zoom;
             case "stop" -> stop;
+            case "fdiff" -> frontDiff;
+            case "rdiff" -> rearDiff;
+            case "gear" -> gear;
+            case "lights" -> lights;
             default -> null;
         };
     }
@@ -93,11 +115,13 @@ public record RadioControls(String device, Binding steer, Binding throttle, Bind
     public RadioControls with(String name, Binding b) {
         return new RadioControls(device, name.equals("steer") ? b : steer, name.equals("throttle") ? b : throttle,
                 name.equals("arm") ? b : arm, name.equals("speed") ? b : speed, name.equals("yaw") ? b : yaw,
-                name.equals("pitch") ? b : pitch, name.equals("zoom") ? b : zoom, name.equals("stop") ? b : stop);
+                name.equals("pitch") ? b : pitch, name.equals("zoom") ? b : zoom, name.equals("stop") ? b : stop,
+                name.equals("fdiff") ? b : frontDiff, name.equals("rdiff") ? b : rearDiff, name.equals("gear") ? b : gear,
+                name.equals("lights") ? b : lights);
     }
 
     public RadioControls withDevice(String name) {
-        return new RadioControls(name, steer, throttle, arm, speed, yaw, pitch, zoom, stop);
+        return new RadioControls(name, steer, throttle, arm, speed, yaw, pitch, zoom, stop, frontDiff, rearDiff, gear, lights);
     }
 
     /** The settings line. */

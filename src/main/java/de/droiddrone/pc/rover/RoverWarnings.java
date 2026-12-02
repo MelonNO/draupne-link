@@ -17,7 +17,8 @@ import java.util.Locale;
  * drone side's CellCount keeps Betaflight's, until the pack is gone (under {@link #UNPLUGGED_V} V, or no word from the
  * rover for {@link #GONE_MS}). A sag under load does not flicker it: a warning comes after {@link #HOLD_MS} at or under its
  * limit and goes after HOLD_MS {@link #RECOVER_V} above it.</li>
- * <li>TILT at {@link #TILT_DEFAULT_DEG} degrees of lean (roll and pitch together) to start; adjustable.</li>
+ * <li>TILT by the pitch and roll instruments' angles (RoverSettings.tilt: pitch amber 25 / red 30, roll amber 15 / red
+ * 20 to start): amber in the warning colour, red in red and blinking.</li>
  * <li>NO GPS: no 3D fix.</li>
  * </ul>
  * Each rover connection has its own (its pack's count). Thread: the window's.
@@ -31,30 +32,36 @@ public final class RoverWarnings {
     /** A warning goes once the cell is this much above its limit (for HOLD_MS). */
     public static final double RECOVER_V = 0.1;
     private static final double STEADY_V = 0.15;
-    public static final int TILT_DEFAULT_DEG = 25;
     /** Telemetry older than this says nothing (no tilt or GPS warning from it). */
     public static final long FRESH_MS = 2000;
 
     public enum Level { WARN, ALARM }
 
-    public record Warning(String text, Level level) {}
+    /** blink: shown on and off (TILT past its red angle). */
+    public record Warning(String text, Level level, boolean blink) {
+        public Warning(String text, Level level) {
+            this(text, level, false);
+        }
+    }
 
     private int cells;
     private double steadyV = -1;
     private long steadySince, lastSeen = Long.MIN_VALUE / 2;
     /** Each limit's state: since when the cell has been under it (enter), over it (leave); and whether it shows. */
     private final Limit low = new Limit(CellVolts.LOW), critical = new Limit(CRITICAL_CELL);
-    private volatile int tiltDeg = TILT_DEFAULT_DEG;
+    /** Round 3: the pitch and roll instruments' amber and red angles (RoverSettings.tilt) - TILT warns by them. */
+    private volatile RoverSettings.Tilt tilt = RoverSettings.Tilt.DEFAULT;
     /** The telemetry's own clock (its records' receivedAt): MonoClock's; tests may set another. */
     java.util.function.LongSupplier telemetryClock = de.droiddrone.pc.MonoClock::ms;
 
     /** The lean that warns, degrees (5..80). */
-    public void tiltDeg(int deg) {
-        tiltDeg = Math.max(5, Math.min(80, deg));
+    /** The angles TILT warns by (null: the defaults). */
+    public void tilt(RoverSettings.Tilt t) {
+        tilt = t == null ? RoverSettings.Tilt.DEFAULT : t;
     }
 
-    public int tiltDeg() {
-        return tiltDeg;
+    public RoverSettings.Tilt tilt() {
+        return tilt;
     }
 
     /** The pack's cell count as decided (4 or 6), 0 while not known. */
@@ -107,8 +114,12 @@ public final class RoverWarnings {
         FcTelemetry.Attitude a = t.getAttitude();
         long telemetryNow = telemetryClock.getAsLong();
         if (a != null && telemetryNow - a.receivedAt() <= FRESH_MS) {
-            double lean = tilt(a.rollDeg(), a.pitchDeg());
-            if (lean >= tiltDeg) out.add(new Warning("TILT " + Math.round(lean) + "°", Level.WARN));
+            // round 3: by the instruments' thresholds - pitch or roll past its red angle: TILT red and blinking; past its
+            // amber angle: TILT in the warning colour (warn only)
+            RoverSettings.Tilt t2 = tilt;
+            double p = Math.abs(a.pitchDeg()), rl = Math.abs(a.rollDeg());
+            if (p >= t2.pitchAlarmDeg() || rl >= t2.rollAlarmDeg()) out.add(new Warning("TILT", Level.ALARM, true));
+            else if (p >= t2.pitchWarnDeg() || rl >= t2.rollWarnDeg()) out.add(new Warning("TILT", Level.WARN));
         }
         FcTelemetry.Status st = t.getStatus();
         if (st != null && telemetryNow - st.receivedAt() <= FRESH_MS) {

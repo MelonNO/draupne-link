@@ -39,12 +39,24 @@ public final class SiyiMedia {
         }
     }
 
-    public static String countUrl(String host, int media) {
-        return "http://" + host + ":" + PORT + API + "getmediacount?media_type=" + media + "&path=";
+    /** One folder on the card (getdirectories): its name and the path the other calls take. */
+    public record Dir(String name, String path) {}
+
+    public static String directoriesUrl(String host, int media) {
+        return "http://" + host + ":" + PORT + API + "getdirectories?media_type=" + media;
     }
 
-    public static String listUrl(String host, int media, int start, int count) {
-        return "http://" + host + ":" + PORT + API + "getmedialist?media_type=" + media + "&path=&start=" + start + "&count=" + count;
+    /**
+     * A folder's count. Never an empty path: the real ZR10 (probed 2 Dec) refuses it ("Invalid parameter", code 401 in the
+     * body) and wants a folder's path from getdirectories.
+     */
+    public static String countUrl(String host, int media, String path) {
+        return "http://" + host + ":" + PORT + API + "getmediacount?media_type=" + media + "&path=" + enc(path);
+    }
+
+    /** A page of a folder's files (an empty path refused by the real ZR10 too, code 400). */
+    public static String listUrl(String host, int media, String path, int start, int count) {
+        return "http://" + host + ":" + PORT + API + "getmedialist?media_type=" + media + "&path=" + enc(path) + "&start=" + start + "&count=" + count;
     }
 
     /**
@@ -66,7 +78,25 @@ public final class SiyiMedia {
         }
     }
 
-    /** getmediacount's count, or -1: not an answer of the camera's (an error answer's message in the exception). */
+    /** getdirectories' folders in the camera's order (the ZR10's: 101SIYI_IMG for pictures, 100SIYI_VID for videos). */
+    public static List<Dir> directories(String json) throws IOException {
+        Map<String, Object> data = data(json);
+        List<Dir> out = new ArrayList<>();
+        Object l = data.get("directories");
+        if (l == null) return out;
+        if (!(l instanceof List<?> items)) throw new IOException("directories is no list");
+        for (Object o : items) {
+            if (!(o instanceof Map<?, ?> m)) continue;
+            Object name = m.get("name"), path = m.get("path");
+            if (path instanceof String p && !p.isBlank()) out.add(new Dir(name instanceof String n ? n : p, p));
+        }
+        return out;
+    }
+
+    /**
+     * getmediacount's count: -1 is what the real ZR10 says for a folder without files (with an empty list); an error
+     * answer's message in the exception.
+     */
     public static int count(String json) throws IOException {
         Map<String, Object> data = data(json);
         Object c = data.get("count");

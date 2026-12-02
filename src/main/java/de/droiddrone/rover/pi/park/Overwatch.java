@@ -249,6 +249,13 @@ public final class Overwatch implements AutoCloseable {
         }
     }
 
+    /** The mode the next watch takes (HOLD or SWEEP, as the pilot last set it), running or not. */
+    public int chosenMode() {
+        synchronized (lock) {
+            return mode;
+        }
+    }
+
     public int view() {
         synchronized (lock) {
             return Math.max(0, view);

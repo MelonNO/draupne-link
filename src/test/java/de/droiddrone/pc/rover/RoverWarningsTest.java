@@ -143,20 +143,27 @@ class RoverWarningsTest {
     }
 
     @Test
-    void tiltFromRollAndPitchTogether() throws IOException {
-        assertEquals(25.0, RoverWarnings.tilt(25, 0), 1e-9);
-        assertEquals(25.0, RoverWarnings.tilt(0, -25), 1e-9);
-        assertTrue(RoverWarnings.tilt(18, 18) > 25, "18 and 18 lean more than 25 together");
-        feed(t, attitude(10, 5));
-        assertTrue(w.now(t, MonoClock.ms()).isEmpty());
-        feed(t, attitude(20, 18));
+    void tiltByTheInstrumentsThresholds() throws IOException {
+        // round 3: one tilt setting - the pitch and roll instruments' (amber 25 / red 30, roll 15 / 20); the old single
+        // value is gone
+        feed(t, attitude(10, 20));
+        assertTrue(w.now(t, MonoClock.ms()).isEmpty(), "roll 10, pitch 20: green");
+        feed(t, attitude(16, 5));
         List<RoverWarnings.Warning> l = w.now(t, MonoClock.ms());
-        assertEquals(1, l.size());
-        assertTrue(l.get(0).text().startsWith("TILT 2"), l.get(0).text());
+        assertEquals(List.of("TILT"), texts(l), "roll 16: amber");
         assertEquals(RoverWarnings.Level.WARN, l.get(0).level());
-        w.tiltDeg(35);
-        assertTrue(w.now(t, MonoClock.ms()).isEmpty(), "adjustable");
-        w.tiltDeg(25);
+        assertFalse(l.get(0).blink());
+        feed(t, attitude(5, 26));
+        assertEquals(RoverWarnings.Level.WARN, w.now(t, MonoClock.ms()).get(0).level(), "pitch 26: amber");
+        feed(t, attitude(5, -31));
+        l = w.now(t, MonoClock.ms());
+        assertEquals(RoverWarnings.Level.ALARM, l.get(0).level(), "pitch 31 (nose down): red");
+        assertTrue(l.get(0).blink(), "and blinking");
+        feed(t, attitude(21, 0));
+        assertEquals(RoverWarnings.Level.ALARM, w.now(t, MonoClock.ms()).get(0).level(), "roll 21: red");
+        w.tilt(new de.droiddrone.pc.rover.RoverSettings.Tilt(40, 50, 30, 40));
+        assertTrue(w.now(t, MonoClock.ms()).isEmpty(), "the thresholds are settings");
+        w.tilt(null);
         assertFalse(w.now(t, MonoClock.ms()).isEmpty());
         long later = MonoClock.ms() + RoverWarnings.FRESH_MS + 1;
         w.telemetryClock = () -> later;

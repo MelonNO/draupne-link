@@ -24,22 +24,34 @@ public final class RoadRoute {
     }
 
     /**
-     * The pilot's notes, in plain words: "2 gates, 1 ford on the way: look at them on the map before START.", "300 m public
-     * road: your risk assessment.", "120 m private: the owner's leave is yours to have.", "40 m off any way (a straight
-     * line).", "200 m of unknown surface." Empty: nothing marked.
+     * The pilot's notes, in plain words (round 3, the pilot: "the user should decide what's smart and legal, not the
+     * program" - nothing is left out for that, everything is marked): every point mark counted - "1 gate, 1 locked gate,
+     * 1 ford on the way: look at them on the map before START."; every stretch mark with its length and the same weight -
+     * "300 m public road: your risk assessment.", "2.1 km motorway: your risk assessment.", "80 m no access: your risk
+     * assessment." (private, motor road, against one-way, under construction, hard trail and any mark J adds alike);
+     * "40 m off any way (a straight line)."; "200 m of unknown surface." Empty: nothing marked.
      */
     public static List<String> notes(RoadPath p) {
         List<String> out = new ArrayList<>();
         if (p == null || !p.found()) return out;
         List<String> points = new ArrayList<>();
-        for (Mark m : new Mark[]{Mark.GATE, Mark.BARRIER, Mark.FORD}) {
+        List<Mark> order = new ArrayList<>(); // gates, barriers, then fords; any other point mark after them
+        for (String n : new String[]{"GATE", "LOCKED_GATE", "BARRIER", "FORD"}) {
+            for (Mark m : Mark.values()) if (m.name().equals(n)) order.add(m);
+        }
+        for (Mark m : Mark.values()) if (!order.contains(m)) order.add(m);
+        for (Mark m : order) {
+            if (!m.point) continue;
             int c = p.count(m);
             if (c > 0) points.add(c + " " + m.word + (c > 1 ? "s" : ""));
         }
         if (!points.isEmpty()) out.add(String.join(", ", points) + " on the way: look at them on the map before START.");
-        double pub = p.metres(Mark.PUBLIC_ROAD), priv = p.metres(Mark.PRIVATE), off = p.metres(Mark.OFF_WAY), unk = p.metres(Mark.UNKNOWN_SURFACE);
-        if (pub >= 1) out.add(RoadPath.distance(pub) + " public road: your risk assessment.");
-        if (priv >= 1) out.add(RoadPath.distance(priv) + " private: the owner's leave is yours to have.");
+        for (Mark m : Mark.values()) {
+            if (m.point || m == Mark.OFF_WAY || m == Mark.UNKNOWN_SURFACE) continue;
+            double d = p.metres(m);
+            if (d >= 1) out.add(RoadPath.distance(d) + " " + m.word + ": your risk assessment.");
+        }
+        double off = p.metres(Mark.OFF_WAY), unk = p.metres(Mark.UNKNOWN_SURFACE);
         if (off >= 1) out.add(RoadPath.distance(off) + " off any way (a straight line).");
         if (unk >= 1) out.add(RoadPath.distance(unk) + " of unknown surface.");
         return out;

@@ -55,6 +55,35 @@ public final class RoverDriving {
         this.pick = pick == null ? () -> Pick.AUTO : pick;
         this.clock = clock;
         this.cam = new de.droiddrone.pc.rover.cam.RoverCamControl(port, drive.sets(), clock);
+        this.driveSettings = new DriveSettings(drive);
+        for (PadMenu.Item i : DriveMenuItems.of(this)) menu.add(i);
+        for (RoverUiPart p : RoverUiPart.all()) {
+            try {
+                for (PadMenu.Item i : p.menuItems(this)) menu.add(i);
+            } catch (RuntimeException e) {
+                port.event("A screen part's menu items failed: " + e);
+            }
+        }
+    }
+
+    /** This connection's driving settings (the speed limits, DRIVE BACK with its confirm). */
+    public DriveSettings driveSettings() {
+        return driveSettings;
+    }
+
+    private final DriveSettings driveSettings;
+
+    /** This connection's warnings (battery LOW / CRITICAL by its pack's count, TILT, NO GPS) - warn only. */
+    public RoverWarnings warnings() {
+        warnings.tilt(settings.tilt());
+        return warnings;
+    }
+
+    private final RoverWarnings warnings = new RoverWarnings();
+
+    /** The pad menu of this connection (round 3: D-pad left). */
+    public PadMenu menu() {
+        return menu;
     }
 
     /** The camera's control of this connection (PHOTO, LOOK BACK, REC): the pad's buttons and the camera row share it. */
@@ -116,6 +145,7 @@ public final class RoverDriving {
             radioMapper.lost();
             drive.radioReset(); // R4-1: after the learning every control must be seen safe first (a switch left on is no flip)
             guardArmWas = guardStopWas = -1;
+            java.util.Arrays.fill(guardAuxWas, -1);
             return first != null ? new Out(first) : NO_FRAME;
         }
         Pick p = pick.get();
@@ -142,6 +172,7 @@ public final class RoverDriving {
             radioMapper.lost();
             drive.radioReset();
             guardArmWas = guardStopWas = -1;
+            java.util.Arrays.fill(guardAuxWas, -1);
         }
         boolean radioMappedNow = radioPresent && controls.complete() && controls.matches(selected);
         // R4-10: the radio's STOP, and its ARM switch turned OFF, work whoever drives (the pad, the keys, the radio itself)
@@ -183,8 +214,11 @@ public final class RoverDriving {
         }
         hadInput = r != null;
         drive.source("Pad");
+        // round 3: the pad menu (D-pad left) takes the face buttons and the D-pad while open - sticks, triggers, Menu, View live
+        boolean menuTakes = menu.poll(r == null ? null : pad.lastState(), now);
+        if (menuTakes && r != null) r = r.withoutMenuButtons();
         short[] frame = drive.tick(r);
-        if (r != null) camPad.apply(pad.lastState(), cam); // D-pad RIGHT: PHOTO, D-pad DOWN: LOOK BACK (one press each)
+        if (r != null) camPad.apply(menuTakes ? null : pad.lastState(), cam); // D-pad RIGHT: PHOTO, D-pad DOWN: LOOK BACK
         if (frame != null && r == null) return new Out(frame); // the pad gone: the centred frame goes, gap or not
         if (centredFirst != null) return new Out(centredFirst);
         return now < gapUntil ? NO_FRAME : new Out(frame);
@@ -197,6 +231,7 @@ public final class RoverDriving {
     /** The pad's camera buttons (builder L's), to this connection's camera control. */
     private final de.droiddrone.pc.rover.cam.RoverCamPad camPad = new de.droiddrone.pc.rover.cam.RoverCamPad();
     private final de.droiddrone.pc.rover.cam.RoverCamControl cam;
+    private final PadMenu menu = new PadMenu();
     private long otherSeenAt = Long.MIN_VALUE + 1;
     private volatile boolean radioThere;
     /** This PC's rover settings (the radio's assignment, the pad's curves); none until the window gives them. */
@@ -249,6 +284,7 @@ public final class RoverDriving {
     private void radioGuard(RadioControls c, Joystick.State s, boolean radioDrives) {
         if (s == null || !c.complete()) {
             guardArmWas = guardStopWas = -1;
+            java.util.Arrays.fill(guardAuxWas, -1);
             return;
         }
         if (c.stop() != null) {
@@ -259,7 +295,22 @@ public final class RoverDriving {
         int arm = c.arm().on(s) ? 1 : 0;
         if (guardArmWas == 1 && arm == 0 && !radioDrives) drive.disarm("Radio ARM off");
         guardArmWas = arm;
+        // round 3: the radio's four switches (front diff, rear diff, gear, lights) ask their position on a change, as
+        // the pad's X / B / Y / A ask theirs - a first look (after a learning, a SAVE, the radio's return) only notes
+        for (int i = 0; i < guardAuxWas.length; i++) {
+            RadioControls.Binding b = c.aux(i);
+            if (b == null) {
+                guardAuxWas[i] = -1;
+                continue;
+            }
+            int on = b.on(s) ? 1 : 0;
+            if (guardAuxWas[i] >= 0 && on != guardAuxWas[i]) drive.askAux(i, on == 1);
+            guardAuxWas[i] = on;
+        }
     }
+
+    /** Round 3: the radio's four switches at the last poll (1 on, 0 off, -1 not seen yet: a first look only notes). */
+    private final int[] guardAuxWas = {-1, -1, -1, -1};
 
     /** The radio drove by the pilot's assignment at the last poll (its loss is then this path's: centred once, then none). */
     private boolean radioMapped;
@@ -304,6 +355,11 @@ public final class RoverDriving {
     /** The radio's state at the last poll and its device (null: no radio) - for CONTROLS. */
     public Joystick.State radioState() {
         return lastRadio;
+    }
+
+    /** Round 3: the pad's state at its last poll (null: none read) - the rover calibration's pad picture. */
+    public PadState padState() {
+        return pad == null ? null : pad.lastState();
     }
 
     public Joystick.Info radioDevice() {

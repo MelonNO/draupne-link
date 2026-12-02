@@ -109,7 +109,9 @@ class RoverScreenTest {
         }
         int lit = 0;
         for (int y = 560; y < 620; y++) for (int x = 0; x < 1280; x += 2) if (img.getRGB(x, y) != 0xFF000000) lit++;
-        assertTrue(lit > 200, "drawn low in the picture: " + lit);
+        // round 3: the line's camera dial and zoom are builder L's instruments and zoom light, its marks G's lights, its
+        // THROTTLE BLOCKED a line of G's right column (RoverOsdAllTest): nothing is drawn here any more
+        assertEquals(0, lit, "the old rover line is empty");
     }
 
     /** 4: a rover is in the pilot's list beside the phones, connectable with one click; never a spectator's target. */

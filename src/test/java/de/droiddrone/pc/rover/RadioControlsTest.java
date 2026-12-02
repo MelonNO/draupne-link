@@ -124,13 +124,15 @@ class RadioControlsTest {
         RoverSettings s = new RoverSettings(file::get, file::putAll);
         assertEquals(RadioControls.NONE, s.radio());
         assertEquals(PadMapper.Curves.STRAIGHT, s.curves(), "straight, as the first drive, until changed");
-        assertEquals(RoverWarnings.TILT_DEFAULT_DEG, s.tiltDeg());
+        assertEquals(RoverSettings.Tilt.DEFAULT, s.tilt());
         s.radio(C);
         s.curves(new PadMapper.Curves(0.5, 0.3));
-        s.tiltDeg(30);
+        s.tilt(new RoverSettings.Tilt(20, 28, 12, 18));
         RoverSettings again = new RoverSettings(file::get, file::putAll);
         assertEquals(C, again.radio());
         assertEquals(new PadMapper.Curves(0.5, 0.3), again.curves());
-        assertEquals(30, again.tiltDeg());
+        assertEquals(new RoverSettings.Tilt(20, 28, 12, 18), again.tilt());
+        java.util.Map<String, String> old = new java.util.HashMap<>(java.util.Map.of("rover.tiltWarnDeg", "40"));
+        assertEquals(RoverSettings.Tilt.DEFAULT, new RoverSettings(old::get, old::putAll).tilt(), "the old single value: ignored");
     }
 }

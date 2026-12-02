@@ -11,11 +11,11 @@ import org.junit.jupiter.api.Test;
 class TourRoverTest {
     @Test
     void theRoverPanelsControlsAreFoundByTheirWords() {
+        // round 3 (the pilot: no buttons under the video): the rover panel has none of these any more - they are on the
+        // pad (Menu / View), in the pad menu and on the OSD. TODO(the tour's owner): point the tour's rover steps there.
         RoverPanel p = new RoverPanel();
         for (String w : new String[]{"UNLOCK", "STOP", "DISARM", "GO", "FRONT DIFF", "REAR DIFF", "GEAR", "LIGHTS", "LOOK FORWARD"}) {
-            JComponent b = TourRover.button(p, w);
-            assertNotNull(b, w);
-            assertTrue(((AbstractButton) b).getText().toUpperCase(java.util.Locale.ROOT).startsWith(w), w);
+            assertNull(TourRover.button(p, w), w + ": gone from under the video");
         }
         assertNull(TourRover.button(p, "NO SUCH BUTTON"));
         assertNull(TourRover.button(null, "STOP"));
