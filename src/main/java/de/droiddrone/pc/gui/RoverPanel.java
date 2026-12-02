@@ -243,7 +243,66 @@ final class RoverPanel extends JPanel {
             if (d != null) d.drive().lookForward();
         });
         bottom.add(lookButton);
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent e) {
+                revalidate(); // the rows wrap at the new width
+            }
+        });
         setVisible(false);
+    }
+
+    /**
+     * A row that wraps onto a second line when the window is too narrow for it (a FlowLayout whose preferred height counts
+     * the lines it will really use), so no button is ever cut off at the right edge.
+     */
+    static final class Wrap extends FlowLayout {
+        Wrap() {
+            super(FlowLayout.LEFT, 6, 3);
+        }
+
+        @Override
+        public Dimension preferredLayoutSize(java.awt.Container target) {
+            return size(target, true);
+        }
+
+        @Override
+        public Dimension minimumLayoutSize(java.awt.Container target) {
+            Dimension d = size(target, false);
+            d.width -= getHgap() + 1;
+            return d;
+        }
+
+        private Dimension size(java.awt.Container target, boolean preferred) {
+            synchronized (target.getTreeLock()) {
+                int width = target.getSize().width;
+                java.awt.Container c = target;
+                while (width == 0 && c.getParent() != null) {
+                    c = c.getParent();
+                    width = c.getSize().width;
+                }
+                if (width == 0) width = Integer.MAX_VALUE;
+                java.awt.Insets in = target.getInsets();
+                int max = width - in.left - in.right - getHgap() * 2;
+                int rowW = 0, rowH = 0, w = 0, h = 0;
+                for (java.awt.Component m : target.getComponents()) {
+                    if (!m.isVisible()) continue;
+                    Dimension d = preferred ? m.getPreferredSize() : m.getMinimumSize();
+                    if (rowW > 0 && rowW + getHgap() + d.width > max) {
+                        w = Math.max(w, rowW);
+                        h += rowH + getVgap();
+                        rowW = 0;
+                        rowH = 0;
+                    }
+                    if (rowW > 0) rowW += getHgap();
+                    rowW += d.width;
+                    rowH = Math.max(rowH, d.height);
+                }
+                w = Math.max(w, rowW);
+                h += rowH;
+                return new Dimension(w + in.left + in.right + getHgap() * 2, h + in.top + in.bottom + getVgap() * 2);
+            }
+        }
     }
 
     private static JSlider kmhSlider(int value, String tip) {
@@ -256,7 +315,7 @@ final class RoverPanel extends JPanel {
     }
 
     private static JPanel row() {
-        JPanel r = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
+        JPanel r = new JPanel(new Wrap());
         r.setOpaque(false);
         r.setAlignmentX(LEFT_ALIGNMENT);
         return r;
