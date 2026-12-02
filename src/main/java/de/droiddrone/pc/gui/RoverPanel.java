@@ -87,6 +87,14 @@ final class RoverPanel extends JPanel {
         }
     };
     private java.awt.Window keyWindow;
+    /**
+     * The window's thread stamps the keys every 50 ms: frozen, it stops, and the keys are let go after KeyDrive.ALIVE_MS
+     * (their release could not come). Runs while the panel is in the window.
+     */
+    private final javax.swing.Timer keysAlive = new javax.swing.Timer(50, e -> {
+        RoverDriving d = driving;
+        if (d != null) d.keys().alive(d.drive().now());
+    });
 
     RoverPanel() {
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
@@ -348,11 +356,13 @@ final class RoverPanel extends JPanel {
     public void addNotify() {
         super.addNotify();
         java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keyDispatcher);
+        keysAlive.start();
     }
 
     @Override
     public void removeNotify() {
         java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keyDispatcher);
+        keysAlive.stop();
         watchFocus(null);
         clearKeys(null);
         super.removeNotify();
@@ -525,7 +535,7 @@ final class RoverPanel extends JPanel {
         keysButton.setText(keysWords(k.on(), d.using() == RoverDriving.Use.KEYS, d.padPresent(), d.radioPresent()));
         keysButton.setForeground(k.on() && d.using() != RoverDriving.Use.KEYS ? Theme.WARN : k.on() ? Theme.OK : Theme.TEXT);
         if (d.using() == RoverDriving.Use.KEYS && k.doubt() != null && alarm == null && refused == null && !k.anyDown()
-                && in.note(now) == null) text = "Keys let go: " + k.doubt();
+                && in.note(now) == null) text = "Keys released: " + k.doubt();
         status.setText(text);
         status.setForeground(alarm != null || refused != null ? Theme.BAD : PAD_TRIGGERS_FIRST.equals(text) ? Theme.WARN : Theme.MUTED);
     }
