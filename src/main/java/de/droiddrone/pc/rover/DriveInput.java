@@ -126,8 +126,16 @@ public final class DriveInput {
             port.event(source + " lost: sticks centred, then stopped.");
             return frame(RoverRules.NEUTRAL_US, RoverRules.NEUTRAL_US); // once: centred at once, then no frames
         }
-        if (!padWasPresent) port.event(source + " in use.");
+        if (!padWasPresent) {
+            port.event(source + " in use.");
+            if (padSeenBefore && !r.triggersUsable()) { // the pilot's test: say what to do, on screen and in the log
+                note(PAD_BACK);
+                port.event(source + ": " + PAD_BACK + ".");
+            }
+        }
+        if (!triggersUsable && r.triggersUsable() && padWasPresent) port.event(source + ": triggers seen released.");
         padWasPresent = true;
+        padSeenBefore = true;
         steeringUs = r.steeringUs();
         throttleUs = r.throttleUs();
         triggersOut = r.triggersReleased() && r.triggersUsable();
@@ -179,13 +187,14 @@ public final class DriveInput {
         String why = !r.triggersUsable() ? firstWords()
                 : go ? goWhy(s, centred)
                 : r.viewDown() ? "STOP held"
-                : !r.triggersReleased() ? "release triggers"
+                : !r.triggersReleased() ? ("Keys".equals(source) ? "let go of W and S" : "release triggers")
                 : !RoverRules.centred(r.steeringUs()) ? "centre steering"
                 : s == null ? "no rover state"
                 : s.has(RoverWire.FLAG_LOCKED) ? "locked" : null;
         if (why != null) {
             armHoldBroken = true; // a new press is needed: the whole second with everything at rest
             note((go ? "No GO: " : "ARM refused: ") + why);
+            port.event(source + (go ? ": GO refused - " : ": ARM refused - ") + why + "."); // once per press
             return;
         }
         if (r.menuHeldMs() < ARM_HOLD_MS) return;
@@ -220,9 +229,20 @@ public final class DriveInput {
             goAfterArm = false;
             String why = goWhy(s, !r.viewDown() && r.triggersUsable() && r.triggersReleased() && RoverRules.centred(r.steeringUs()));
             if (why == null) sendGo(now, source);
-            else if (!why.equals(ALREADY_DRIVING)) note("No GO: " + why);
+            else if (!why.equals(ALREADY_DRIVING)) refuseGo(source, why);
         }
     }
+
+    /** A GO not sent: the note on screen and the line in the log (once per press). */
+    private void refuseGo(String who, String why) {
+        note("No GO: " + why);
+        port.event(who + ": GO refused - " + why + ".");
+    }
+
+    /** After a pad came back: what to do (the pilot's test, 2 Dec: the refusal was only on screen). */
+    public static final String PAD_BACK = "pad is back: press and release both triggers once";
+    /** A pad has been in use on this connection before (its return says PAD_BACK). */
+    private boolean padSeenBefore;
 
     private void stopRule(PadReading r, long now) {
         if (r.viewPressed()) {
@@ -242,7 +262,7 @@ public final class DriveInput {
     static final String ALREADY_DRIVING = "already driving";
 
     /** What the panel says while a pad's triggers have not read released since it (re)appeared (A2). */
-    public static final String TRIGGERS_FIRST = "press and release both triggers";
+    public static final String TRIGGERS_FIRST = "press and release both triggers once";
     /** A STOP is sent again this often until the rover says HOLD; after STOP_CONFIRM_MS every STOP_AGAIN_MS (A4). */
     public static final long STOP_REPEAT_MS = 300, STOP_CONFIRM_MS = 3000, STOP_AGAIN_MS = 1000;
     /** SET_DISARM asked again this often while the rover still says ARMED (A4). */
@@ -353,7 +373,7 @@ public final class DriveInput {
         synchronized (goLock) { // A1: decided and sent under the STOP's lock
             String why = padActive && !triggersUsable ? firstWords() : goWhy(freshState(now), sticksCentred());
             if (why != null) {
-                note("No GO: " + why);
+                refuseGo("Screen", why);
                 return false;
             }
             return sendGo(now, "Screen");
@@ -702,6 +722,7 @@ public final class DriveInput {
         radioFrame = null;
         steeringUs = r.steeringUs();
         throttleUs = r.throttleUs();
+        if (!triggersUsable && r.throttleUsable() && padWasPresent) port.event(source + ": throttle seen at the centre.");
         triggersUsable = r.throttleUsable();
         triggersOut = r.throttleUsable() && r.throttleCentred();
         radioArmRule(r, now);
@@ -767,7 +788,7 @@ public final class DriveInput {
             String why = goWhy(s, radioAtRest(r));
             if (why == null && r.speedSwitch() == RadioMapper.Reading.SPEED) askDriveMode(RoverRules.MODE_ACRO, source, true);
             else if (why == null) sendGo(now, source);
-            else if (!why.equals(ALREADY_DRIVING)) note("No GO: " + why);
+            else if (!why.equals(ALREADY_DRIVING)) refuseGo(source, why);
         }
     }
 

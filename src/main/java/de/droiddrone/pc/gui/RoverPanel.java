@@ -577,7 +577,7 @@ final class RoverPanel extends JPanel {
         String refused = in.modeRefusal(now);
         if (refused == null) refused = in.refusal(now);
         String text = alarm != null ? alarm : refused;
-        if (text == null && !in.triggersUsable()) text = PAD_TRIGGERS_FIRST;
+        if (text == null && !in.triggersUsable()) text = "Radio".equals(in.source()) ? "RADIO: THROTTLE TO THE CENTRE FIRST" : PAD_TRIGGERS_FIRST;
         if (text == null) text = in.note(now);
         if (text == null) text = who(d);
         refreshSettings(in, s, now);
@@ -595,7 +595,7 @@ final class RoverPanel extends JPanel {
         if (d.using() == RoverDriving.Use.KEYS && k.doubt() != null && alarm == null && refused == null && !k.anyDown()
                 && in.note(now) == null) text = "Keys released: " + k.doubt();
         status.setText(text);
-        status.setForeground(alarm != null || refused != null ? Theme.BAD : PAD_TRIGGERS_FIRST.equals(text) ? Theme.WARN : Theme.MUTED);
+        status.setForeground(alarm != null || refused != null ? Theme.BAD : !in.triggersUsable() || DriveInput.PAD_BACK.equals(in.note(now)) ? Theme.WARN : Theme.MUTED);
     }
 
     /**
@@ -703,7 +703,7 @@ final class RoverPanel extends JPanel {
     }
 
     /** A2: the pad's triggers not trusted yet (some drivers say 0 until first used). */
-    static final String PAD_TRIGGERS_FIRST = "PAD: PRESS AND RELEASE BOTH TRIGGERS";
+    static final String PAD_TRIGGERS_FIRST = "PAD: PRESS AND RELEASE BOTH TRIGGERS ONCE";
 
     /** The KEYS button's words: off, on and driving, or on and not driving (and why: one source at a time). */
     static String keysWords(boolean on, boolean driving, boolean pad, boolean radio) {
