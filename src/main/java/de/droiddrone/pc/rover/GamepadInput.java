@@ -78,6 +78,7 @@ public final class GamepadInput {
                 nextList = Math.min(nextList, now + LIST_LOST_MS);
             }
             present = false;
+            pad = null; // A2: that joystick id is gone - the next pad found is taken anew (its triggers trusted afresh)
             return null;
         }
         present = true;
@@ -143,17 +144,10 @@ public final class GamepadInput {
 
         @Override
         public PadState read(Joystick.Info pad) {
+            // A2: this joystick id only, while it is there - a second pad of the same kind (same GUID and name) is never
+            // read as this one
             int jid = pad.id();
-            if (!(glfwJoystickPresent(jid) && glfwJoystickIsGamepad(jid) && pad.sameDevice(info(jid)))) {
-                jid = -1;
-                for (Joystick.Info i : pads()) {
-                    if (i.sameDevice(pad)) {
-                        jid = i.id();
-                        break;
-                    }
-                }
-                if (jid < 0) return null;
-            }
+            if (!(glfwJoystickPresent(jid) && glfwJoystickIsGamepad(jid) && pad.sameDevice(info(jid)))) return null;
             if (buf == null) buf = GLFWGamepadState.create();
             if (!glfwGetGamepadState(jid, buf)) return null;
             float[] axes = new float[PadState.AXES];

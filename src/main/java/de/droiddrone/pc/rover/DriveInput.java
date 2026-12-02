@@ -3,6 +3,7 @@ package de.droiddrone.pc.rover;
 import de.droiddrone.rover.RoverRules;
 import de.droiddrone.rover.RoverWire;
 
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 
 /**
@@ -82,14 +83,23 @@ public final class DriveInput {
     private volatile int aimYaw, aimPitch, aimZoom;
 
     public DriveInput(RoverLinkPort port, Layout layout, LongSupplier clock) {
-        this(port, layout, clock, RoverSets.randomSeq());
+        this(port, layout, clock, (IntSupplier) null);
     }
 
-    DriveInput(RoverLinkPort port, Layout layout, LongSupplier clock, int firstSeq) {
+    /**
+     * @param seqSource where ROVER_SET's sequence numbers come from (the link's one increasing source, so a new session's
+     *                  never looks answered by an old one's); null: this input's own counter from a random start
+     */
+    public DriveInput(RoverLinkPort port, Layout layout, LongSupplier clock, IntSupplier seqSource) {
         this.port = port;
         this.layout = layout == null ? Layout.DEFAULT : layout;
         this.clock = clock;
-        this.sets = new RoverSets(p -> port.send(RoverWire.ROVER_SET, p), firstSeq);
+        this.sets = new RoverSets(p -> port.send(RoverWire.ROVER_SET, p),
+                seqSource != null ? seqSource : RoverSets.counter(RoverSets.randomSeq()));
+    }
+
+    DriveInput(RoverLinkPort port, Layout layout, LongSupplier clock, int firstSeq) {
+        this(port, layout, clock, RoverSets.counter(firstSeq));
     }
 
     // ------------------------------------------------------------------ the joystick thread
@@ -109,6 +119,7 @@ public final class DriveInput {
             aim(0, 0, 0, false, now);
             sets.poll(now);
             checkGo(now);
+            repeats(now);
             if (!padWasPresent) return null;
             padWasPresent = false;
             port.event("Pad lost: sticks centred, then stopped.");
@@ -118,13 +129,15 @@ public final class DriveInput {
         padWasPresent = true;
         steeringUs = r.steeringUs();
         throttleUs = r.throttleUs();
-        triggersOut = r.triggersReleased();
+        triggersOut = r.triggersReleased() && r.triggersUsable();
+        triggersUsable = r.triggersUsable();
         padActive = true;
         radioFrame = null;
         armRule(r, now);
         stopRule(r, now);
         autoGo(r, now);
         checkGo(now);
+        repeats(now);
         if (r.lights()) toggle(RoverWire.LIGHTS);
         if (r.frontDiff()) toggle(RoverWire.FRONT_DIFF);
         if (r.rearDiff()) toggle(RoverWire.REAR_DIFF);
@@ -141,6 +154,7 @@ public final class DriveInput {
         if (!padActive) aim(0, 0, 0, false, now);
         checkArmTaken(now);
         checkGo(now);
+        repeats(now);
     }
 
     /**
@@ -157,8 +171,9 @@ public final class DriveInput {
         RoverWire.State s = freshState(now);
         boolean go = armOn && s != null && s.has(RoverWire.FLAG_ARMED);
         if (armOn && !go) return; // ARM on, the rover not armed yet: nothing to add
-        boolean centred = !r.viewDown() && r.triggersReleased() && RoverRules.centred(r.steeringUs());
-        String why = go ? goWhy(s, centred)
+        boolean centred = !r.viewDown() && r.triggersUsable() && r.triggersReleased() && RoverRules.centred(r.steeringUs());
+        String why = !r.triggersUsable() ? TRIGGERS_FIRST
+                : go ? goWhy(s, centred)
                 : r.viewDown() ? "STOP held"
                 : !r.triggersReleased() ? "release triggers"
                 : !RoverRules.centred(r.steeringUs()) ? "centre steering"
@@ -196,10 +211,13 @@ public final class DriveInput {
         if (r.menuDown()) return;
         RoverWire.State s = freshState(now);
         if (s == null || !s.has(RoverWire.FLAG_ARMED)) return;
-        goAfterArm = false;
-        String why = goWhy(s, !r.viewDown() && r.triggersReleased() && RoverRules.centred(r.steeringUs()));
-        if (why == null) sendGo(now, "Pad");
-        else if (!why.equals(ALREADY_DRIVING)) note("No GO: " + why);
+        synchronized (goLock) { // A1: decided and sent under the lock a STOP takes - a STOP since the ARM ends it here
+            if (!goAfterArm) return;
+            goAfterArm = false;
+            String why = goWhy(s, !r.viewDown() && r.triggersUsable() && r.triggersReleased() && RoverRules.centred(r.steeringUs()));
+            if (why == null) sendGo(now, "Pad");
+            else if (!why.equals(ALREADY_DRIVING)) note("No GO: " + why);
+        }
     }
 
     private void stopRule(PadReading r, long now) {
@@ -219,14 +237,93 @@ public final class DriveInput {
     public static final long GO_WAIT_MS = 3000, GO_ANSWER_MS = 2000;
     static final String ALREADY_DRIVING = "already driving";
 
-    /** STOP: the rover's HOLD, at once. Ends a GO still to come. */
+    /** What the panel says while a pad's triggers have not read released since it (re)appeared (A2). */
+    public static final String TRIGGERS_FIRST = "press and release both triggers";
+    /** A STOP is sent again this often until the rover says HOLD; after STOP_CONFIRM_MS every STOP_AGAIN_MS (A4). */
+    public static final long STOP_REPEAT_MS = 300, STOP_CONFIRM_MS = 3000, STOP_AGAIN_MS = 1000;
+    /** SET_DISARM asked again this often while the rover still says ARMED (A4). */
+    public static final long DISARM_AGAIN_MS = 2000;
+    public static final String STOP_NOT_CONFIRMED = "STOP NOT CONFIRMED";
+    /** A1: a STOP and a GO's last decision never cross (the window's thread and the joystick's). */
+    private final Object goLock = new Object();
+    private volatile boolean stopWanted, disarmWanted;
+    private volatile long stopAt, stopSentAt, disarmAskedAt;
+    private volatile String alarm;
+    private volatile boolean triggersUsable = true;
+
+    /**
+     * STOP: the rover's HOLD, at once, and again every STOP_REPEAT_MS until the rover says HOLD (A4); ends a GO still to
+     * come - under the lock a GO's last decision takes (A1). Every way of stopping comes here.
+     */
     public boolean stop(String who) {
-        goAfterArm = false;
-        goJudged = true;
-        boolean sent = port.stop();
-        note(sent ? "STOP" : "STOP not sent");
-        port.event(sent ? who + ": STOP (HOLD)." : who + ": STOP not sent - no link.");
+        long now = clock.getAsLong();
+        boolean sent;
+        synchronized (goLock) {
+            goAfterArm = false;
+            goJudged = true;
+            stopWanted = true;
+            stopAt = now;
+            stopSentAt = now;
+            alarm = null;
+            sent = port.stop();
+        }
+        note(sent ? "STOP ..." : "STOP not sent yet");
+        port.event(sent ? who + ": STOP (HOLD)." : who + ": STOP not sent yet - sent when the link takes it.");
         return sent;
+    }
+
+    /** No GO by itself any more (DISCONNECT, a controller change): the ARM's second step is off. */
+    public void cancelGo() {
+        synchronized (goLock) {
+            goAfterArm = false;
+        }
+    }
+
+    /** A4: STOP sent again until the rover says HOLD, DISARM asked again while it still says ARMED. Each tick. */
+    private void repeats(long now) {
+        if (stopWanted) {
+            int m = port.mode();
+            if (m == RoverRules.MODE_HOLD) {
+                stopWanted = false;
+                alarm = null;
+                String n = note;
+                if ("STOP ...".equals(n) || "STOP not sent yet".equals(n)) note("STOP");
+            } else {
+                long age = now - stopAt;
+                if (age >= STOP_CONFIRM_MS) alarm = STOP_NOT_CONFIRMED;
+                long every = age < STOP_CONFIRM_MS ? STOP_REPEAT_MS : STOP_AGAIN_MS;
+                boolean keep = age < STOP_CONFIRM_MS || drivingMode(m) || m < 0;
+                if (keep && now - stopSentAt >= every) {
+                    synchronized (goLock) {
+                        if (stopWanted) {
+                            stopSentAt = now;
+                            port.stop();
+                        }
+                    }
+                }
+            }
+        }
+        if (disarmWanted) {
+            RoverWire.State s = freshState(now);
+            if (armOn || s != null && !s.has(RoverWire.FLAG_ARMED)) {
+                disarmWanted = false; // disarmed - or the pilot armed again
+            } else if (s != null && !sets.pending(RoverWire.SET_DISARM) && now - disarmAskedAt >= DISARM_AGAIN_MS) {
+                disarmAskedAt = now;
+                sets.requestFirst(RoverWire.SET_DISARM, 1, now);
+            }
+        }
+        // A9: the link lost (no rover state): nothing asked waits for its return but DISARM
+        if (stateAt != 0 && now - stateAt > STATE_FRESH_MS) sets.clearExceptDisarm();
+    }
+
+    /** The red word on the panel now (STOP NOT CONFIRMED), or null. */
+    public String alarm() {
+        return alarm;
+    }
+
+    /** A2: the pad's triggers have both read released since it (re)appeared; until then throttle stays centred. */
+    public boolean triggersUsable() {
+        return !padActive || triggersUsable;
     }
 
     /**
@@ -236,8 +333,10 @@ public final class DriveInput {
     public void disarm(String who) {
         long now = clock.getAsLong();
         armOn = false;
-        goAfterArm = false;
+        cancelGo();
         goJudged = true;
+        disarmWanted = true; // A4: asked again every DISARM_AGAIN_MS while the rover still says ARMED
+        disarmAskedAt = now;
         sets.requestFirst(RoverWire.SET_DISARM, 1, now);
         note("DISARM");
         port.event(who + ": DISARM.");
@@ -246,12 +345,14 @@ public final class DriveInput {
     /** GO from the screen: the same rule as the pad's (armed, stopped, sticks at rest). @return true if sent */
     public boolean go() {
         long now = clock.getAsLong();
-        String why = goWhy(freshState(now), sticksCentred());
-        if (why != null) {
-            note("No GO: " + why);
-            return false;
+        synchronized (goLock) { // A1: decided and sent under the STOP's lock
+            String why = padActive && !triggersUsable ? TRIGGERS_FIRST : goWhy(freshState(now), sticksCentred());
+            if (why != null) {
+                note("No GO: " + why);
+                return false;
+            }
+            return sendGo(now, "Screen");
         }
-        return sendGo(now, "Screen");
     }
 
     /** GO may be sent now (the screen offers it only then). */
@@ -277,6 +378,8 @@ public final class DriveInput {
     }
 
     private boolean sendGo(long now, String who) {
+        stopWanted = false; // the pilot drives again: no STOP repeated over it
+        alarm = null;
         boolean sent = port.go();
         goSentAt = now;
         goJudged = !sent;
@@ -300,7 +403,7 @@ public final class DriveInput {
 
     /** The sticks in use are at rest: the pad's (triggers out, steering centred), else the radio's last frame. */
     public boolean sticksCentred() {
-        if (padActive) return triggersOut && RoverRules.safeToArm(steeringUs, throttleUs);
+        if (padActive) return triggersUsable && triggersOut && RoverRules.safeToArm(steeringUs, throttleUs);
         short[] f = radioFrame;
         int st = layout.steeringIndex(), th = layout.throttleIndex();
         return f != null && f.length > Math.max(st, th) && RoverRules.safeToArm(f[st], f[th]);
@@ -319,6 +422,19 @@ public final class DriveInput {
         armOn = false;
         note(armedSeen ? "Disarmed by the rover" : "ARM not taken");
         port.event(armedSeen ? "Rover disarmed: pad ARM off." : "Rover did not arm: pad ARM off.");
+    }
+
+    /**
+     * A5: the frame that goes once before the sticks stop (a controller change, DISCONNECT, a radio unplugged): steering
+     * and throttle centred, ARM as it went - the pad's, or the radio's last frame's when the radio drove.
+     */
+    public short[] centredFrame() {
+        short[] f = radioFrame;
+        if (padActive || f == null) return frame(RoverRules.NEUTRAL_US, RoverRules.NEUTRAL_US);
+        short[] out = f.clone();
+        if (layout.steeringIndex() < out.length) out[layout.steeringIndex()] = (short) RoverRules.NEUTRAL_US;
+        if (layout.throttleIndex() < out.length) out[layout.throttleIndex()] = (short) RoverRules.NEUTRAL_US;
+        return out;
     }
 
     short[] frame(int steering, int throttle) {

@@ -88,6 +88,18 @@ class RoverSetsTest {
         assertNull(sets.inFlight());
     }
 
+    /** Review A8: the numbers come from the source handed in (the link's one increasing source in the app). */
+    @Test
+    void reviewA8_numbersFromTheLinksSource() {
+        int[] next = {41};
+        RoverSets fromLink = new RoverSets(p -> sent.add(RoverWire.Set.decode(p, 0, p.length)), () -> next[0]++);
+        fromLink.request(RoverWire.LIGHTS, 1, 0);
+        fromLink.onState(answer(41, RoverWire.RESULT_DONE), 10);
+        fromLink.request(RoverWire.GEAR, 1, 20);
+        assertEquals(41, sent.get(0).seq);
+        assertEquals(42, sent.get(1).seq);
+    }
+
     @Test
     void numbersSkipZeroAndWrap() {
         RoverSets wrap = new RoverSets(p -> sent.add(RoverWire.Set.decode(p, 0, p.length)), 0xFFFF);
