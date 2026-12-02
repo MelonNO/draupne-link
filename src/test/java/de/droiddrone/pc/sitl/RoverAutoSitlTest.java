@@ -117,6 +117,28 @@ class RoverAutoSitlTest {
         System.out.println("SITL: " + line);
     }
 
+    /** Round 4 (H): after a cancel or an arrival the rover is in HOLD, then the Pi hands it back to the driver's MANUAL. */
+    private boolean standing() {
+        return mode == RoverRules.MODE_HOLD || mode == RoverRules.MODE_MANUAL;
+    }
+
+    /**
+     * For ms: never a self-driving mode again, the wheels still where it stood, no place or route asked again (the PC's
+     * own log of what it asked).
+     */
+    private void nothingResumes(long ms, String what) throws InterruptedException {
+        double sLat = lat, sLon = lon;
+        int asked = log.size();
+        long end = MonoClock.ms() + ms;
+        while (MonoClock.ms() < end) {
+            assertFalse(RoverRules.isSelfDriving(mode), what + ": a self-driving mode came back: " + RoverRules.modeName(mode));
+            assertTrue(standing(), what + ": " + RoverRules.modeName(mode));
+            Thread.sleep(50);
+        }
+        assertTrue(distM(lat, lon, sLat, sLon) < 1.0, what + ": still where it stood");
+        for (String l : log.subList(asked, log.size())) assertFalse(l.contains("asked of") || l.contains("- sending"), what + ": asked again: " + l);
+    }
+
     private static double distM(double la, double lo, double lb, double ob) {
         return de.droiddrone.pc.map.Mercator.distanceM(la, lo, lb, ob);
     }
@@ -238,7 +260,7 @@ class RoverAutoSitlTest {
                 until(() -> mode == RoverRules.MODE_GUIDED, 1000, "GUIDED");
                 say("GO HERE: GUIDED after " + (MonoClock.ms() - go) + " ms (try " + tries + ")");
                 until(() -> "ARRIVED".equals(auto.status()), 90_000, "arrived");
-                until(() -> mode == RoverRules.MODE_HOLD, 5000, "HOLD on arrival");
+                until(() -> mode == RoverRules.MODE_HOLD || mode == RoverRules.MODE_MANUAL, 5000, "HOLD on arrival (then the driver's)");
                 say("GO HERE: arrived and HOLD after " + (MonoClock.ms() - go) + " ms, " + Math.round(distM(lat, lon, tLat, tLon) * 10) / 10.0
                         + " m from the point, fastest " + Math.round(maxMs * 36) / 10.0 + " km/h (limit 6)");
                 assertTrue(distM(lat, lon, tLat, tLon) < 4, "at the point");
@@ -252,14 +274,13 @@ class RoverAutoSitlTest {
                 until(() -> mode == RoverRules.MODE_GUIDED && speedMs > 1.0, 15_000, "driving");
                 long stopAt = MonoClock.ms();
                 auto.stop("test");
-                until(() -> mode == RoverRules.MODE_HOLD, 3000, "STOP: HOLD");
+                until(() -> !RoverRules.isSelfDriving(mode), 3000, "the cancel: HOLD");
                 long holdMs = MonoClock.ms() - stopAt;
                 until(() -> speedMs < 0.2, 10_000, "standing");
-                say("STOP: HOLD after " + holdMs + " ms, standing after " + (MonoClock.ms() - stopAt) + " ms");
-                double sLat = lat, sLon = lon;
-                Thread.sleep(5000);
-                assertEquals(RoverRules.MODE_HOLD, mode, "nothing resumes by itself");
-                assertTrue(distM(lat, lon, sLat, sLon) < 1.0, "still where it stopped");
+                say("cancel: " + RoverRules.modeName(mode) + " after " + holdMs + " ms, standing after " + (MonoClock.ms() - stopAt) + " ms");
+                until(() -> mode == RoverRules.MODE_MANUAL, 5000, "the Pi hands it back to the driver (round 4)");
+                say("cancel: the driver's MANUAL after " + (MonoClock.ms() - stopAt) + " ms");
+                nothingResumes(5000, "after the cancel");
 
                 // 3. HOME: RTL to where it was armed
                 Thread.sleep(1200);
@@ -274,7 +295,8 @@ class RoverAutoSitlTest {
 
                 // 4. a route, FORWARDS: three points; START = AUTO; HOLD at the last
                 Thread.sleep(1500);
-                until(() -> mode == RoverRules.MODE_HOLD, 5000, "HOLD after HOME");
+                until(this::standing, 5000, "HOLD after HOME, or the driver's");
+                nothingResumes(2000, "after HOME");
                 double bLat = lat, bLon = lon, mPerLon = 1 / (111_320.0 * Math.cos(Math.toRadians(bLat)));
                 RoverRoute fwd = new RoverRoute("Track", List.of(new RoverRoute.Point(bLat + 15 * M, bLon),
                         new RoverRoute.Point(bLat + 15 * M, bLon + 15 * mPerLon), new RoverRoute.Point(bLat + 30 * M, bLon + 15 * mPerLon)), 6, false);
@@ -283,7 +305,7 @@ class RoverAutoSitlTest {
                 assertNull(auto.startRoute(p[0], fwd, false));
                 until(() -> mode == RoverRules.MODE_AUTO, 20_000, "AUTO once the route is on the rover");
                 until(() -> "ARRIVED".equals(auto.status()), 120_000, "the route's end");
-                until(() -> mode == RoverRules.MODE_HOLD, 5000, "HOLD at its end");
+                until(this::standing, 5000, "HOLD at its end, or the driver's");
                 say("ROUTE forwards: ended " + Math.round(distM(lat, lon, bLat + 30 * M, bLon + 15 * mPerLon) * 10) / 10.0
                         + " m from its last point, fastest " + Math.round(maxMs * 36) / 10.0 + " km/h");
                 double routeMax = maxMs;
@@ -309,7 +331,7 @@ class RoverAutoSitlTest {
 
                 // 6. what a negative route speed does (no DO_SET_REVERSE): an experiment, reported, not relied on
                 Thread.sleep(1500);
-                until(() -> mode == RoverRules.MODE_HOLD, 5000, "HOLD");
+                until(this::standing, 5000, "HOLD, or the driver's");
                 double nLat = lat, nLon = lon;
                 List<MissionItem> neg = List.of(MissionItem.at(0, MissionItem.NAV_WAYPOINT, nLat, nLon, 0),
                         new MissionItem(1, MissionItem.FRAME_MISSION, MissionItem.DO_CHANGE_SPEED, true, 1, -1.5f, -1, 0, 0, 0, 0),
@@ -328,7 +350,7 @@ class RoverAutoSitlTest {
                             + minOut3Moving + " .. " + maxOut3Moving + ", fastest " + Math.round(maxMs * 36) / 10.0 + " km/h, moved "
                             + Math.round(distM(lat, lon, nLat, nLon) * 10) / 10.0 + " m, last texts " + texts.subList(Math.max(0, texts.size() - 4), texts.size()));
                     auto.stop("test");
-                    until(() -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
+                    until(this::standing, 3000, "HOLD, or the driver's");
                 }
                 say("speeds: GO HERE " + Math.round(goHereMax * 36) / 10.0 + ", HOME " + Math.round(homeMax * 36) / 10.0 + ", ROUTE "
                         + Math.round(routeMax * 36) / 10.0 + " km/h (self-driving limit 6)");
