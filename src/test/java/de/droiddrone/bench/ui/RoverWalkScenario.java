@@ -145,7 +145,7 @@ class RoverWalkScenario {
                 rig.check(!shownIn(ui, main, "DEEP SLEEP") && !shownIn(ui, main, "OVERWATCH"), "no phone sleep modes on the LINK card for a rover");
                 // round 5: what a rover pilot sees on the LINK card, the OSD, the video and the controller card
                 until(ui, "the rover's LINK card rows", 5000, () -> ui.sees("ROVER PROGRAM") && ui.sees("ROVER ON TAILSCALE"));
-                rig.check(!shownIn(ui, main, "PHONE APP") && !shownIn(ui, main, "PHONE BATTERY"), "no phone rows on a rover's LINK card");
+                rig.check(!shownIn(ui, main, "DEVICE APP") && !shownIn(ui, main, "DEVICE BATTERY"), "no phone rows on a rover's LINK card");
                 rig.check(shownIn(ui, main, "DISCONNECT") && !shownIn(ui, main, "STANDBY MODE"), "DISCONNECT, not STANDBY MODE, for a rover");
                 rig.check("DRIVE".equals(Ui.edt(() -> RoverWalkAccess.timerWord(main))), "the OSD's timer says DRIVE");
                 until(ui, "No camera stream (the made-up rover has none)", 12_000,

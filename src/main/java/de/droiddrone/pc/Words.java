@@ -24,6 +24,11 @@ public final class Words {
 
     /** A drone's pilot words and a rover's, longest first (a phrase before the words inside it). */
     private static final String[][] ROVER_WORDS = {
+            {"STANDBY MODE, then PILOT UAV", "DISCONNECT, then CONTROL ROVER"},
+            {"YOU ARE NOT FLYING", "YOU ARE NOT IN CONTROL"},
+            {"You are not flying", "You are not in control"},
+            {"Not flying - another PC is the pilot", "Not in control - another PC drives it"},
+            {"To fly:", "To drive:"},
             {"PILOT UAV", "CONTROL ROVER"},
             {"PILOT MODE", "CONTROL MODE"},
             {"Pilot mode", "Control mode"},

@@ -71,7 +71,7 @@ class PhoneAndWindowsScenario {
                 phone.shot("phone: flown by the PC");
                 phone.checkConnectedToPc(rig::check, "the phone's screen says: Connected to PC");
                 rig.check(ui.sees("2.3.0-pc."), "the PC shows the phone app's version: " + ui.texts().stream().filter(t -> t.contains("2.3.0-pc.")).findFirst().orElse("-"));
-                rig.check(ui.sees("PHONE BATTERY"), "the PC shows the phone's battery");
+                rig.check(ui.sees("DEVICE BATTERY"), "the PC shows the phone's battery");
 
                 // the network goes bad for 12 s, then away for 6 s, then is good again
                 BadLink weak = new BadLink("one bar", 11).delay(60).jitter(60).loss(8).bursts(200, 12, 70);

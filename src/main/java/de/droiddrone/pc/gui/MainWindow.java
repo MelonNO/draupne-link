@@ -797,7 +797,7 @@ public class MainWindow extends JFrame {
     static final String STANDBY_MODE_TEXT = "STANDBY MODE", ROVER_DISCONNECT_TEXT = "DISCONNECT";
 
     /** Rover work: the LINK card's row names, a phone's and a rover's (b). */
-    static final String[] PHONE_ROWS = {"PHONE BATTERY", "PHONE ON TAILSCALE", "PHONE APP"},
+    static final String[] PHONE_ROWS = {"DEVICE BATTERY", "DEVICE ON TAILSCALE", "DEVICE APP"},
             ROVER_ROWS = {"PI", "ROVER ON TAILSCALE", "ROVER PROGRAM"};
     private final JLabel[] linkRowNames = new JLabel[3];
 
@@ -1274,7 +1274,7 @@ public class MainWindow extends JFrame {
      * PC runs, whatever link is open (the name service and each link ask for them and take their pieces).
      */
     private final de.droiddrone.pc.SnapshotStore snapshots;
-    private final JLabel phoneLabel = Theme.label("PHONE", Theme.headingFont(11f), Theme.MUTED);
+    private final JLabel phoneLabel = Theme.label("DEVICE", Theme.headingFont(11f), Theme.MUTED);
     /** The phone to fly (as a spectator: the pilot PC to watch), by name; the address comes from the name map. */
     private final JComboBox<String> phoneCombo = new JComboBox<>();
     private final JLabel phoneHint = Theme.label("", Theme.font(Font.PLAIN, 12f), Theme.MUTED);
@@ -1296,8 +1296,38 @@ public class MainWindow extends JFrame {
     }
 
     private void refreshLinkTitle() {
-        String t = linkTitleFor(roleCombo.getSelectedItem());
+        boolean rover = roverInCard();
+        String t = de.droiddrone.pc.Words.forVehicle(linkTitleFor(roleCombo.getSelectedItem()), rover);
         if (!t.equals(linkTitle.getText())) linkTitle.setText(t);
+        String tip = de.droiddrone.pc.Words.forVehicle(ROLE_TIP, rover);
+        if (!tip.equals(roleCombo.getToolTipText())) {
+            roleCombo.setToolTipText(tip);
+            roleCombo.repaint(); // the pilot item's words (roleShown)
+        }
+    }
+
+    /** CONNECT AS's tooltip, in a drone's words (Words.forVehicle gives a rover's). */
+    private static final String ROLE_TIP = "<html>Pilot flies. Spectator watches another PC's flight (Allow spectators there).<br>"
+            + "Observation watches up to six idle drones; CONNECT on one flies it.</html>";
+
+    /**
+     * Round 3 (the pilot's order of 2 Dec): the PILOT MODE card speaks a rover's words ("control", not "pilot") while
+     * the vehicle chosen in its list, or connected, is a rover. Never as spectator or observer.
+     */
+    boolean roverInCard() {
+        Connection c = connection;
+        return roverWords(observerRole() || ROLE_SPECTATOR.equals(roleCombo.getSelectedItem()), c != null && c.getLink().isSpectator(),
+                c != null && c.getLink().isGroundVehicle(), config.getString(Names.PHONE_NAME_KEY));
+    }
+
+    /** As {@link #roverInCard}: watching (spectator or observer role, or a spectator's link) never; a rover linked or chosen. */
+    static boolean roverWords(boolean watchRole, boolean spectatorLink, boolean groundLink, String chosen) {
+        return !watchRole && !spectatorLink && (groundLink || isRoverName(chosen));
+    }
+
+    /** What CONNECT AS shows for an item: the pilot's in the chosen vehicle's words (the item itself stays, it is saved). */
+    private String roleShown(String item) {
+        return ROLE_PILOT.equals(item) ? de.droiddrone.pc.Words.roleItem(roverInCard()) : item;
     }
     private static final String CONNECT_AS_OBSERVATION = "observation";
     static final String OBSERVE_VOLUME_KEY = "observe.volume";
@@ -2035,7 +2065,7 @@ public class MainWindow extends JFrame {
         c.weightx = 1;
         c.insets = new Insets(0, 0, 6, 0);
         rows.add(linkTitle, c); // PILOT MODE, OBSERVER MODE or SPECTATOR MODE (1.0.56, the pilot)
-        connectedNameLabel.setToolTipText("The phone this PC is connected to");
+        connectedNameLabel.setToolTipText("The device this PC is connected to");
         rows.add(folded(connectedNameLabel, 0), c);
         JPanel fields = new JPanel(new GridBagLayout());
         fields.setOpaque(false);
@@ -2045,7 +2075,7 @@ public class MainWindow extends JFrame {
         // start, during the boot animation), and a width that followed them moved the LINK card - and with it the
         // animation's targets - up and down
         phoneCombo.setPrototypeDisplayValue("MobileWhiskey   seen 59 min ago");
-        phoneCombo.setToolTipText("The phone to fly: every phone with DRAUPNE Flight open on Tailscale");
+        phoneCombo.setToolTipText("The device to connect to: every drone with DRAUPNE Flight open, and every rover, on Tailscale");
         phoneCombo.addActionListener(e -> {
             if (!fillingPhones) choosePhone();
         });
@@ -2062,8 +2092,9 @@ public class MainWindow extends JFrame {
         fields.add(Theme.label("CONNECT AS", Theme.headingFont(11f), Theme.MUTED), c);
         c.insets = new Insets(0, 0, 6, 0);
         roleCombo.setSelectedItem(savedRole());
-        roleCombo.setToolTipText("<html>Pilot flies. Spectator watches another PC's flight (Allow spectators there).<br>"
-                + "Observation watches up to six idle drones; CONNECT on one flies it.</html>");
+        roleCombo.setToolTipText(ROLE_TIP);
+        javax.swing.ListCellRenderer<? super String> roleBase = roleCombo.getRenderer();
+        roleCombo.setRenderer((list, value, index, selected, focus) -> roleBase.getListCellRendererComponent(list, roleShown(value), index, selected, focus));
         TacticalCombo.install(roleCombo);
         roleCombo.addActionListener(e -> {
             boolean watch = ROLE_SPECTATOR.equals(roleCombo.getSelectedItem());
@@ -2629,7 +2660,7 @@ public class MainWindow extends JFrame {
         }
         boolean watch = ROLE_SPECTATOR.equals(roleCombo.getSelectedItem());
         Names.Kind kind = watch ? Names.Kind.PC : Names.Kind.PHONE;
-        phoneLabel.setText(watch ? "PILOT PC" : "PHONE");
+        phoneLabel.setText(watch ? "PILOT PC" : "DEVICE");
         String chosen = config.getString(Names.PHONE_NAME_KEY);
         List<Names.Entry> list = pilotTargets(names, kind);
         if (kind == Names.Kind.PC) list.removeIf(e -> e.name().equalsIgnoreCase(nameService.ownName()));
@@ -2647,7 +2678,7 @@ public class MainWindow extends JFrame {
                     : sleeping != null ? "   " + sleeping.mode() + " " + power.checkText(sleeping, now)
                     : e.online() ? "   online" : "   seen " + Names.agoText(e.lastSeen(), now)));
         }
-        if (list.isEmpty()) items.add(kind == Names.Kind.PHONE ? "No phone seen yet" : "No pilot PC seen yet");
+        if (list.isEmpty()) items.add(kind == Names.Kind.PHONE ? "No device seen yet" : "No pilot PC seen yet");
         fillingPhones = true;
         try {
             phoneList = list;
@@ -2674,7 +2705,7 @@ public class MainWindow extends JFrame {
                         ? ", listening: PILOT UAV brings it back at once."
                         : ": it checks for this PC in " + PowerController.clock(power.nextCheck(chosenAsleep, now) - now) + ". PILOT UAV brings it back then.")
                 : e == null
-                ? (kind == Names.Kind.PHONE ? "Open DRAUPNE Flight on the phone, on Tailscale: it shows up here by itself."
+                ? (kind == Names.Kind.PHONE ? "Open DRAUPNE Flight on the drone, or power the rover, on Tailscale: it shows up here by itself."
                         : "A PC running DRAUPNE Link on your Tailscale network shows up here by itself.")
                 : e.isVirtual() ? "VIRTUAL DRONE - the virtual fleet on this PC, not a real drone. " + (e.online() ? e.detail() + "  -  " + e.ip() : "Not running now.")
                 : e.online() ? e.detail() + "  -  " + e.ip()
@@ -2723,6 +2754,7 @@ public class MainWindow extends JFrame {
             if (connection == null) setAudioMuted(mutedFor(e.name()), false);
         }
         updatePhoneList();
+        refreshConnectText(); // round 3: a rover chosen - CONTROL MODE, CONTROL ROVER
     }
 
     private void openNameMap() {
@@ -2871,7 +2903,7 @@ public class MainWindow extends JFrame {
         Names.Entry target = names.get(config.getString(Names.PHONE_NAME_KEY));
         if (target == null || !connectable(target.kind(), watch) || target.ip() == null || target.ip().isEmpty()) {
             Dialogs.message(this, watch ? "Pick the pilot PC first (it needs DRAUPNE Link running)."
-                    : "Pick the phone or rover first (on Tailscale).", "Cannot connect", JOptionPane.WARNING_MESSAGE);
+                    : "Pick the device first (on Tailscale).", "Cannot connect", JOptionPane.WARNING_MESSAGE);
             return;
         }
         if (refuseDuplicate(target)) return;
@@ -3136,7 +3168,7 @@ public class MainWindow extends JFrame {
         String free = target.kind() == Names.Kind.PHONE ? names.firstFree(Names.Kind.PHONE, List.of()) : null;
         // 1.0.64: the button's own name (there is no CONNECT button): PILOT UAV, or WATCH for a pilot PC
         boolean phone = target.kind() == Names.Kind.PHONE;
-        String press = phone ? "PILOT UAV" : "WATCH";
+        String press = phone ? "PILOT UAV" : target.kind() == Names.Kind.ROVER ? de.droiddrone.pc.Words.connectButton(true) : "WATCH";
         logLine(press + " refused: " + target.name() + " answers from " + String.join(" and ", ips) + ".");
         String text = "Two devices answer as " + target.name() + ": " + String.join(" and ", ips) + ".\n"
                 + press + " could reach the wrong " + (phone ? "drone" : "PC") + ": refused until one is renamed.";
@@ -3147,11 +3179,11 @@ public class MainWindow extends JFrame {
         String other = others.get(0);
         String[] options = {"Rename " + other + " to " + free, "Cancel"};
         int choice = Dialogs.option(this, AsText.label(text + "\n\n" + target.name() + " in the name map is " + target.ip()
-                        + (target.detail().isEmpty() ? "" : " (" + target.detail() + ")") + ".\nRename the phone at " + other + " to " + free + "?"),
+                        + (target.detail().isEmpty() ? "" : " (" + target.detail() + ")") + ".\nRename the device at " + other + " to " + free + "?"),
                 "Cannot connect", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]);
         if (choice == 0) {
             nameService.assign(other, free);
-            logLine("Phone at " + other + " asked to become " + free + "; PILOT UAV again once the list shows it.");
+            logLine("Device at " + other + " asked to become " + free + "; PILOT UAV again once the list shows it.");
         }
         return true;
     }
@@ -5065,7 +5097,7 @@ public class MainWindow extends JFrame {
 
         FcTelemetry.Status fc = connection == null ? null : connection.getLink().getTelemetry().getStatus();
         if (connection != null && connection.getLink().isFcLost()) {
-            setLabel(fcStateLabel, "FC: NOT ON THE PHONE - CHECK THE USB DATA CABLE", Theme.BAD);
+            setLabel(fcStateLabel, "FC: NOT ON THE DEVICE - CHECK THE USB DATA CABLE", Theme.BAD);
         } else if (fc == null || MonoClock.ms() - fc.receivedAt() > 3000 || !fc.armedKnown()) {
             // F-062: nor a status read before the mode names came - it said DISARMED - READY TO ARM of a drone in the air
             ControlLink l = connection == null ? null : connection.getLink();
@@ -5237,7 +5269,7 @@ public class MainWindow extends JFrame {
             String path = status == null ? "" : Tailscale.phonePath(status, ip);
             if (!path.equals(phonePath) && !path.isEmpty() && !phonePath.isEmpty()) {
                 String from = phonePath;
-                SwingUtilities.invokeLater(() -> logLine("Tailscale path to the phone: " + from + " -> " + path
+                SwingUtilities.invokeLater(() -> logLine("Tailscale path to the device: " + from + " -> " + path
                         + (path.startsWith("relay") ? " (relayed: more delay)" : "")));
             }
             phonePath = path;
@@ -5245,7 +5277,7 @@ public class MainWindow extends JFrame {
             if (c != null) c.getLink().setLinkPath(path); // a relay holds bad coverage mode, RELAY on the OSD
             SwingUtilities.invokeLater(() -> setPhoneState(state));
         } catch (RuntimeException e) {
-            Log.log("Phone check: " + e);
+            Log.log("Device check: " + e);
         }
     }
 
@@ -5256,7 +5288,7 @@ public class MainWindow extends JFrame {
         if (state != null && state.isProblem() && !isLinkUp()) {
             logLine("Warning: " + phoneProblem(state));
         } else if (state == Tailscale.PhoneState.ONLINE && old != null && old.isProblem()) {
-            logLine("The phone is back on Tailscale.");
+            logLine("The device is back on Tailscale.");
         }
     }
 
@@ -5294,8 +5326,8 @@ public class MainWindow extends JFrame {
 
     private static String phoneProblem(Tailscale.PhoneState s) {
         return switch (s) {
-            case OFFLINE -> "Phone not on Tailscale. Switch Tailscale on there; check mobile data.";
-            case NOT_FOUND -> "Phone address not on your Tailscale network. Run SETUP > Set up a new drone.";
+            case OFFLINE -> "Device not on Tailscale. Switch Tailscale on there; check mobile data.";
+            case NOT_FOUND -> "Device address not on your Tailscale network. Run SETUP > Set up a new drone.";
             case PC_OFF -> "Tailscale on this PC is off or signed out: connect it.";
             case NOT_INSTALLED -> "Tailscale not installed. Run SETUP > PC setup.";
             case ONLINE -> "";
@@ -6117,6 +6149,8 @@ public class MainWindow extends JFrame {
         String text = PowerController.connectText(c != null, c != null && c.getLink().isSpectator(), observation != null, observerRole(),
                 ROLE_SPECTATOR.equals(roleCombo.getSelectedItem()), waiting, wakeInMs(), missed > 0, c == null || c.getLink().wasEverReady());
         if (c != null && STANDBY_MODE_TEXT.equals(text) && c.getLink().isGroundVehicle()) text = ROVER_DISCONNECT_TEXT; // rover work
+        text = de.droiddrone.pc.Words.forVehicle(text, roverInCard()); // round 3: CONTROL ROVER
+        refreshLinkTitle();
         if (!text.equals(connectButton.getText())) {
             connectButton.setText(text);
             // what a press does while it waits (it read like a status, and a press let the phone sleep on)
@@ -7762,7 +7796,7 @@ public class MainWindow extends JFrame {
         // flies: an observation (no sticks, streams only) ends first and CONNECT AS goes to Pilot below
         if (observation != null) stopObservation();
         if (connection != null) {
-            Dialogs.message(this, "Connected: " + endLinkButton() + " first, then PILOT UAV on " + phone + ".",
+            Dialogs.message(this, "Connected: " + endLinkButton() + " first, then " + de.droiddrone.pc.Words.connectButton(isRoverName(phone)) + " on " + phone + ".",
                     "Connected", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
@@ -8279,7 +8313,7 @@ public class MainWindow extends JFrame {
         if (noTailscale) return NO_TAILSCALE;
         if (awaitingWake) return "WAKING";
         if (lost) return LINK_LOST; // F-074 (F-019's rule): CONNECTING until the first link, LINK LOST after one was up
-        return state == ControlLink.State.CONNECTING ? "CONNECTING" : "WAITING FOR PHONE";
+        return state == ControlLink.State.CONNECTING ? "CONNECTING" : "WAITING FOR DEVICE";
     }
 
     static final String LINK_LOST = "LINK LOST";
@@ -8301,14 +8335,15 @@ public class MainWindow extends JFrame {
     private void tellNotFlying(ControlLink link) {
         String status = link.spectatorStatus();
         String who = status != null && status.contains("(") ? status.substring(status.indexOf('(') + 1, status.indexOf(')')) : "another PC";
-        logLine("YOU ARE NOT FLYING: " + who + " is the pilot. This PC is a spectator - sticks not sent.");
-        SwingUtilities.invokeLater(() -> Dialogs.message(this,
+        boolean rover = link.isGroundVehicle(); // round 3: a rover's words
+        logLine(de.droiddrone.pc.Words.forVehicle("YOU ARE NOT FLYING: " + who + " is the pilot. This PC is a spectator - sticks not sent.", rover));
+        SwingUtilities.invokeLater(() -> Dialogs.message(this, de.droiddrone.pc.Words.forVehicle(
                 "<html><div style='width:420px'><b style='font-size:16px;color:#ff5a4f'>You are not flying.</b><br><br>"
                         + "Another PC (" + AsText.html(who) + ") is already the pilot.<br><br>"
                         + "This PC is a <b>spectator</b>: video and OSD only, a little behind. Your "
                         + "sticks are <b>not</b> sent.<br><br>To fly: the other PC disconnects, then "
-                        + "STANDBY MODE, then PILOT UAV here.</div></html>",
-                "Not flying - another PC is the pilot", JOptionPane.WARNING_MESSAGE));
+                        + "STANDBY MODE, then PILOT UAV here.</div></html>", rover),
+                de.droiddrone.pc.Words.forVehicle("Not flying - another PC is the pilot", rover), JOptionPane.WARNING_MESSAGE));
     }
 
     /** The phone app's version and the phone's battery; a warning (and one log line per connection) when the app is old. */

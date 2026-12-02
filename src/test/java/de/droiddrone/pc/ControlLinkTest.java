@@ -557,8 +557,8 @@ class ControlLinkTest {
     /** F-200 (2026-11-26, the pilot's SITL session): an overwatching phone was logged "Phone in DEEP SLEEP". */
     @Test
     void aDormantPhoneIsLoggedInTheModeItIsIn() {
-        assertEquals("Phone in OVERWATCH: quiet until it is woken.", ControlLink.dormantLine(true));
-        assertEquals("Phone in DEEP SLEEP: quiet until it is woken.", ControlLink.dormantLine(false));
+        assertEquals("Drone in OVERWATCH: quiet until it is woken.", ControlLink.dormantLine(true));
+        assertEquals("Drone in DEEP SLEEP: quiet until it is woken.", ControlLink.dormantLine(false));
     }
 
     /**
@@ -829,7 +829,7 @@ class ControlLinkTest {
             waitFor(() -> link.getState() == ControlLink.State.READY, 5000, "link READY");
             int atReady = phone.configs.size();
             assertEquals(1920, phone.configs.get(atReady - 1).cameraWidth, "the sharp size from the first config");
-            String kept = "Video: phone kept the picture size (320 wide).";
+            String kept = "Video: the device kept the picture size (320 wide).";
             waitFor(() -> events.contains(kept), (int) (ControlLink.VERIFY_AFTER_MS * (ControlLink.VERIFY_TRIES + 1)) + 4000,
                     "the pilot told: " + events);
             int resent = phone.configs.size() - atReady;

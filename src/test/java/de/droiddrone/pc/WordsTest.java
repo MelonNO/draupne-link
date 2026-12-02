@@ -46,6 +46,11 @@ class WordsTest {
                 Words.forVehicle("Connected: DISCONNECT first, then PILOT UAV on RoverAlpha.", true));
         assertEquals("The driver stopped it.", Words.forVehicle("The pilot stopped it.", true));
         assertEquals("Control - drive the rover", Words.forVehicle(Words.roleItem(false), true));
+        assertEquals("YOU ARE NOT IN CONTROL: PCBravo is in control. This PC is a spectator - sticks not sent.",
+                Words.forVehicle("YOU ARE NOT FLYING: PCBravo is the pilot. This PC is a spectator - sticks not sent.", true));
+        assertEquals("Not in control - another PC drives it", Words.forVehicle("Not flying - another PC is the pilot", true));
+        assertEquals("To drive: the other PC disconnects, then DISCONNECT, then CONTROL ROVER here.",
+                Words.forVehicle("To fly: the other PC disconnects, then STANDBY MODE, then PILOT UAV here.", true));
     }
 
     @Test

@@ -129,7 +129,7 @@ final class BaselineWindowKit {
         throw new AssertionError("No state pill in the main window's header: " + rig.ui.texts());
     }
 
-    static final List<String> PILL_WORDS = List.of("OFFLINE", "CONNECTING", "WAITING FOR PHONE", "LINK READY", "LINK STALLED", "FC LOST",
+    static final List<String> PILL_WORDS = List.of("OFFLINE", "CONNECTING", "WAITING FOR DEVICE", "LINK READY", "LINK STALLED", "FC LOST",
             "LINK LOST", "WAKING", "NO TAILSCALE", "OBSERVING", "SPECTAT", "NOT FLYING", "VERSION MISMATCH");
 
     /** The pill's words, background and foreground now. */

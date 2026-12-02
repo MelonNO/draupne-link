@@ -268,7 +268,7 @@ public class Main {
         }
         ControlLink link = connection.getLink();
         Runtime.getRuntime().addShutdownHook(new Thread(connection::close));
-        System.out.printf("Joystick: %s%nPhone: %s at %s (port %d). Enter disconnects.%n",
+        System.out.printf("Joystick: %s%nDevice: %s at %s (port %d). Enter disconnects.%n",
                 joystick.name(), config.getString(Names.PHONE_NAME_KEY), config.getIp(), config.getPort()); // not the key: consoles get pasted
         startQuitListener();
 
