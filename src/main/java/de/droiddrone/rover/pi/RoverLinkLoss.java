@@ -61,6 +61,8 @@ public final class RoverLinkLoss {
      * starts, a running one is stopped, and none starts again until the pilot has driven or armed anew (review 3, 2-3).
      */
     private boolean pilotThere;
+    /** A drive back ran, or the rule decided to hold, since the pilot last drove: no other drive back until he drives again. */
+    private boolean spent;
 
     /**
      * Today's rule alone (driving back off): true when HOLD is to be asked now.
@@ -181,7 +183,8 @@ public final class RoverLinkLoss {
                 }
                 this.waitS = waitS; // the setting as it is now, every tick
                 if (now - holdShownAt < waitS * 1000L) return Ask.NONE;
-                if (canDriveBack.getAsBoolean()) {
+                if (!spent && canDriveBack.getAsBoolean()) {
+                    spent = true;
                     phase = RoverDriveWire.PHASE_DRIVING_BACK;
                     backMode = RoverRules.MODE_SMART_RTL;
                     backAskedAt = now;
@@ -190,6 +193,7 @@ public final class RoverLinkLoss {
                     latched = true;
                     return Ask.SMART_RTL;
                 }
+                spent = true;
                 phase = RoverDriveWire.PHASE_HOLDING;
                 return Ask.NONE;
             }
@@ -252,6 +256,7 @@ public final class RoverLinkLoss {
     /** The pilot drove again (fresh frames in a stick mode, armed) or armed anew: a later loss may drive back again. */
     public synchronized void pilotDroveOrArmed() {
         pilotThere = false;
+        spent = false;
     }
 
     /** The pilot showed up during this loss: no drive back. */

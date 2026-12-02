@@ -753,7 +753,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 }
                 armedSeen = armedNow;
                 unaskedSelfDriving(now);
-                linkLossAsk(linkLoss.step(now, base, fc.armed(), fc.mode(), drive.waitS(), drive.continueWithoutLink(),
+                // armed unless a fresh heartbeat says DISARMED: a gap in the heartbeat never loses a drive back's phase
+                linkLossAsk(linkLoss.step(now, base, !fc.disarmedKnown() && fc.mode() >= 0, fc.mode(), drive.waitS(), drive.continueWithoutLink(),
                         () -> canDriveBack(FcLink.now()), arrivedBack(now)));
                 // the stick map changed on the Pixhawk: HOLD, asked again every 1.5 s until shown
                 if (sticks.mapChanged() && fc.armed() && fc.mode() != RoverRules.MODE_HOLD && now - mapHoldAt >= RoverLinkLoss.RETRY_MS) {
@@ -1306,7 +1307,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     static final int CMD_DO_CHANGE_SPEED_ = 178;
     private long speedWrittenAt, driveWaitWrittenAt, speedReadAt;
     /** WP_SPEED and RTL_SPEED are read again this often (a change by another ground station is announced; others not). */
-    static final long SPEED_READ_MS = 5000;
+    static final long SPEED_READ_MS = 1000;
+    /** A self-driving start takes WP_SPEED / RTL_SPEED only as read back this recently (not a cache a script went behind). */
+    static final long SPEED_FRESH_MS = 2500;
     /** The drive-back script's wait (only there when the script runs on the Pixhawk). */
     static final String DRV_WAIT = "DRV_WAIT";
     private int selfModeSeen = -1, limitSentX10 = -1;
@@ -1315,7 +1318,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     public boolean speedOnPixhawk() {
         Float wp = fc.param(WP_SPEED), rtl = fc.param(RTL_SPEED);
         double want = drive.autoCruiseMs();
-        return wp != null && rtl != null && Math.abs(wp - want) <= 0.005 && rtl <= want + 0.005;
+        return wp != null && rtl != null && Math.abs(wp - want) <= 0.005 && rtl <= want + 0.005
+                && fc.paramAgeMs(WP_SPEED) <= SPEED_FRESH_MS && fc.paramAgeMs(RTL_SPEED) <= SPEED_FRESH_MS;
     }
 
     /** The state round: WP_SPEED / RTL_SPEED kept (unlocked, every 2 s at most), the speed sent on a change into self-driving. */
@@ -1406,6 +1410,12 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
         if (id == 73) { // MISSION_ITEM_INT
             com.MAVLink.common.msg_mission_item_int m = new com.MAVLink.common.msg_mission_item_int(p);
+            if (m.current == 2) { // a guided waypoint, not a route item: GUIDED's rule, a place only
+                String g = modeRefused(RoverRules.MODE_GUIDED);
+                if (g != null) return "a guided waypoint: " + g;
+                if (m.command != 16 || m.x == 0 && m.y == 0) return "a guided waypoint that is not a place";
+                return null;
+            }
             String why = PiMissions.itemRefused(m.mission_type, m.command, m.param2, drive.autoCruiseMs());
             if (why == null && m.mission_type == 0 && m.command == CMD_DO_CHANGE_SPEED) missions.tunnelRouteSpeed(m.param2);
             return why;

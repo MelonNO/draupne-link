@@ -93,6 +93,8 @@ public final class FcLink implements FcPort, AutoCloseable {
     private final int[] servo = new int[16];
     private volatile long servoAt;
     private final Map<String, Float> params = new ConcurrentHashMap<>();
+    /** When each parameter was last heard (PARAM_VALUE), monotonic ms. */
+    private final Map<String, Long> paramAt = new ConcurrentHashMap<>();
     private final Set<String> paramsWanted = ConcurrentHashMap.newKeySet();
     private final Map<Integer, Long> streamSeenAt = new ConcurrentHashMap<>();
     private final Map<Integer, Long> streamAskedAt = new ConcurrentHashMap<>();
@@ -354,6 +356,12 @@ public final class FcLink implements FcPort, AutoCloseable {
         }
     }
 
+    /** ms since the Pixhawk last said this parameter's value, Long.MAX_VALUE: never. */
+    public long paramAgeMs(String name) {
+        Long at = paramAt.get(name);
+        return at == null ? Long.MAX_VALUE : now() - at;
+    }
+
     /** Asks the Pixhawk for a parameter now even when it was read (a value changed behind the Pi's back, unannounced). */
     public void refreshParam(String name) {
         if (name == null || name.isEmpty() || name.length() > 16 || fcSysId <= 0) return;
@@ -527,7 +535,10 @@ public final class FcLink implements FcPort, AutoCloseable {
             case msg_param_value.MAVLINK_MSG_ID_PARAM_VALUE -> {
                 msg_param_value v = new msg_param_value(p);
                 String id = v.getParam_Id();
-                if (id != null) params.put(id.trim(), v.param_value);
+                if (id != null) {
+                    params.put(id.trim(), v.param_value);
+                    paramAt.put(id.trim(), now());
+                }
             }
             case msg_autopilot_version.MAVLINK_MSG_ID_AUTOPILOT_VERSION -> {
                 long sw = new msg_autopilot_version(p).flight_sw_version;

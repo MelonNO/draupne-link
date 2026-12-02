@@ -43,6 +43,8 @@ final class PiMissions {
     static final java.util.Set<Integer> ROUTE_ITEMS = java.util.Set.of(16, 19, 20, 93, 177, DO_CHANGE_SPEED, 194);
     /** The rally list carries NAV_RALLY_POINT only; the fence list nothing (no fence on a rover: the pilot's answer). */
     static final int NAV_RALLY_POINT = 5100;
+    /** DO_JUMP: at most this many repeats (a lap route 100 times is hours); -1 ("forever") never (review 3, 10). */
+    static final int DO_JUMP = 177, MAX_JUMP_REPEAT = 100;
 
     /**
      * Whether an item of this list may go to the Pixhawk: null, else why not. A DO_CHANGE_SPEED above capMs (or not a
@@ -52,6 +54,9 @@ final class PiMissions {
         switch (missionType) {
             case MissionUpload.TYPE_MISSION -> {
                 if (!ROUTE_ITEMS.contains(command)) return "route item " + command + " is not one a rover route takes";
+                if (command == DO_JUMP && (!Float.isFinite(param2) || param2 < 0 || param2 > MAX_JUMP_REPEAT)) {
+                    return "a jump repeated " + param2 + " times (0.." + MAX_JUMP_REPEAT + "; never forever)";
+                }
                 if (command == DO_CHANGE_SPEED && (!Float.isFinite(param2) || param2 < 0)) {
                     // ArduRover drives a negative speed in REVERSE, its size uncapped (builder I): reverse only by DO_SET_REVERSE
                     return "a route speed of " + param2 + " m/s: not a speed (reverse only by DO_SET_REVERSE)";
@@ -124,7 +129,8 @@ final class PiMissions {
         if (b != null) {
             for (MissionItem m : b.items) {
                 // a speed above the self-driving speed is capped below, never refused here; a negative or non-finite one is
-                boolean plainSpeed = m.command == DO_CHANGE_SPEED && Float.isFinite(m.param2) && m.param2 >= 0;
+                boolean plainSpeed = m.command == DO_CHANGE_SPEED && Float.isFinite(m.param2) && m.param2 >= 0
+                        || m.command == DO_JUMP && Float.isFinite(m.param2) && m.param2 > MAX_JUMP_REPEAT; // capped below
                 String why = itemRefused(b.missionType, m.command, plainSpeed ? 0f : m.param2, cruiseMs.getAsDouble());
                 if (why != null) {
                     telemetry.queueRecord(MissionBlock.STATUS_RECORD, MissionBlock.status(b.blockId, MissionUpload.FAILED, 0, why));
@@ -158,7 +164,10 @@ final class PiMissions {
         boolean any = false;
         List<MissionItem> out = new ArrayList<>(b.items.size());
         for (MissionItem m : b.items) {
-            if (m.command == DO_CHANGE_SPEED && (m.param2 > cap || Float.isNaN(m.param2))) {
+            if (m.command == DO_JUMP && m.param2 > MAX_JUMP_REPEAT) {
+                out.add(new MissionItem(m.seq, m.frame, m.command, m.autocontinue, m.param1, MAX_JUMP_REPEAT, m.param3, m.param4, m.x, m.y, m.z));
+                any = true;
+            } else if (m.command == DO_CHANGE_SPEED && (m.param2 > cap || Float.isNaN(m.param2))) {
                 out.add(new MissionItem(m.seq, m.frame, m.command, m.autocontinue, m.param1, (float) cap, m.param3, m.param4, m.x, m.y, m.z));
                 any = true;
             } else {
