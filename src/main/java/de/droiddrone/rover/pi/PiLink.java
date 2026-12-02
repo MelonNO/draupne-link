@@ -601,9 +601,9 @@ public final class PiLink implements AutoCloseable {
         return at + 2 + n <= len && key.equals(new String(d, at + 2, n, java.nio.charset.StandardCharsets.UTF_8));
     }
 
-    /** A name a PC may give: 1-16 letters, digits or hyphens (the PC checks the kind's prefix itself). */
+    /** A rover's name a PC may give: a DRAUPNE rover name (Rover + a phonetic letter) - never a phone's or a PC's. */
     static boolean nameForm(String name) {
-        return name != null && !name.isEmpty() && name.length() <= 16 && name.matches("[A-Za-z0-9-]+");
+        return name != null && de.droiddrone.pc.Names.isValidName(name, de.droiddrone.pc.Names.Kind.ROVER);
     }
 
     private void answerName(byte[] d, int len, InetAddress from, int port) {

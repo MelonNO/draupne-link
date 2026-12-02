@@ -134,7 +134,8 @@ class RoverPiLoopbackTest {
             for (int c = 3; c <= 18; c++) assertEquals(0xFFFF, all[c - 1], "channel " + c + " left alone");
         }
         // the mode bar: LOITER refused (no self-driving in this build), MANUAL refused off centre, taken centred
-        assertTrue(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_LOITER)));
+        assertFalse(pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_LOITER)), "the PC itself refuses LOITER for a rover");
+        PcHello.rawCommand(pc, pi, FcCommand.mode(RoverRules.MODE_LOITER)); // past the PC: the Pi's own refusal
         Waits.waitFor(() -> pc.getTelemetry().getLastCommandAck() != null && pc.getTelemetry().getLastCommandAck().command() == 176
                 && pc.getTelemetry().getLastCommandAck().result() == 2, 3000, "LOITER DENIED at the PC");
         rover.mode = RoverRules.MODE_HOLD;

@@ -967,7 +967,8 @@ public final class RoverPi implements AutoCloseable {
         return o.name == null || o.name.isBlank() ? DEFAULT_NAME : o.name;
     }
 
-    static final String DEFAULT_NAME = "RoverNew";
+    /** No name configured or kept: the PCs list it as this, and the master PC names it (Names.ROVER_NEW). */
+    static final String DEFAULT_NAME = de.droiddrone.pc.Names.ROVER_NEW;
 
     private final class Names implements PiLink.NameSource {
         @Override
