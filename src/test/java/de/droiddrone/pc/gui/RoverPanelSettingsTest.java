@@ -90,7 +90,9 @@ class RoverPanelSettingsTest {
             d.waitS = 30;
             d.leftS = 9;
             assertTrue(RoverOsd.paintBanner(g, picture, state(d)));
-            assertNotEquals(0, img.getRGB(320, 90 + 20) & 0xFFFFFF, "drawn in the upper third");
+            int lit = 0; // round 3: low in the middle, between the middle third and the instruments
+            for (int x = 0; x < 640; x += 2) if ((img.getRGB(x, (int) (360 * 0.68f) + 8) & 0xFFFFFF) != 0) lit++;
+            assertTrue(lit > 20, "drawn low in the middle: " + lit);
         } finally {
             g.dispose();
         }

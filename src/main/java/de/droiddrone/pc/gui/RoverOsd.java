@@ -47,41 +47,11 @@ final class RoverOsd extends JComponent {
      * Draws the line from (x, y), h high; null state: the dial and marks unknown. Returns the width used.
      */
     static int paint(Graphics2D g, RoverWire.State s, int x, int y, int h) {
-        int cx = x;
-        // the camera dial: nose up; the line is where the camera looks
-        int d = h - 4;
-        boolean gimbal = s != null && s.has(RoverWire.FLAG_GIMBAL);
-        g.setColor(new Color(0, 0, 0, 150));
-        g.fill(new Ellipse2D.Float(cx, y + 2, d, d));
-        g.setColor(gimbal ? Theme.TEXT : Theme.MUTED);
-        g.setStroke(new BasicStroke(1.2f));
-        g.draw(new Ellipse2D.Float(cx, y + 2, d, d));
-        Path2D nose = new Path2D.Float();
-        float mx = cx + d / 2f, top = y + 2;
-        nose.moveTo(mx - 3, top + 4);
-        nose.lineTo(mx, top);
-        nose.lineTo(mx + 3, top + 4);
-        g.draw(nose);
-        if (gimbal) {
-            double a = Math.toRadians(s.gimbalYawCd / 100.0);
-            float r = d / 2f - 2, cy = y + 2 + d / 2f;
-            float ex = (float) (mx + r * Math.sin(a)), ey = (float) (cy - r * Math.cos(a));
-            g.setColor(Theme.WARN);
-            g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g.drawLine(Math.round(mx), Math.round(cy), Math.round(ex), Math.round(ey));
-        }
-        cx += d + 6;
-        g.setFont(Theme.headingFont(11.5f));
-        FontMetrics fm = g.getFontMetrics();
-        int base = y + (h + fm.getAscent()) / 2 - 2;
-        String zoom = s == null || s.zoomX10 <= 0 ? "-x" : String.format(java.util.Locale.ROOT, "%.1fx", s.zoomX10 / 10.0);
-        g.setColor(s == null || s.zoomX10 <= 0 ? Theme.MUTED : Theme.TEXT);
-        g.drawString(zoom, cx, base);
-        cx += fm.stringWidth("00.0x") + 6;
-        // round 3: the diffs, gear and lights are RoverDriveOsd's lights now, LOCKED its large word; the dial stays until
-        // builder L's three instruments replace it (TODO(L))
-        if (s != null && s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) cx += flag(g, "THROTTLE BLOCKED", cx, y + 3, h - 6, base, Theme.BAD);
-        return cx - x;
+        // round 3: the camera dial and the zoom are builder L's now (the three instruments, the zoom light), the diffs,
+        // gear, lights and LOCKED builder G's lights (RoverDriveOsd): only THROTTLE BLOCKED stays on this line
+        // round 3 (all elements together): THROTTLE BLOCKED is a line of G's right column now (RoverDriveOsd); this line
+        // draws nothing any more (VideoView's paintRoverLine may go)
+        return 0;
     }
 
     /**
@@ -95,11 +65,15 @@ final class RoverOsd extends JComponent {
         if (b == null || picture == null || picture.width <= 0) return false;
         Graphics2D r = Theme.smooth((Graphics2D) g.create());
         try {
-            int h = Math.max(28, Math.min(56, picture.height / 12));
-            r.setFont(Theme.headingFont(h * 0.62f));
+            // round 3 (all elements together): low in the middle, between the middle third and the instruments, the font
+            // as large as that room allows
+            int room = Math.round(picture.width * 0.27f), h = Math.max(24, Math.min(56, picture.height / 16));
+            float size = h * 0.62f;
+            r.setFont(Theme.headingFont(size));
+            while (r.getFontMetrics().stringWidth(b.text()) + h / 2 > room && size > 10) r.setFont(Theme.headingFont(size -= 0.5f));
             FontMetrics fm = r.getFontMetrics();
-            int w = Math.min(picture.width - 8, fm.stringWidth(b.text()) + h);
-            int x = picture.x + (picture.width - w) / 2, y = picture.y + picture.height / 4;
+            int w = Math.min(room, fm.stringWidth(b.text()) + h / 2);
+            int x = picture.x + picture.width / 3 + 4 + (room - w) / 2, y = picture.y + Math.round(picture.height * 0.68f);
             boolean alarm = b.level() == de.droiddrone.pc.rover.DriveSettings.Level.ALARM;
             r.setColor(alarm ? Theme.ACCENT : Theme.WARN);
             r.fillRoundRect(x, y, w, h, 8, 8);
@@ -199,7 +173,7 @@ final class RoverOsd extends JComponent {
                 rows++;
             }
             int w = Math.min(picture.width / 3, pad * 3 + labelW + valueW), h = rows * lineH + pad * 2;
-            int x = picture.x + Math.round(picture.width * 0.03f), y = picture.y + Math.round(picture.height * 0.12f);
+            int x = picture.x + Math.round(picture.width * 0.03f), y = picture.y + Math.round(picture.height * 0.145f); // under L's REC
             r.setColor(new Color(0, 0, 0, 200));
             r.fillRoundRect(x, y, w, h, 10, 10);
             r.setColor(Theme.LINE);

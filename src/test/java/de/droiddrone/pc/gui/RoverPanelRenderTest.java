@@ -145,14 +145,14 @@ class RoverPanelRenderTest {
         Graphics2D g = img.createGraphics();
         try {
             int w = RoverOsd.paint(g, null, 0, 0, 26);
-            assertTrue(w > 0);
+            assertEquals(0, w, "round 3: the dial and the zoom are builder L's - nothing without THROTTLE BLOCKED");
             for (int pos = 0; pos < 4; pos++) {
                 RoverWire.State s = state(RoverWire.FLAG_GIMBAL | RoverWire.FLAG_THROTTLE_BLOCKED | RoverWire.FLAG_LOCKED,
                         pos, pos, pos, pos);
                 s.zoomX10 = pos * 10;
                 s.gimbalYawCd = -9000 + pos * 6000;
                 int wide = RoverOsd.paint(g, s, 0, 0, 26);
-                assertTrue(wide > w, "THROTTLE BLOCKED and LOCKED add to the line");
+                assertEquals(0, wide, "round 3: THROTTLE BLOCKED is a line of G's right column now (RoverDriveOsd)");
             }
         } finally {
             g.dispose();

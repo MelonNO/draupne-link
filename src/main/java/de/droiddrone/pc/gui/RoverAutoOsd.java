@@ -93,7 +93,7 @@ final class RoverAutoOsd {
         Font head = Theme.headingFont(size * 1.05f), name = Theme.headingFont(size * 0.78f), value = Theme.font(Font.PLAIN, size * 0.86f);
         int pad = Math.round(size * 0.8f);
         int boxW = Math.round(Math.min(w * 0.36f, size * 19f));
-        int x = w - boxW - Math.round(w * 0.02f);
+        int x = Math.round(w * 0.03f); // round 3, all elements together (G): the left column, under the pad menu
         int nameW = g.getFontMetrics(name).stringWidth("DIFFS, GEAR") + pad;
         int lineH = Math.round(size * 1.35f);
         List<String> why = a.refusal() == null ? List.of() : wrap(a.refusal(), g.getFontMetrics(value), boxW - 2 * pad);
@@ -106,7 +106,7 @@ final class RoverAutoOsd {
         }
         int boxH = pad + lineH + Math.round(size * 0.4f) + rowsH + Math.round(size * 0.4f)
                 + (why.isEmpty() ? lineH + Math.round(size * 0.55f) : (why.size() + 1) * lineH) + pad;
-        int y = Math.round(h * 0.30f);
+        int y = Math.round(h * 0.555f);
         if (y + boxH > h * 0.94f) y = Math.max(Math.round(h * 0.06f), Math.round(h * 0.94f) - boxH);
         g.setColor(new Color(0, 0, 0, 200));
         g.fill(new RoundRectangle2D.Double(x, y, boxW, boxH, pad, pad));

@@ -187,11 +187,12 @@ final class TourRover implements AutoCloseable {
         double ring = Math.max(24, Math.min(64, h / 11)); // its hold ring
         double x, y, sw, sh;
         switch (what) {
-            case LOCKED -> {
-                x = x0 + w * 0.5 + u;
-                y = y0 + h * 0.06;
-                sw = 4.3 * u;
-                sh = 1.2 * u;
+            case LOCKED -> { // round 3 (G): top middle - RoverDriveOsd's own box
+                java.awt.Rectangle b = RoverDriveOsd.lockedBox(picture);
+                x = b.x;
+                y = b.y;
+                sw = b.width;
+                sh = b.height;
             }
             case LIGHTS -> {
                 sw = 3.6 * u;
@@ -205,15 +206,16 @@ final class TourRover implements AutoCloseable {
                 sw = w * 0.35;
                 sh = h * 0.2;
             }
-            case HOLD -> {
-                x = x0 + w * 0.86 - 0.7 * ring;
-                y = y0 + h * 0.66 - 0.7 * ring;
-                sw = 1.4 * ring;
-                sh = 1.95 * ring;
+            case HOLD -> { // round 3 (G): right under LOCKED - RoverDriveOsd's own box
+                java.awt.Rectangle b = RoverDriveOsd.holdBox(picture);
+                x = b.x;
+                y = b.y;
+                sw = b.width;
+                sh = b.height;
             }
             case MENU -> {
                 x = x0 + w * 0.03;
-                y = y0 + h * 0.12;
+                y = y0 + h * 0.145; // round 3 (G): under L's REC / PHOTO lights
                 sw = w * 0.24; // its width follows its words, at most a third: about this with every part's items
                 sh = h * 0.55;
             }

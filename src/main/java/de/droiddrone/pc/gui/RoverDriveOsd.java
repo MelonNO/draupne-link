@@ -126,12 +126,12 @@ public final class RoverDriveOsd implements RoverUiPart {
                 drawLamp(r, x, top + u * 0.1f, u * 0.8f);
                 drawn.add("lights");
             }
-            // LOCKED, large, top middle-right (until unlocked)
+            // LOCKED, large, top middle (until unlocked); the Menu / View ring comes right under it
             if (s != null && s.has(RoverWire.FLAG_LOCKED)) {
                 r.setFont(Theme.headingFont(u * 0.9f));
                 FontMetrics fm = r.getFontMetrics();
                 String w = "LOCKED";
-                float lw = fm.stringWidth(w) + u * 0.6f, lx = picture.x + picture.width * 0.5f + u, ly = top;
+                float lw = fm.stringWidth(w) + u * 0.6f, lx = picture.x + picture.width * 0.5f - lw / 2, ly = top;
                 r.setColor(new Color(0, 0, 0, 170));
                 r.fill(new RoundRectangle2D.Float(lx, ly, lw, u * 1.2f, 10, 10));
                 r.setColor(Theme.ACCENT);
@@ -210,6 +210,7 @@ public final class RoverDriveOsd implements RoverUiPart {
         String who = u == RoverDriving.Use.KEYS ? "KEYS" : u == RoverDriving.Use.RADIO ? (d.radioPresent() ? "RADIO" : "NO RADIO")
                 : u == RoverDriving.Use.PAD ? (d.padPresent() ? "PAD" : "PAD LOST") : d.padPresent() ? "PAD" : "NO CONTROLLER";
         l.add(new Line(who, who.startsWith("NO") || who.endsWith("LOST") ? Theme.BAD : Theme.TEXT));
+        if (s != null && s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) l.add(new Line("THROTTLE BLOCKED", Theme.BAD));
         if (s != null) l.add(new Line("THROTTLE " + s.throttleLimitPct + " %", Theme.TEXT));
         RoverDriveWire.State dw = RoverDriveWire.State.of(s);
         if (dw != null) {
@@ -255,7 +256,7 @@ public final class RoverDriveOsd implements RoverUiPart {
             FontMetrics fm = r.getFontMetrics();
             float right = picture.x + picture.width * 0.97f;
             float y = picture.y + picture.height * 0.06f + Math.max(18f, Math.min(56f, picture.height / 13f)) * 1.4f;
-            float limit = picture.y + picture.height * 0.78f;
+            float limit = picture.y + picture.height * 0.69f; // above L's instruments (from about 0.71 h)
             for (Line line : lines) {
                 if (y + fm.getHeight() > limit) break;
                 int w = fm.stringWidth(line.text());
@@ -271,6 +272,22 @@ public final class RoverDriveOsd implements RoverUiPart {
         }
     }
 
+    // ------------------------------------------------------------------ where things are (the tour's spots use these)
+
+    /** LOCKED's box: top middle, about this wide (its word at its size plus its margins). */
+    static Rectangle lockedBox(Rectangle picture) {
+        float u = Math.max(18f, Math.min(56f, picture.height / 13f)), lw = 4.3f * u;
+        return new Rectangle(Math.round(picture.x + picture.width * 0.5f - lw / 2), Math.round(picture.y + picture.height * 0.06f),
+                Math.round(lw), Math.round(1.2f * u));
+    }
+
+    /** The hold ring's box with its word: right under LOCKED's place. */
+    static Rectangle holdBox(Rectangle picture) {
+        float u = Math.max(18f, Math.min(56f, picture.height / 13f)), size = u * 0.9f;
+        float cx = picture.x + picture.width * 0.5f, cy = picture.y + picture.height * 0.06f + u * 1.2f + u * 0.25f + size * 0.62f;
+        return new Rectangle(Math.round(cx - size * 0.7f), Math.round(cy - size * 0.65f), Math.round(size * 1.4f), Math.round(size * 1.65f));
+    }
+
     // ------------------------------------------------------------------ the hold ring
 
     /** The hold ring, lower right; null hold: nothing. @return true if drawn */
@@ -278,8 +295,9 @@ public final class RoverDriveOsd implements RoverUiPart {
         if (h == null || picture == null || picture.width <= 0) return false;
         Graphics2D r = Theme.smooth((Graphics2D) g.create());
         try {
-            float size = Math.max(24f, Math.min(64f, picture.height / 11f));
-            float cx = picture.x + picture.width * 0.86f, cy = picture.y + picture.height * 0.66f;
+            // top middle, right under the place of LOCKED: the lock-and-arm state's own place (round 3, the coordinator)
+            float u = Math.max(18f, Math.min(56f, picture.height / 13f)), size = u * 0.9f;
+            float cx = picture.x + picture.width * 0.5f, cy = picture.y + picture.height * 0.06f + u * 1.2f + u * 0.25f + size * 0.62f;
             boolean safer = h.what().equals("DISARM") || h.what().equals("LOCK");
             Color c = safer ? Theme.ACCENT : Theme.OK;
             r.setColor(new Color(0, 0, 0, 200));
