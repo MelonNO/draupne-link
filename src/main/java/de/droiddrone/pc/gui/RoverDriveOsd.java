@@ -55,6 +55,14 @@ public final class RoverDriveOsd implements RoverUiPart {
         paintHold(g, picture, d.drive().hold());
     }
 
+    /** The rover's state in a few words: LOCKED, DISARMED, ARMED - HOLD / MANUAL ... (mode -1: just ARMED). */
+    static String stateWords(RoverWire.State s, int mode) {
+        if (s == null) return "NO STATE";
+        if (s.has(RoverWire.FLAG_LOCKED)) return "LOCKED";
+        if (!s.has(RoverWire.FLAG_ARMED)) return "DISARMED";
+        return mode < 0 ? "ARMED" : "ARMED - " + de.droiddrone.rover.RoverRules.modeName(mode);
+    }
+
     // ------------------------------------------------------------------ the lights
 
     /** How the diff light shows now. */

@@ -1699,6 +1699,12 @@ public class MainWindow extends JFrame {
         // fleet PRD area H: an ArduPilot flight controller on USB (a Betaflight board goes through Drone setup as before)
         addMenuItem(menu, "ArduPilot drone setup", "ArduPilot board on USB", () -> ArduSetupPages.open(this));
         addMenuItem(menu, "Set up a new rover", "Router, Pi, Pixhawk on USB, camera, controls", () -> RoverSetupPages.open(this)); // rover
+        de.droiddrone.pc.rover.RoverDriving rd = roverDriving; // round 3: the rover's window things from the menu, not buttons
+        if (rd != null && rd.port().isGroundVehicle()) {
+            addMenuItem(menu, "Rover controls", "Radio, pad feel, tilt - on a disarmed rover", roverPanel::openControls); // TODO(calibration owner): into CALIBRATE > ROVER
+            addMenuItem(menu, "Rover keys: " + (rd.keys().on() ? "ON" : "OFF"), "Drive with the keyboard (W/S, A/D, M the menu)",
+                    () -> rd.keys().on(!rd.keys().on(), rd.drive().now()));
+        }
         addMenuItem(menu, "ArduPilot flight logs", "After landing: the drone's own log", () -> ArduLogsDialog.open(this)); // fleet AP-10
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));

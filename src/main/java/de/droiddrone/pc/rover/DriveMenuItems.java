@@ -17,8 +17,70 @@ public final class DriveMenuItems {
 
     public static List<PadMenu.Item> of(RoverDriving d) {
         DriveSettings st = d.driveSettings();
-        return List.of(throttleLimit(d.drive()), kmh("HAND LIMIT", st, true), kmh("SELF LIMIT", st, false), driveBack(st, d.drive()),
-                keys(d));
+        return List.of(mode(d.drive()), throttleLimit(d.drive()), kmh("HAND LIMIT", st, true), kmh("SELF LIMIT", st, false),
+                driveBack(st, d.drive()), keys(d), aux(d.drive(), RoverWire.FRONT_DIFF), aux(d.drive(), RoverWire.REAR_DIFF),
+                aux(d.drive(), RoverWire.GEAR), aux(d.drive(), RoverWire.LIGHTS));
+    }
+
+    public static final String SWITCHES = "SWITCHES";
+    /** The four switched outputs' names and their words at the off end and the on end (as the rover panel had them). */
+    static final String[][] AUX = {{"FRONT DIFF", "OPEN", "LOCKED"}, {"REAR DIFF", "OPEN", "LOCKED"}, {"GEAR", "LOW", "HIGH"},
+            {"LIGHTS", "OFF", "ON"}};
+
+    /** MODE: MANUAL / SPEED as the rover reports; A asks the other (armed, driving, sticks at rest - the keys' way to it). */
+    static PadMenu.Item mode(DriveInput drive) {
+        return new PadMenu.Item() {
+            public String section() {
+                return DRIVING;
+            }
+
+            public String label() {
+                return "MODE";
+            }
+
+            public String value() {
+                int m = drive.modeNow();
+                return m < 0 ? "-" : de.droiddrone.rover.RoverRules.modeName(m) + (drive.modeAsked() >= 0 ? " ..." : "");
+            }
+
+            public boolean enabled() {
+                return drive.driveModeOffered();
+            }
+
+            public void act() {
+                drive.toggleDriveMode("Menu");
+            }
+        };
+    }
+
+    /** A switched output: where the rover SAYS it is; A asks the other end (the pad's A / X / B / Y; the keys' way to it). */
+    static PadMenu.Item aux(DriveInput drive, int item) {
+        return new PadMenu.Item() {
+            public String section() {
+                return SWITCHES;
+            }
+
+            public String label() {
+                return AUX[item][0];
+            }
+
+            public String value() {
+                RoverWire.State s = drive.freshState();
+                if (s == null) return "-";
+                int pos = s.aux[item];
+                String w = pos == RoverWire.POS_OFF ? AUX[item][1] : pos == RoverWire.POS_ON ? AUX[item][2]
+                        : pos == RoverWire.POS_BETWEEN ? "BETWEEN" : "?";
+                return drive.sets().pending(item) ? w + " ..." : w;
+            }
+
+            public boolean enabled() {
+                return drive.freshState() != null;
+            }
+
+            public void act() {
+                drive.toggle(item);
+            }
+        };
     }
 
     /** HAND LIMIT / SELF LIMIT: km/h as the rover reports, 1 km/h a press. */

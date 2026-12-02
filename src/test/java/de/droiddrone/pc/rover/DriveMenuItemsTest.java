@@ -34,7 +34,9 @@ class DriveMenuItemsTest {
     @Test
     void theItemsInOrder() {
         List<String> labels = d.menu().items().stream().filter(i -> i.section().equals(DriveMenuItems.DRIVING)).map(PadMenu.Item::label).toList();
-        assertEquals(List.of("THROTTLE LIMIT", "HAND LIMIT", "SELF LIMIT", "DRIVE BACK", "KEYS"), labels);
+        assertEquals(List.of("MODE", "THROTTLE LIMIT", "HAND LIMIT", "SELF LIMIT", "DRIVE BACK", "KEYS"), labels);
+        assertEquals(List.of("FRONT DIFF", "REAR DIFF", "GEAR", "LIGHTS"), d.menu().items().stream()
+                .filter(i -> i.section().equals(DriveMenuItems.SWITCHES)).map(PadMenu.Item::label).toList());
     }
 
     @Test
