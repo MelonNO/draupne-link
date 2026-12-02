@@ -813,6 +813,7 @@ public final class RoverPi implements AutoCloseable {
                     holdCmdSession = link.sessions();
                 }
                 if (!linkLoss.active()) linkLoss.pilotPickedMode(); // frames away: the rule's HOLD stays the rule's
+                if (k.mode == RoverRules.MODE_MANUAL) sticks.manualGranted(t);
                 mode(k.mode, FcLink.CMD_DO_SET_MODE);
             }
             case FcCommand.MISSION_START, FcCommand.CONTINUE -> {

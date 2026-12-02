@@ -264,7 +264,9 @@ public final class RoverSticks {
         boolean fresh = frameAt != 0 && now - frameAt < RoverRules.LINK_LOST_MS && !linkLoss.active();
         // the sticks only in MANUAL (tonight's one driving mode); after any change into it, neutral until a centred frame
         int mode = fc.mode();
-        if (mode == RoverRules.MODE_MANUAL && modeSeen != RoverRules.MODE_MANUAL && modeSeen != MODE_NONE) centreOwed = true;
+        // a change into MANUAL the Pi itself asked for with the sticks centred (modeAllowed) owes nothing; any other does
+        if (mode == RoverRules.MODE_MANUAL && modeSeen != RoverRules.MODE_MANUAL && modeSeen != MODE_NONE
+                && !(manualGrantedAt != 0 && now - manualGrantedAt < MANUAL_GRANT_MS)) centreOwed = true;
         if (mode >= 0) modeSeen = mode;
         if (centreOwed && fresh && RoverRules.safeToArm(steerUs, throttleUs)) centreOwed = false;
         boolean drive = fresh && fc.armed() && mode == RoverRules.MODE_MANUAL && !centreOwed && !mapChanged;
@@ -318,6 +320,14 @@ public final class RoverSticks {
     }
 
     static final int MODE_NONE = Integer.MIN_VALUE;
+    /** A MANUAL the Pi sent with centred frames is shown by the heartbeat within this (1 Hz unless asked faster). */
+    static final long MANUAL_GRANT_MS = 3000;
+    private long manualGrantedAt;
+
+    /** The Pi sends MANUAL now, its frames centred (modeAllowed): the change it brings owes no centred frame. */
+    public synchronized void manualGranted(long now) {
+        manualGrantedAt = now;
+    }
     /** The mode last seen by a frame (MODE_NONE: none yet - the first is no change); a centred frame owed. */
     private int modeSeen = MODE_NONE;
     private boolean centreOwed;

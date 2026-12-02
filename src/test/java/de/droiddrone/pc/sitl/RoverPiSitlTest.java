@@ -259,6 +259,7 @@ class RoverPiSitlTest {
                 Thread.sleep(300);
                 pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL));
                 until(() -> mode == RoverRules.MODE_MANUAL, 3000, "MANUAL with the sticks centred");
+                Thread.sleep(300); // centred frames after the change into MANUAL: the Pi drives only after one (round 5)
                 say("b. armed in HOLD stayed HOLD; MANUAL refused off centre, taken centred");
 
                 // c. throttle 1650 at 40 % (the first limit): 1560 on RC2; the throttle output rises; steering follows
@@ -285,6 +286,7 @@ class RoverPiSitlTest {
                 assertEquals(RoverRules.MODE_HOLD, mode, "frames back: still HOLD");
                 pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_MANUAL));
                 until(() -> mode == RoverRules.MODE_MANUAL, 3000, "MANUAL again");
+                Thread.sleep(300);
 
                 // f. a released app (no hello) on this PC: throttle 1000 at 50 Hz, its own Connects - while the pilot is heard
                 released = new ControlLink(config, LOOP, pi.link().localPort(), 0);
@@ -385,6 +387,9 @@ class RoverPiSitlTest {
                 until(() -> out9 == 1100 && out10 == 1100 && out11 == 1100, 15_000, "the script's outputs at their off end");
                 until(() -> !pi.sticks().throttleBlocked(), 5000, "throttle free with every output at an end");
                 say("g. outputs at their ends: aux " + java.util.Arrays.toString(pi.state().aux) + ", RC4 (yaw, the rear diff) reads " + rc4);
+                // stand still in HOLD (the Pi then sends neutral throttle; a rolling rover's diff request is refused: speed)
+                pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_HOLD));
+                until(() -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
                 // the rear diff's idle value is on the rover's yaw channel (RCMAP_YAW 4): can ArduRover arm with it?
                 boolean preArm = sitl.awaitPreArm(45_000);
                 radio = frame(1500, 1500, 2000);

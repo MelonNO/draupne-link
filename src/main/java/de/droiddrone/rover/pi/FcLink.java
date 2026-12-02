@@ -59,6 +59,7 @@ public final class FcLink implements FcPort, AutoCloseable {
 
     /** The messages asked for and how often (ms): msg id, interval. */
     static final int[][] STREAMS = {
+            {0, 100},     // HEARTBEAT: mode and armed within 0.1 s, not 1 s (the sticks follow the mode)
             {30, 100},    // ATTITUDE
             {33, 200},    // GLOBAL_POSITION_INT
             {24, 500},    // GPS_RAW_INT
