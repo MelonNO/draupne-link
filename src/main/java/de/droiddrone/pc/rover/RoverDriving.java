@@ -54,6 +54,12 @@ public final class RoverDriving {
         this.pad = pad;
         this.pick = pick == null ? () -> Pick.AUTO : pick;
         this.clock = clock;
+        this.cam = new de.droiddrone.pc.rover.cam.RoverCamControl(port, drive.sets(), clock);
+    }
+
+    /** The camera's control of this connection (PHOTO, LOOK BACK, REC): the pad's buttons and the camera row share it. */
+    public de.droiddrone.pc.rover.cam.RoverCamControl cam() {
+        return cam;
     }
 
     /**
@@ -163,6 +169,7 @@ public final class RoverDriving {
         hadInput = r != null;
         drive.source("Pad");
         short[] frame = drive.tick(r);
+        if (r != null) camPad.apply(pad.lastState(), cam); // D-pad RIGHT: PHOTO, D-pad DOWN: LOOK BACK (one press each)
         if (frame != null && r == null) return new Out(frame); // the pad gone: the centred frame goes, gap or not
         if (centredFirst != null) return new Out(centredFirst);
         return now < gapUntil ? NO_FRAME : new Out(frame);
@@ -172,6 +179,9 @@ public final class RoverDriving {
     private boolean hadInput;
     /** The keyboard as a controller (KEYS); when a pad or a radio was last there (the keys never take over from one). */
     private final KeyDrive keys = new KeyDrive();
+    /** The pad's camera buttons (builder L's), to this connection's camera control. */
+    private final de.droiddrone.pc.rover.cam.RoverCamPad camPad = new de.droiddrone.pc.rover.cam.RoverCamPad();
+    private final de.droiddrone.pc.rover.cam.RoverCamControl cam;
     private long otherSeenAt = Long.MIN_VALUE + 1;
     private volatile boolean radioThere;
     /** This PC's rover settings (the radio's assignment, the pad's curves); none until the window gives them. */

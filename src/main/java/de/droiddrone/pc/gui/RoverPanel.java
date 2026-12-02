@@ -68,6 +68,8 @@ final class RoverPanel extends JPanel {
     private final JSlider auto = kmhSlider(RoverDriveWire.DEFAULT_AUTO_LIMIT_X10 / 10, "Speed limit when it drives itself");
     private final JButton driveBack = small("DRIVE BACK: OFF");
     private final JButton waitShorter = small("-"), waitLonger = small("+");
+    /** DRIVE BACK's words as shown (the button holds them as html, to keep "30 s" lower-case). */
+    private String driveBackWords = "DRIVE BACK: OFF";
     private boolean settingKmh;
     /** Battery LOW / CRITICAL, TILT, NO GPS: warnings only (they stop nothing); this connection's pack count with them. */
     private RoverWarnings warnings;
@@ -87,6 +89,14 @@ final class RoverPanel extends JPanel {
         }
     };
     private java.awt.Window keyWindow;
+    /**
+     * The window's thread stamps the keys every 50 ms: frozen, it stops, and the keys are let go after KeyDrive.ALIVE_MS
+     * (their release could not come). Runs while the panel is in the window.
+     */
+    private final javax.swing.Timer keysAlive = new javax.swing.Timer(50, e -> {
+        RoverDriving d = driving;
+        if (d != null) d.keys().alive(d.drive().now());
+    });
 
     RoverPanel() {
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
@@ -348,11 +358,13 @@ final class RoverPanel extends JPanel {
     public void addNotify() {
         super.addNotify();
         java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keyDispatcher);
+        keysAlive.start();
     }
 
     @Override
     public void removeNotify() {
         java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keyDispatcher);
+        keysAlive.stop();
         watchFocus(null);
         clearKeys(null);
         super.removeNotify();
@@ -525,7 +537,7 @@ final class RoverPanel extends JPanel {
         keysButton.setText(keysWords(k.on(), d.using() == RoverDriving.Use.KEYS, d.padPresent(), d.radioPresent()));
         keysButton.setForeground(k.on() && d.using() != RoverDriving.Use.KEYS ? Theme.WARN : k.on() ? Theme.OK : Theme.TEXT);
         if (d.using() == RoverDriving.Use.KEYS && k.doubt() != null && alarm == null && refused == null && !k.anyDown()
-                && in.note(now) == null) text = "Keys let go: " + k.doubt();
+                && in.note(now) == null) text = "Keys released: " + k.doubt();
         status.setText(text);
         status.setForeground(alarm != null || refused != null ? Theme.BAD : PAD_TRIGGERS_FIRST.equals(text) ? Theme.WARN : Theme.MUTED);
     }
@@ -562,8 +574,13 @@ final class RoverPanel extends JPanel {
         boolean asking = in.sets().pending(RoverDriveWire.SET_LINKLOSS_WAIT);
         boolean confirm = st != null && st.confirming();
         driveBack.setEnabled(known);
-        driveBack.setText(!known ? "DRIVE BACK: -" : confirm ? "PRESS AGAIN: ON"
-                : "DRIVE BACK: " + DriveSettings.waitWords(d.waitS) + (asking ? " ..." : ""));
+        String words = !known ? "DRIVE BACK: -" : confirm ? "PRESS AGAIN: ON"
+                : "DRIVE BACK: " + DriveSettings.waitWords(d.waitS) + (asking ? " ..." : "");
+        if (!words.equals(driveBackWords)) {
+            driveBackWords = words;
+            // as html: the button style capitalises plain text, and the wait reads "30 s", not "30 S"
+            driveBack.setText("<html>" + words.replace("&", "&amp;").replace("<", "&lt;") + "</html>");
+        }
         driveBack.setForeground(confirm ? Theme.WARN : known ? Theme.TEXT : Theme.MUTED);
         waitShorter.setVisible(on);
         waitLonger.setVisible(on);
@@ -731,7 +748,13 @@ final class RoverPanel extends JPanel {
         return autoText.getText();
     }
 
+    /** DRIVE BACK's words as the pilot reads them. */
     String driveBackText() {
+        return driveBackWords;
+    }
+
+    /** The button's own text (html). */
+    String driveBackButtonText() {
         return driveBack.getText();
     }
 

@@ -125,7 +125,7 @@ final class RoverCamBar extends JPanel {
         }
         if (d != controlFor) {
             controlFor = d;
-            control = new RoverCamControl(d.port(), d.drive().sets(), d.drive()::now);
+            control = d.cam(); // the connection's one control, shared with the pad's camera buttons (RoverDriving)
             files = new RoverCamFiles(d.port(), d.drive()::now);
         }
         return control;

@@ -31,6 +31,29 @@ public final class KeyDrive {
             KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_SPACE, KeyEvent.VK_ENTER, KeyEvent.VK_PAGE_UP, KeyEvent.VK_PAGE_DOWN,
             KeyEvent.VK_HOME};
 
+    /** The window's thread must have proved itself alive within this, or every key is let go (a frozen window). */
+    public static final long ALIVE_MS = 250;
+    /** The word for a stall's let-go. */
+    public static final String STALLED = "window stalled";
+
+    /** When the window's thread last proved itself alive (its timer, a key event, KEYS switched on). */
+    private volatile long aliveAt = Long.MIN_VALUE / 2;
+    /** Keys let go by a stall while held: they count again only once seen released (a repeat from before is no press). */
+    private final java.util.Set<Integer> stale = ConcurrentHashMap.newKeySet();
+
+    /**
+     * A window watches the keys (its timer has stamped once): from then on they count only while it stamps. In the app
+     * always - the keys reach here only through the rover panel, whose timer runs while it is in the window; without
+     * one (a test, a bench) nothing is judged.
+     */
+    private volatile boolean watched;
+
+    /** The window's thread is alive now (its timer, every 50 ms). */
+    public void alive(long now) {
+        aliveAt = now;
+        watched = true;
+    }
+
     private volatile boolean on;
     private volatile long onAt = Long.MIN_VALUE;
     /** The keys held, each with when it went down (the window's clock = DriveInput's). */
@@ -49,10 +72,14 @@ public final class KeyDrive {
     }
 
     /** KEYS switched on or off by the pilot (every key let go either way). */
-    public void on(boolean on, long now) {
+    public synchronized void on(boolean on, long now) {
         down.clear();
+        stale.clear();
         this.on = on;
-        if (on) onAt = now;
+        if (on) {
+            onAt = now;
+            aliveAt = now; // switched on on the window's thread: alive
+        }
     }
 
     public boolean on() {
@@ -65,8 +92,10 @@ public final class KeyDrive {
     }
 
     /** A key went down (a held key's repeats change nothing: its first press counts). Only while KEYS is on. */
-    public void press(int code, long now) {
+    public synchronized void press(int code, long now) {
         if (!on || !isDriveKey(code)) return;
+        aliveAt = now; // a key event: the window's thread runs - a press is never judged stale (no delay added)
+        if (stale.contains(code)) return; // held through a stall: let go first
         if (down.putIfAbsent(code, now) == null) {
             if (code == KeyEvent.VK_ENTER) enters.incrementAndGet();
             if (code == KeyEvent.VK_SPACE) spaces.incrementAndGet();
@@ -75,12 +104,13 @@ public final class KeyDrive {
         doubt = null;
     }
 
-    public void release(int code) {
+    public synchronized void release(int code) {
         down.remove(code);
+        stale.remove(code);
     }
 
     /** In doubt: every key let go at once (neutral); why, for the screen (null: no word). */
-    public void clear(String why) {
+    public synchronized void clear(String why) {
         boolean any = !down.isEmpty();
         down.clear();
         if (why != null && any) doubt = why;
@@ -111,8 +141,23 @@ public final class KeyDrive {
         return at == null ? 0 : Math.max(0, now - at);
     }
 
+    /**
+     * The window's thread has not proved itself alive within ALIVE_MS (frozen: a release could not come): every key held
+     * is let go, and counts again only once seen released. One volatile read when nothing is held.
+     */
+    private void stallRule(long now) {
+        if (!watched || down.isEmpty() || now - aliveAt <= ALIVE_MS) return;
+        synchronized (this) {
+            if (down.isEmpty() || now - aliveAt <= ALIVE_MS) return;
+            stale.addAll(down.keySet());
+            down.clear();
+            doubt = STALLED;
+        }
+    }
+
     /** The keys now as the pad's reading (one reader: the joystick thread). */
     public PadReading reading(long now) {
+        stallRule(now);
         boolean w = held(KeyEvent.VK_W), s = held(KeyEvent.VK_S);
         double throttle = w && s ? 0 : w ? ramp(KeyEvent.VK_W, now, THROTTLE_RAMP_MS) : s ? -ramp(KeyEvent.VK_S, now, THROTTLE_RAMP_MS) : 0;
         boolean a = held(KeyEvent.VK_A), d = held(KeyEvent.VK_D);

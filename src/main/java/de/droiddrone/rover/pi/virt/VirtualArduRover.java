@@ -101,7 +101,8 @@ import java.util.function.LongSupplier;
  * Plain Java, no AWT.
  *
  * <p><b>Compared with ArduRover 4.7.3 SITL, instance 45, 2 Dec 2026</b> (pc.sitl.VirtualRoverSitlCompare, the real rover's
- * values of 2 Dec; three runs, logs v1-virtual-rover-compare-run1..3.log in %LOCALAPPDATA%\DraupneRover\sitlesults):
+ * values of 2 Dec; three runs, logs v1-virtual-rover-compare-run1..3.log in %LOCALAPPDATA%\DraupneRover\sitl
+esults):
  * <ul>
  *   <li>Boot: mode 16 (INITIALISING), "ArduPilot Ready" + MANUAL at 1.15 s, "Radio Failsafe" + HOLD at 2.15 s, "Set HOME
  *       to ..." at the first fix, "Radio Failsafe Cleared" at the Pi's first override. Copied.</li>
@@ -279,6 +280,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
     private double gimbalYawDeg, gimbalPitchDeg, gimbalYawRate, gimbalPitchRate, zoomPct, zoomRate;
     private double gimbalYawTarget = Double.NaN, gimbalPitchTarget = Double.NaN;
     private int photos;
+    private boolean recording;
 
     // streams: msg id -> interval ms (0: off), next due
     private final Map<Integer, Long> interval = new LinkedHashMap<>();
@@ -734,7 +736,11 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                 r = cameraThere() ? RESULT_ACCEPTED : RESULT_FAILED;
                 if (r == RESULT_ACCEPTED) photos++;
             }
-            case 2500, 2501, 203 -> r = cameraThere() ? RESULT_ACCEPTED : RESULT_FAILED;
+            case 2500, 2501 -> { // VIDEO_START / STOP_CAPTURE: the card records; CAMERA_SETTINGS' mode says so (CamPart reads it)
+                r = cameraThere() ? RESULT_ACCEPTED : RESULT_FAILED;
+                if (r == RESULT_ACCEPTED) recording = cmd == 2500;
+            }
+            case 203 -> r = cameraThere() ? RESULT_ACCEPTED : RESULT_FAILED;
             case 401 -> { // RUN_PREARM_CHECKS
                 String why = armRefusal(now);
                 if (why != null) text(2, "PreArm: " + why.substring(why.indexOf(':') + 2));
@@ -778,6 +784,18 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
             case msg_camera_settings.MAVLINK_MSG_ID_CAMERA_SETTINGS -> {
                 if (!cameraThere()) return false;
                 cameraSettings(now);
+                return true;
+            }
+            case com.MAVLink.common.msg_camera_information.MAVLINK_MSG_ID_CAMERA_INFORMATION -> {
+                if (!cameraThere()) return false;
+                com.MAVLink.common.msg_camera_information c = new com.MAVLink.common.msg_camera_information();
+                c.time_boot_ms = now - bootAt;
+                String vendor = "Siyi", model = "ZR10";
+                for (int i = 0; i < vendor.length(); i++) c.vendor_name[i] = (short) vendor.charAt(i);
+                for (int i = 0; i < model.length(); i++) c.model_name[i] = (short) model.charAt(i);
+                c.resolution_h = 1280;
+                c.resolution_v = 720;
+                send(c);
                 return true;
             }
             default -> {
@@ -1258,7 +1276,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
     private void cameraSettings(long now) {
         msg_camera_settings c = new msg_camera_settings();
         c.time_boot_ms = now - bootAt;
-        c.mode_id = 1;
+        c.mode_id = (short) (recording ? 1 : 0); // CAMERA_MODE_VIDEO while the card records
         c.zoomLevel = (float) zoomPct;
         c.focusLevel = Float.NaN;
         send(c);
@@ -1808,9 +1826,9 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                            int[] servo, int[] rcIn, double batteryV, double batteryPct, double gimbalYawDeg, double gimbalPitchDeg,
                            double zoomPct, boolean rcFailsafe, boolean homeSet, double homeLat, double homeLon, int missionItems,
                            int missionCurrent, boolean missionRunning, int photos) {
-        /** Zoom as times (1x .. 10x, the ZR10's optical range). */
+        /** Zoom as times: ArduRover 4.7.3 reports a ZR10's zoom as percent of 30x (CamPart.zoomMaxFor). */
         public double zoomTimes() {
-            return 1 + zoomPct / 100.0 * 9;
+            return 1 + zoomPct / 100.0 * 29;
         }
     }
 
@@ -1819,6 +1837,11 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
         return new Snapshot(armed, mode, ll[0], ll[1], headingDeg, speedMs, yawRateDegS, servo.clone(), rcIn.clone(), voltageV,
                 remainingPct(), gimbalYawDeg, gimbalPitchDeg, zoomPct, rcFailsafe, homeSet, homeLat, homeLon, mission.size(),
                 missionCurrent, missionRunning, photos);
+    }
+
+    /** The camera's card records now (VIDEO_START_CAPTURE taken, no STOP since). */
+    public synchronized boolean recording() {
+        return recording;
     }
 
     /** The texts it sent lately (STATUSTEXT), oldest first. */
