@@ -72,4 +72,23 @@ class RoverPanelParkHealthTest {
         assertFalse(RoverPanel.healthWarns("under-voltage earlier"));
         assertEquals("", RoverPanel.healthHtml(""));
     }
+
+    @Test
+    void theHealthLineOnThePictureAwayFromItsCentre() {
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(640, 360, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = img.createGraphics();
+        try {
+            java.awt.Rectangle picture = new java.awt.Rectangle(0, 0, 640, 360);
+            assertFalse(RoverOsd.paintHealth(g, picture, null));
+            RoverWire.State s = state(false);
+            s.extras.put(RoverParkWire.EXTRA_HEALTH, new RoverParkWire.Health(RoverParkWire.Health.UNDER_VOLTAGE, 9000, 10, 900, 100).encode());
+            assertTrue(RoverOsd.paintHealth(g, picture, s));
+            boolean bottom = false;
+            for (int x = 0; x < 640; x++) for (int y = 300; y < 360; y++) if ((img.getRGB(x, y) & 0xFFFFFF) != 0) bottom = true;
+            assertTrue(bottom, "drawn low in the picture");
+            for (int x = 220; x < 420; x++) for (int y = 120; y < 240; y++) assertEquals(0, img.getRGB(x, y) & 0xFFFFFF, "the centre left alone");
+        } finally {
+            g.dispose();
+        }
+    }
 }
