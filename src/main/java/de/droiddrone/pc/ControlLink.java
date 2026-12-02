@@ -2733,11 +2733,31 @@ public class ControlLink {
             roverHelloSentAt = 0;
         }
         if (!roverHello || roverHelloAnswered() || !roverFarEnd()) return;
-        if (roverHelloSeq < 0) roverHelloSeq = 1 + java.util.concurrent.ThreadLocalRandom.current().nextInt(0xFFFE); // never 0
+        if (roverHelloSeq < 0) roverHelloSeq = nextRoverSeq(); // review A8: the session's first number, from the one source
         if (roverHelloSentAt != 0 && now - roverHelloSentAt < ROVER_HELLO_EVERY_MS) return;
         if (sendRover(de.droiddrone.rover.RoverWire.ROVER_SET, new de.droiddrone.rover.RoverWire.Set(roverHelloSeq,
                 de.droiddrone.rover.RoverWire.SET_HELLO, de.droiddrone.rover.RoverWire.VERSION).encode())) {
             roverHelloSentAt = now;
+        }
+    }
+
+    /**
+     * Review A8: the last ROVER_SET number drawn on this link (1 - 0xFFFF; a random start per link, so a new link's
+     * numbers don't look like an old one's).
+     */
+    private final java.util.concurrent.atomic.AtomicInteger roverSeqLast =
+            new java.util.concurrent.atomic.AtomicInteger(1 + java.util.concurrent.ThreadLocalRandom.current().nextInt(0xFFFF));
+
+    /**
+     * Review A8 (rover work): the number for the next ROVER_SET on this link - the one source for the hello and every other
+     * ROVER_SET (RoverSets draws from it): each newer than the last in 16-bit serial-number arithmetic, 0xFFFF wrapping to
+     * 1, never 0 (a rover that took nothing yet says 0). Any thread.
+     */
+    public int nextRoverSeq() {
+        while (true) {
+            int last = roverSeqLast.get();
+            int next = last >= 0xFFFF ? 1 : last + 1;
+            if (roverSeqLast.compareAndSet(last, next)) return next;
         }
     }
 
