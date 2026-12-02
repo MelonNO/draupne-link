@@ -16,7 +16,7 @@ class NameMapDialogTest {
     @Test
     void anEmptyListSaysWhy() {
         Theme.install();
-        assertEquals("No phones yet - open DRAUPNE Flight", NameMapDialog.EMPTY);
+        assertEquals("No drones yet - open DRAUPNE Flight", NameMapDialog.EMPTY);
         JTable table = new JTable(0, 6);
         table.setSize(600, 160);
         BufferedImage img = new BufferedImage(600, 160, BufferedImage.TYPE_INT_RGB);

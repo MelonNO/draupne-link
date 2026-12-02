@@ -153,15 +153,15 @@ public final class ArduPlan {
     public static Map<String, Wanted> wanted(Choices c) {
         Map<String, Wanted> w = new LinkedHashMap<>();
         put(w, "SYSID_THISMAV", c.sysId(), "this drone's own id in the fleet");
-        put(w, "SYSID_MYGCS", 255, "sticks only from DRAUPNE's phone");
+        put(w, "SYSID_MYGCS", 255, "sticks only from DRAUPNE's drone app");
         // sticks and failsafes
-        put(w, "FS_THR_ENABLE", 0, "no radio receiver: the phone is the radio");
-        put(w, "RC_OVERRIDE_TIME", -1, "sticks held by the phone, never timed out");
-        put(w, "FS_GCS_ENABLE", 1, "phone app stopped: RTL");
-        put(w, "FS_GCS_TIMEOUT", 5, "5 s without the phone's heartbeat");
+        put(w, "FS_THR_ENABLE", 0, "no radio receiver: the drone app is the radio");
+        put(w, "RC_OVERRIDE_TIME", -1, "sticks held by the drone app, never timed out");
+        put(w, "FS_GCS_ENABLE", 1, "drone app stopped: RTL");
+        put(w, "FS_GCS_TIMEOUT", 5, "5 s without the drone app's heartbeat");
         // Q-30 (2026-11-25, the pilot: "write"; checked on the lab's 4.7.3 first: its default is 16, bit 4 "continue in
         // pilot controlled modes on GCS failsafe" - the phone app stopped while flown in POS HOLD and nothing happened)
-        put(w, "FS_OPTIONS", 0, "phone app stopped: RTL in every mode");
+        put(w, "FS_OPTIONS", 0, "drone app stopped: RTL in every mode");
         put(w, "FS_CRASH_CHECK", 1, "crash: disarm");
         put(w, "FS_VIBE_ENABLE", 1, "vibration failsafe on");
         put(w, "FS_EKF_ACTION", 2, "GNSS lost: hold height, wait (A5)");

@@ -102,7 +102,7 @@ public final class ArduPorts {
         // the phone's USB: MAVLink (1 or 2 kept as they are)
         Port usb = ports.get(0);
         if (usb == null) notes.add("No SERIAL0 (USB) on this firmware: left out.");
-        else if (!mavlink(usb.protocol())) take(w, blocked, c.replace(), usb, MAVLINK2, -1, "the phone talks MAVLink on USB");
+        else if (!mavlink(usb.protocol())) take(w, blocked, c.replace(), usb, MAVLINK2, -1, "the drone app talks MAVLink on USB");
 
         if (c.gpsSerial() > 0 && c.gpsSerial() == c.radioSerial()) blocked.add("GPS and radio on one port: pick two.");
         if (c.gpsSerial() > 0) {

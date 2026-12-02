@@ -109,7 +109,7 @@ final class DroneSetup {
         List<Page> pages = new java.util.ArrayList<>();
         for (Page p : pages(main)) pages.add(p.in("DRONE"));
         pages.add(new PcSetupWizard.RadioPage(main).in("RADIO")); // skipped unless the switches need it
-        for (Page p : PhoneGuideWizard.pages(main)) pages.add(p.in(p instanceof PhoneGuideWizard.ConnectPage ? "CONNECT" : "PHONE"));
+        for (Page p : PhoneGuideWizard.pages(main)) pages.add(p.in(p instanceof PhoneGuideWizard.ConnectPage ? "CONNECT" : "DEVICE"));
         new WizardDialog(main, "New drone", pages, () -> {
             main.save(Map.of("setup.droneDone", "true", "setup.phoneDone", "true"));
             main.logLine("New drone set up.");
