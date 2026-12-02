@@ -354,7 +354,7 @@ public final class VirtualDrone {
     public void restartApp() {
         if (restarting || !running) return;
         restarting = true;
-        log.accept("phone app restarts (back in " + RESTART_MS / 1000 + " s)");
+        log.accept("drone app restarts (back in " + RESTART_MS / 1000 + " s)");
         video.stop();
         stopAudio();
         overwatch.end("the app restarted");
@@ -402,9 +402,9 @@ public final class VirtualDrone {
                 }
                 fcUnreadUntil = System.currentTimeMillis() + FC_READ_MS; // F-068: the new app has not read its flight controller yet
                 openSocket(keep);
-                log.accept("phone app back: new session on next Connect");
+                log.accept("drone app back: new session on next Connect");
             } catch (IOException e) {
-                log.accept("phone app can't reopen its socket: " + e.getMessage());
+                log.accept("drone app can't reopen its socket: " + e.getMessage());
             } finally {
                 restarting = false;
             }
@@ -2080,7 +2080,7 @@ public final class VirtualDrone {
         broken = true;
         fc.crash("flew into " + what, now);
         link.silence(now, 24L * 3600_000);
-        log.accept("CRASH: flew into " + what + " - the drone is broken, its link is gone" + (target == null ? " (PHONE RESTART: a new one)" : ""));
+        log.accept("CRASH: flew into " + what + " - the drone is broken, its link is gone" + (target == null ? " (APP RESTART: a new one)" : ""));
         Events e = events;
         if (e != null) e.crashed(this);
     }
@@ -2132,7 +2132,7 @@ public final class VirtualDrone {
     // ------------------------------------------------------------------ the panel
 
     public void setFcLost(boolean lost) {
-        if (lost != fcLost) log.accept(lost ? "FC LOST: phone gets nothing from the FC" : "FC answers again");
+        if (lost != fcLost) log.accept(lost ? "FC LOST: the drone app gets nothing from the FC" : "FC answers again");
         fcLost = lost;
     }
 

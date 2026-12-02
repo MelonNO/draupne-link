@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * never for a link that simply comes up late over a relay.
  */
 class PhoneSilenceTest {
-    private static final String HINT = "PHONE ONLINE, NO ANSWER: DRAUPNE FLIGHT CLOSED, OR ANOTHER KEY? (MENU > LINK)";
+    private static final String HINT = "DEVICE ONLINE, NO ANSWER: DRAUPNE FLIGHT CLOSED, OR ANOTHER KEY? (MENU > LINK)";
     private static final Tailscale.PingResult PONG = new Tailscale.PingResult(true, false, "DERP(fra)", 120, 120, "pong");
     private static final Tailscale.PingResult NO_PONG = new Tailscale.PingResult(false, false, "", -1, -1, "timeout");
 
@@ -50,8 +50,8 @@ class PhoneSilenceTest {
 
     @Test
     void offlineKeepsTheOfflineWords() {
-        assertEquals("PHONE NOT ON TAILSCALE", OsdDataBuilder.linkHint(OFFLINE, waited(30_000, false, 20_000), false));
-        assertEquals("PHONE NOT ON TAILSCALE", OsdDataBuilder.linkHint(OFFLINE, waited(1_000, false, -1), false), "from the start, as before");
+        assertEquals("DEVICE NOT ON TAILSCALE", OsdDataBuilder.linkHint(OFFLINE, waited(30_000, false, 20_000), false));
+        assertEquals("DEVICE NOT ON TAILSCALE", OsdDataBuilder.linkHint(OFFLINE, waited(1_000, false, -1), false), "from the start, as before");
         assertFalse(PhoneSilence.pingDue(OFFLINE, waited(3_000, false, -1), Long.MAX_VALUE), "no ping for an offline phone");
     }
 
@@ -110,7 +110,7 @@ class PhoneSilenceTest {
         assertEquals(1, told, "the log's line once");
         assertEquals(1, t.pings, "one ping, at 2 s; none once answered");
         assertEquals("100.64.0.20", t.asked.get(0));
-        assertEquals("Phone online (Tailscale ping 120 ms), no answer: DRAUPNE Flight closed, or another key? (MENU > LINK)",
+        assertEquals("Device online (Tailscale ping 120 ms), no answer: DRAUPNE Flight closed, or another key? (MENU > LINK)",
                 t.silence.logLine(t.connection));
 
         // PILOT UAV again: a new connection, a new wait

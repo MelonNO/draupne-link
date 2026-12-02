@@ -226,7 +226,7 @@ final class FindDroneDialog extends JDialog {
         sb.append("Seen            ").append(LocalDateTime.ofInstant(Instant.ofEpochMilli(last.timeMs()), ZoneId.systemDefault())
                 .format(DateTimeFormatter.ofPattern(age > 20 * 3600_000L ? "yyyy-MM-dd HH:mm:ss" : "HH:mm:ss"))).append("  (")
                 .append(MapView.ageText(age).toLowerCase(Locale.ROOT)).append(")\n");
-        String from = last.phone() ? "(phone GPS" + (last.accuracyM() > 0 ? ", ± " + last.accuracyM() + " m" : "") + ")" : "Satellites " + last.sats();
+        String from = last.phone() ? "(device GPS" + (last.accuracyM() > 0 ? ", ± " + last.accuracyM() + " m" : "") + ")" : "Satellites " + last.sats();
         sb.append(String.format(Locale.ROOT, "Altitude        %d m GPS     Speed %.0f km/h     %s     %s%n",
                 last.altM(), last.speedKmh(), from, last.armed() ? "armed" : "not armed"));
         if (home != null) {

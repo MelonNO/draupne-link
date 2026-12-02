@@ -514,7 +514,7 @@ class RcSessionModeKeptTest {
         assertEquals(2000, s.lastSent()[MODE], "the switch's position, not \"ignore\"");
         assertTrue(events.contains(RcSession.PHONE_TOO_OLD), events.toString());
         assertFalse(events.contains(RcSession.MODE_KEPT_LOG), events.toString());
-        assertEquals("Phone app too old to keep the mode - update it.", RcSession.PHONE_TOO_OLD);
+        assertEquals("Drone app too old to keep the mode - update it.", RcSession.PHONE_TOO_OLD);
         assertEquals(RcSession.PHONE_TOO_OLD, s.modeKeptWhy(), "on the OSD");
         hold(s, radio(true, 1f), 2000, sent);
         assertEquals(RcSession.PHONE_TOO_OLD, s.modeKeptWhy(), "still, 2 s on");

@@ -398,7 +398,7 @@ class LabLinkScenario {
                 long leftAt = System.currentTimeMillis();
                 ui.click(LabFleetScenario.inWindow(ui, question, "Standby mode"));
                 ui.waitForControl("PILOT UAV", 20_000);
-                rig.waitForLog("Disconnected. Its phone holds it", 10_000);
+                rig.waitForLog("Disconnected. The drone holds", 10_000);
                 rig.check(rig.logged("Standby mode while armed: confirmed."), "the log says STANDBY MODE was confirmed while armed");
 
                 // its phone: LOITER at once, held there past the link-loss rule's 20 s
@@ -605,7 +605,7 @@ class LabLinkScenario {
                     boolean gone = rig.closeApp();
                     rig.check(gone, "DRAUPNE Link closed with the drone in the air (Close DRAUPNE Link while armed? answered)");
                     rig.check(rig.logged("Close DRAUPNE Link while armed: confirmed."), "the log says the close was confirmed while armed");
-                    rig.check(rig.logged("Disconnected. Its phone holds it"), "the log says its phone holds it");
+                    rig.check(rig.logged("Disconnected. The drone holds"), "the log says the drone holds");
                     rig.film.remark(String.format(Locale.ROOT, "Closed in %.1f s: %s. The app starts again now.",
                             (System.currentTimeMillis() - closedAt[0]) / 1000.0, says(d)));
                 });

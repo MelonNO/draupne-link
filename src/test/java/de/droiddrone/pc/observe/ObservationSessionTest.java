@@ -51,7 +51,7 @@ class ObservationSessionTest {
         Observe.State refused = new Observe.State(Observe.ENDED_PILOT, 0, 0, 0, 0);
         assertEquals("NOT STREAMING: " + Observe.stateName(Observe.ENDED_PILOT),
                 ObservationSession.tileStatus(refused, now - 1000, now, false, picture, false, now));
-        assertEquals("Asking the phone...", ObservationSession.tileStatus(refused, now - 3000, 0, false, picture, false, now),
+        assertEquals("Asking the drone...", ObservationSession.tileStatus(refused, now - 3000, 0, false, picture, false, now),
                 "an old state no longer shows");
         assertEquals("DEEP SLEEP - joins at next check-in", ObservationSession.tileStatus(null, 0, 0, true, picture, false, now));
         assertEquals("NO SIGNAL for 4 s", ObservationSession.tileStatus(null, 0, now - 4000, false, picture, false, now));

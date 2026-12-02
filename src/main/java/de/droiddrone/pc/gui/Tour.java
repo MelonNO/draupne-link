@@ -355,7 +355,7 @@ final class Tour {
                 main::tourPopOutButton));
         steps.add(new Step("FULL SCREEN", "Video fills the screen (F11). Esc to exit.", main::tourFullScreenButton));
         steps.add(new Step("BEEPER", "Hold it: the drone beeps, to find it in the grass.", main::tourBeeperButton));
-        steps.add(new Step("MUTE", "The phone's microphone. M mutes. Arming mutes it.", main::tourMuteButton));
+        steps.add(new Step("MUTE", "The drone's microphone. M mutes. Arming mutes it.", main::tourMuteButton));
 
         // ---- the LINK card (2026-11-09, the pilot): PILOT mode, a phone, PILOT UAV onto a drone team, STANDBY, the sleep
         // modes, then OBSERVER with six drones - the tour's own, each with something to see
@@ -364,23 +364,23 @@ final class Tour {
         steps.add(new Step("PILOT MODE", "PILOT: you fly the drone. Select it here.", main::tourRoleCombo)
                 .needsShowcase().live(main::tourRoleCombo).before(main::tourRoleAwayFromPilot)
                 .waitFor(main::tourPilotRole, "Select PILOT", true).of(FEATURE_MODES));
-        steps.add(new Step("PHONE", "Every phone running DRAUPNE Flight. Pick " + RACER + ", a virtual one.",
+        steps.add(new Step("DEVICE", "Every drone and rover on Tailscale. Pick " + RACER + ", a virtual one.",
                 main::tourPhoneCombo).skip(noShowcase).live(main::tourPhoneCombo)
                 .waitFor(() -> finale.racer() != null && finale.racer().equalsIgnoreCase(main.tourChosenPhone()), "Pick it", true)
                 .before(this::nameRacer).of(FEATURE_MODES));
         steps.add(new Step("PILOT UAV", "Connects and flies it. Press it.", main::tourConnectButton).skip(noShowcase)
                 .waitFor(() -> main.tourFlying(finale.racer()), "Press it", true).of(FEATURE_MODES));
         // its camera live with nothing over it, then STANDBY comes by itself (2026-11-09: no "watch" box to wait on)
-        steps.add(new Step("STANDBY", "STANDBY = disconnect. The phone rests, back in 2 s. Press it.", main::tourConnectButton)
+        steps.add(new Step("STANDBY", "STANDBY = disconnect. The drone rests, back in 2 s. Press it.", main::tourConnectButton)
                 .skip(noShowcase).transition(done -> {
                     javax.swing.Timer t = new javax.swing.Timer((int) WATCH_MS, e -> done.run());
                     t.setRepeats(false);
                     t.start();
                 })
                 .waitFor(() -> !main.tourConnected(), "Press it", true).of(FEATURE_MODES));
-        steps.add(new Step("DEEP SLEEP", "Longest battery life in the field. The phone turns its link off and checks in "
+        steps.add(new Step("DEEP SLEEP", "Longest battery life in the field. The drone turns its link off and checks in "
                 + "at CHECK EVERY.", main::tourDeepSleepButton).before(this::powerDemo).of(FEATURE_OVERWATCH));
-        steps.add(new Step("CHECK EVERY", "How often a sleeping phone checks in. Set it to Constant: always listening, reached at once.", main::tourCheckEvery)
+        steps.add(new Step("CHECK EVERY", "How often a sleeping drone checks in. Set it to Constant: always listening, reached at once.", main::tourCheckEvery)
                 .live(main::tourCheckEvery).before(() -> {
                     if (checkBefore < 0) checkBefore = main.tourCheckIndex(); // the pilot's own, back at the end
                     main.tourCheckNotConstant();
@@ -476,13 +476,13 @@ final class Tour {
 
         // ---- FLEET MANAGEMENT, with three drones of the tour's own, and the finale
         BooleanSupplier noDrones = () -> !finale.started();
-        steps.add(new Step("FLEET", "Every phone at a glance; modes changed without connecting. Press it.",
+        steps.add(new Step("FLEET", "Every drone at a glance; modes changed without connecting. Press it.",
                 () -> main.mapWindow().tourFleetTab()).transition(done -> main.mapWindow().tourSwitch(null, done))
                 .before(main::showMapWindow).needsFinale().press().live(map).reopen(main::showMapWindow).of(FEATURE_FLEET));
-        steps.add(new Step("THE ROWS", "A row a phone: mode sign, drone V/cell, phone %, last heard, ring to next check-in. "
+        steps.add(new Step("THE ROWS", "A row a drone: mode sign, drone V/cell, device %, last heard, ring to next check-in. "
                 + "Click one: it shows on the map.", () -> main.mapWindow().tourFleetRows()).live(map).reopen(main::showMapWindow)
                 .of(FEATURE_FLEET));
-        steps.add(new Step("MODES", "STANDBY, DEEP SLEEP, OVERWATCH and EVERY reach the phone at its next "
+        steps.add(new Step("MODES", "STANDBY, DEEP SLEEP, OVERWATCH and EVERY reach the drone at its next "
                 + "check-in, without connecting. PILOT UAV flies it.", () -> main.mapWindow().tourFleetStrip()).live(map)
                 .reopen(main::showMapWindow).of(FEATURE_FLEET));
         steps.add(new Step("THE EYES", "Eyes are drones on OVERWATCH; the cones are what they see. Anything entering a "
@@ -838,7 +838,7 @@ final class Tour {
         main.save(java.util.Map.of(SEEN_KEY, String.join(",", FEATURES)));
         List<String> what = new ArrayList<>();
         for (String f : features) what.add(switch (f) {
-            case FEATURE_NAMES -> "phone by name";
+            case FEATURE_NAMES -> "drone by name";
             case FEATURE_MAP_TOOLS -> "map tools";
             case FEATURE_RADIO_HORIZON -> "radio horizon, GCS search";
             case FEATURE_COVERAGE -> "coverage map";

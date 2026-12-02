@@ -94,7 +94,7 @@ final class PhoneNightSleep {
     }
 
     /** The PC's own notices when it will not put a phone to OVERWATCH (MainWindow.prepareOverwatch). */
-    static final List<String> PC_REFUSALS = List.of("NO PICTURE TO WATCH", "UPDATE THE PHONE APP");
+    static final List<String> PC_REFUSALS = List.of("NO PICTURE TO WATCH", "UPDATE THE DRONE APP");
 
     /** The PC's refusal among the notices showing after OVERWATCH was pressed; null when none of them is one. */
     static String refusal(List<String> notices) {

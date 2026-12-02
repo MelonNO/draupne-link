@@ -99,7 +99,7 @@ final class SitlLabSwitch {
                     .redirectOutput(ProcessBuilder.Redirect.to(out.toFile()));
             starting = true;
             process = de.droiddrone.pc.Outside.start(pb);
-            log.accept("SITL lab starting (a few minutes): 6 drones, they come as VIRTUAL in the PHONE list.");
+            log.accept("SITL lab starting (a few minutes): 6 drones, they come as VIRTUAL in the DEVICE list.");
             watch(out);
         } catch (IOException e) {
             starting = false;
@@ -142,7 +142,7 @@ final class SitlLabSwitch {
         if (text == null) return null;
         for (String line : text.split("\\R")) {
             String l = line.trim();
-            if (l.startsWith("Ready.")) return "SITL lab ready: its drones are in the PHONE list as VIRTUAL.";
+            if (l.startsWith("Ready.")) return "SITL lab ready: its drones are in the DEVICE list as VIRTUAL.";
             if (l.contains("did not start")) return "SITL lab: " + l.substring(l.indexOf("did not start"));
         }
         return null;

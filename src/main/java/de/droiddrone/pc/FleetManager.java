@@ -144,7 +144,7 @@ public final class FleetManager {
         if (flownElsewhere && !connectedHere) return (phone == null || phone.isEmpty() ? "It" : phone) + " is flown by another PC.";
         if (Boolean.TRUE.equals(armed)) return "Armed: land and disarm first.";
         if (connectedHere) return "Connected: use the LINK card.";
-        if (pcBuild >= 0 && pcBuild < FleetProtocol.MIN_PC_BUILD) return "Needs phone app pc." + FleetProtocol.MIN_PC_BUILD + ".";
+        if (pcBuild >= 0 && pcBuild < FleetProtocol.MIN_PC_BUILD) return "Needs drone app pc." + FleetProtocol.MIN_PC_BUILD + ".";
         return null;
     }
 

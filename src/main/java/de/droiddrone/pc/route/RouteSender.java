@@ -90,7 +90,7 @@ public final class RouteSender {
                 }
                 if (!heard || receiving) {
                     if (now - sentAt >= MissionBlock.RESEND_MS) { // every part again: the phone takes each part once
-                        if (!heard && rounds >= MissionBlock.MAX_SENDS) return new Result(false, "The phone didn't answer (phone app pc.65 or newer, an ArduPilot drone).");
+                        if (!heard && rounds >= MissionBlock.MAX_SENDS) return new Result(false, "The drone didn't answer (drone app pc.65 or newer, an ArduPilot drone).");
                         boolean any = false;
                         for (byte[] p : parts) any |= send.test(p);
                         if (any) rounds++;
@@ -102,7 +102,7 @@ public final class RouteSender {
                 }
                 Thread.sleep(100);
             }
-            return new Result(false, heard ? "The upload didn't finish in 30 s." : "The phone didn't answer.");
+            return new Result(false, heard ? "The upload didn't finish in 30 s." : "The drone didn't answer.");
         } catch (InterruptedException e) {
             return new Result(false, "Stopped.");
         }

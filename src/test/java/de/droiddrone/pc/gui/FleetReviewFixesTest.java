@@ -400,7 +400,7 @@ class FleetReviewFixesTest {
         assertNull(markForScenario("MobileOscar"), log.toString());
         InetSocketAddress pc = learn(); // the MARK came
         markAnswer(pc, ops.markIdForTests("MobileOscar"), true, 0);
-        de.droiddrone.testing.Waits.waitFor(() -> log.stream().anyMatch(l -> l.contains("MobileOscar's phone took it")), 3000, "the answer came");
+        de.droiddrone.testing.Waits.waitFor(() -> log.stream().anyMatch(l -> l.contains("MobileOscar took it")), 3000, "the answer came");
         reportNoFix(pc); // woken for its call: its first report, before its fix
         de.droiddrone.testing.Waits.waitFor(() -> ops.statusForTests("MobileOscar") != null, 3000, "its report came");
         javax.swing.SwingUtilities.invokeAndWait(ops::tickReserves);

@@ -182,7 +182,7 @@ class RoverRealSmoke {
             });
             JButton connect = field(w, "connectButton");
             String pressed = edt(connect::getText);
-            if (!"PILOT UAV".equalsIgnoreCase(pressed)) fail("the connect button says \"" + pressed + "\", not PILOT UAV");
+            if (!"CONTROL ROVER".equalsIgnoreCase(pressed)) fail("the connect button says \"" + pressed + "\", not CONTROL ROVER");
             edt(() -> {
                 connect.doClick();
                 return null;

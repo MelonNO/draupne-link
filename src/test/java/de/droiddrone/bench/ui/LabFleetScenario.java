@@ -168,7 +168,7 @@ class LabFleetScenario {
                 rig.check(menu.contains("SAFE TO AUTOLAUNCH, ADD TO RESERVE"), "SAFE TO AUTOLAUNCH can be chosen once the phone has a fix");
                 ui.rightClickAt(FleetScenario.rows(ui).get(0), 100, 15);
                 ui.click("SAFE TO AUTOLAUNCH, ADD TO RESERVE");
-                rig.waitForLog("SAFE TO AUTOLAUNCH: " + name + "'s phone took it", 60_000);
+                rig.waitForLog("SAFE TO AUTOLAUNCH: " + name + " took it", 60_000);
                 ui.shot(name + " marked SAFE TO AUTOLAUNCH");
 
                 // AUTOLAUNCH from the menu: up to the floor over itself, then it holds

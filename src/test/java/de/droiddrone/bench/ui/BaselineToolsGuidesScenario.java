@@ -92,10 +92,10 @@ class BaselineToolsGuidesScenario {
             ui.shot("PC setup: THE PC IS READY");
             int from = rig.log().size();
             ui.click(in(ui, pc, "CONTINUE WITH PHONE SETUP"));
-            ui.until("the phone guide", 10_000, () -> ui.window("Phone setup") != null);
+            ui.until("the phone guide", 10_000, () -> ui.window("Device setup") != null);
             rig.check(within(3000, () -> !logSince(rig, from, "PC setup finished.").isEmpty()), "the log says: PC setup finished.");
             rig.check(within(3000, () -> "true".equals(setting(rig, "setup.pcDone"))), "setup.pcDone=true is kept");
-            Window phone = ui.window("Phone setup");
+            Window phone = ui.window("Device setup");
             rig.check(within(10_000, () -> ui.sees("TAILSCALE ON THE PHONE")), "the phone guide opens on TAILSCALE ON THE PHONE");
 
             Component qr = ui.first(Component.class, c -> c.getClass().getSimpleName().equals("QrView") && SwingUtilities.getWindowAncestor(c) == phone);
@@ -103,7 +103,7 @@ class BaselineToolsGuidesScenario {
             rig.film.extra("qr", Ui.paint(qr));
             rig.check("https://play.google.com/store/apps/details?id=com.tailscale.ipn".equals(says), "its QR code on the screen reads as Tailscale's Play page: " + says);
             Component pcRow = Ui.edt(() -> BaselineToolsAccess.checkRow(phone, "This PC on Tailscale"));
-            Component phoneRow = Ui.edt(() -> BaselineToolsAccess.checkRow(phone, "Phone on Tailscale"));
+            Component phoneRow = Ui.edt(() -> BaselineToolsAccess.checkRow(phone, "Device on Tailscale"));
             rig.check(pcRow != null && within(10_000, () -> "OK".equals(BaselineToolsAccess.rowState(pcRow)) && BaselineToolsAccess.rowDetail(pcRow).contains("bench-pc")),
                     "This PC on Tailscale: OK, bench-pc: " + (pcRow == null ? "" : Ui.edt(() -> BaselineToolsAccess.rowDetail(pcRow))));
             rig.check(phoneRow != null && "PENDING".equals(Ui.edt(() -> BaselineToolsAccess.rowState(phoneRow))), "Phone on Tailscale waits (no phone yet)");

@@ -341,13 +341,13 @@ class OsdDataBuilderTest {
         assertFalse(b.build().roleAlarm());
 
         short[] pilots = {1000, 2000, 1500, 1500};
-        b.pilotView = new ControlLink.PilotView(false, false, true, true, true, true, "THROTTLE LOW", "RADIO FROZEN", "PHONE NOT ON TAILSCALE",
+        b.pilotView = new ControlLink.PilotView(false, false, true, true, true, true, "THROTTLE LOW", "RADIO FROZEN", "DEVICE NOT ON TAILSCALE",
                 pilots, "MobileAlpha", false);
         d = b.build();
         assertFalse(d.linkReady());
         assertTrue(d.radioFrozen());
         assertEquals("RADIO FROZEN", d.banner());
-        assertEquals("PHONE NOT ON TAILSCALE", d.linkHint());
+        assertEquals("DEVICE NOT ON TAILSCALE", d.linkHint());
         assertEquals("PILOT LINK LOST", d.lostText());
         assertSame(pilots, d.channels());
 

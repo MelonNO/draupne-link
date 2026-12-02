@@ -497,7 +497,7 @@ class MapViewTest {
         assertEquals("other.gpx", MapWindow.trackTitle("other.gpx"));
         String text = FindDroneDialog.describe(new FlightTrack.Point(System.currentTimeMillis() - 5000, 59.9139, 10.7522, 50, 3, 90, 0, true, true, 7),
                 null, java.nio.file.Path.of("track-20261102-140512.gpx"), true);
-        assertTrue(text.contains("(phone GPS, \u00b1 7 m)"), text);
+        assertTrue(text.contains("(device GPS, \u00b1 7 m)"), text);
         assertTrue(text.contains("MGRS            32V"), text);
         assertTrue(text.contains("From the file   track-20261102-140512.gpx"), text);
         assertFalse(text.contains("Satellites"));

@@ -207,13 +207,13 @@ final class LabBtrScenario {
             return;
         }
         if (lab.watcher() == null || lab.reserves().size() < 2) {
-            Dialogs.message(main, "The lab has no BTR scenario (it needs three phones on posts).", "BTR scenario",
+            Dialogs.message(main, "The lab has no BTR scenario (it needs three drones on posts).", "BTR scenario",
                     javax.swing.JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         String w = main.names().nameAt(lab.watcher()), r1 = main.names().nameAt(lab.reserves().get(0)), r2 = main.names().nameAt(lab.reserves().get(1));
         if (w == null || r1 == null || r2 == null) {
-            Dialogs.message(main, "The lab's phones aren't in the PHONE list yet: wait a moment.", "BTR scenario",
+            Dialogs.message(main, "The lab's drones aren't in the DEVICE list yet: wait a moment.", "BTR scenario",
                     javax.swing.JOptionPane.INFORMATION_MESSAGE);
             return;
         }

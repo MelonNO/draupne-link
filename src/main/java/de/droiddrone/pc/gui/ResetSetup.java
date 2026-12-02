@@ -9,7 +9,7 @@ import javax.swing.JOptionPane;
  */
 final class ResetSetup {
     static final String QUESTION = "<html><b>Reset this PC's settings?</b><br><br>"
-            + "Gone: settings, phone names, calibration, tour.<br>"
+            + "Gone: settings, drone names, calibration, tour.<br>"
             + "Kept: flights, videos, clips, pins, drawings, maps.<br><br>"
             + "DRAUPNE Link restarts with the setup guide.</html>";
 

@@ -121,7 +121,7 @@ public final class WedgeDrones implements AutoCloseable {
                 names.add(n);
             }
             if (names.size() < MIN_COUNT)
-                throw new IOException("only " + names.size() + " free drone names (" + MIN_COUNT + " needed) - PHONE: forget phones no longer used");
+                throw new IOException("only " + names.size() + " free drone names (" + MIN_COUNT + " needed) - NAME MAP: forget drones no longer used");
             int host = FIRST_HOST;
             for (int i = 0; i < names.size(); i++) {
                 // 2026-11-27 Q-99 demo, shared world: west to east along the row, its middle on the place given
@@ -137,7 +137,7 @@ public final class WedgeDrones implements AutoCloseable {
         // 2026-12-01 (Q-103, the pilot: "five", not "forget"): five or more - one to fly, four to call - say no more;
         // before, every row short of ten asked to forget phones
         this.log.accept("Wedge: " + phones.size() + " ArduPilot drones on the ground, to be marked SAFE TO AUTOLAUNCH."
-                + (phones.size() < SHOW_COUNT ? " (" + SHOW_COUNT + " if more drone names were free: PHONE, forget phones no longer used)" : ""));
+                + (phones.size() < SHOW_COUNT ? " (" + SHOW_COUNT + " if more drone names were free: NAME MAP, forget drones no longer used)" : ""));
     }
 
     private VirtualFleetPhone phone(String name, int host, int slot, double e, double n, double battery) throws IOException {

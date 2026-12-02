@@ -484,7 +484,7 @@ class LabGroupScenario {
                         () -> Ui.edt(() -> BenchAccess.flownArduName(rig.main())) != null);
                 rig.radio.press(FleetSwitches.DEFAULT_DISCARD_LEAD_AUX, 1);
                 rig.waitForLog("DISCARD LEAD: " + a + " waits on the ground as a reserve", 15_000);
-                rig.waitForLog("SAFE TO AUTOLAUNCH: " + a + "'s phone took it", 90_000);
+                rig.waitForLog("SAFE TO AUTOLAUNCH: " + a + " took it", 90_000);
                 watchFor(() -> up[1] |= lab.armed(ia), 5000);
                 rig.check(!up[1], "DISCARD LEAD on the ground: " + a + " stays disarmed (a reserve now)");
                 LabMoreScenario.openGroupFlight(ui, c.mapWindow);

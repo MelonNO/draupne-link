@@ -249,7 +249,7 @@ final class DemoControls {
         actions.add(FleetPanel.section("LINK PROBLEMS"));
         actions.add(FleetPanel.row(FleetPanel.button("Net loss", "No packets either way for these seconds (armed: LOST DRONE)", this::netLoss),
                 lossSeconds, Theme.label("s", Theme.font(Font.PLAIN, 12f), Theme.MUTED), fcLost,
-                FleetPanel.button("Phone restart", "App restarts: no link for 3 s, then a new session", () -> on(VirtualDrone::restartApp))));
+                FleetPanel.button("App restart", "App restarts: no link for 3 s, then a new session", () -> on(VirtualDrone::restartApp))));
         actions.add(FleetPanel.row(FleetPanel.button("Handover", "Cell change: packets held 1.5 s, then 80 ms slower for 15 s"
                 + " (\"new port\": new address too)", this::handover), newPort));
         actions.add(FleetPanel.row(Theme.label("Weak link:  loss %", Theme.font(Font.PLAIN, 12f), Theme.MUTED), loss,
@@ -262,10 +262,10 @@ final class DemoControls {
                 FleetPanel.button("Vehicle", "A vehicle on patrol 20-40 m out (lights at night)", () -> on(d -> d.addTarget("vehicle"))),
                 FleetPanel.button("Light", "Person with a lamp walks across, 15 m out (night)", () -> on(d -> d.addTarget("light"))), night,
                 FleetPanel.button("Someone now", "Someone crosses 6 m from the camera", () -> on(VirtualDrone::someoneNow))));
-        actions.add(FleetPanel.row(FleetPanel.button("Standby", "The phone's STANDBY button", () -> on(d -> d.requestMode(VirtualDrone.STANDBY, 0, "the phone's button"))),
-                FleetPanel.button("Deep sleep", "The phone's DEEP SLEEP button", () -> on(d -> d.requestMode(VirtualDrone.DEEP_SLEEP, 0, "the phone's button"))),
+        actions.add(FleetPanel.row(FleetPanel.button("Standby", "The drone's STANDBY button", () -> on(d -> d.requestMode(VirtualDrone.STANDBY, 0, "the drone's button"))),
+                FleetPanel.button("Deep sleep", "The drone's DEEP SLEEP button", () -> on(d -> d.requestMode(VirtualDrone.DEEP_SLEEP, 0, "the drone's button"))),
                 FleetPanel.button("Check now", "Asleep: its sleep check now", () -> on(VirtualDrone::checkNow)),
-                FleetPanel.button("Wake", "The phone's hold-to-wake", () -> on(d -> d.requestMode(VirtualDrone.NORMAL, 0, "the phone's button")))));
+                FleetPanel.button("Wake", "The drone's hold-to-wake", () -> on(d -> d.requestMode(VirtualDrone.NORMAL, 0, "the drone's button")))));
         actions.add(FleetPanel.section("OBSERVATION + VIDEO"));
         actions.add(FleetPanel.row(FleetPanel.button("Beep", "Its motors beep now", () -> on(VirtualDrone::speakNow)),
                 FleetPanel.button("New battery", "Full pack (on the ground)", () -> on(VirtualDrone::newBattery))));

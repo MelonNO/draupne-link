@@ -47,9 +47,9 @@ final class PhoneGuideWizard {
     }
 
     static void open(MainWindow main) {
-        new WizardDialog(main, "Phone setup", pages(main), () -> {
+        new WizardDialog(main, "Device setup", pages(main), () -> {
             main.save(Map.of("setup.phoneDone", "true"));
-            main.logLine("Phone setup finished.");
+            main.logLine("Device setup finished.");
         }).setVisible(true);
         main.reloadSettings();
     }
@@ -68,7 +68,7 @@ final class PhoneGuideWizard {
 
     /** The Tailscale step's phone row. */
     static String peerLine(Tailscale.Peer p) {
-        return "<b>" + AsText.html(p.hostName()) + "</b> - " + AsText.html(p.ip()) + (p.online() ? " - online." : " - offline: switch Tailscale on on the phone.");
+        return "<b>" + AsText.html(p.hostName()) + "</b> - " + AsText.html(p.ip()) + (p.online() ? " - online." : " - offline: switch Tailscale on on the device.");
     }
 
     /** The app step's row once a phone answers by name. */
@@ -106,7 +106,7 @@ final class PhoneGuideWizard {
         private final MainWindow main;
         private final QrView qr = new QrView(200);
         private final CheckRow pc = new CheckRow("This PC on Tailscale");
-        private final CheckRow phone = new CheckRow("Phone on Tailscale");
+        private final CheckRow phone = new CheckRow("Device on Tailscale");
         private final DefaultComboBoxModel<Tailscale.Peer> phones = new DefaultComboBoxModel<>();
         private final JComboBox<Tailscale.Peer> phoneChoice = new JComboBox<>(phones);
         private boolean polling;
@@ -119,12 +119,12 @@ final class PhoneGuideWizard {
 
         @Override
         String title() {
-            return "Tailscale on the phone";
+            return "Tailscale on the device";
         }
 
         @Override
         String hint() {
-            return "Scan with the phone's camera to get Tailscale.";
+            return "Scan with the device's camera to get Tailscale.";
         }
 
         @Override
@@ -196,7 +196,7 @@ final class PhoneGuideWizard {
             phoneChoice.setVisible(androids.size() > 1);
             updatingChoice = false;
             if (current == null) {
-                phone.set(State.PENDING, "Waiting for the phone on Tailscale...");
+                phone.set(State.PENDING, "Waiting for the device on Tailscale...");
             } else {
                 phone.set(current.online() ? State.OK : State.WARN, peerLine(current));
             }
@@ -210,7 +210,7 @@ final class PhoneGuideWizard {
 
         @Override
         String status() {
-            return phone.getState() == State.OK ? "Phone found." : "Waiting for the phone on Tailscale.";
+            return phone.getState() == State.OK ? "Device found." : "Waiting for the device on Tailscale.";
         }
     }
 
@@ -289,7 +289,7 @@ final class PhoneGuideWizard {
         void onShow() {
             background(() -> WindowsSetup.firewallRuleReady(WindowsSetup.APK_RULE), ok -> {
                 firewall.setVisible(!Boolean.TRUE.equals(ok)); // shown only when it's missing
-                firewall.set(State.WARN, "No firewall rule - Windows may block the phone. "
+                firewall.set(State.WARN, "No firewall rule - Windows may block the device. "
                         + (inFirstTimeGuide(this) ? "Go Back to the firewall step." : "SETUP > PC setup adds it."));
             });
             showing = true;
@@ -352,7 +352,7 @@ final class PhoneGuideWizard {
 
         private void showQr() {
             String url = (String) urlChoice.getSelectedItem();
-            qr.setContent(url, url == null ? "No network address found" : "Scan with the phone");
+            qr.setContent(url, url == null ? "No network address found" : "Scan with the device");
         }
 
         @Override
@@ -378,7 +378,7 @@ final class PhoneGuideWizard {
 
         @Override
         String status() {
-            return installed ? "DRAUPNE Flight is on the phone." : "Waiting for DRAUPNE Flight to open on the phone...";
+            return installed ? "DRAUPNE Flight is on the device." : "Waiting for DRAUPNE Flight to open on the device...";
         }
     }
 
@@ -391,7 +391,7 @@ final class PhoneGuideWizard {
 
         @Override
         String title() {
-            return "Settings on the phone";
+            return "Settings on the device";
         }
 
         @Override
@@ -407,7 +407,7 @@ final class PhoneGuideWizard {
                     "Tap each line, allow."));
             WizardDialog.addRow(col, setting("vpn", "Tailscale: Always-on VPN",
                     "Settings > VPN > gear by Tailscale > <b>Always-on VPN</b>."));
-            WizardDialog.addRow(col, setting("otg", "OTG on (some phones)",
+            WizardDialog.addRow(col, setting("otg", "OTG on (some Android models)",
                     "Turn <b>OTG</b> on just before plugging in. No such switch: skip."));
             return col;
         }
@@ -452,7 +452,7 @@ final class PhoneGuideWizard {
         private State phoneState = State.PENDING, linkState, latencyState = State.PENDING, pathState;
         private String phoneText = "", linkText = "", latencyText = "", pathText = "";
         /** The phone to fly by its DRAUPNE name (1.0.35): the name map's phones, kept fresh while the step shows. */
-        private final CheckRow phoneRow = new CheckRow("Phone");
+        private final CheckRow phoneRow = new CheckRow("Device");
         private final DefaultComboBoxModel<Names.Entry> phones = new DefaultComboBoxModel<>();
         private final JComboBox<Names.Entry> phoneChoice = new JComboBox<>(phones);
         private boolean fillingPhones;
@@ -484,7 +484,7 @@ final class PhoneGuideWizard {
 
         @Override
         String hint() {
-            return "Open DRAUPNE Flight. Plug the phone into the drone by USB. <b>Props off.</b>";
+            return "Open DRAUPNE Flight. Plug the device into the drone by USB. <b>Props off.</b>";
         }
 
         @Override
@@ -508,7 +508,7 @@ final class PhoneGuideWizard {
             WizardDialog.addRow(col, phoneRow);
             // 1.0.52: a point of its own, ticked by the pilot - the phone can't tell (the line under the phone before)
             String usbKey = "setup.phoneSetting.usbAlways";
-            WizardDialog.addRow(col, new CheckRow("Phone's USB pop-up: Always open + OK").tickable(
+            WizardDialog.addRow(col, new CheckRow("Device's USB pop-up: Always open + OK").tickable(
                     "Plugging into the drone: tick <b>Always open DRAUPNE Flight</b>, tap <b>OK</b>. Then it connects by itself.",
                     "true".equalsIgnoreCase(main.config().getString(usbKey)),
                     done -> main.save(Map.of(usbKey, Boolean.toString(done)))));
@@ -589,7 +589,7 @@ final class PhoneGuideWizard {
         /** The phone picked: saved as the link's; a session waiting on another phone starts again. */
         private void choosePhone(Names.Entry e) {
             main.save(Map.of(Names.PHONE_NAME_KEY, e.name(), "ip", e.ip() == null ? "" : e.ip()));
-            main.logLine("Phone: " + e.name() + (e.ip() == null ? "" : " (" + e.ip() + ")") + ".");
+            main.logLine("Device: " + e.name() + (e.ip() == null ? "" : " (" + e.ip() + ")") + ".");
             if (stop != null) {
                 stop.set(true);
                 closing = true;
@@ -647,7 +647,7 @@ final class PhoneGuideWizard {
             }
             PcConfig config = main.config();
             if (config.getIp().isEmpty()) {
-                setLink(State.PENDING, "No phone yet: open DRAUPNE Flight on it."); // I-005: it waits - grey, not red
+                setLink(State.PENDING, "No device yet: open DRAUPNE Flight on it."); // I-005: it waits - grey, not red
                 nextStart = System.currentTimeMillis() + 2000;
                 return;
             }
@@ -666,7 +666,7 @@ final class PhoneGuideWizard {
             });
         }
 
-        private static final String RECONNECT = "Phone has another pilot session";
+        private static final String RECONNECT = "Device has another pilot session";
 
         /** The link's event lines: to the app log, and the last one with the link row. */
         private void event(String line) {
@@ -723,7 +723,7 @@ final class PhoneGuideWizard {
             long now = System.currentTimeMillis();
             if (snap.state() == ControlLink.State.VERSION_MISMATCH) {
                 setLink(State.BAD, "Wrong DRAUPNE Flight version - needs " + ApkShare.VERSION
-                        + ". Tap <b>Update available</b> on the phone, or install it from the app step (Back).");
+                        + ". Tap <b>Update available</b> on the device, or install it from the app step (Back).");
                 return;
             }
             String event = snap.event() == null ? "" : "<br>" + snap.event();
@@ -744,7 +744,7 @@ final class PhoneGuideWizard {
                 }
                 boolean configuring = snap.state() == ControlLink.State.CONFIGURING;
                 setLink(now - waitingSince < HINT_AFTER_MS || configuring ? State.PENDING : State.WARN, (configuring
-                        ? "Phone answered, sending settings..."
+                        ? "Device answered, sending settings..."
                         : now - waitingSince < HINT_AFTER_MS ? "Waiting - is DRAUPNE Flight open?"
                         : "Still waiting. Check: DRAUPNE Flight open, same key (Advanced)"
                         + ", Tailscale on.")
@@ -757,7 +757,7 @@ final class PhoneGuideWizard {
                 fc.set(snap.fc().getFcVariant() == FcInfo.FC_VARIANT_BETAFLIGHT ? State.OK : State.WARN,
                         snap.fc().getFcName() + " " + snap.fc().getFcVersionStr());
             } else if (now - readySince > 3000) {
-                fc.set(State.BAD, "No flight controller. Tap <b>Allow</b> on the phone's USB prompt. "
+                fc.set(State.BAD, "No flight controller. Tap <b>Allow</b> on the device's USB prompt. "
                         + "Try another data cable. "
                         + "Check OTG.");
             } else {
@@ -772,7 +772,7 @@ final class PhoneGuideWizard {
                 camera.set(State.INFO, "Sky at the top? If not, press <b>Flip</b>.");
             } else if (!snap.hasStream()) {
                 camera.set(now - readySince > 4000 ? State.WARN : State.PENDING, "No video yet."
-                        + (now - readySince > 4000 ? " Allow camera access on the phone." : ""));
+                        + (now - readySince > 4000 ? " Allow camera access on the device." : ""));
             } else if (stats != null && stats.receivedFps() > 0) {
                 camera.set(State.PENDING, "Frames arriving (" + stats.width() + "x" + stats.height() + ", " + stats.receivedFps() + " fps), decoding...");
             } else {
@@ -823,7 +823,7 @@ final class PhoneGuideWizard {
             background(() -> Tailscale.ping(ip), p -> {
                 if (p == null || !p.reached()) {
                     pathState = State.BAD;
-                    pathText = "No answer. Is Tailscale on on the phone?";
+                    pathText = "No answer. Is Tailscale on on the device?";
                 } else if (p.direct()) {
                     pathState = State.OK;
                     pathText = "Path <b>direct</b> (" + p.via() + ").";
@@ -847,7 +847,7 @@ final class PhoneGuideWizard {
 
         @Override
         String status() {
-            return readySince != 0 ? "Connected to the drone's phone." : "Waiting for DRAUPNE Flight.";
+            return readySince != 0 ? "Connected to the drone." : "Waiting for DRAUPNE Flight.";
         }
     }
 }

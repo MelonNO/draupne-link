@@ -97,9 +97,9 @@ class DemoControlsTest {
             assertEquals(VirtualDrone.NORMAL, zulu.mode(), "woken");
 
             // the phone app restarting
-            press(c, "Phone restart");
-            waitFor(() -> log.stream().anyMatch(l -> l.startsWith("MobileZulu: phone app restarts")), 2000, "the app restarts", log);
-            assertTrue(log.stream().noneMatch(l -> l.startsWith("MobileYankee: phone app restarts")));
+            press(c, "App restart");
+            waitFor(() -> log.stream().anyMatch(l -> l.startsWith("MobileZulu: drone app restarts")), 2000, "the app restarts", log);
+            assertTrue(log.stream().noneMatch(l -> l.startsWith("MobileYankee: drone app restarts")));
         }
     }
 

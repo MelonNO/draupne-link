@@ -316,7 +316,9 @@ class SetupPlannerTest {
     // F-086: recorded anew - checked against b7a0338e... to differ in 1920 of 3888 rounds, all with the default switch's
     // POS HOLD blocked: the Modes line says what the top gets ("high no mode", "high keeps HORIZON") instead of a POS HOLD
     // never written, and HORIZON at the top of AUX2 is kept rather than taken off (its commands and "replaced")
-    private static final String RECORDED = "bed66e6c579aba74be46c9a0d8f405e835dd04acc61dd4c3bf3c6a55617692c3";
+    // round 3 (the pilot's words, 2 Dec): "phone unplugged" -> "the device unplugged" in the beepers' line - the old
+    // words put back in the new dump give the old hash bed66e6c..., so nothing but those words changed
+    private static final String RECORDED = "6680c01b9ebc4e171c338e2cf98d717e702367a3db67e5b1dfc8da15e07b4df3";
 
     static String grid() throws IOException {
         StringBuilder sb = new StringBuilder();

@@ -462,7 +462,7 @@ class RouteWindowTest {
         });
         link.phone = Phone.SILENT;
         click(upload());
-        waitForOnSwing(() -> window.statusText().startsWith("The phone didn't answer"), 25_000, window.statusText());
+        waitForOnSwing(() -> window.statusText().startsWith("The drone didn't answer"), 25_000, window.statusText());
         SwingUtilities.invokeAndWait(() -> {
             assertFalse(window.routeOnDrone(), "GO sends it again first");
             assertTrue(upload().isEnabled());

@@ -41,7 +41,7 @@ class PhoneAnswersScenario {
                 String name = line.trim().split("\\s+")[0];
                 rig.check(Names.kindOf(name) == Names.Kind.PHONE, "the PHONE list has it under a phone's name: " + line.trim());
                 rig.check(!line.contains("VIRTUAL"), "listed as a real phone, not a VIRTUAL one");
-                rig.check(!rig.logged("Names: phone at " + bench.phoneIp() + " is "),
+                rig.check(!rig.logged("Names: drone at " + bench.phoneIp() + " is "),
                         "the phone had its name already: this app, which knows no other phone, did not name it");
                 ui.shot("the real phone answered: " + name);
 

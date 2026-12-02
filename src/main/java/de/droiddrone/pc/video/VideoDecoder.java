@@ -146,7 +146,7 @@ public final class VideoDecoder implements AutoCloseable {
         }
         if (!got && !tooBigSaid && (long) ctx.width() * ctx.height() > MAX_PIXELS) {
             tooBigSaid = true;
-            log("Video: a picture of " + ctx.width() + " x " + ctx.height() + " left out - larger than any phone sends");
+            log("Video: a picture of " + ctx.width() + " x " + ctx.height() + " left out - larger than any drone sends");
         }
         return got;
     }

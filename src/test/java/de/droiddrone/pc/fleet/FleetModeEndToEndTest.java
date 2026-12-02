@@ -166,7 +166,7 @@ class FleetModeEndToEndTest {
         PcConfig config = PcConfig.defaults();
         start(config);
         drone.restartApp();
-        waitFor(() -> log.stream().anyMatch(l -> l.contains("phone app back")), 6000, "the phone app back", log);
+        waitFor(() -> log.stream().anyMatch(l -> l.contains("drone app back")), 6000, "the phone app back", log);
         byte[] standby = de.droiddrone.common.FleetProtocol.request(config.getKey(),
                 new de.droiddrone.common.FleetProtocol.Request(0x1234, ControlLink.POWER_STANDBY, 5, 0, 0, 0, pc.getLocalPort()));
         send(standby);

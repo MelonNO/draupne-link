@@ -117,7 +117,7 @@ class PowerRefusalTest {
                 MainWindow.powerRefusal(standby, -1, PHONE, true, false, false, true, true), "STANDBY in the air");
         assertArrayEquals(new String[]{"ALREADY OVERWATCH", "MobileAlpha is already in OVERWATCH."},
                 MainWindow.powerRefusal(watch, watch, PHONE, false, false, false, true, false));
-        assertArrayEquals(new String[]{"WAIT", "The phone is changing mode."},
+        assertArrayEquals(new String[]{"WAIT", "The drone is changing mode."},
                 MainWindow.powerRefusal(sleep, -1, PHONE, true, false, false, false, true), "a mode change under way comes first");
         assertNull(MainWindow.powerRefusal(sleep, -1, PHONE, true, false, false, true, false), "disarmed: asked of the phone");
         assertNull(MainWindow.powerRefusal(watch, -1, PHONE, false, false, false, true, true), "not connected: queued, FLEET's refusals then");

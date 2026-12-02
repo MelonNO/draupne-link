@@ -70,7 +70,7 @@ class FleetCardsTest {
                 new FleetCards.Card("MobileBravo", true, MapView.Kind.ASLEEP, "ASLEEP", Double.NaN, -1, 41, true, FleetCards.LISTENING,
                         SleepCheck.ALWAYS, 45_000, 1, 0, 4, 0, 0, 280, 47, null, null),
                 new FleetCards.Card("MobileCharlie", false, MapView.Kind.UNKNOWN, "UNKNOWN", Double.NaN, -1, -1, false, -1, 0, -1,
-                        -1, -1, -1, 0, 0, FleetCards.NO_TEMP, FleetCards.NO_TEMP, null, "Needs phone app pc.40"));
+                        -1, -1, -1, 0, 0, FleetCards.NO_TEMP, FleetCards.NO_TEMP, null, "Needs drone app pc.40"));
     }
 
     /** Ten phones, every kind of row: queued, virtual, lost, unknown, missing data. */

@@ -855,7 +855,7 @@ final class PowerController {
 
     static final String STOP = "STOP";
     /** I-010: STOP's tooltip - what a press does. */
-    static final String STOP_TIP = "Stops trying to reach the phone";
+    static final String STOP_TIP = "Stops trying to reach the device";
 
     /** The mode the chosen phone is in now, or -1 when unknown. */
     static int shownPowerMode(ControlLink link, Asleep chosenAsleep, boolean asleep, boolean overwatching) {

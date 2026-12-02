@@ -181,8 +181,8 @@ class RcSessionTest {
         assertTrue(s.isRcEnabled(), "arm switch off: the sticks go on (they can't arm)");
         s.onInput(arm);
         assertFalse(s.isRcEnabled(), "the arm switch flipped while the phone installs: stopped");
-        assertTrue(events.get(events.size() - 1).contains("installs an update"));
-        assertEquals("PHONE UPDATING", s.waitingFor());
+        assertTrue(events.get(events.size() - 1).contains("app updating"));
+        assertEquals("DRONE APP UPDATING", s.waitingFor());
         s.onInput(idle);
         assertTrue(s.isRcEnabled(), "arm off again: sticks again (still no arming)");
         s.onInput(arm);

@@ -204,6 +204,13 @@ public class VideoPipeline implements ControlLink.VideoListener, AutoCloseable {
     /** The recording side: its own queue and thread (VideoRecording). */
     private final VideoRecording recording = new VideoRecording(() -> currentConfig, this::requestKeyFrame, this::defaultAudioTrack);
 
+    { // round 3: a rover's recording isn't said to carry the drone's sound
+        recording.setGroundVehicle(() -> {
+            ControlLink l = link;
+            return l != null && l.isGroundVehicle();
+        });
+    }
+
     public void setRecordingFileListener(Consumer<Path> listener) {
         recording.setFileListener(listener);
     }

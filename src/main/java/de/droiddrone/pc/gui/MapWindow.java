@@ -498,7 +498,7 @@ final class MapWindow extends JFrame {
             }
         });
         if (main != null) fleetPanel.setLastKnown(main::lastKnownLine); // 1.0.71: the selected phone's last grid, from disk
-        tools.lastKnown.setToolTipText("Every phone's last grid, time and battery");
+        tools.lastKnown.setToolTipText("Every drone's last grid, time and battery");
         tools.lastKnown.addActionListener(e -> {
             if (main == null) return;
             if (lastKnownDialog == null || !lastKnownDialog.isDisplayable()) {
@@ -1886,7 +1886,7 @@ final class MapWindow extends JFrame {
         homeValue.setText(h == null ? "NOT ARMED YET" : MapView.distanceText(Mercator.distanceM(h.lat(), h.lon(), last.lat(), last.lon()))
                 + "   BRG " + String.format(Locale.ROOT, "%03d°", Mercator.bearingDeg(h.lat(), h.lon(), last.lat(), last.lon())));
         // short: the cell has room for about 22 characters
-        String source = last.phone() ? "PHONE" + (last.accuracyM() > 0 ? " ±" + last.accuracyM() + " M" : " GPS") : "DRONE GPS";
+        String source = last.phone() ? "DEVICE" + (last.accuracyM() > 0 ? " ±" + last.accuracyM() + " M" : " GPS") : "DRONE GPS";
         if (last.phone() != preferPhone) source += "  (FALLBACK)";
         sourceValue.setText(source);
     }

@@ -71,7 +71,7 @@ final class ObservePicker {
             names.add(e.name());
             panel.add(b);
         }
-        if (phones.isEmpty()) panel.add(new JLabel("No phone seen yet: open DRAUPNE Flight, on Tailscale."));
+        if (phones.isEmpty()) panel.add(new JLabel("No drone seen yet: open DRAUPNE Flight, on Tailscale."));
         limit.run();
         int answer = Dialogs.confirm(owner, panel, "Observation - choose the drones", JOptionPane.OK_CANCEL_OPTION,
                 JOptionPane.PLAIN_MESSAGE);

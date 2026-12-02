@@ -168,9 +168,9 @@ final class RcCheckDialog extends JDialog {
      */
     record Words(String heading, String received, String reorder) {
         static final Words BETAFLIGHT = new Words("WHAT BETAFLIGHT SEES", "Sticks reach Betaflight",
-                "The phone reorders them to Betaflight's channel map.");
+                "The drone app reorders them to Betaflight's channel map.");
         static final Words ARDUPILOT = new Words("WHAT ARDUPILOT SEES", "Sticks reach ArduPilot",
-                "The phone puts the sticks where ArduPilot's RCMAP says.");
+                "The drone app puts the sticks where ArduPilot's RCMAP says.");
 
         static Words of(boolean ardu) {
             return ardu ? ARDUPILOT : BETAFLIGHT;
@@ -220,7 +220,7 @@ final class RcCheckDialog extends JDialog {
         if (variant != null) showWordsFor(variant);
         if (s == null || de.droiddrone.pc.MonoClock.ms() - s.receivedAt() > STALE_MS) {
             String why = link.getState() != ControlLink.State.READY ? "Waiting for the link..."
-                    : link.getFcInfo() == null ? "Phone not talking to the FC yet."
+                    : link.getFcInfo() == null ? "Drone app not talking to the FC yet."
                     : "Waiting for FC status...";
             for (CheckRow r : new CheckRow[]{received, throttle, arm, modes}) r.set(State.PENDING, why);
             blockers.setHtml("");
@@ -329,7 +329,7 @@ final class RcCheckDialog extends JDialog {
         short[] ch = sent.channels();
         int thr = ch == null || ch.length <= PcConfig.THROTTLE_INDEX ? -1 : ch[PcConfig.THROTTLE_INDEX];
         Line throttle = !sticks ? new Line(State.PENDING, "Needs RC first.")
-                : thr >= 0 && thr <= RcSession.THROTTLE_SAFE_MAX ? new Line(State.OK, "Down. The phone puts it where ArduPilot's RCMAP says.")
+                : thr >= 0 && thr <= RcSession.THROTTLE_SAFE_MAX ? new Line(State.OK, "Down. The drone app puts it where ArduPilot's RCMAP says.")
                 : thr >= 0 ? new Line(State.INFO, "Up. It arms only with the throttle down.")
                 : new Line(State.INFO, "Throttle fully down to check.");
 

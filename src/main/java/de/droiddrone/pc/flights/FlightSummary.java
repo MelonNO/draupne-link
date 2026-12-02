@@ -32,7 +32,7 @@ public final class FlightSummary {
         /** The drone's GPS altitude as the receiver gave it, above sea level. From the track. */
         GPS("MAX GPS ALT", "GPS altitude"),
         /** The phone's GPS altitude. From the track, when the phone's GPS made it. */
-        PHONE_GPS("MAX PHONE GPS ALT", "the phone's GPS altitude");
+        PHONE_GPS("MAX DEVICE GPS ALT", "the device's GPS altitude");
 
         /** The figure's heading. */
         public final String label;

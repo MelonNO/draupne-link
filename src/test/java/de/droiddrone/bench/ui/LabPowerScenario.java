@@ -296,7 +296,7 @@ class LabPowerScenario {
                 }
                 rig.waitForLog("DEEP SLEEP asked", 10_000);
                 ui.waitForControl("PILOT UAV", 120_000); // the sleep ends the link by itself
-                rig.check(rig.logged("Phone in deep sleep."), "the log says " + a + "'s phone is in deep sleep: "
+                rig.check(rig.logged("Drone in deep sleep."), "the log says " + a + "'s phone is in deep sleep: "
                         + LabSceneKit.linesSince(rig, 0, "deep sleep"));
                 rig.check(mapSays(map, a, "DEEP SLEEP", 60_000), a + " asleep on the map: " + mapLine(map, a));
                 rig.film.remark("The map: " + a + " - " + mapLine(map, a) + "; " + b + " - " + mapLine(map, b));
@@ -345,7 +345,7 @@ class LabPowerScenario {
                 ui.until("LINK READY: " + a + " woken at its check-in", 150_000, pilot::linkUp);
                 ui.waitForControl("STANDBY MODE", 10_000);
                 rig.film.remark(String.format(Locale.ROOT, "%s awake and linked %.0f s after PILOT UAV.", a, (System.currentTimeMillis() - pressedAt) / 1000.0));
-                rig.check(rig.loggedWithin("Phone awake.", 5000), "the log says the phone is awake"); // 2026-11-26: just said
+                rig.check(rig.loggedWithin("Drone awake.", 5000), "the log says the phone is awake"); // 2026-11-26: just said
                 rig.check(System.currentTimeMillis() - pressedAt < 100_000, "woken within its minute's check-in and the link's start");
                 rig.waitForLog(b + " took STANDBY", 150_000);
                 rig.check(mapSays(map, b, "STANDBY", 60_000), b + " in STANDBY on the map: " + mapLine(map, b));

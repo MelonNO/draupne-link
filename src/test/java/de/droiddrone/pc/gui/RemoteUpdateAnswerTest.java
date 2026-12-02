@@ -28,14 +28,14 @@ class RemoteUpdateAnswerTest {
      */
     @Test
     void noAnswerFromAPhoneAppThatTakesTheUpdateIsALostLinkNotAnOldApp() {
-        String lost = "No answer from the phone (link lost) - press UPDATE PHONE APP again.";
+        String lost = "No answer from the drone (link lost) - press UPDATE DRONE APP again.";
         assertEquals(lost, MainWindow.noUpdateAnswer("2.3.0-pc.57-beta"));
         assertEquals(lost, MainWindow.noUpdateAnswer(MainWindow.REMOTE_UPDATE_MIN_PHONE), "pc.32 itself takes the update");
         assertEquals(lost, MainWindow.noUpdateAnswer("2.3.0-pc.55"));
         assertEquals(lost, MainWindow.noUpdateAnswer("2.4.0"));
 
         // the version not known, or older: the old words, as before
-        String old = "No answer to the update: phone app older than 2.3.0-pc.32.";
+        String old = "No answer to the update: drone app older than 2.3.0-pc.32.";
         assertEquals(old, MainWindow.noUpdateAnswer(null));
         assertEquals(old, MainWindow.noUpdateAnswer(""));
         assertEquals(old, MainWindow.noUpdateAnswer("unknown"));

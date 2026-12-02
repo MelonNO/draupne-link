@@ -902,7 +902,7 @@ class OverwatchHubTest {
         byte[] blind = OverwatchProtocol.status(TOKEN, OverwatchProtocol.STATE_BLIND, OverwatchProtocol.BLIND_LOST, 80, 300);
         receive(hub, blind);
         receive(hub, blind);
-        assertEquals(List.of("MobileAlpha: overwatch camera stopped (camera taken away). Phone restarts it."), logs);
+        assertEquals(List.of("MobileAlpha: overwatch camera stopped (camera taken away). The drone restarts it."), logs);
         byte[] back = OverwatchProtocol.status(TOKEN, OverwatchProtocol.STATE_WATCHING, 0, 80, 300);
         receive(hub, back);
         receive(hub, back);
