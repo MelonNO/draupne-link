@@ -192,7 +192,10 @@ class RoverPiModesTest {
         RoverDriveWire.State d = pi.driveState(FcLink.now());
         assertFalse(d.has(RoverDriveWire.FLAG_OUTPUTS_OK));
         assertTrue(d.has(RoverDriveWire.FLAG_POSITION_OK));
-        // every output at an end, settled: AUTO goes
+        // every output at an end, settled, and a route this Pi sent and read back (review 3, 1a): AUTO goes
+        for (byte[] part : MissionBlock.packets(11, 0, List.of(MissionItem.at(0, MissionItem.NAV_WAYPOINT, 60.0, 10.0, 0),
+                MissionItem.at(1, MissionItem.NAV_WAYPOINT, 60.0001, 10.0001, 0)))) pc.raw(part);
+        Waits.waitFor(() -> wire.route.size() == 2, 5000, "the route on the Pixhawk");
         rover.servo = new int[]{1500, 1500, 1100, 1100, 1100, 1100, 0, 0};
         long until = FcLink.now() + 20_000;
         while (pi.modeRefused(RoverRules.MODE_AUTO) != null && FcLink.now() < until) drive(1500, 1500, 100);

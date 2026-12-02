@@ -71,6 +71,7 @@ public final class FcLink implements FcPort, AutoCloseable {
             {2, 1000},    // SYSTEM_TIME
             {242, 5000},  // HOME_POSITION
             {285, 100},   // GIMBAL_DEVICE_ATTITUDE_STATUS (the camera part)
+            {42, 1000},   // MISSION_CURRENT (the route's id: the route the Pi read back is still the Pixhawk's)
     };
 
     private final MavSession.Wire wire;

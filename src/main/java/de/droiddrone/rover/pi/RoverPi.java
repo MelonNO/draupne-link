@@ -1098,6 +1098,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                     }
                 }
                 int d = drive.set(item, value, fc.alive() ? fc.mode() : -1, this::slow);
+                if (d == RoverWire.RESULT_DONE && item == de.droiddrone.rover.RoverDriveWire.SET_SPEED_LIMIT_AUTO) routeFasterThanTheLimit();
                 if (d >= 0) return d;
                 long now = FcLink.now();
                 for (PiPart p : parts) {
@@ -1108,6 +1109,18 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 return RoverWire.RESULT_UNKNOWN_ITEM;
             }
         }
+    }
+
+    /**
+     * The self-driving limit lowered below what the running route asks (its own speed items would take the rover back
+     * above it): HOLD at once (review 3, 1b). The limit itself is taken; the route must be sent again to go on.
+     */
+    private void routeFasterThanTheLimit() {
+        if (!fc.armed() || fc.mode() != RoverRules.MODE_AUTO) return;
+        if (missions.routeSpeedMs() <= drive.autoCruiseMs() + 0.005) return;
+        logLine("route is faster than the new limit (" + Math.round(missions.routeSpeedMs() * 36) / 10.0 + " km/h): HOLD - send it again");
+        heldByPilot(FcLink.now());
+        mode(RoverRules.MODE_HOLD, FcLink.CMD_DO_SET_MODE);
     }
 
     /** A 3D GPS fix and a position from it within the last 3 s: the rover may drive itself, and SPEED (ACRO) has its speed. */
@@ -1212,6 +1225,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         if (!positionOk()) return "no GPS position";
         if (!outputsAtEnds(now)) return "a diff or the gear is not at an end, or is moving (" + throttleWhy() + ")";
         if (!speedOnPixhawk()) return "the self-driving speed limit is not on the Pixhawk yet (WP_SPEED, RTL_SPEED)";
+        if (mode == RoverRules.MODE_AUTO && !missions.routeVerified()) {
+            return "send the route again (only a route this Pi sent and read back may start)";
+        }
         double route = missions.routeSpeedMs();
         if (mode == RoverRules.MODE_AUTO && route > drive.autoCruiseMs() + 0.005) {
             return "the route asks " + Math.round(route * 36) / 10.0 + " km/h, above the self-driving speed: send it again";
@@ -1499,6 +1515,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 return;
             }
             if (tunnelHold(f, o, l)) heldByPilot(FcLink.now());
+            int mid = MavTunnel.msgId(f, o, l);
+            if (mid == 44 || mid == 45 || mid == 73) missions.routeTouched(); // a route written past the Pi: never started
             com.MAVLink.MAVLinkPacket capped = tunnelCapped(f, o, l);
             if (capped != null) {
                 log("a speed from the PC capped at the self-driving speed " + Math.round(drive.autoCruiseMs() * 36) / 10.0 + " km/h");

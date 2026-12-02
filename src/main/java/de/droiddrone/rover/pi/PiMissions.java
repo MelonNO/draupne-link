@@ -83,6 +83,15 @@ final class PiMissions {
     /** The highest DO_CHANGE_SPEED of the route on the Pixhawk (or that may be, while an upload runs), m/s; 0 none. */
     private volatile double routeSpeedMs;
     private final java.util.Map<Integer, Double> blockSpeed = new java.util.concurrent.ConcurrentHashMap<>();
+    /**
+     * The route on the Pixhawk is the one THIS Pi run uploaded and read back item by item (MissionUpload DONE: the count
+     * and every item equal to what passed the allow list and the cap) and nothing has written a route since: only then may
+     * it start (review 3, 1a). Any other route - from before this run, another ground station, the tunnel, a failed
+     * upload's tail - never starts: "send the route again".
+     */
+    private volatile boolean routeVerified;
+    /** The Pixhawk's id of the route it took from this Pi (MISSION_ACK opaque_id), and of the route it holds now (MISSION_CURRENT); 0: not said. */
+    private volatile long ackedId, verifiedId, currentId;
     private long saidAt;
 
     PiMissions(FcLink fc, PiTelemetry telemetry, BooleanSupplier locked, DoubleSupplier cruiseMs) {
@@ -92,7 +101,7 @@ final class PiMissions {
         this.cruiseMs = cruiseMs;
         for (int id : new int[]{msg_mission_request_int.MAVLINK_MSG_ID_MISSION_REQUEST_INT, msg_mission_request.MAVLINK_MSG_ID_MISSION_REQUEST,
                 msg_mission_ack.MAVLINK_MSG_ID_MISSION_ACK, msg_mission_count.MAVLINK_MSG_ID_MISSION_COUNT,
-                msg_mission_item_int.MAVLINK_MSG_ID_MISSION_ITEM_INT}) {
+                msg_mission_item_int.MAVLINK_MSG_ID_MISSION_ITEM_INT, com.MAVLink.common.msg_mission_current.MAVLINK_MSG_ID_MISSION_CURRENT}) {
             fc.onMessage(id, this::fromFc);
         }
     }
@@ -124,6 +133,7 @@ final class PiMissions {
                 return;
             }
             if (c.missionType == MissionUpload.TYPE_MISSION) {
+                routeVerified = false; // the Pixhawk's route is being replaced: none may start until this one is read back
                 double max = 0;
                 for (MissionItem m : c.items) if (m.command == DO_CHANGE_SPEED) max = Math.max(max, m.param2);
                 blockSpeed.put(c.blockId, max);
@@ -171,6 +181,20 @@ final class PiMissions {
         if (ms > routeSpeedMs) routeSpeedMs = ms;
     }
 
+    /** A route written through the tunnel (count, item, clear): not one this Pi read back - none may start. */
+    void routeTouched() {
+        routeVerified = false;
+    }
+
+    /**
+     * The route on the Pixhawk may start: this Pi run uploaded and read it back, nothing wrote one since, and the
+     * Pixhawk's own route id (when it says one) is still the one it gave for that upload.
+     */
+    boolean routeVerified() {
+        long v = verifiedId, c = currentId;
+        return routeVerified && (v == 0 || c == 0 || v == c);
+    }
+
     /** Five times a second: the upload's timeouts and its status to the PC. */
     void tick(long now) {
         uploads.tick(now);
@@ -178,7 +202,17 @@ final class PiMissions {
         if (ended != MissionBlockQueue.OWN) {
             int[] st = uploads.status(ended);
             Double sp = blockSpeed.remove(ended);
-            if (st != null && st[0] == MissionUpload.DONE && sp != null) routeSpeedMs = sp; // this route is the Pixhawk's now
+            if (st != null && st[0] == MissionUpload.DONE && sp != null) { // this route is the Pixhawk's now, read back
+                routeSpeedMs = sp;
+                verifiedId = ackedId;
+                routeVerified = true;
+            } else if (st != null && st[0] == MissionUpload.FAILED && sp != null) { // a partial route may be left: cleared
+                routeVerified = false;
+                routeSpeedMs = 0;
+                fc.send(new com.MAVLink.common.msg_mission_clear_all(fc.target(), (short) FcLink.TARGET_COMPONENT, (short) 0,
+                        FcLink.GCS_SYSID, FcLink.GCS_COMPID, true).pack());
+                RoverPi.logLine("route " + ended + " failed: the Pixhawk's route cleared");
+            }
             say(ended);
         }
         int cur = uploads.currentBlock();
@@ -238,8 +272,13 @@ final class PiMissions {
 
     /** The Pixhawk's mission talk, to the upload under way (its reader thread). */
     private void fromFc(MAVLinkPacket p) {
+        if (p.compid != 1) return;
+        if (p.msgid == com.MAVLink.common.msg_mission_current.MAVLINK_MSG_ID_MISSION_CURRENT) {
+            currentId = new com.MAVLink.common.msg_mission_current(p).mission_id;
+            return;
+        }
         MissionUpload u = uploads.current();
-        if (u == null || p.compid != 1) return;
+        if (u == null) return;
         long now = FcLink.now();
         int t = u.missionType();
         switch (p.msgid) {
@@ -253,7 +292,10 @@ final class PiMissions {
             }
             case msg_mission_ack.MAVLINK_MSG_ID_MISSION_ACK -> {
                 msg_mission_ack a = new msg_mission_ack(p);
-                if (a.mission_type == t && a.target_system == FcLink.GCS_SYSID) u.onAck(a.type, now);
+                if (a.mission_type == t && a.target_system == FcLink.GCS_SYSID) {
+                    if (t == MissionUpload.TYPE_MISSION && a.type == MissionUpload.ACK_ACCEPTED) ackedId = a.opaque_id;
+                    u.onAck(a.type, now);
+                }
             }
             case msg_mission_count.MAVLINK_MSG_ID_MISSION_COUNT -> {
                 msg_mission_count c = new msg_mission_count(p);
