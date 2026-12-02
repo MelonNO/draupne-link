@@ -70,6 +70,19 @@ class TourRoverSpotsTest {
             double holdIn = inside(w, h, g -> RoverDriveOsd.paintHold(g, pic, new DriveInput.Hold("ARM", 0.6f)),
                     TourRover.spot(TourRover.Osd.HOLD, pic));
             assertTrue(holdIn > 0.97, "the hold ring and its word inside HOLD at " + w + ": " + holdIn);
+            RoverInstruments.Values v = new RoverInstruments.Values(30, 45, 12, -8);
+            double yawIn = inside(w, h, g -> RoverInstruments.paintYaw(g, RoverInstruments.layout(pic)[0][0],
+                    RoverInstruments.layout(pic)[0][1], RoverInstruments.layout(pic)[0][2], v), TourRover.spot(TourRover.Osd.CAMERA, pic));
+            assertTrue(yawIn > 0.97, "the yaw instrument inside CAMERA at " + w + ": " + yawIn);
+            double tiltIn = inside(w, h, g -> RoverInstruments.paint(g, pic, v, de.droiddrone.pc.rover.cam.RoverCamView.tilt()),
+                    TourRover.spot(TourRover.Osd.TILT, pic).union(TourRover.spot(TourRover.Osd.CAMERA, pic)));
+            assertTrue(tiltIn > 0.97, "all three instruments inside CAMERA and TILT at " + w + ": " + tiltIn);
+            double pitchRollIn = inside(w, h, g -> {
+                double[][] at = RoverInstruments.layout(pic);
+                RoverInstruments.paintPitch(g, at[1][0], at[1][1], at[1][2], 12, de.droiddrone.pc.rover.cam.RoverCamView.tilt());
+                RoverInstruments.paintRoll(g, at[2][0], at[2][1], at[2][2], -8, de.droiddrone.pc.rover.cam.RoverCamView.tilt());
+            }, TourRover.spot(TourRover.Osd.TILT, pic));
+            assertTrue(pitchRollIn > 0.97, "pitch and roll inside TILT at " + w + ": " + pitchRollIn);
             double menuIn = inside(w, h, g -> RoverOsd.paintMenu(g, pic, RoverMenuShots.VIEW), TourRover.spot(TourRover.Osd.MENU, pic));
             assertTrue(menuIn > 0.97, "the pad menu inside MENU at " + w + ": " + menuIn);
             for (TourRover.Osd o : TourRover.Osd.values()) assertTrue(pic.contains(TourRover.spot(o, pic)), o + " on the picture");
@@ -90,6 +103,7 @@ class TourRoverSpotsTest {
         if (step == TourRover.S_ARM) RoverDriveOsd.paintHold(g, pic, new DriveInput.Hold("ARM", 0.6f));
         if (step == TourRover.S_STOP) RoverDriveOsd.paintHold(g, pic, new DriveInput.Hold("DISARM", 0.4f));
         if (step == TourRover.S_MENU) RoverOsd.paintMenu(g, pic, RoverMenuShots.VIEW);
+        RoverInstruments.paint(g, pic, new RoverInstruments.Values(30, 45, 12, -8), de.droiddrone.pc.rover.cam.RoverCamView.tilt());
         g.dispose();
         return img;
     }
