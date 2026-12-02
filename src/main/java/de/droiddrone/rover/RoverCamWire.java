@@ -22,13 +22,15 @@ public final class RoverCamWire {
     // ------------------------------------------------------------------ ROVER_SET items (96-111)
     /**
      * Round 6: no longer taken by the Pi (answered as an unknown item): there is no photo on the camera's card.
-     * @deprecated named only while builder G's pad table on rover-int still calls RoverCamControl.photo(); goes then
+     * @deprecated named only by builder G's PadCameraButtonsTest (which checks the pad sends none) and L's tests of the
+     * Pi's "unknown"
      */
     @Deprecated
     public static final int SET_PHOTO = 96;
     /**
      * Round 6: no longer taken by the Pi (answered as an unknown item): there is no recording on the camera's card.
-     * @deprecated named only while builder G's pad table on rover-int still calls RoverCamControl.toggleRecord(); goes then
+     * @deprecated named only by builder G's PadCameraButtonsTest (which checks the pad sends none) and L's tests of the
+     * Pi's "unknown"
      */
     @Deprecated
     public static final int SET_RECORD = 97;

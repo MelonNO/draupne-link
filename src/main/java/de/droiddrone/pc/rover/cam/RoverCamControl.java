@@ -97,25 +97,7 @@ public final class RoverCamControl {
         return sets.pending(item);
     }
 
-    // ---- round 6: gone from the rover; kept only while other builders' lines on rover-int still call them
-
-    /**
-     * @deprecated round 6: no photo on the camera's card (the Pi answers "unknown"); builder G's pad table on rover-g
-     * no longer calls it - deleted once that is on rover-int
-     */
-    @Deprecated
-    public void photo() {
-        sets.request(RoverCamWire.SET_PHOTO, 1, clock.getAsLong());
-    }
-
-    /**
-     * @deprecated round 6: no recording on the camera's card (the Pi answers "unknown"); builder G's pad table on
-     * rover-g no longer calls it - deleted once that is on rover-int
-     */
-    @Deprecated
-    public void toggleRecord(RoverCamWire.State cam) {
-        sets.request(RoverCamWire.SET_RECORD, 1, clock.getAsLong());
-    }
+    // ---- round 6: gone from the rover; kept only while another builder's line on rover-int still calls it
 
     /**
      * @deprecated round 6: the app's own "Record video" covers a rover (the Pi answers "unknown"); deleted once builder
