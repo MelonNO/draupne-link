@@ -1467,7 +1467,10 @@ public class MainWindow extends JFrame {
     }
 
     private MainWindow(PcConfig config, Path configFile, JoystickService service) {
-        super("DRAUPNE Link " + AppInfo.version() + titleMark(System.getProperty(TITLE_MARK_KEY)));
+        super("DRAUPNE Link " + AppInfo.version());
+        // a test build's mark after the title (the installer's test script looks for the line above as it stands)
+        String mark = titleMark(System.getProperty(TITLE_MARK_KEY));
+        if (!mark.isEmpty()) setTitle(getTitle() + mark);
         setIconImages(AppIcon.images());
         this.config = config;
         cameraTurn = new CameraTurn(config, this::save);
