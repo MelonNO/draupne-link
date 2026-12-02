@@ -331,6 +331,8 @@ public final class RoverSticks {
     private volatile java.util.function.IntSupplier handLimitX10 = () -> 0;
     private volatile java.util.function.DoubleSupplier groundSpeedMs = () -> Double.NaN, acroTopMs = () -> Double.NaN;
     private volatile java.util.function.BooleanSupplier gpsOk = () -> false;
+    /** The speed along the nose (+ forwards, - backwards), NaN: the direction not known - no governor. */
+    private volatile java.util.function.DoubleSupplier forwardMs = () -> Double.NaN;
 
     /**
      * The hand limit's inputs (RoverPi): in SPEED (ACRO) the stick asks a share of ArduRover's top speed, so the stick's
@@ -343,6 +345,14 @@ public final class RoverSticks {
         this.groundSpeedMs = groundSpeedMs == null ? () -> Double.NaN : groundSpeedMs;
         this.gpsOk = gpsOk == null ? () -> false : gpsOk;
         this.acroTopMs = acroTopSpeedMs == null ? () -> Double.NaN : acroTopSpeedMs;
+    }
+
+    /** As above, with the speed along the nose (+ forwards, - backwards; NaN unknown): the governor judges FORWARD speed only. */
+    public void speedLimit(java.util.function.IntSupplier handLimitX10, java.util.function.DoubleSupplier groundSpeedMs,
+                           java.util.function.BooleanSupplier gpsOk, java.util.function.DoubleSupplier acroTopSpeedMs,
+                           java.util.function.DoubleSupplier forwardSpeedMs) {
+        speedLimit(handLimitX10, groundSpeedMs, gpsOk, acroTopSpeedMs);
+        this.forwardMs = forwardSpeedMs == null ? () -> Double.NaN : forwardSpeedMs;
     }
 
     /** SPEED: the stick's share (percent) that asks the hand limit at full travel; 100 with no limit; 0 while the top speed is unknown. */
@@ -366,6 +376,8 @@ public final class RoverSticks {
     static final double GOV_LEAD_S = 0.7;
     /** At most this much gain off a second: smooth (full to none in 0.4 s at the fastest). */
     static final double GOV_MAX_DOWN = 2.5;
+    /** The gain back to 1 at this rate (a second) when the direction or the GPS goes away. */
+    static final double GOV_RECOVER = 1.0;
     private double govGain = 1;
     private long govAt;
     private boolean governing;
@@ -377,14 +389,39 @@ public final class RoverSticks {
         double dt = govAt == 0 ? 0 : Math.min(0.2, (now - govAt) / 1000.0);
         govAt = now;
         int hand = handLimitX10.getAsInt();
-        double v = groundSpeedMs.getAsDouble();
-        if (!manual || hand <= 0 || Double.isNaN(v) || !gpsOk.getAsBoolean()) {
+        double fwd = forwardMs.getAsDouble();
+        if (!manual || hand <= 0) {
             govGain = 1;
             governing = false;
             govLastV = Double.NaN;
             govRise = 0;
             return throttle;
         }
+        // the stick at or behind neutral: the gain back to 1 (review 3, 5)
+        if (throttle <= RoverRules.NEUTRAL_US) {
+            govGain = 1;
+            governing = false;
+            govRise = 0;
+            govLastV = Double.NaN;
+            return throttle;
+        }
+        // the direction or the GPS not known (stale, dropped): back to 1 over about a second, never in one frame
+        if (Double.isNaN(fwd) || !gpsOk.getAsBoolean()) {
+            govGain = Math.min(1, govGain + dt * GOV_RECOVER);
+            governing = govGain < 0.999;
+            govLastV = Double.NaN;
+            govRise = 0;
+            return RoverRules.NEUTRAL_US + (int) Math.round((throttle - RoverRules.NEUTRAL_US) * govGain);
+        }
+        // rolling backwards: forward throttle opposes the travel (a brake) - never reduced
+        if (fwd < 0) {
+            govGain = 1;
+            governing = false;
+            govLastV = Double.NaN;
+            govRise = 0;
+            return throttle;
+        }
+        double v = fwd;
         double lim = hand / 36.0;
         if (Double.isNaN(govLastV) || v != govLastV) { // a new sample: its rise
             if (!Double.isNaN(govLastV) && now > govLastVAt) {
@@ -401,7 +438,6 @@ public final class RoverSticks {
         if (ahead > lim) govGain = Math.max(0, govGain - dt * Math.min(GOV_MAX_DOWN, GOV_DOWN * Math.max(0.25, ahead - lim)));
         else if (v < lim - GOV_BAND) govGain = Math.min(1, govGain + dt * GOV_UP);
         governing = govGain < 0.999;
-        if (throttle <= RoverRules.NEUTRAL_US) return throttle; // reverse and neutral: the pilot's
         return RoverRules.NEUTRAL_US + (int) Math.round((throttle - RoverRules.NEUTRAL_US) * govGain);
     }
 

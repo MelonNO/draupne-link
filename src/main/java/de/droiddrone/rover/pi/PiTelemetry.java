@@ -51,6 +51,21 @@ public final class PiTelemetry {
     private long armedSinceMs;
     private long versionAt;
     private volatile double lat = Double.NaN, lon = Double.NaN, headingDeg = Double.NaN;
+    /** The velocity north and east (GLOBAL_POSITION_INT vx, vy), m/s, and when. */
+    private volatile double velN = Double.NaN, velE = Double.NaN;
+    private volatile long velAt;
+
+    /**
+     * The speed along the rover's nose, m/s: + forwards, - backwards (the velocity against the heading), NaN when the
+     * velocity or the heading is not known within 1 s. The hand-limit governor judges forward speed only.
+     */
+    public double forwardSpeedMs() {
+        long at = velAt;
+        double h = headingDeg;
+        if (at == 0 || FcLink.now() - at > 1000 || Double.isNaN(h) || Double.isNaN(velN)) return Double.NaN;
+        double r = Math.toRadians(h);
+        return velN * Math.cos(r) + velE * Math.sin(r);
+    }
     private volatile long positionAt;
     private volatile boolean fix3d;
 
@@ -176,6 +191,9 @@ public final class PiTelemetry {
             }
             case msg_global_position_int.MAVLINK_MSG_ID_GLOBAL_POSITION_INT -> {
                 msg_global_position_int m = new msg_global_position_int(p);
+                velN = m.vx / 100.0;
+                velE = m.vy / 100.0;
+                velAt = now;
                 double la = m.lat / 1e7, lo = m.lon / 1e7;
                 boolean placed = fix3d && (m.lat != 0 || m.lon != 0);
                 if (placed) {

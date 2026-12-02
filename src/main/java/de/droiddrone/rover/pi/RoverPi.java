@@ -256,7 +256,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         fc.rawFrames(this::tunnelToPc);
         fc.onMessage(msg_command_ack.MAVLINK_MSG_ID_COMMAND_ACK, this::commandAck);
         sticks.limitPct(readLimit(o.stateDir));
-        sticks.speedLimit(drive::handLimitX10, fc::groundSpeedMs, this::positionOk, this::acroTopSpeedMs);
+        sticks.speedLimit(drive::handLimitX10, fc::groundSpeedMs, this::positionOk, this::acroTopSpeedMs, telemetry::forwardSpeedMs);
         for (String p : List.of(SPEED_MAX, CRUISE_SPEED, CRUISE_THROTTLE)) fc.requestParam(p);
 
         // the switched outputs (agent F): their channels in every frame, the interlock as the throttle gate

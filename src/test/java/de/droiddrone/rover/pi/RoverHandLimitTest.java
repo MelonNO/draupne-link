@@ -38,7 +38,7 @@ class RoverHandLimitTest {
         lock.set(false);
         fc = new FcLink(rover, lock).start();
         sticks = new RoverSticks(fc, new RoverLinkLoss(), 4);
-        sticks.speedLimit(() -> hand, () -> speed, () -> gps, () -> top);
+        sticks.speedLimit(() -> hand, () -> speed, () -> gps, () -> top, () -> speed); // forwards at the speed
         Waits.waitFor(() -> fc.alive() && sticks.mapKnown(), 5000, "the map");
         rover.heartbeat();
         Waits.waitFor(() -> fc.armed() && fc.mode() == RoverRules.MODE_MANUAL, 3000, "armed in MANUAL");
