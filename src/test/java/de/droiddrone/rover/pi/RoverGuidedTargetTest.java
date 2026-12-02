@@ -52,7 +52,6 @@ class RoverGuidedTargetTest {
 
     @Test
     void onlyAPosition() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         FakeArduRover rover = new FakeArduRover();
         rover.mode = RoverRules.MODE_HOLD;
         rover.armed = true;

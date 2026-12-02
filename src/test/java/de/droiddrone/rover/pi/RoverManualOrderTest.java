@@ -31,9 +31,7 @@ class RoverManualOrderTest {
         rover.heartbeatMs = 100_000; // heartbeats only when the test sends them (after the first)
         rover.mode = RoverRules.MODE_HOLD;
         rover.armed = true;
-        RoverLock lock = new RoverLock(state);
-        lock.set(false);
-        fc = new FcLink(rover, lock).start();
+        fc = new FcLink(rover).start();
         sticks = new RoverSticks(fc, new RoverLinkLoss(), 4);
         Waits.waitFor(() -> fc.alive() && sticks.mapKnown(), 5000, "the map");
         modeIs(RoverRules.MODE_HOLD);

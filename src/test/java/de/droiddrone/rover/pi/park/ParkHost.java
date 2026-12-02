@@ -31,7 +31,7 @@ public final class ParkHost implements PiPart.Host {
     }
 
     @Override public FcPort fc() { return fc; }
-    @Override public boolean locked() { return locked; }
+    public boolean locked() { return locked; } // round 6: Host.locked() is gone
     @Override public boolean pilotFresh() { return pilotFresh; }
 
     @Override

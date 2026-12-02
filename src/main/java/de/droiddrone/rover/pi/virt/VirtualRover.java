@@ -1,7 +1,6 @@
 package de.droiddrone.rover.pi.virt;
 
 import de.droiddrone.rover.RoverWire;
-import de.droiddrone.rover.pi.RoverLock;
 import de.droiddrone.rover.pi.RoverPi;
 import de.droiddrone.rover.pi.outputs.OutputsConfig;
 
@@ -25,9 +24,8 @@ import java.util.function.Consumer;
  *     ...
  * }
  * </pre>
- * Round 6 (the pilot: the lock is removed completely): it starts without a lock ({@link Options#unlocked}, on by default,
- * keeps an older Pi program unlocked; the Pi ignores the file once builder H's change is in), disarmed in HOLD
- * (the Pixhawk's own radio failsafe at boot), on its own state folder (a temporary one, deleted at close, unless given).
+ * It starts disarmed, in the Pixhawk's INITIAL_MODE (MANUAL: no lock since round 6, the Pi's neutral frames come
+ * before its boot radio failsafe; HOLD if that failsafe came first), on its own state folder (a temporary one, deleted at close, unless given).
  *
  * <p>Safety: it binds a loopback address only (127.x.x.x; anything else is refused here), so it can never reach or be
  * reached by a real device, and every PC lists it as VIRTUAL (VirtualFleet.isVirtual). Plain Java, no AWT.
@@ -42,10 +40,11 @@ public final class VirtualRover implements AutoCloseable {
         /** The PCs' link key (required). */
         public String key;
         public String name = "RoverZulu";
-        /** Its state folder (lock, name, throttle limit); null: a temporary one, deleted at close. */
+        /** Its state folder (name, throttle limit); null: a temporary one, deleted at close. */
         public Path stateDir;
-        /** Round 6: no lock - on by default (an older Pi program's lock file says unlocked; ignored by the new one). */
-        public boolean unlocked = true;
+        /** Ignored since round 6 (the rover lock is gone); kept until the tests that set it drop it. */
+        @Deprecated
+        public boolean unlocked;
         /** The throttle limit at the start, %; 0: the Pi's own default (40). */
         public int throttleLimitPct;
         /** A made-up camera picture (H.264 through the Pi's real video sender); off: no video part, as a Pi without a camera. */
@@ -75,7 +74,7 @@ public final class VirtualRover implements AutoCloseable {
         this.tempState = tempState;
     }
 
-    /** One on 127.0.0.1 with this link key and name: no lock, no camera. */
+    /** One on 127.0.0.1 with this link key and name, no camera. */
     public static VirtualRover onLoopback(String key, String name) throws IOException {
         Options o = new Options();
         o.key = key;
@@ -101,7 +100,6 @@ public final class VirtualRover implements AutoCloseable {
             deleteTree(temp);
             throw new IllegalArgumentException("a virtual rover's state folder holds a router login: refused (it would reach a real router)");
         }
-        if (o.unlocked) Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         if (o.throttleLimitPct > 0) Files.writeString(state.resolve("rover-throttle-limit"), String.valueOf(o.throttleLimitPct));
         VirtualArduRover fc = new VirtualArduRover(o.fc);
         RoverPi pi = null;

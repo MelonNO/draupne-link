@@ -35,7 +35,6 @@ class RoverReturnToDriverTest {
     private Thread radio;
 
     private void up(boolean unlocked, boolean hello) throws Exception {
-        if (unlocked) Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         Files.writeString(state.resolve(RoverPi.LIMIT_FILE), "100");
         rover = new FakeArduRover();
         rover.groundspeed = 0;
@@ -189,16 +188,6 @@ class RoverReturnToDriverTest {
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 2000, "cancelled");
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_MANUAL, 3000, "the driver's again");
         assertTrue(FcLink.now() - t0 >= 1000, "not within 1 s of the cancel: " + (FcLink.now() - t0));
-        // locked (disarmed first, as the lock asks): never
-        rover.armed = false;
-        rover.mode = RoverRules.MODE_HOLD;
-        rover.heartbeat();
-        Waits.waitFor(() -> pi.fcLink().disarmedKnown(), 2000, "disarmed");
-        assertTrue(pi.lock().set(true));
-        armedInHold();
-        long asks = asks(RoverRules.MODE_MANUAL);
-        Thread.sleep(2000);
-        assertEquals(asks, asks(RoverRules.MODE_MANUAL), "locked: nothing");
     }
 
     @Test

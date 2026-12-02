@@ -47,7 +47,6 @@ class RouteLongCappedOnVirtualArduRoverTest {
         VirtualRover.Options o = new VirtualRover.Options();
         o.key = config.getKey();
         o.name = "RoverYankee";
-        o.unlocked = true;
         rover = VirtualRover.start(o);
         pc = new ControlLink(config, rover.address(), rover.port(), 0);
         pc.start();

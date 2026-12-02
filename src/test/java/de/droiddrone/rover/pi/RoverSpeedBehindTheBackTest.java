@@ -27,7 +27,6 @@ class RoverSpeedBehindTheBackTest {
 
     @Test
     void changedSilentlyWrittenBack() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         FakeArduRover rover = new FakeArduRover();
         wire = new MissionFakeWire(rover);
         RoverPi.Options o = new RoverPi.Options();

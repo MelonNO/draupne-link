@@ -57,7 +57,6 @@ class RoverArmFirstTest {
 
     @Test
     void nothingSelfDrivingWhileDisarmed() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         rover = new FakeArduRover();
         rover.mode = RoverRules.MODE_HOLD;
         wire = new MissionFakeWire(rover);

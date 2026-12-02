@@ -121,9 +121,10 @@ class PadLadderOnVirtualRoverTest {
         loop.setDaemon(true);
         loop.start();
         Waits.waitFor(() -> rover.pi().state().aux[0] >= 0 && drive.freshState() != null, 8000, "the rover's state at the PC");
-        // round 6 (the pilot: the lock removed completely; the Pi's side is builder H's): a rover that still says LOCKED
-        // is an older Pi - this ladder has no UNLOCK any more
-        org.junit.jupiter.api.Assumptions.assumeFalse(rover.state().has(RoverWire.FLAG_LOCKED), "the Pi still locks (before builder H's round 6)");
+        // round 6 (the pilot: the lock removed completely): never LOCKED, and this ladder has no UNLOCK any more
+        assertFalse(rover.state().has(RoverWire.FLAG_LOCKED), "never LOCKED");
+        // the Pi arms only in MANUAL or HOLD: past the Pixhawk's INITIALISING (~1.1 s after boot)
+        until(() -> s().mode() == RoverRules.MODE_MANUAL || s().mode() == RoverRules.MODE_HOLD, "booted: MANUAL or HOLD");
         hold(PadState.MENU, 1300);
         until(() -> s().armed() && s().mode() == RoverRules.MODE_MANUAL, "Menu held: ARM, then MANUAL by itself");
         hold(PadState.VIEW, 100);

@@ -220,7 +220,6 @@ class RoverDriveSitlTest {
     }
 
     void armAndGps(RoverSitl sitl, Pc pc) throws Exception {
-        pc.set(RoverWire.SET_LOCK, 0, () -> !pc.pi.lock().locked());
         pc.set(RoverWire.SET_THROTTLE_LIMIT, 100, () -> pc.pi.sticks().limitPct() == 100);
         sitl.awaitReady(90_000);
         until(() -> texts.stream().anyMatch(t -> t.contains("is using GPS")), 90_000, "the EKF using the GPS");
@@ -393,8 +392,7 @@ class RoverDriveSitlTest {
 
     private void ownDriveBack(PcConfig config, RoverSitl sitl, de.droiddrone.rover.pi.RoverPi pi, boolean smartOff) throws Exception {
         try (Pc pc = new Pc(config, pi)) {
-            pc.set(RoverWire.SET_LOCK, 0, () -> !pc.pi.lock().locked());
-            pc.set(RoverWire.SET_THROTTLE_LIMIT, 100, () -> pc.pi.sticks().limitPct() == 100);
+                pc.set(RoverWire.SET_THROTTLE_LIMIT, 100, () -> pc.pi.sticks().limitPct() == 100);
             pc.set(RoverDriveWire.SET_LINKLOSS_WAIT, 5, () -> pi.drive().waitS() == 5);
             sitl.awaitReady(90_000);
             until(() -> texts.stream().anyMatch(t -> t.contains("is using GPS")), 90_000, "the EKF using the GPS");

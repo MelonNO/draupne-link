@@ -1,7 +1,6 @@
 package de.droiddrone.rover.pi.review3;
 
 import de.droiddrone.rover.RoverRules;
-import de.droiddrone.rover.pi.RoverLock;
 import de.droiddrone.rover.pi.RoverPi;
 import de.droiddrone.testing.Waits;
 
@@ -27,7 +26,6 @@ final class PiRig implements AutoCloseable {
 
     /** @param waitS the link-loss wait kept in the state folder (RoverDriveWire.SET_LINKLOSS_WAIT), or -1: none kept (off) */
     PiRig up(Path state, int waitS) throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         if (waitS >= 0) Files.writeString(state.resolve("rover-linkloss-wait"), String.valueOf(waitS)); // RoverDrive.WAIT_FILE
         RoverPi.Options o = new RoverPi.Options();
         o.bind = InetAddress.getLoopbackAddress();

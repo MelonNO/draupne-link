@@ -33,7 +33,6 @@ class RoverDriveWaitParamTest {
 
     @Test
     void theWaitWrittenAsTheScriptsParameter() throws Exception {
-        Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         FakeArduRover rover = new FakeArduRover();
         rover.params.put("DRV_WAIT", 7f); // a value left from before: driving back is off on this Pi
         wire = new MissionFakeWire(rover);
@@ -56,12 +55,5 @@ class RoverDriveWaitParamTest {
         }
         pc.set(1, RoverDriveWire.SET_LINKLOSS_WAIT, 30);
         Waits.waitFor(() -> rover.params.get("DRV_WAIT") == 30f, 5000, "on: DRV_WAIT 30");
-        // locked: not written
-        pi.lock().set(true);
-        int sets = wire.paramSets.size();
-        pc.set(2, RoverDriveWire.SET_LINKLOSS_WAIT, RoverDriveWire.WAIT_NEVER);
-        Thread.sleep(3000);
-        assertEquals(sets, wire.paramSets.size(), "locked: nothing written");
-        assertEquals(30f, rover.params.get("DRV_WAIT"));
     }
 }

@@ -36,7 +36,6 @@ class RoverSelfDrivingSpeedTest {
     private RawPc pc;
 
     private void up(boolean unlocked) throws Exception {
-        if (unlocked) Files.writeString(state.resolve(RoverLock.FILE), "unlocked");
         RoverPi.Options o = new RoverPi.Options();
         o.bind = LOOP;
         o.allowAnyNetwork = true;
@@ -104,18 +103,6 @@ class RoverSelfDrivingSpeedTest {
         msg_command_long c = rover.commands(178).get(rover.commands(178).size() - 1);
         assertEquals(4 / 3.6 * RoverDrive.CRUISE_SHARE, c.param2, 1e-3);
         assertEquals(-1f, c.param3, "throttle unchanged");
-    }
-
-    @Test
-    void lockedNothingWrittenAndNoSelfDriving() throws Exception {
-        rover = new FakeArduRover();
-        up(false);
-        wire.gps = true;
-        Waits.waitFor(() -> pi.positionOk(), 3000, "a position");
-        Thread.sleep(3000);
-        assertTrue(wire.paramSets.isEmpty(), "locked: no PARAM_SET");
-        assertEquals(2.0f, rover.params.get("WP_SPEED"));
-        assertFalse(pi.speedOnPixhawk());
     }
 
     @Test

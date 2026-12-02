@@ -8,8 +8,8 @@ import java.util.function.Consumer;
  * The rover's flight controller (a Pixhawk running ArduRover) as the Pi's other parts see it: the camera / gimbal part
  * and the switched outputs' part use this, never the wire itself.
  * <p>
- * Everything written to the Pixhawk goes through {@link #send}: the Pi's LOCK is checked there, once, for every
- * message ({@link LockRule}). A message refused by the lock is not written and is counted; {@link #send} says false.
+ * Everything written to the Pixhawk goes through {@link #send}: the choke point's rule is checked there, once, for
+ * every message ({@link FcOutRule}). A refused message is not written and is counted; {@link #send} says false.
  * <p>
  * Listeners are called on the Pi's single reader thread: they must return quickly (copy what they need, act
  * elsewhere). A listener that throws is skipped for that message only.
@@ -20,7 +20,8 @@ public interface FcPort {
             RESULT_FAILED = 4, RESULT_IN_PROGRESS = 5;
     /** {@link #command}: no COMMAND_ACK within the time given. */
     int RESULT_TIMEOUT = -1;
-    /** {@link #command}: not sent, the Pi's lock is on. */
+    /** Never returned since round 6 (the rover lock is gone); kept for the parts' code until they drop it. */
+    @Deprecated
     int RESULT_LOCKED = -2;
     /** {@link #command}: not sent, no Pixhawk heard (no heartbeat within {@link FcLink#FRESH_MS}). */
     int RESULT_NO_FC = -3;
@@ -62,7 +63,7 @@ public interface FcPort {
     /**
      * COMMAND_LONG to the Pixhawk, waiting for its COMMAND_ACK. Blocks the calling thread (never call it from a
      * listener); for a command whose answer nobody waits for, use {@link #commandNoWait}.
-     * @return a MAV_RESULT, or {@link #RESULT_TIMEOUT}, {@link #RESULT_LOCKED}, {@link #RESULT_NO_FC}
+     * @return a MAV_RESULT, or {@link #RESULT_TIMEOUT}, {@link #RESULT_NO_FC}
      */
     int command(int command, float p1, float p2, float p3, float p4, float p5, float p6, float p7, long timeoutMs)
             throws InterruptedException;

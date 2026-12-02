@@ -227,20 +227,19 @@ class RoverPiSitlTest {
                 until(() -> pi.sticks().mapKnown(), 10_000, "RCMAP and RCn_REVERSED read from ArduRover");
                 say("map read: RCMAP_ROLL " + pi.fcLink().param("RCMAP_ROLL") + ", RCMAP_THROTTLE " + pi.fcLink().param("RCMAP_THROTTLE"));
 
-                // a. locked (no lock file): nothing reaches the simulator; the PC's frames come and go nowhere
+                // a. no lock (round 6): disarmed, the PC's off-centre sticks reach the simulator only as neutral
                 radio = frame(1700, 1650, 1000);
                 Thread t = radio(pc);
                 until(() -> rc2Seen.size() > 5, 5000, "RC_CHANNELS from the simulator");
-                Thread.sleep(2000);
-                assertTrue(pi.lock().locked());
-                assertTrue(pi.state().has(RoverWire.FLAG_LOCKED));
-                assertEquals(0, pi.sticks().overridesSent(), "no override sent while locked");
-                assertTrue(rc1 == 0 && rc2 == 0, "the simulator saw no override: rc1 " + rc1 + " rc2 " + rc2);
-                assertEquals(RoverRules.MODE_HOLD, mode, "HOLD from its own RC failsafe at boot");
-                set(pc, pi, RoverWire.SET_LOCK, 0, () -> !pi.lock().locked());
+                until(() -> rc1 == 1500 && rc2 == 1500, 3000, "neutral overrides while disarmed");
+                Thread.sleep(1500);
+                assertTrue(rc1 == 1500 && rc2 == 1500, "disarmed: neutral only, rc1 " + rc1 + " rc2 " + rc2);
+                assertFalse(pi.state().has(RoverWire.FLAG_LOCKED), "never LOCKED");
+                // the Pi's neutral frames come before ArduRover's boot RC failsafe: its INITIAL_MODE (MANUAL), not HOLD
+                assertTrue(mode == RoverRules.MODE_MANUAL || mode == RoverRules.MODE_HOLD, "MANUAL (INITIAL_MODE) or HOLD: " + mode);
+                assertFalse(armed);
                 radio = frame(1500, 1500, 1000);
-                until(() -> rc1 == 1500 && rc2 == 1500, 3000, "neutral overrides once unlocked");
-                say("a. locked: 0 overrides; unlocked: neutral at the simulator");
+                say("a. no lock: disarmed in " + RoverRules.modeName(mode) + ", off-centre sticks reach the simulator as neutral");
                 assertTrue(sitl.awaitPreArm(90_000), "pre-arm: " + texts);
 
                 // b. ARM refused off centre, taken centred; armed in HOLD stays in HOLD; MANUAL refused off centre
@@ -273,7 +272,7 @@ class RoverPiSitlTest {
                 long manualMs = timeUntil(armAt, () -> mode == RoverRules.MODE_MANUAL, 3000, "armed in HOLD, centred: MANUAL by the Pi");
                 Thread.sleep(500);
                 assertTrue(Math.abs(out3 - 1500) <= 5, "the wheels still: throttle output " + out3);
-                say("b. armed in HOLD, centred frames: MANUAL by the Pi " + manualMs + " ms after the ARM, throttle output " + out3);
+                say("b. armed (HOLD or MANUAL at boot), centred frames: MANUAL " + manualMs + " ms after the ARM, throttle output " + out3);
                 // the driver's cancel (HOLD), then the throttle off centre at once: MANUAL refused, it stays in HOLD
                 pc.sendFcCommand(FcCommand.mode(RoverRules.MODE_HOLD));
                 until(() -> mode == RoverRules.MODE_HOLD, 3000, "HOLD");
@@ -408,8 +407,7 @@ class RoverPiSitlTest {
             watch(sitl);
             sitl.fc.stream(33, 5);
             de.droiddrone.rover.pi.RoverPi.Options o = options(config, sitl);
-            Files.writeString(state.resolve("rover-lock"), "unlocked");
-            de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o, FcWires.open(o.fc)).start();
+                        de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o, FcWires.open(o.fc)).start();
             ControlLink pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
             try {
                 pc.start();
@@ -461,6 +459,100 @@ class RoverPiSitlTest {
         }
     }
 
+    // ------------------------------------------------------------------ i. a trigger press ends self-driving (round 6)
+
+    /** Driving itself: the accelerator ends it (HOLD), held it stays stopped, released the driver's MANUAL, a fresh press drives. */
+    private void aPressEndsIt(String what, de.droiddrone.rover.pi.RoverPi pi) throws Exception {
+        long t0 = now();
+        radio = frame(1500, 1600, 2000); // the accelerator, held
+        long holdMs = timeUntil(t0, () -> mode == RoverRules.MODE_HOLD, 2000, what + ": HOLD on the press");
+        assertTrue(holdMs <= 400, what + ": HOLD " + holdMs + " ms after the press (a frame, the mode change, a heartbeat)");
+        Thread.sleep(2000);
+        assertEquals(RoverRules.MODE_HOLD, mode, what + ": the trigger held - HOLD");
+        assertTrue(Math.abs(out3 - 1500) <= 5, what + ": stopped, throttle output " + out3);
+        radio = frame(1500, 1500, 2000); // released
+        long back = now();
+        long manualMs = timeUntil(back, () -> mode == RoverRules.MODE_MANUAL, 3000, what + ": released - MANUAL");
+        Thread.sleep(300);
+        assertTrue(Math.abs(out3 - 1500) <= 5, what + ": still in MANUAL until pressed, throttle output " + out3);
+        radio = frame(1500, 1700, 2000); // a fresh press (1580 at the 40 % limit)
+        long pressAt = now();
+        while (out3 <= 1520 && now() - pressAt < 3000) Thread.sleep(20);
+        long driveMs = now() - pressAt;
+        assertTrue(out3 > 1520, what + ": a fresh press drives in MANUAL - mode " + mode + ", rc2 " + rc2 + ", out3 " + out3
+                + ", the Pi sent " + java.util.Arrays.toString(pi.sticks().lastSent()) + ", blocked " + pi.sticks().throttleBlocked()
+                + ", centre owed " + pi.sticks().centreOwed() + ", armed " + armed);
+        say("i. " + what + ": the press -> HOLD in " + holdMs + " ms; held 2 s: HOLD, output " + 1500 + "; released -> MANUAL in "
+                + manualMs + " ms; a fresh press drives after " + driveMs + " ms");
+        radio = frame(1500, 1500, 2000);
+        until(() -> Math.abs(out3 - 1500) <= 5, 3000, "stopped again");
+        Thread.sleep(1500);
+    }
+
+    @Test
+    void aTriggerPressEndsGuidedAndAuto() throws Exception {
+        Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
+        PcConfig config = PcConfig.defaults();
+        try (RoverSitl sitl = RoverSitl.start(ownInstance(), RoverSitlExperiments.RECOMMENDED)) {
+            watch(sitl);
+            sitl.fc.stream(33, 5);
+            de.droiddrone.rover.pi.RoverPi.Options o = options(config, sitl);
+            de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o, FcWires.open(o.fc)).start();
+            ControlLink pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
+            try {
+                pc.start();
+                until(() -> pc.getState() == ControlLink.State.READY && pc.getFcInfo() != null, 20_000, "READY");
+                for (int i = 0; i < 30 && !pi.link().roverAware(); i++) {
+                    fromPc(pc, pi.link().localPort(), RoverWire.ROVER_SET, new RoverWire.Set(seq++, RoverWire.SET_HELLO, RoverWire.VERSION).encode());
+                    Thread.sleep(100);
+                }
+                radio = frame(1500, 1500, 1000);
+                Thread t = radio(pc);
+                assertTrue(sitl.awaitPreArm(90_000), "pre-arm: " + texts);
+                radio = frame(1500, 1500, 2000);
+                until(() -> armed && pi.positionOk() && sitl.fc.position() != null, 15_000, "armed, a position");
+                until(() -> texts.stream().anyMatch(x -> x.contains("is using GPS")), 90_000, "the EKF on the GPS");
+                Thread.sleep(5000); // SITL: an EKF failsafe just after the EKF takes the GPS refuses GUIDED for a moment
+                // GUIDED: the PC's GO HERE, 100 m north (again if ArduRover refused it)
+                double[] here = sitl.fc.position();
+                for (int i = 0; i < 3 && mode != RoverRules.MODE_GUIDED; i++) {
+                    String why = de.droiddrone.pc.rover.auto.RoverGuided.send(de.droiddrone.pc.rover.auto.RoverGuided.wire(pc),
+                            here[0] + 100 / 111_320.0, here[1], 6 / 3.6, () -> true);
+                    if (why != null) say("i. GO HERE: " + why);
+                    long w = now() + 3000;
+                    while (mode != RoverRules.MODE_GUIDED && now() < w) Thread.sleep(50);
+                }
+                until(() -> mode == RoverRules.MODE_GUIDED, 3000, "GUIDED: " + pi.modeRefused(RoverRules.MODE_GUIDED));
+                until(() -> pi.fcLink().groundSpeedMs() > 0.5, 15_000, "GUIDED driving itself (over 0.5 m/s)");
+                aPressEndsIt("GUIDED", pi);
+                // AUTO: a route, START
+                double[] there = sitl.fc.position();
+                de.droiddrone.pc.rover.auto.RoverRoute r = circle(there[0], there[1], 30, 15);
+                List<de.droiddrone.common.MissionItem> items = r.mission(there[0], there[1], 6);
+                int block = de.droiddrone.pc.route.RouteSender.randomId();
+                List<byte[]> parts = de.droiddrone.common.MissionBlock.packets(block, 0, items);
+                for (byte[] d : parts) pc.sendRoverMissionBlock(d);
+                long end = now() + 30_000;
+                while (true) {
+                    de.droiddrone.pc.FcTelemetry.RouteUpload u = pc.getTelemetry().getRouteUpload(block);
+                    if (u != null && u.done()) break;
+                    if (u != null && u.failed()) fail("upload failed: " + u.reason());
+                    if (now() > end) fail("no read back: " + u);
+                    Thread.sleep(50);
+                }
+                pc.sendRoverAuto(FcCommand.simple(FcCommand.MISSION_START));
+                until(() -> mode == RoverRules.MODE_AUTO, 5000, "AUTO: " + pi.modeRefused(RoverRules.MODE_AUTO));
+                until(() -> pi.fcLink().groundSpeedMs() > 0.5, 15_000, "AUTO driving itself (over 0.5 m/s)");
+                aPressEndsIt("AUTO", pi);
+                radioOn = false;
+                t.join(1000);
+            } finally {
+                pc.close();
+                pi.close();
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ g. the outputs and the interlock
 
     /** A stand-in for the rover's script: Script1-3 (94-96) toggle 1100 / 1900 on each rise of RC3 / RC4 / RC6 above 1800. */
@@ -502,8 +594,7 @@ class RoverPiSitlTest {
             // no gear since round 4: the script's output 11 (RC6) stays where it is, the Pi never drives RC6
             c.outputs[RoverWire.LIGHTS] = new OutputsConfig.Output(5, 12, 1100, 1900);
             o.outputs = c;
-            Files.writeString(state.resolve("rover-lock"), "unlocked");
-            de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o).start();
+                        de.droiddrone.rover.pi.RoverPi pi = new de.droiddrone.rover.pi.RoverPi(o).start();
             ControlLink pc = new ControlLink(config, LOOP, pi.link().localPort(), 0);
             try {
                 pc.start();
