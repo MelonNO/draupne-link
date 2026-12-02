@@ -46,8 +46,8 @@ final class OsdSettingsDialog extends JFrame {
 
     private final MainWindow main;
     private OsdLayout layout;
-    private OsdElement selected;
-    private OsdElement hovered;
+    private OsdItem selected; // round 3: a drone element or a rover's (OsdItem)
+    private OsdItem hovered;
     private final Preview preview = new Preview();
     private final List<Row> rows = new ArrayList<>();
     private final JLabel countLabel = Theme.label(" ", Theme.headingFont(11f), Theme.MUTED);
@@ -55,6 +55,9 @@ final class OsdSettingsDialog extends JFrame {
     private final JLabel infoHelp = helpLabel();
     private final JLabel infoState = Theme.label(" ", Theme.font(Font.BOLD, 12.5f), Theme.MUTED);
     private final JButton resetElement = Theme.secondaryButton("Reset element");
+    /** Round 3: SMALL / NORMAL / LARGE for an element with a size (the rover's dials and lights). */
+    private final JPanel sizeRow = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 6, 0));
+    private final JButton[] sizeButtons = {Theme.secondaryButton("SMALL"), Theme.secondaryButton("NORMAL"), Theme.secondaryButton("LARGE")};
     private final Timer ticker = new Timer(500, e -> preview.repaint()); // the sample's timers run
     /** The one open, if any: opening it again brings that one forward. */
     private static OsdSettingsDialog open;
@@ -133,7 +136,7 @@ final class OsdSettingsDialog extends JFrame {
         refresh();
     }
 
-    private void select(OsdElement e) {
+    private void select(OsdItem e) {
         selected = e;
         refresh();
     }
@@ -141,19 +144,21 @@ final class OsdSettingsDialog extends JFrame {
     private void refresh() {
         long on = java.util.Arrays.stream(OsdElement.values()).filter(layout::isOn).count();
         countLabel.setText(on + " / " + OsdElement.values().length + " ON");
-        OsdElement e = selected;
+        OsdItem e = selected;
         OsdLayout.Placement p = layout.get(e);
-        infoTitle.setText(e.title.toUpperCase());
+        infoTitle.setText(e.title().toUpperCase());
         infoHelp.setText(helpHtml(e));
-        String where = !e.movable ? "Fixed in the middle"
+        String where = !e.movable() ? "Fixed in the middle"
                 : switch (p.align()) {
                     case LEFT -> "Left-aligned";
                     case CENTER -> "Centred";
                     case RIGHT -> "Right-aligned";
                 } + String.format(java.util.Locale.ROOT, ", %.0f%% across, %.0f%% down", p.x() * 100, p.y() * 100);
         infoState.setText("<html>" + (p.on() ? "<span style='color:#4fd08a'>ON</span>" : "OFF")
-                + (e.defaultOn ? "" : " &nbsp;(off by default)") + "<br>" + where + "</html>");
+                + (e.defaultOn() ? "" : " &nbsp;(off by default)") + "<br>" + where + "</html>");
         resetElement.setEnabled(!p.equals(OsdLayout.defaultPlacement(e)));
+        sizeRow.setVisible(e.sized());
+        for (int i = 0; i < sizeButtons.length; i++) sizeButtons[i].setForeground(p.size() == i ? Theme.ACCENT : Theme.TEXT);
         for (Row r : rows) r.repaint();
         preview.repaint();
     }
@@ -161,8 +166,8 @@ final class OsdSettingsDialog extends JFrame {
     /** The ELEMENT card's room: its column, less the card's frame and padding. */
     static final int INFO_WIDTH = 270, INFO_TEXT_WIDTH = INFO_WIDTH - 2 * (2 + 16);
 
-    static String helpHtml(OsdElement e) {
-        return "<html>" + e.help + "</html>";
+    static String helpHtml(OsdItem e) {
+        return "<html>" + e.help() + "</html>";
     }
 
     /**
@@ -203,9 +208,10 @@ final class OsdSettingsDialog extends JFrame {
         JPanel list = new JPanel();
         list.setOpaque(false);
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
-        OsdElement[] sorted = OsdElement.values().clone();
-        java.util.Arrays.sort(sorted, Comparator.comparing(e -> e.title));
-        for (OsdElement e : sorted) {
+        List<OsdItem> sorted = new ArrayList<>(List.of(OsdElement.values()));
+        sorted.addAll(RoverOsdItems.all()); // round 3: the rover's movable elements beside the drone's
+        sorted.sort(Comparator.comparing(OsdItem::title));
+        for (OsdItem e : sorted) {
             Row row = new Row(e);
             rows.add(row);
             list.add(row);
@@ -224,20 +230,20 @@ final class OsdSettingsDialog extends JFrame {
     /** One element: Betaflight-style switch, its name, and FIXED / ALWAYS ON when it can't move or be hidden. */
     private final class Row extends JComponent {
         private static final int H = 30, SW = 34, SH = 16;
-        private final OsdElement element;
+        private final OsdItem element;
 
-        Row(OsdElement element) {
+        Row(OsdItem element) {
             this.element = element;
             setPreferredSize(new Dimension(250, H));
             setMaximumSize(new Dimension(Integer.MAX_VALUE, H));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            setToolTipText(element.help);
+            setToolTipText(element.help());
             addMouseListener(new MouseAdapter() {
                 @Override
                 public void mousePressed(MouseEvent ev) {
-                    if (ev.getX() < 8 + SW + 8 && element.hideable) { // the switch
+                    if (ev.getX() < 8 + SW + 8 && element.hideable()) { // the switch
                         OsdLayout.Placement p = layout.get(element);
-                        apply(layout.with(element, new OsdLayout.Placement(!p.on(), p.x(), p.y())));
+                        apply(layout.with(element, new OsdLayout.Placement(!p.on(), p.x(), p.y(), p.size())));
                     }
                     select(element);
                 }
@@ -263,7 +269,7 @@ final class OsdSettingsDialog extends JFrame {
             Graphics2D g = Theme.smooth((Graphics2D) graphics.create());
             try {
                 int w = getWidth();
-                boolean on = layout.isOn(element);
+                boolean on = layout.get(element).on(); // a rover element: on for a rover, whatever this layout is
                 if (selected == element) {
                     g.setColor(Theme.PANEL_2);
                     g.fillRect(0, 0, w, H);
@@ -275,7 +281,7 @@ final class OsdSettingsDialog extends JFrame {
                 }
                 // switch
                 int sx = 10, sy = (H - SH) / 2;
-                Color track = !element.hideable ? Theme.alpha(Theme.ACCENT, 110) : on ? Theme.ACCENT : Theme.LINE;
+                Color track = !element.hideable() ? Theme.alpha(Theme.ACCENT, 110) : on ? Theme.ACCENT : Theme.LINE;
                 g.setColor(track);
                 g.fillRoundRect(sx, sy, SW, SH, SH, SH);
                 int knob = SH - 4;
@@ -285,8 +291,8 @@ final class OsdSettingsDialog extends JFrame {
                 g.setFont(Theme.font(Font.BOLD, 13f));
                 g.setColor(on ? Theme.TEXT : Theme.MUTED);
                 int base = H / 2 + g.getFontMetrics().getAscent() / 2 - 2;
-                g.drawString(element.title, sx + SW + 10, base);
-                String tag = !element.hideable ? "ALWAYS ON" : !element.movable ? "FIXED" : null;
+                g.drawString(element.title(), sx + SW + 10, base);
+                String tag = !element.hideable() ? "ALWAYS ON" : !element.movable() ? "FIXED" : element instanceof RoverOsdItems.Item ? "ROVER" : null;
                 if (tag != null) {
                     g.setFont(Theme.headingFont(10.5f));
                     g.setColor(Theme.MUTED);
@@ -314,6 +320,19 @@ final class OsdSettingsDialog extends JFrame {
         card.add(left(infoHelp));
         card.add(left(gap(10)));
         card.add(left(infoState));
+        card.add(left(gap(10)));
+        sizeRow.setOpaque(false);
+        for (int i = 0; i < sizeButtons.length; i++) {
+            int size = i;
+            sizeButtons[i].setToolTipText("The element's size");
+            sizeButtons[i].addActionListener(ev -> {
+                OsdLayout.Placement p = layout.get(selected);
+                apply(layout.with(selected, new OsdLayout.Placement(p.on(), p.x(), p.y(), size)));
+            });
+            sizeRow.add(sizeButtons[i]);
+        }
+        sizeRow.setVisible(false);
+        card.add(left(sizeRow));
         card.add(left(gap(14)));
         resetElement.setToolTipText("Back to this element's default place and state");
         resetElement.addActionListener(e -> apply(layout.with(selected, OsdLayout.defaultPlacement(selected))));
@@ -359,9 +378,9 @@ final class OsdSettingsDialog extends JFrame {
     private final class Preview extends JComponent {
         private final OsdRenderer renderer = new OsdRenderer();
         private final OsdPreview sample = new OsdPreview();
-        private final Map<OsdElement, Rectangle2D> bounds = new EnumMap<>(OsdElement.class);
+        private final Map<OsdItem, Rectangle2D> bounds = new java.util.LinkedHashMap<>();
         private Rectangle picture = new Rectangle();
-        private OsdElement dragging;
+        private OsdItem dragging;
         private Point pressAt;
         private Rectangle2D pressBox;
         private OsdLayout.Placement pressPlacement;
@@ -372,10 +391,10 @@ final class OsdSettingsDialog extends JFrame {
             MouseAdapter mouse = new MouseAdapter() {
                 @Override
                 public void mousePressed(MouseEvent e) {
-                    OsdElement hit = hit(e.getPoint());
+                    OsdItem hit = hit(e.getPoint());
                     if (hit == null) return;
                     select(hit);
-                    if (!hit.movable) return;
+                    if (!hit.movable()) return;
                     dragging = hit;
                     pressAt = e.getPoint();
                     pressBox = bounds.get(hit);
@@ -402,8 +421,8 @@ final class OsdSettingsDialog extends JFrame {
 
                 @Override
                 public void mouseMoved(MouseEvent e) {
-                    OsdElement hit = hit(e.getPoint());
-                    setCursor(Cursor.getPredefinedCursor(hit != null && hit.movable ? Cursor.MOVE_CURSOR : Cursor.DEFAULT_CURSOR));
+                    OsdItem hit = hit(e.getPoint());
+                    setCursor(Cursor.getPredefinedCursor(hit != null && hit.movable() ? Cursor.MOVE_CURSOR : Cursor.DEFAULT_CURSOR));
                     if (hit != hovered) {
                         hovered = hit;
                         for (Row r : rows) r.repaint();
@@ -447,15 +466,15 @@ final class OsdSettingsDialog extends JFrame {
             if (align == OsdLayout.Align.LEFT) x = Math.min(x, 1 / 3.0 - 1e-6);
             if (align == OsdLayout.Align.RIGHT) x = Math.max(x, 2 / 3.0 + 1e-6);
             if (align == OsdLayout.Align.CENTER) x = Math.max(1 / 3.0 + 1e-6, Math.min(2 / 3.0 - 1e-6, x));
-            return new OsdLayout.Placement(pressPlacement.on(), x, y);
+            return new OsdLayout.Placement(pressPlacement.on(), x, y, pressPlacement.size());
         }
 
         /** The smallest movable or fixed element under p (so a small one on top of a big one can be picked). */
-        private OsdElement hit(Point p) {
+        private OsdItem hit(Point p) {
             double px = p.x - picture.x, py = p.y - picture.y;
-            OsdElement best = null;
+            OsdItem best = null;
             double bestArea = Double.MAX_VALUE;
-            for (Map.Entry<OsdElement, Rectangle2D> e : bounds.entrySet()) {
+            for (Map.Entry<OsdItem, Rectangle2D> e : bounds.entrySet()) {
                 Rectangle2D r = e.getValue();
                 Rectangle2D grown = new Rectangle2D.Double(r.getX() - 3, r.getY() - 3, r.getWidth() + 6, r.getHeight() + 6);
                 double area = r.getWidth() * r.getHeight();
@@ -482,7 +501,10 @@ final class OsdSettingsDialog extends JFrame {
                 OsdLayout shown = dragLayout != null ? dragLayout : layout;
                 if (dragging != null) guides(pg, pw, ph);
                 bounds.clear();
-                renderer.paint(pg, 0, 0, pw, ph, data, shown, bounds);
+                Map<OsdElement, Rectangle2D> drawn = new EnumMap<>(OsdElement.class);
+                renderer.paint(pg, 0, 0, pw, ph, data, shown, drawn);
+                bounds.putAll(drawn);
+                RoverOsdItems.paintPreview(pg, new Rectangle(0, 0, pw, ph), shown, bounds); // round 3: the rover's, with sample values
                 fixedBounds(shown, pw, ph);
                 highlight(pg, hovered, false);
                 if (selected != hovered) highlight(pg, selected, true);
@@ -533,7 +555,7 @@ final class OsdSettingsDialog extends JFrame {
         }
 
         /** Hovered: dashed frame and name tag; selected: a solid frame. */
-        private void highlight(Graphics2D g, OsdElement e, boolean solid) {
+        private void highlight(Graphics2D g, OsdItem e, boolean solid) {
             if (e == null) return;
             Rectangle2D r = bounds.get(e);
             if (r == null) return;
@@ -545,7 +567,7 @@ final class OsdSettingsDialog extends JFrame {
             g.drawRect(box.x, box.y, box.width, box.height);
             if (solid) return;
             g.setFont(Theme.headingFont(11f));
-            String tag = e.title.toUpperCase();
+            String tag = e.title().toUpperCase();
             int tw = g.getFontMetrics().stringWidth(tag) + 10, th = 16;
             int tx = Math.max(0, Math.min(picture.width - tw, box.x));
             int ty = box.y - th >= 0 ? box.y - th : box.y + box.height;

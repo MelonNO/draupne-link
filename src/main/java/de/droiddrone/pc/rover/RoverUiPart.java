@@ -27,6 +27,15 @@ public interface RoverUiPart {
     default void paintOsd(Graphics2D g, Rectangle picture, RoverDriving d, RoverWire.State s) {
     }
 
+    /**
+     * This part's movable OSD elements (round 3): each one listed, dragged, shown / hidden and sized in SETTINGS > OSD and
+     * saved per PC like a drone's; the layout system draws it where the driver put it. Asked once. An element drawn here
+     * is not drawn again in {@link #paintOsd}.
+     */
+    default List<RoverOsdElement> osdElements() {
+        return List.of();
+    }
+
     /** Every part on the class path, found once. */
     static List<RoverUiPart> all() {
         return Parts.ALL;

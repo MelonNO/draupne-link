@@ -7,7 +7,7 @@ package de.droiddrone.pc.gui;
  * by the third of the picture it is in (see {@link OsdLayout.Placement#align()}), y its first line's baseline (a stick
  * box's top). The key is what the settings file stores it under, so it must never change.
  */
-enum OsdElement {
+enum OsdElement implements OsdItem {
     // ------------------------------------------------------------------ the standard layout
     CROSSHAIR("crosshair", "Crosshair", "Fixed aircraft symbol in the middle.", true, 0.5, 0.5, false, true),
     HORIZON("horizon", "Artificial horizon", "Horizon line and pitch ladder, following roll and pitch.", true, 0.5, 0.5, false, true),
@@ -89,6 +89,37 @@ enum OsdElement {
         this.defaultY = defaultY;
         this.movable = movable;
         this.hideable = hideable;
+    }
+
+    // round 3: the same as an OsdItem (the OSD editor lists the drone's elements and a rover's alike)
+    @Override
+    public String key() {
+        return key;
+    }
+
+    @Override
+    public String title() {
+        return title;
+    }
+
+    @Override
+    public String help() {
+        return help;
+    }
+
+    @Override
+    public boolean defaultOn() {
+        return defaultOn;
+    }
+
+    @Override
+    public boolean movable() {
+        return movable;
+    }
+
+    @Override
+    public boolean hideable() {
+        return hideable;
     }
 
     private static double left() {
