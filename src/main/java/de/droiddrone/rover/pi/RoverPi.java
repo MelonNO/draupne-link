@@ -46,7 +46,7 @@ import java.util.function.Consumer;
  *       {@code ./rover-state}</li>
  *   <li>{@code --camera <rtsp url>} - the camera's stream (property {@code camera}; empty or absent: no video part) and
  *       {@code --ffmpeg <path>} (property {@code ffmpeg}, default "ffmpeg")</li>
- *   <li>{@code --outputs on|off} - the switched outputs (diff locks, gear, lights; OutputsConfig.defaults()), on by
+ *   <li>{@code --outputs on|off} - the switched outputs (diff locks, lights; OutputsConfig.defaults(); no gear since round 4), on by
  *       default; refused at run time (logged, aux unknown, throttle blocked) if an output's RC channel is the
  *       steering's or the throttle's</li>
  * </ul>
@@ -102,7 +102,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         public boolean systemCommands = true;
         /** The router's 4G part (RouterWatch). False: a virtual rover never asks a router. */
         public boolean router = true;
-        /** The switched outputs (diff locks, gear, lights); null: no outputs part ({@code --outputs off}). */
+        /** The switched outputs (diff locks, lights); null: no outputs part ({@code --outputs off}). */
         public de.droiddrone.rover.pi.outputs.OutputsConfig outputs = de.droiddrone.rover.pi.outputs.OutputsConfig.defaults();
 
         /** From the command line, over {@code <state>/rover.properties}. */
@@ -781,11 +781,11 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
     }
 
-    /** The link-loss drive back may start: unlocked, a position, both diffs and the gear at an end (no move under way), the speed limit on the Pixhawk. */
+    /** The link-loss drive back may start: unlocked, a position, both diffs at an end (no move under way), the speed limit on the Pixhawk. */
     boolean canDriveBack(long now) {
         boolean ok = fc.armed() && !lock.locked() && positionOk() && outputsAtEnds(now) && speedOnPixhawk();
         if (!ok) logLine("link lost: NOT driving back (" + (!fc.armed() ? "not ARMED" : lock.locked() ? "LOCKED" : !positionOk() ? "no GPS position"
-                : !outputsAtEnds(now) ? "a diff or the gear not at an end" : "the speed limit not on the Pixhawk") + "): it stays in HOLD");
+                : !outputsAtEnds(now) ? "a diff not at an end" : "the speed limit not on the Pixhawk") + "): it stays in HOLD");
         return ok;
     }
 
@@ -939,7 +939,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         missions.tick(now);
         keepSelfDrivingSpeed(now);
         if (outputsRunning() && selfDrivingAskedOrShown() && outputs.busy()) {
-            logLine("a diff or gear request ended: the rover drives itself (" + RoverRules.modeName(mode) + ")");
+            logLine("a diff request ended: the rover drives itself (" + RoverRules.modeName(mode) + ")");
             outputs.cancel(RoverWire.RESULT_REFUSED_MODE, now);
         }
         for (PiPart p : parts) partCall(p, "tick", () -> p.tick(now));
@@ -1116,8 +1116,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 return ok || value != 0 ? RoverWire.RESULT_DONE : RoverWire.RESULT_REFUSED_LOCKED;
             }
             default -> {
+                if (item == RoverWire.GEAR) return RoverWire.RESULT_UNKNOWN_ITEM; // the gear servo is removed (round 4)
                 if (item >= 0 && item < RoverWire.AUX_COUNT) {
-                    // the pilot's rule: a diff or the gear never changes while the Pixhawk drives itself (it makes its
+                    // the pilot's rule: a diff never changes while the Pixhawk drives itself (it makes its
                     // own throttle, the interlock cannot hold it); the lights may
                     if (item != RoverWire.LIGHTS && selfDrivingAskedOrShown()) {
                         logLine("output " + item + " refused: the rover drives itself (" + RoverRules.modeName(fc.mode()) + "), STOP first");
@@ -1162,7 +1163,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     }
 
     /**
-     * Both diffs and the gear at an end and no switch move under way or settling (the interlock's own word); with no
+     * Both diffs at an end and no switch move under way or settling (the interlock's own word); with no
      * outputs part configured: true. Configured but not running (refused, map not read): false.
      */
     boolean outputsAtEnds(long now) {
@@ -1224,7 +1225,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
      *       late copy of an earlier GO must not undo a STOP). SPEED also needs the GPS (ArduRover's ACRO holds a speed:
      *       it needs a velocity, and refuses without one on a rover that steers).</li>
      *   <li>GUIDED, AUTO, RTL, SMART_RTL (the Pixhawk drives itself and makes its own throttle): ARMED, unlocked, the
-     *       rover-aware pilot's frames fresh, not within 1 s of a HOLD, a position, both diffs and the gear at an end
+     *       rover-aware pilot's frames fresh, not within 1 s of a HOLD, a position, both diffs at an end
      *       with no switch move under way or settling (no outputs part: no such rule).</li>
      *   <li>Nothing else (LOITER, FOLLOW, STEERING, ...).</li>
      * </ul>

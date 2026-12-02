@@ -179,7 +179,7 @@ class RoverPiModesTest {
     void theDiffsAndGearAtAnEndOrNoSelfDrivingAndNoChangeWhileInIt() throws Exception {
         rover = new FakeArduRover();
         rover.groundspeed = 0;
-        rover.servo = new int[]{1500, 1500, 1100, 1100, 1100, 1500, 0, 0}; // the gear between its ends
+        rover.servo = new int[]{1500, 1500, 1100, 1500, 1100, 1100, 0, 0}; // the rear diff between its ends (no gear: round 4)
         up(true, OutputsConfig.defaults());
         armedIn(RoverRules.MODE_HOLD);
         gps();
@@ -206,7 +206,7 @@ class RoverPiModesTest {
         assertEquals(RoverWire.RESULT_REFUSED_MODE, pc.last().lastSetResult);
         pc.set(2, RoverWire.GEAR, 1);
         Waits.waitFor(() -> pc.last().lastSetSeq == 2, 3000, "answered");
-        assertEquals(RoverWire.RESULT_REFUSED_MODE, pc.last().lastSetResult);
+        assertEquals(RoverWire.RESULT_UNKNOWN_ITEM, pc.last().lastSetResult, "no gear (round 4)");
         pc.set(3, RoverWire.LIGHTS, 1);
         Waits.waitFor(() -> pc.last().lastSetSeq == 3, 3000, "answered");
         assertNotEquals(RoverWire.RESULT_REFUSED_MODE, pc.last().lastSetResult, "the lights may");

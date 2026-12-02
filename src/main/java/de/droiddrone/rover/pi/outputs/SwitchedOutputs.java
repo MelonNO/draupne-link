@@ -2,7 +2,6 @@ package de.droiddrone.rover.pi.outputs;
 
 import static de.droiddrone.rover.RoverWire.AUX_COUNT;
 import static de.droiddrone.rover.RoverWire.FRONT_DIFF;
-import static de.droiddrone.rover.RoverWire.GEAR;
 import static de.droiddrone.rover.RoverWire.LIGHTS;
 import static de.droiddrone.rover.RoverWire.POS_BETWEEN;
 import static de.droiddrone.rover.RoverWire.POS_OFF;
@@ -24,11 +23,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The rover's four switched outputs (front diff lock, rear diff lock, low/high gear, lights) as the Pi drives them
+ * The rover's four switched outputs (front diff lock, rear diff lock, lights; the gear servo is removed since round 4 - its slot empty) as the Pi drives them
  * through RC_CHANNELS_OVERRIDE, always judged by what the Pixhawk really outputs (SERVO_OUTPUT_RAW), never by what was
  * commanded.
  *
- * <h2>Diffs and gear: set and verify</h2>
+ * <h2>Diffs: set and verify</h2>
  * The pilot's Lua script flips such an output once when its RC channel is above 1800 for 60 ms, then waits for the
  * channel to drop below 1600. A request:
  * <ol>
@@ -165,6 +164,12 @@ public final class SwitchedOutputs {
         this.listener = listener;
         for (int i = 0; i < AUX_COUNT; i++) {
             OutputsConfig.Output o = cfg.outputs[i];
+            if (o == null) { // the gear's slot (removed in round 4): no channel, no output, never "at an end"
+                rc[i] = -1;
+                out[i] = -1;
+                lastZeroMs[i] = Long.MIN_VALUE;
+                continue;
+            }
             rc[i] = o.rcChannel;
             out[i] = o.servoOutput;
             off[i] = o.offUs;
@@ -189,7 +194,7 @@ public final class SwitchedOutputs {
             long prevReadingMs = lastReadingMs;
             for (int i = 0; i < AUX_COUNT; i++) {
                 int idx = out[i] - 1;
-                lastUs[i] = us != null && idx < us.length && us[idx] > 0 ? us[idx] : 0;
+                lastUs[i] = us != null && idx >= 0 && idx < us.length && us[idx] > 0 ? us[idx] : 0;
             }
             anyReading = true;
             lastReadingMs = nowMs;
@@ -346,7 +351,7 @@ public final class SwitchedOutputs {
 
     /** RoverWire.POS_* of an output from the read-back; unknown when it is 0 or older than {@link OutputsConfig#staleMs}. */
     public synchronized int position(int item, long nowMs) {
-        if (item < 0 || item >= AUX_COUNT) return POS_UNKNOWN;
+        if (item < 0 || item >= AUX_COUNT || out[item] < 1) return POS_UNKNOWN; // no such output (the gear's slot)
         if (!fresh(nowMs)) return POS_UNKNOWN;
         int us = lastUs[item];
         if (us <= 0) return POS_UNKNOWN;
@@ -429,7 +434,7 @@ public final class SwitchedOutputs {
     }
 
     private int requestLocked(int item, int wantOn, long nowMs) {
-        if (item < 0 || item >= AUX_COUNT || (wantOn != 0 && wantOn != 1)) return RESULT_UNKNOWN_ITEM;
+        if (item < 0 || item >= AUX_COUNT || (wantOn != 0 && wantOn != 1) || rc[item] < 1) return RESULT_UNKNOWN_ITEM;
         if (item == LIGHTS) return requestLights(wantOn, nowMs);
         int want = wantOn == 1 ? POS_ON : POS_OFF;
         Job queued = null;
@@ -600,7 +605,7 @@ public final class SwitchedOutputs {
     private int frameValue(int rcChannel, long nowMs) {
         if (rcChannel == rc[LIGHTS]) return lightsUs();
         int item = -1;
-        for (int i : new int[] { FRONT_DIFF, REAR_DIFF, GEAR }) if (rc[i] == rcChannel) item = i;
+        for (int i : new int[] { FRONT_DIFF, REAR_DIFF }) if (rc[i] == rcChannel) item = i; // no gear (round 4)
         if (item < 0) return 0;
         Job j = active;
         if (j != null && j.item == item) {
