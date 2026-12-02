@@ -9,7 +9,7 @@ import java.util.List;
 
 /**
  * A route for a rover (rover round 2): points on the ground in order - no heights, no takeoff, no landing - one speed
- * for the whole route (never above the rover's self-driving limit), forwards or backwards (in reverse gear: the rover
+ * for the whole route (never above the rover's self-driving limit), forwards or backwards (in reverse: the rover
  * backs along the points). Immutable. Pure.
  * <p>
  * As ArduRover's mission ({@link #mission}):
@@ -73,7 +73,7 @@ public final class RoverRoute {
         return new RoverRoute(name, points, kmh, backwards);
     }
 
-    /** The same points, driven in reverse gear or forwards. */
+    /** The same points, driven in reverse or forwards. */
     public RoverRoute withBackwards(boolean b) {
         return new RoverRoute(name, points, speedKmh, b);
     }

@@ -52,7 +52,7 @@ public final class Drives {
 
     /**
      * A drive as a route: its track read back, thinned (DriveRoute); FORWARDS in the order driven, or BACKWARDS - from
-     * its end to its start in reverse gear.
+     * its end to its start in reverse.
      */
     public static RoverRoute route(Drive d, double speedKmh, boolean backwards) throws IOException {
         FlightTrack t = FlightTrack.read(d.track());

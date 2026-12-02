@@ -112,7 +112,7 @@ class RoverAutoLoopbackTest {
         PcConfig config = PcConfig.defaults();
         rover = new FakeArduRover();
         rover.groundspeed = 0;
-        rover.servo = new int[]{1500, 1500, 1100, 1100, 1100, 1100, 0, 0}; // both diffs and the gear at their off end
+        rover.servo = new int[]{1500, 1500, 1100, 1100, 1100, 1100, 0, 0}; // both diffs at their off end (round 4: no gear)
         wire = new PlaceWire(rover);
         RoverPi.Options o = new RoverPi.Options();
         o.bind = LOOP;
@@ -183,7 +183,7 @@ class RoverAutoLoopbackTest {
         up();
         RoverAuto.Plan p = ready(() -> auto.planGoTo(60.0005, 10.0));
         assertEquals(56, Math.round(p.distanceM()), "about 56 m north, as the PC reads the rover's place");
-        assertEquals("FRONT DIFF OPEN, REAR DIFF OPEN, GEAR LOW", p.outputs(), "as the Pi reads the Pixhawk's outputs");
+        assertEquals("FRONT DIFF OPEN, REAR DIFF OPEN", p.outputs(), "as the Pi reads the Pixhawk's outputs");
         assertTrue(wire.places.isEmpty(), "nothing before GO");
         assertNull(auto.start(p));
         ticking(() -> !wire.places.isEmpty(), 8000, "the place at the Pixhawk");
@@ -214,7 +214,36 @@ class RoverAutoLoopbackTest {
             Thread.sleep(50);
         }
         assertTrue(wire.places.isEmpty(), "never sent");
-        assertEquals(RoverRules.MODE_HOLD, rover.mode);
+        // round 4 (H): HOLD, then the Pi hands the rover back to the driver's stick mode (frames fresh and centred)
+        assertTrue(rover.mode == RoverRules.MODE_HOLD || rover.mode == RoverRules.MODE_MANUAL, "HOLD or the driver's: " + rover.mode);
+        assertEquals(1500, rover.lastOverride().chan2_raw, "the wheels still");
+        assertEquals("CANCELLED", auto.status());
+    }
+
+    /**
+     * Round 4 (the pilot: no STOP / GO for the driver; H: the Pi hands an armed rover in HOLD back to the driver): a
+     * cancel while it drives itself - HOLD, then MANUAL with the wheels still; nothing self-driving resumes, and the 4 s
+     * guard never fights the hand-back (it only ever holds a self-driving mode).
+     */
+    @Test
+    void aCancelWhileDrivingIsHoldThenTheDriversWithNothingResuming() throws Exception {
+        up();
+        RoverAuto.Plan p = ready(() -> auto.planGoTo(60.0005, 10.0));
+        assertNull(auto.start(p));
+        ticking(() -> rover.mode == RoverRules.MODE_GUIDED, 8000, "GUIDED");
+        int places = wire.places.size();
+        auto.stop("View");
+        ticking(() -> rover.mode == RoverRules.MODE_HOLD, 3000, "the cancel: HOLD");
+        ticking(() -> rover.mode == RoverRules.MODE_MANUAL, 5000, "the Pi hands it back to the driver");
+        long end = MonoClock.ms() + 5000; // past the guard's 4 s
+        while (MonoClock.ms() < end) {
+            auto.tick();
+            assertFalse(RoverRules.isSelfDriving(rover.mode), "nothing self-driving resumes: " + rover.mode);
+            Thread.sleep(50);
+        }
+        assertEquals(RoverRules.MODE_MANUAL, rover.mode, "the driver's, and stays so");
+        assertEquals(1500, rover.lastOverride().chan2_raw, "the wheels still (the driver's triggers released)");
+        assertEquals(places, wire.places.size(), "no place sent again");
         assertEquals("CANCELLED", auto.status());
     }
 
@@ -247,7 +276,7 @@ class RoverAutoLoopbackTest {
         List<com.MAVLink.common.msg_mission_item_int> m = wire.missions.route;
         assertEquals(178, m.get(1).command);
         assertTrue(m.get(1).param2 > 0 && m.get(1).param2 <= 6 / 3.6 + 1e-3, "at most the limit (the Pi's cruise share): " + m.get(1).param2);
-        assertEquals(194, m.get(2).command, "reverse gear (DO_SET_REVERSE) - the Pi lets it through");
+        assertEquals(194, m.get(2).command, "in reverse (DO_SET_REVERSE) - the Pi lets it through");
         assertEquals(1f, m.get(2).param1);
         assertEquals(600_003_000, m.get(3).x);
         assertEquals(194, m.get(6).command);

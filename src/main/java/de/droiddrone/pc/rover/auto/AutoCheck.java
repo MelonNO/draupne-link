@@ -8,7 +8,7 @@ import java.util.Locale;
 
 /**
  * Whether the rover may start driving itself now, and why not in plain words - the same facts the rover's Pi judges
- * by (its lock, its link to the Pixhawk, armed, a position, both diffs and the gear at an end), read from what the rover
+ * by (its lock, its link to the Pixhawk, armed, a position, both diffs at an end - round 4: no gear servo any more), read from what the rover
  * SAYS, never assumed. The PC's answer is only for the pilot's eyes: the Pi decides again for every start. Pure.
  */
 public final class AutoCheck {
@@ -33,10 +33,9 @@ public final class AutoCheck {
     /** The output's word at each position: unknown, off end, on end, between. */
     private static final String[][] WORDS = {
             {"FRONT DIFF", "OPEN", "LOCKED"},
-            {"REAR DIFF", "OPEN", "LOCKED"},
-            {"GEAR", "LOW", "HIGH"}};
+            {"REAR DIFF", "OPEN", "LOCKED"}}; // round 4: the gear servo is gone (aux[2] is the rover's reserved "unknown")
 
-    /** "FRONT DIFF LOCKED, REAR DIFF OPEN, GEAR LOW" as the rover says them ("?" not known, "MOVING" between ends). */
+    /** "FRONT DIFF LOCKED, REAR DIFF OPEN" as the rover says them ("?" not known, "MOVING" between ends). */
     public static String outputs(RoverWire.State s) {
         if (s != null && noneSwitched(s)) {
             RoverDriveWire.State d = RoverDriveWire.State.of(s);
@@ -57,12 +56,12 @@ public final class AutoCheck {
     }
 
     /**
-     * The first diff or the gear not at an end, in words ("Rear diff still moving: not at an end"); null: all three at an
-     * end. A rover whose Pi switches no diffs or gear (no outputs part: all three unknown) and says its outputs are fine
+     * The first diff not at an end, in words ("Rear diff still moving: not at an end"); null: both at an end. A rover
+     * whose Pi switches no diffs (no outputs part: both unknown) and says its outputs are fine
      * (RoverDriveWire.FLAG_OUTPUTS_OK) has none to wait for; one unknown among known ones is never taken.
      */
     static String outputRefusal(RoverWire.State s) {
-        if (s == null) return "Diffs and gear not known";
+        if (s == null) return "Diffs not known";
         RoverDriveWire.State d = RoverDriveWire.State.of(s);
         boolean noneSwitched = noneSwitched(s) && d != null && d.has(RoverDriveWire.FLAG_OUTPUTS_OK);
         for (int i = 0; i < WORDS.length && !noneSwitched; i++) {
@@ -71,12 +70,12 @@ public final class AutoCheck {
             String name = WORDS[i][0].charAt(0) + WORDS[i][0].substring(1).toLowerCase(Locale.ROOT);
             return name + (pos == RoverWire.POS_BETWEEN ? " still moving" : " not known") + ": not at an end";
         }
-        if (d != null && !d.has(RoverDriveWire.FLAG_OUTPUTS_OK)) return "Diffs or gear not at an end";
-        if (s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) return "A diff or the gear just moved: wait";
+        if (d != null && !d.has(RoverDriveWire.FLAG_OUTPUTS_OK)) return "A diff not at an end";
+        if (s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) return "A diff just moved: wait";
         return null;
     }
 
-    /** All three read "not known": the rover's Pi switches no diffs or gear. */
+    /** Both read "not known": the rover's Pi switches no diffs. */
     static boolean noneSwitched(RoverWire.State s) {
         for (int i = 0; i < WORDS.length; i++) if (s.aux[i] != RoverWire.POS_UNKNOWN) return false;
         return true;

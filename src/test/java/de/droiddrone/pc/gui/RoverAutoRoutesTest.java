@@ -132,7 +132,7 @@ class RoverAutoRoutesTest {
             assertTrue(port.uploads.isEmpty(), "nothing sent by the box itself");
             strip[0].routes().setBackwards(true);
             box.refresh();
-            assertTrue(box.texts().contains("2 points, BACKWARDS (reverse gear)."), box.texts().toString());
+            assertTrue(box.texts().contains("2 points, BACKWARDS (in reverse)."), box.texts().toString());
             box.clickGo();
         });
         assertEquals(1, port.uploads.size(), "START: the route to the rover");
@@ -210,7 +210,7 @@ class RoverAutoRoutesTest {
         de.droiddrone.testing.Waits.waitForOnSwing(() -> strip[0].box() != null, 5000, "the route box");
         onSwing(() -> {
             List<String> texts = strip[0].box().texts();
-            assertTrue(texts.contains("3 points, BACKWARDS (reverse gear)."), texts.toString());
+            assertTrue(texts.contains("3 points, BACKWARDS (in reverse)."), texts.toString());
             List<double[]> path = strip[0].mapPath();
             assertEquals(3, path.size(), "drawn on the map");
             assertEquals(10.7 + 30 * mlon, path.get(0)[1], 1e-6, "from the drive's end");

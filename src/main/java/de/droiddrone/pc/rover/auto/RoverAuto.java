@@ -11,7 +11,7 @@ import java.util.function.LongSupplier;
 
 /**
  * The rover driving itself, as the pilot starts it: a plan for the approval box first (where, how far, how fast, the
- * true diff and gear state, or why not), then - only on the box's GO - one command the rover's Pi judges by its own
+ * true diffs, or why not), then - only on the box's GO - one command the rover's Pi judges by its own
  * rules, then watched: taken or refused, driving, arrived (then HOLD), or ended by anything else (STOP, the pilot's
  * MANUAL, the link-loss HOLD). STOP always wins and nothing is ever sent again by itself: a command not taken is said,
  * never repeated; after STOP or an end the next start is the pilot's.
@@ -43,7 +43,7 @@ public final class RoverAuto {
 
     /**
      * What the approval box shows: the start, its target (NaN when not known), the straight distance (NaN), the speed
-     * limit, the rover's true diff and gear state, more lines, and why it may not start (null: it may).
+     * limit, the rover's true diffs, more lines, and why it may not start (null: it may).
      */
     public record Plan(Kind kind, String rover, double lat, double lon, double distanceM, double speedKmh, String outputs,
                        List<String> lines, String refusal) {
@@ -219,7 +219,7 @@ public final class RoverAuto {
 
     /**
      * A route's plan for its box: its first point, its length along the points (from the rover when its place is
-     * known), its speed capped at the rover's self-driving limit, forwards or backwards, the diffs and gear, or why not.
+     * known), its speed capped at the rover's self-driving limit, forwards or backwards, the diffs, or why not.
      */
     public Plan planRoute(RoverRoute r) {
         AutoCheck.Facts f = facts();
@@ -232,7 +232,7 @@ public final class RoverAuto {
         if (why == null) why = AutoCheck.refusal(f, true);
         List<String> lines = new ArrayList<>();
         if (r != null) {
-            lines.add(r.size() + (r.size() == 1 ? " point, " : " points, ") + (r.backwards() ? "BACKWARDS (reverse gear)" : "FORWARDS") + ".");
+            lines.add(r.size() + (r.size() == 1 ? " point, " : " points, ") + (r.backwards() ? "BACKWARDS (in reverse)" : "FORWARDS") + ".");
             if (r.speedKmh() > limit + 1e-9) lines.add("Speed held to the self-driving limit.");
             lines.add("Holds at the last point.");
         }

@@ -26,7 +26,7 @@ import java.util.function.Supplier;
 
 /**
  * The rover's approval box (rover round 2): before the rover drives itself the pilot sees where (the place, and its
- * straight line on the map), how far, how fast, the diffs and gear as the rover says they are, and - when it may not
+ * straight line on the map), how far, how fast, the diffs as the rover says they are, and - when it may not
  * start - why, in plain words; GO is the only way to start. Looked at again 3 times a second while open, and judged
  * again at GO. Modeless, so the window's STOP stays one click away. Window thread only.
  */
@@ -134,7 +134,7 @@ final class RoverAutoBox extends JDialog {
             row(r++, route ? "FIRST POINT" : "TO", Double.isNaN(p.lat()) ? "not known here" : place(p.lat(), p.lon()), Theme.TEXT);
             row(r++, "DISTANCE", Double.isNaN(p.distanceM()) ? "?" : AutoCheck.distance(p.distanceM()) + (route ? " along the route" : " straight"), Theme.TEXT);
             row(r++, "SPEED", "up to " + AutoCheck.kmh(p.speedKmh()) + " (self-driving limit)", Theme.TEXT);
-            row(r++, "DIFFS, GEAR", p.outputs(), Theme.TEXT);
+            row(r++, "DIFFS", p.outputs(), Theme.TEXT);
             for (String line : p.lines()) row(r++, "", line, Theme.MUTED);
             refusal.setText(p.refusal() == null ? " " : p.refusal());
             goButton.setEnabled(p.mayStart());
