@@ -193,7 +193,7 @@ public final class VirtualRoverCamera implements AutoCloseable {
         label(pixels, width, "VIRTUAL", 10, 10, 3);
     }
 
-    static double hfov(double zoomTimes) {
+    public static double hfov(double zoomTimes) {
         return Math.toDegrees(2 * Math.atan(Math.tan(Math.toRadians(HFOV_DEG / 2)) / Math.max(1, zoomTimes)));
     }
 
@@ -204,7 +204,7 @@ public final class VirtualRoverCamera implements AutoCloseable {
      * into px (0xRRGGBB, w x h). The world: grass with a 10 m grid, a gravel track north - south through the start and
      * one east - west 40 m north of it, marker posts every 10 m along the first, trees round about.
      */
-    static void render(int[] px, int w, int h, double camN, double camE, double camH, double yawDeg, double pitchDeg, double hfovDeg) {
+    public static void render(int[] px, int w, int h, double camN, double camE, double camH, double yawDeg, double pitchDeg, double hfovDeg) {
         double fy = Math.toRadians(yawDeg), pt = Math.toRadians(Math.max(-89.5, Math.min(89.5, pitchDeg)));
         double fN = Math.cos(pt) * Math.cos(fy), fE = Math.cos(pt) * Math.sin(fy), fZ = Math.sin(pt);
         double rN = -Math.sin(fy), rE = Math.cos(fy);

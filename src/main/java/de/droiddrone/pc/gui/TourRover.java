@@ -121,24 +121,43 @@ final class TourRover implements AutoCloseable {
         return List.of(pick,
                 new Tour.Step("CONTROL ROVER", "Connects to it. Press it.", main::tourConnectButton).skip(none)
                         .waitFor(() -> main.tourFlying(name()), "Press it", true).of(FEATURE),
-                new Tour.Step("UNLOCK", "A rover starts LOCKED: nothing moves it. Hold Menu 1 s (keys: hold Enter).",
-                        osd(Osd.LOCKED)).live(main::tourVideo).skip(none).waitFor(this::unlocked, "Hold Menu", true).of(FEATURE),
-                new Tour.Step("ARM", "Hold Menu 1 s again: ARM, then MANUAL. Triggers released, stick centred. The ring fills.",
-                        osd(Osd.HOLD)).live(main::tourVideo).skip(none).waitFor(this::armed, "Hold Menu", true).of(FEATURE),
-                new Tour.Step("DRIVE", "Right trigger forward, left back, left stick steers (keys: W S A D). Mode, limit and "
-                        + "refusals show here.", osd(Osd.WORDS)).live(main::tourVideo).skip(none).of(FEATURE),
-                new Tour.Step("STOP", "View: STOP, it holds (keys: Space). Hold View 2 s: DISARM; disarmed, 2 s more: LOCK. "
-                        + "After a STOP, hold Menu: GO.", osd(Osd.HOLD)).live(main::tourVideo).skip(none)
+                new Tour.Step(S_UNLOCK.title(), S_UNLOCK.text(), osd(S_UNLOCK.osd()))
+                        .live(main::tourVideo).skip(none).waitFor(this::unlocked, "Hold Menu", true).of(FEATURE),
+                new Tour.Step(S_ARM.title(), S_ARM.text(), osd(S_ARM.osd()))
+                        .live(main::tourVideo).skip(none).waitFor(this::armed, "Hold Menu", true).of(FEATURE),
+                new Tour.Step(S_DRIVE.title(), S_DRIVE.text(), osd(S_DRIVE.osd()))
+                        .live(main::tourVideo).skip(none).of(FEATURE),
+                new Tour.Step(S_STOP.title(), S_STOP.text(), osd(S_STOP.osd()))
+                        .live(main::tourVideo).skip(none)
                         .waitFor(this::stoppedOrDisarmed, "Press View", true).of(FEATURE),
-                new Tour.Step("SWITCHES", "X front diff, B rear diff, Y gear, A lights. A locked diff lights here. Diffs and gear "
-                        + "move only when almost stopped.", osd(Osd.LIGHTS)).live(main::tourVideo).skip(none).of(FEATURE),
-                new Tour.Step("ROVER CAMERA", "Right stick aims, LB / RB zoom, stick click looks forward. D-pad down looks back, "
-                        + "right takes a photo.", osd(Osd.CAMERA)).live(main::tourVideo).skip(none).of(FEATURE),
-                new Tour.Step("PAD MENU", "D-pad left (keys: M): limits, DRIVE BACK, recording, HOME. Up / down moves, left / "
-                        + "right changes, B closes.", osd(Osd.MENU)).live(main::tourVideo).skip(none).of(FEATURE),
+                new Tour.Step(S_SWITCHES.title(), S_SWITCHES.text(), osd(S_SWITCHES.osd()))
+                        .live(main::tourVideo).skip(none).of(FEATURE),
+                new Tour.Step(S_CAMERA.title(), S_CAMERA.text(), osd(S_CAMERA.osd()))
+                        .live(main::tourVideo).skip(none).of(FEATURE),
+                new Tour.Step(S_MENU.title(), S_MENU.text(), osd(S_MENU.osd()))
+                        .live(main::tourVideo).skip(none).of(FEATURE),
                 new Tour.Step("DISCONNECT", "Ends the link. Press it.", main::tourConnectButton).skip(none)
                         .waitFor(() -> !main.tourConnected(), "Press it", true).of(FEATURE));
     }
+
+    /** An OSD step's words and the element it lights (the offscreen pictures draw them too). */
+    record OsdStep(String title, String text, Osd osd) {}
+
+    static final OsdStep S_UNLOCK = new OsdStep("UNLOCK", "A rover starts LOCKED: nothing moves it. Hold Menu 1 s (keys: hold Enter).", Osd.LOCKED);
+    static final OsdStep S_ARM = new OsdStep("ARM", "Hold Menu 1 s again: ARM, then MANUAL. Triggers released, stick centred. The ring fills.", Osd.HOLD);
+    static final OsdStep S_DRIVE = new OsdStep("DRIVE", "Right trigger forward, left back, left stick steers (keys: W S A D). Mode, limit and "
+            + "refusals show here.", Osd.WORDS);
+    static final OsdStep S_STOP = new OsdStep("STOP", "View: STOP, it holds (keys: Space). Hold View 2 s: DISARM; disarmed, 2 s more: LOCK. "
+            + "After a STOP, hold Menu: GO.", Osd.HOLD);
+    static final OsdStep S_SWITCHES = new OsdStep("SWITCHES", "X front diff, B rear diff, Y gear, A lights. A locked diff lights here. Diffs and gear "
+            + "move only when almost stopped.", Osd.LIGHTS);
+    static final OsdStep S_CAMERA = new OsdStep("ROVER CAMERA", "Right stick aims, LB / RB zoom, stick click looks forward. D-pad down looks back, "
+            + "right takes a photo.", Osd.CAMERA);
+    static final OsdStep S_MENU = new OsdStep("PAD MENU", "D-pad left (keys: M): limits, DRIVE BACK, recording, HOME. Up / down moves, left / "
+            + "right changes, B closes.", Osd.MENU);
+
+    /** The OSD steps in their order. */
+    static final List<OsdStep> OSD_STEPS = List.of(S_UNLOCK, S_ARM, S_DRIVE, S_STOP, S_SWITCHES, S_CAMERA, S_MENU);
 
     /** STOP shows: armed in HOLD, or disarmed (View held). */
     boolean stoppedOrDisarmed() {
@@ -192,7 +211,7 @@ final class TourRover implements AutoCloseable {
             case MENU -> {
                 x = x0 + w * 0.03;
                 y = y0 + h * 0.12;
-                sw = w / 3;
+                sw = w * 0.24; // its width follows its words, at most a third: about this with every part's items
                 sh = h * 0.55;
             }
             default -> { // CAMERA
@@ -202,7 +221,10 @@ final class TourRover implements AutoCloseable {
                 sh = h * 0.12;
             }
         }
-        return new java.awt.Rectangle((int) Math.round(x), (int) Math.round(y), (int) Math.round(sw), (int) Math.round(sh));
+        double m = 0.15 * u; // a margin: the strokes, the edges' smoothing and the dark halos are the element's too
+        java.awt.Rectangle r = new java.awt.Rectangle((int) Math.round(x - m), (int) Math.round(y - m), (int) Math.round(sw + 2 * m),
+                (int) Math.round(sh + 2 * m));
+        return r.intersection(picture);
     }
 
     /** Stands, over the video, for one OSD element: nothing drawn, no mouse; the tour lights it. */
