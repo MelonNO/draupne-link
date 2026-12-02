@@ -97,6 +97,7 @@ class PadLadderOnVirtualRoverTest {
         VirtualRover.Options o = new VirtualRover.Options();
         o.key = config.getKey();
         o.name = "RoverVictor";
+        o.unlocked = true; // round 6: no lock - until builder H's Pi change, the virtual rover's lock file says unlocked (ignored after it)
         rover = VirtualRover.start(o);
         pc = new ControlLink(config, rover.address(), rover.port(), 0);
         pc.start();
@@ -120,10 +121,10 @@ class PadLadderOnVirtualRoverTest {
         loop.setDaemon(true);
         loop.start();
         Waits.waitFor(() -> rover.pi().state().aux[0] >= 0 && drive.freshState() != null, 8000, "the rover's state at the PC");
-        assertFalse(rover.state().has(RoverWire.FLAG_LOCKED), "no lock (round 6)");
-        // the Pi arms only in MANUAL or HOLD: past the Pixhawk's INITIALISING (the UNLOCK step used to wait this out)
+        // round 6 (the pilot: the lock removed completely): never LOCKED, and this ladder has no UNLOCK any more
+        assertFalse(rover.state().has(RoverWire.FLAG_LOCKED), "never LOCKED");
+        // the Pi arms only in MANUAL or HOLD: past the Pixhawk's INITIALISING (~1.1 s after boot)
         until(() -> s().mode() == RoverRules.MODE_MANUAL || s().mode() == RoverRules.MODE_HOLD, "booted: MANUAL or HOLD");
-
         hold(PadState.MENU, 1300);
         until(() -> s().armed() && s().mode() == RoverRules.MODE_MANUAL, "Menu held: ARM, then MANUAL by itself");
         hold(PadState.VIEW, 100);
@@ -133,8 +134,6 @@ class PadLadderOnVirtualRoverTest {
         until(() -> !s().armed(), "Menu held 1 s: DISARM");
         Thread.sleep(400);
         hold(PadState.VIEW, 2400);
-        Thread.sleep(500);
-        assertFalse(rover.state().has(RoverWire.FLAG_LOCKED), "disarmed, View held 2 s: no LOCK any more (round 6)");
-        assertFalse(s().armed());
+        assertFalse(rover.state().has(RoverWire.FLAG_LOCKED), "disarmed, View held: no LOCK (round 6)");
     }
 }

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The helper other builders use: a virtual rover on loopback in three lines, reached by the PC's own link
- * (ControlLink), the real Pi program in between - a rover to the PC (no lock since round 6).
+ * (ControlLink), the real Pi program in between - a rover to the PC, without a lock (round 6).
  */
 class VirtualRoverTest {
     private VirtualRover rover;
@@ -26,7 +26,7 @@ class VirtualRoverTest {
     }
 
     @Test
-    void threeLinesGiveALockedRoverThePcsLinkSeesAsAGroundVehicle() throws Exception {
+    void threeLinesGiveARoverThePcsLinkSeesAsAGroundVehicle() throws Exception {
         PcConfig config = PcConfig.defaults();
         rover = VirtualRover.onLoopback(config.getKey(), "RoverZulu");
         pc = new ControlLink(config, rover.address(), rover.port(), 0);
@@ -34,11 +34,9 @@ class VirtualRoverTest {
         Waits.waitFor(() -> pc.getState() == ControlLink.State.READY, 10_000, "the link READY");
         Waits.waitFor(pc::isGroundVehicle, 10_000, "the PC knows a rover");
         assertEquals("RoverZulu", rover.name());
-        assertFalse(rover.state().has(RoverWire.FLAG_LOCKED), "never LOCKED (the lock is gone: round 6)");
-        // no lock (round 6): the Pi's neutral frames come from the start, so the boot RC failsafe (HOLD) mostly never comes -
-        // INITIAL_MODE (MANUAL), disarmed; either way standing
-        Waits.waitFor(() -> rover.fc().snapshot().mode() == RoverRules.MODE_MANUAL || rover.fc().snapshot().mode() == RoverRules.MODE_HOLD,
-                5000, "MANUAL (INITIAL_MODE) or HOLD (the boot failsafe), disarmed");
+        assertFalse(rover.state().has(RoverWire.FLAG_LOCKED), "round 6: no lock");
+        // no lock: the Pi's overrides flow from its start, before the Pixhawk's boot failsafe - it stands in INITIAL_MODE
+        Waits.waitFor(() -> rover.fc().snapshot().mode() == RoverRules.MODE_MANUAL, 5000, "the Pixhawk ready");
         assertFalse(rover.fc().snapshot().armed());
     }
 

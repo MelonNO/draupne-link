@@ -206,7 +206,7 @@ public final class RoverDriving {
         hadInput = r != null;
         drive.source("Pad");
         short[] frame = drive.tick(r);
-        if (r != null) camera(r); // round 4: Y PHOTO, D-pad down LOOK BACK, right-stick click REC (PadButtons)
+        if (r != null) camera(r); // round 5: D-pad down LOOK BACK, A TRACK, right-stick click autofocus (PadButtons)
         if (frame != null && r == null) return new Out(frame); // the pad gone: the centred frame goes, gap or not
         if (centredFirst != null) return new Out(centredFirst);
         return now < gapUntil ? NO_FRAME : new Out(frame);
@@ -218,11 +218,28 @@ public final class RoverDriving {
     private final KeyDrive keys = new KeyDrive();
     private final de.droiddrone.pc.rover.cam.RoverCamControl cam;
 
-    /** Round 4: the pad's camera presses (PadButtons' table) to this connection's camera control (builder L's). */
+    /**
+     * Round 5: the pad's camera presses (PadButtons' table): LOOK BACK to this connection's camera control (builder L's);
+     * A to the tracking (builder T's call, given here by {@link #trackAction}; until then A does nothing); the right-stick
+     * click to the autofocus (builder L's call, given by {@link #focusAction}). No photo, no record button any more.
+     */
     private void camera(PadReading r) {
-        if (r.pressed(PadButtons.Act.PHOTO)) cam.photo();
         if (r.pressed(PadButtons.Act.CAM_BACK)) cam.lookBack();
-        if (r.pressed(PadButtons.Act.REC)) cam.toggleRecord(de.droiddrone.pc.rover.cam.RoverCamControl.cam(drive.freshState()));
+        Runnable t = track, f = focus;
+        if (r.pressed(PadButtons.Act.TRACK) && t != null) t.run();
+        if (r.pressed(PadButtons.Act.AUTOFOCUS) && f != null) f.run();
+    }
+
+    private volatile Runnable track, focus;
+
+    /** Round 5: what A does - lock onto the picture's centre / let go (builder T's tracking); null: nothing. */
+    public void trackAction(Runnable r) {
+        track = r;
+    }
+
+    /** Round 5: what the right-stick click does - autofocus at the picture's centre (builder L's); null: nothing. */
+    public void focusAction(Runnable r) {
+        focus = r;
     }
     private long otherSeenAt = Long.MIN_VALUE + 1;
     private volatile boolean radioThere;

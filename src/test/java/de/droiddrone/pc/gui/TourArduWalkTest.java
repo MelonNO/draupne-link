@@ -47,16 +47,6 @@ class TourArduWalkTest {
         fleet = new Fleet(PcConfig.defaults(), dir.resolve(VirtualFleet.FILE), log::add);
         show = TourArdu.start(fleet, 59.9, 10.75, log::add);
         assertNotNull(show, log.toString());
-        // DISPATCH: the scouts marked, then sent where the step sends them
-        SwingUtilities.invokeAndWait(() -> TourArdu.markScouts(show));
-        until(() -> {
-            try {
-                SwingUtilities.invokeAndWait(() -> show.ops().dispatch(show.dispatchTarget()[0], show.dispatchTarget()[1]));
-            } catch (Exception e) {
-                return false;
-            }
-            return ArduShow.SCOUTS.stream().allMatch(s -> show.phone(s).armed());
-        }, 20_000, "the scouts away: " + log);
         // FOLLOW GROUP, DISCARD LEAD
         SwingUtilities.invokeAndWait(() -> assertTrue(TourArdu.formGroup(show)));
         until(() -> show.ops().picture() != null, 10_000, "the group: " + log);
@@ -75,16 +65,14 @@ class TourArduWalkTest {
         fleet = new Fleet(PcConfig.defaults(), dir.resolve(VirtualFleet.FILE), log::add);
         show = TourArdu.start(fleet, 59.9, 10.75, log::add);
         assertNotNull(show);
-        SwingUtilities.invokeAndWait(() -> TourArdu.markScouts(show));
         long before = groupLinks();
         ArduShow.Ops ops = show.ops();
-        show.close(); // EXIT TOUR within the DISPATCH step's 2 s
+        show.close(); // EXIT TOUR mid-way
         Thread.sleep(300);
         long afterClose = groupLinks();
         assertTrue(afterClose < before || before == 0, "the show's group link closed: " + before + " -> " + afterClose);
-        // the step's timer fires after the close; a reserve tick comes late too
+        // a reserve call and tick come late
         SwingUtilities.invokeAndWait(() -> {
-            ops.dispatch(59.9, 10.76);
             ops.callReserve();
             ops.tickReserves();
         });

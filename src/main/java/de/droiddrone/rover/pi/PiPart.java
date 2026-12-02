@@ -43,11 +43,6 @@ public interface PiPart {
         /** The Pixhawk: reads, and writes through the choke point. */
         FcPort fc();
 
-        /** Always false since round 6 (the rover lock is gone); kept until the parts drop their checks. */
-        @Deprecated
-        default boolean locked() {
-            return false;
-        }
 
         /** A rover-aware pilot's session is there and its frames are fresh. */
         boolean pilotFresh();

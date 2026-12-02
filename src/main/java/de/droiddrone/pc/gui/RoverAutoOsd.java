@@ -96,20 +96,18 @@ final class RoverAutoOsd {
         if (lines == null || lines.isEmpty() || box == null) return;
         Graphics2D g = Theme.smooth((Graphics2D) g0.create());
         try {
-            g.setFont(Theme.headingFont(size));
+            // round 5 (builder G, the pilot: the Betaflight OSD style): the base OSD's own text, no plate
+            g.setFont(OsdRenderer.valueFont(size / 19f)); // size: the picture's height / 38 - the unit is height / 720
             FontMetrics fm = g.getFontMetrics();
-            int pad = Math.round(size * 0.45f), lh = fm.getAscent() + fm.getDescent();
-            double y = box.getY() + pad / 2.0 + fm.getAscent();
+            int lh = fm.getAscent() + fm.getDescent();
+            double y = box.getY() + 2 + fm.getAscent();
             for (Line l : lines) {
                 if (y + fm.getDescent() > box.getMaxY()) break;
-                String t = fit(l.text(), fm, (int) box.getWidth() - 2 * pad);
+                String t = fit(l.text(), fm, (int) box.getWidth() - 4);
                 int tw = fm.stringWidth(t);
                 double x = box.getCenterX() - tw / 2.0;
-                g.setColor(new Color(0, 0, 0, 190));
-                g.fill(new RoundRectangle2D.Double(x - pad, y - fm.getAscent() - pad / 2.0, tw + 2 * pad, lh + pad, pad, pad));
-                g.setColor(l.warn() ? Theme.WARN : Theme.TEXT);
-                g.drawString(t, (float) x, (float) y);
-                y += lh + pad + Math.round(size * 0.3f);
+                OsdRenderer.outlined(g, t, (float) x, (float) y, l.warn() ? OsdRenderer.YELLOW : OsdRenderer.WHITE);
+                y += lh + Math.round(size * 0.2f);
             }
         } finally {
             g.dispose();

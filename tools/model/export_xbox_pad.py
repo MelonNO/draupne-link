@@ -15,7 +15,7 @@ import sys, os, math, struct, gzip
 from fbx_binary import read
 
 src, dst = sys.argv[1], sys.argv[2]
-CELL = float(sys.argv[3]) if len(sys.argv) > 3 else 0.3  # clustering grid, in the FBX's units (the pad is ~46 wide)
+CELL = float(sys.argv[3]) if len(sys.argv) > 3 else 0.12  # clustering grid, in the FBX's units (the pad is ~46 wide)
 
 PARTS = ["BODY", "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LSTICK", "RSTICK", "DUP", "DDOWN", "DLEFT", "DRIGHT",
          "VIEW", "MENU", "GUIDE", "SHARE", "DETAIL", "GRIPS", "LWELL", "RWELL", "A_TXT", "B_TXT", "X_TXT", "Y_TXT",

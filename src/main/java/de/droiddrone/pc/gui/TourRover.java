@@ -69,10 +69,6 @@ final class TourRover implements AutoCloseable {
         return n == null ? null : rovers.rover(n);
     }
 
-    boolean unlocked() {
-        VirtualRover r = rover();
-        return r != null && !r.state().has(RoverWire.FLAG_LOCKED);
-    }
 
     boolean armed() {
         VirtualRover r = rover();
@@ -121,8 +117,6 @@ final class TourRover implements AutoCloseable {
         return List.of(pick,
                 new Tour.Step(de.droiddrone.pc.Words.connectButton(true), "Connects to it. Press it.", main::tourConnectButton).skip(none)
                         .waitFor(() -> main.tourFlying(name()), "Press it", true).of(FEATURE),
-                new Tour.Step(S_UNLOCK.title(), S_UNLOCK.text(), osd(S_UNLOCK.osd()))
-                        .live(main::tourVideo).skip(none).waitFor(this::unlocked, "Hold Menu", true).of(FEATURE),
                 new Tour.Step(S_ARM.title(), S_ARM.text(), osd(S_ARM.osd()))
                         .live(main::tourVideo).skip(none).waitFor(this::armed, "Hold Menu", true).of(FEATURE),
                 new Tour.Step(S_DRIVE.title(), S_DRIVE.text(), osd(S_DRIVE.osd()))
@@ -144,34 +138,34 @@ final class TourRover implements AutoCloseable {
     /** An OSD step's words and the element it lights (the offscreen pictures draw them too). */
     record OsdStep(String title, String text, Osd osd) {}
 
-    // round 4, the pilot's pad table: Menu held arms and disarms (the first hold unlocks); no STOP, no GO - let go and it
-    // stands; View's tap only cancels self-driving; D-pad left / right the throttle limit, up / down the camera forward /
-    // back; left-stick click MANUAL / SPEED; Y PHOTO; right-stick click REC; no gear
-    static final OsdStep S_UNLOCK = new OsdStep("UNLOCK", "A rover starts LOCKED: nothing moves it. Hold Menu 1 s (keys: hold Enter).", Osd.LOCKED);
-    static final OsdStep S_ARM = new OsdStep("ARM", "Hold Menu 1 s again: ARM. Triggers released, stick centred. The ring fills.", Osd.HOLD);
+    // rounds 5 and 6, the pilot's pad table: Menu held 1 s arms a disarmed rover at once or disarms an armed one (no LOCK
+    // any more); View's tap only cancels self-driving, a trigger press does too; X / B the diffs, Y the lights; D-pad
+    // left / right the throttle limit, up / down the camera forward / back; left-stick click MANUAL / SPEED; A tracks,
+    // right-stick click focuses; no photo or record button, no gear
+    static final OsdStep S_ARM = new OsdStep("ARM", "Hold Menu 1 s: ARM. Triggers released, stick centred. The ring fills.", Osd.HOLD);
     static final OsdStep S_DRIVE = new OsdStep("DRIVE", "Right trigger forward, left back, left stick steers (keys: W S A D). Let go: it "
-            + "stands. Left-stick click: MANUAL / SPEED.", Osd.WORDS);
-    static final OsdStep S_DISARM = new OsdStep("DISARM", "Hold Menu 1 s: DISARM. Then hold View 2 s: LOCK. While it drives itself, "
-            + "tap View to stop it.", Osd.HOLD);
-    static final OsdStep S_SWITCHES = new OsdStep("SWITCHES", "X front diff, B rear diff, A lights. A locked diff lights here. Diffs "
+            + "stands. Left-stick click: MANUAL / SPEED. Warnings show here.", Osd.WARNINGS);
+    static final OsdStep S_DISARM = new OsdStep("DISARM", "Hold Menu 1 s: DISARM. While it drives itself, tap View or press a "
+            + "trigger to stop it.", Osd.HOLD);
+    static final OsdStep S_SWITCHES = new OsdStep("SWITCHES", "X front diff, B rear diff, Y lights. A locked diff lights here. Diffs "
             + "move only when almost stopped.", Osd.LIGHTS);
     static final OsdStep S_LIMIT = new OsdStep("THROTTLE LIMIT", "D-pad left / right: down / up. It shows here for a moment.", Osd.WORDS);
     static final OsdStep S_CAMERA = new OsdStep("ROVER CAMERA", "Where it looks, 12 = ahead. Right stick aims, LB / RB zoom. D-pad up "
-            + "looks forward, down back. Y: photo, right-stick click: record.", Osd.CAMERA);
+            + "looks forward, down back. Right-stick click focuses, A tracks what is in the middle.", Osd.CAMERA);
     static final OsdStep S_TILT = new OsdStep("TILT", "The rover's pitch and roll. Amber and red warn; they never stop it.", Osd.TILT);
 
     /** The OSD steps in their order. */
-    static final List<OsdStep> OSD_STEPS = List.of(S_UNLOCK, S_ARM, S_DRIVE, S_DISARM, S_SWITCHES, S_LIMIT, S_CAMERA, S_TILT);
+    static final List<OsdStep> OSD_STEPS = List.of(S_ARM, S_DRIVE, S_DISARM, S_SWITCHES, S_LIMIT, S_CAMERA, S_TILT);
 
 
     // ------------------------------------------------------------------ the OSD's places (round 3: no buttons, the pad)
 
     /** The OSD elements the rover steps point at. */
-    enum Osd { LOCKED, LIGHTS, WORDS, HOLD, CAMERA, TILT }
+    enum Osd { WARNINGS, LIGHTS, WORDS, HOLD, CAMERA, TILT }
 
     /**
      * Where an OSD element is drawn on the picture (RoverDriveOsd / RoverOsd draw them in these proportions; they scale
-     * with the picture): LOCKED large, top right of the middle; the lights (diff, lamp); the words (mode,
+     * with the picture): the warnings box (round 6); the lights (diff, lamp); the words (
      * limit, refusals) under them; the hold ring lower right; builder L's instruments
      * lower right: the yaw ring (the camera), pitch and roll (the tilt).
      */
@@ -183,12 +177,12 @@ final class TourRover implements AutoCloseable {
         double ring = Math.max(24, Math.min(64, h / 11)); // its hold ring
         double x, y, sw, sh;
         switch (what) {
-            case LOCKED -> { // round 3 (G): top middle - RoverDriveOsd's own box
-                java.awt.Rectangle b = RoverDriveOsd.lockedBox(picture);
-                x = b.x;
-                y = b.y;
-                sw = b.width;
-                sh = b.height;
+            case WARNINGS -> { // round 6 (G): the one warnings box, at the pilot's place for it
+                double share = 0.26, bw = 0.42 * w;
+                x = x0 + w * RoverDriveElements.WARNINGS_X - bw / 2;
+                y = y0 + h * RoverDriveElements.WARNINGS_Y - h * share / 2;
+                sw = bw;
+                sh = h * share;
             }
             case LIGHTS -> { // round 4 (G): above the base OSD's ARMED, lower left - RoverDriveElements' own box
                 java.awt.geom.Rectangle2D b = RoverDriveElements.lightsBox(picture);
@@ -203,7 +197,7 @@ final class TourRover implements AutoCloseable {
                 sw = w * 0.35;
                 sh = h * 0.2;
             }
-            case HOLD -> { // round 3 (G): right under LOCKED - RoverDriveOsd's own box
+            case HOLD -> { // round 3 (G): RoverDriveOsd's own box (round 6: the ring alone)
                 java.awt.Rectangle b = RoverDriveOsd.holdBox(picture);
                 x = b.x;
                 y = b.y;
@@ -227,13 +221,14 @@ final class TourRover implements AutoCloseable {
     }
 
     /**
-     * Round 3 (G): where a movable rover element is now (RoverOsdItems.boxNow: the driver may have moved it) - LOCKED the
-     * top of the LOCKED-and-ring element, the hold ring its lower part; null: not one of them, or hidden (the defaults
+     * Round 3 (G): where a movable rover element is now (RoverOsdItems.boxNow: the driver may have moved it) - round 6: the
+     * hold ring alone, the warnings box; null: not one of them, or hidden (the defaults
      * below then).
      */
     static java.awt.Rectangle spotNow(Osd what, java.awt.Rectangle picture) {
         String key = switch (what) {
-            case LOCKED, HOLD -> RoverDriveElements.LOCK;
+            case HOLD -> RoverDriveElements.LOCK; // round 6: the hold ring alone
+            case WARNINGS -> RoverDriveElements.WARNINGS;
             case LIGHTS -> RoverDriveElements.LIGHTS;
             case WORDS -> RoverDriveElements.WORDS;
             default -> null;
@@ -241,12 +236,6 @@ final class TourRover implements AutoCloseable {
         java.awt.geom.Rectangle2D b = key == null ? null : RoverOsdItems.boxNow(picture, key);
         if (b == null) return null;
         java.awt.Rectangle r = b.getBounds();
-        if (what == Osd.LOCKED || what == Osd.HOLD) { // the element's two parts, as their standard boxes share it
-            java.awt.geom.Rectangle2D std = RoverDriveElements.lockBox(picture);
-            java.awt.Rectangle locked = RoverDriveOsd.lockedBox(picture);
-            int split = (int) Math.round(locked.x + locked.width + 2 - std.getX()); // round 4: the ring beside LOCKED
-            r = what == Osd.LOCKED ? new java.awt.Rectangle(r.x, r.y, split, r.height) : new java.awt.Rectangle(r.x + split, r.y, r.width - split, r.height);
-        }
         return r.intersection(picture);
     }
 

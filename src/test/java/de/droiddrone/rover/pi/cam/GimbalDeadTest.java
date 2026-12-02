@@ -16,8 +16,8 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * A dead gimbal (the rover, 2 Dec 05:48: the gimbal lost power, ROVER_STATE kept FLAG_GIMBAL with 131.93 / -14.39 for
  * hours): ArduRover's SIYI driver goes on sending GIMBAL_DEVICE_ATTITUDE_STATUS with the last angles and rates, the
- * autopilot's own time and no failure flags. Told apart by the report standing still bit for bit, or by the Pixhawk's
- * "Mount: not healthy".
+ * autopilot's own time and no failure flags. Round 6 (the pilot: the arrow must "always be there"): told apart only by
+ * the Pixhawk's "Mount: not healthy"; a report standing still is a gimbal not moved (GimbalStillTest).
  */
 class GimbalDeadTest {
     private final FakeMavPort port = new FakeMavPort();
@@ -59,23 +59,15 @@ class GimbalDeadTest {
     }
 
     @Test
-    void theMorningsFrozenReportIsDeadAfter5s() {
+    void theMorningsStillReportIsNoLongerCalledDead() { // round 6: was "dead after 5 s" (the pilot's order)
         GimbalControl g = make();
-        for (int i = 0; i <= 4; i++) { // once a second, the same to the bit
+        for (int i = 0; i <= 10; i++) { // once a second, the same to the bit
             port.deliver(report(MORNING, 0.0012f, -0.0004f, 0.0021f));
-            assertTrue(g.hasGimbal(), "still within " + GimbalControl.FROZEN_MS + " ms: " + i);
             now.addAndGet(1000);
         }
         port.deliver(report(MORNING, 0.0012f, -0.0004f, 0.0021f));
-        assertFalse(g.hasGimbal(), "5 s of the same report to the bit: dead");
-        assertTrue(g.gimbalDead());
-        RoverWire.State s = fill(g);
-        assertFalse(s.has(RoverWire.FLAG_GIMBAL), "no view from the old angles");
-        assertEquals(0, s.gimbalYawCd);
-        assertEquals(0, s.gimbalPitchCd);
-        // it comes back: the report moves again
-        port.deliver(report(MORNING, 0.0015f, -0.0004f, 0.0021f));
-        assertTrue(g.hasGimbal());
+        assertTrue(g.hasGimbal(), "the line from the last angles stays");
+        assertFalse(g.gimbalDead());
         assertTrue(fill(g).has(RoverWire.FLAG_GIMBAL));
     }
 
@@ -131,11 +123,8 @@ class GimbalDeadTest {
         g.onAim(a, 0);
         assertTrue(g.cameraAnswers(), "the Pixhawk accepts the zoom (it only writes to its serial port)");
         assertTrue(fill(g).has(RoverWire.FLAG_CAMERA));
-        for (int i = 0; i <= 5; i++) {
-            port.deliver(report(MORNING, 0, 0, 0));
-            now.addAndGet(1000);
-        }
         port.deliver(report(MORNING, 0, 0, 0));
+        port.deliver(text("PreArm: Mount: not healthy")); // round 6: the Pixhawk's word, the only "dead" left
         assertTrue(g.gimbalDead());
         assertFalse(fill(g).has(RoverWire.FLAG_CAMERA), "not set from an accepted zoom while the gimbal is dead");
         assertTrue(port.commands.stream().anyMatch(c -> c instanceof msg_command_long));
@@ -146,11 +135,8 @@ class GimbalDeadTest {
         GimbalControl g = make();
         CamPart part = new CamPart(g, now::get);
         part.start(new FakeCamHost(null));
-        for (int i = 0; i <= 6; i++) {
-            port.deliver(report(MORNING, 0, 0, 0));
-            now.addAndGet(1000);
-        }
         port.deliver(report(MORNING, 0, 0, 0));
+        port.deliver(text("PreArm: Mount: not healthy")); // round 6: the Pixhawk's word, the only "dead" left
         RoverWire.State s = new RoverWire.State();
         part.fill(s, now.get());
         assertTrue(RoverCamWire.State.of(s).has(RoverCamWire.FLAG_GIMBAL_FROZEN));

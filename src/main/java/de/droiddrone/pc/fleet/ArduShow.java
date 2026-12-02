@@ -1,7 +1,6 @@
 package de.droiddrone.pc.fleet;
 
 import de.droiddrone.common.FleetProtocol;
-import de.droiddrone.common.group.GeoLocal;
 import de.droiddrone.pc.air.GroupLink;
 import de.droiddrone.pc.air.virt.VirtualFleetPhone;
 
@@ -25,7 +24,7 @@ import static de.droiddrone.common.PacketIds.NAME_REPLY;
  * (no pilot session), four followers in the air, a reserve and two scouts on the ground. Each is the phone's fleet role
  * with a kinematic copter (VirtualFleetPhone) on a loopback address of the virtual fleet's (announced with the fleet's
  * drones, so the name service finds them - on the map, in FLEET), answering name queries as a phone does. The show's
- * own fleet commands (FOLLOW GROUP, DISCARD LEAD, SAFE TO AUTOLAUNCH, CALL RESERVE, DISPATCH) go through a {@link Ops}
+ * own fleet commands (FOLLOW GROUP, DISCARD LEAD, SAFE TO AUTOLAUNCH, CALL RESERVE) go through a {@link Ops}
  * the window gives it - the window's own FleetOps logic, with this show as its host - so the tour shows the real thing.
  * Never a real drone: only loopback addresses (TO-2). No failures are staged (TO-4).
  */
@@ -47,8 +46,6 @@ public final class ArduShow implements AutoCloseable {
     /** The window's fleet logic, as the show drives it (FleetOps, given with this show as its host). */
     public interface Ops {
         List<javax.swing.JMenuItem> items(String phone);
-
-        void dispatch(double lat, double lon);
 
         void callReserve();
 
@@ -144,11 +141,6 @@ public final class ArduShow implements AutoCloseable {
 
     public double[] place() {
         return new double[]{lat, lon};
-    }
-
-    /** Where DISPATCH sends the scouts: 400 m north of the show. */
-    public double[] dispatchTarget() {
-        return GeoLocal.offset(lat, lon, 0, 400);
     }
 
     /** The lead flies a slow loop out past the leash and back, so the group moves (FL-12). */

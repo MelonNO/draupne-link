@@ -24,8 +24,8 @@ import java.util.function.Consumer;
  *     ...
  * }
  * </pre>
- * It starts disarmed in HOLD
- * (the Pixhawk's own radio failsafe at boot), on its own state folder (a temporary one, deleted at close, unless given).
+ * It starts disarmed, in the Pixhawk's INITIAL_MODE (MANUAL: no lock since round 6, the Pi's neutral frames come
+ * before its boot radio failsafe; HOLD if that failsafe came first), on its own state folder (a temporary one, deleted at close, unless given).
  *
  * <p>Safety: it binds a loopback address only (127.x.x.x; anything else is refused here), so it can never reach or be
  * reached by a real device, and every PC lists it as VIRTUAL (VirtualFleet.isVirtual). Plain Java, no AWT.

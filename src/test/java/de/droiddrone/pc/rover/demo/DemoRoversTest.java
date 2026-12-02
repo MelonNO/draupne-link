@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * DEMO's rovers: names the pilot's rovers can't have, loopback addresses of their own, announced in DEMO's fleet,
- * reached by the PC's own link as LOCKED rovers - and gone with their names and announcement at the end.
+ * reached by the PC's own link as rovers without a lock (round 6) - and gone with their names and announcement at the end.
  */
 class DemoRoversTest {
     @Test
@@ -39,7 +39,7 @@ class DemoRoversTest {
             pc.start();
             ControlLink link = pc;
             Waits.waitFor(() -> link.getState() == ControlLink.State.READY && link.isGroundVehicle(), 10_000, "a rover to the PC's link");
-            assertFalse(r.state().has(RoverWire.FLAG_LOCKED), "never LOCKED (the lock is gone: round 6)");
+            assertFalse(r.state().has(RoverWire.FLAG_LOCKED), "round 6: no lock");
             double[] at = {r.fc().snapshot().lat(), r.fc().snapshot().lon()};
             assertEquals(59.9 - DemoRovers.SOUTH_M / 111_320.0, at[0], 1e-6);
         } finally {

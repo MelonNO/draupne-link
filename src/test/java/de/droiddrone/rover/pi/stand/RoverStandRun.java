@@ -37,9 +37,9 @@ import java.util.function.BooleanSupplier;
  * place of GLFW (the same code path as the owner's pad, minus the hardware) - step by step, printing what each step did
  * and what ROVER_STATE and the telemetry showed, with times. Test sources only: never shipped.
  * <pre>
- * gradlew roverStand -Pargs="--pi &lt;address&gt; --port 6286 --key-file &lt;file with key=...&gt; --steps connect,unlock,arm,... --log stand.log"
+ * gradlew roverStand -Pargs="--pi &lt;address&gt; --port 6286 --key-file &lt;file with key=...&gt; --steps connect,arm,... --log stand.log"
  * </pre>
- * Steps: connect | unlock | lock | state | arm-offcentre | arm | view | disarm | steer | throttle=&lt;pct&gt;,&lt;ms&gt; |
+ * Steps: connect | state | arm-offcentre | arm | view | disarm | steer | throttle=&lt;pct&gt;,&lt;ms&gt; |
  * reverse=&lt;pct&gt;,&lt;ms&gt; | limit=&lt;pct&gt; | front=on|off | rear=on|off | lights=on|off | interlock | aim |
  * linkcut=&lt;ms&gt; | video=&lt;s&gt; | watch=&lt;s&gt; | sleep=&lt;ms&gt;. Round 4 (the pilot: no STOP, no GO for the driver, no gear):
  * "view" checks that View's tap and hold leave the driver's MANUAL alone; "disarm" is Menu held 1 s.
@@ -345,8 +345,7 @@ public final class RoverStandRun implements AutoCloseable {
         try {
             switch (name) {
                 case "connect" -> connectStep();
-                case "unlock" -> lockStep(false);
-                case "lock" -> lockStep(true);
+                case "unlock", "lock" -> say("  no lock any more (round 6): step skipped");
                 case "state" -> {
                     deadline(4000);
                     for (int i = 0; i < 6; i++) {
@@ -449,17 +448,6 @@ public final class RoverStandRun implements AutoCloseable {
         say("  " + telemetryLine());
     }
 
-    void lockStep(boolean lock) throws Exception {
-        deadline(5000);
-        if (has(RoverWire.FLAG_LOCKED) == lock) {
-            say("  already " + (lock ? "locked" : "unlocked"));
-            return;
-        }
-        drive.setLock(lock);
-        long t = timeUntil(() -> has(RoverWire.FLAG_LOCKED) == lock, 4000);
-        check(t >= 0, (lock ? "LOCKED" : "unlocked") + " after " + t + " ms");
-    }
-
     void throttleStep(boolean reverse, String arg) throws Exception {
         String[] a = arg == null ? new String[0] : arg.split(",");
         if (a.length != 2) {
@@ -501,10 +489,10 @@ public final class RoverStandRun implements AutoCloseable {
             case "rear" -> RoverWire.REAR_DIFF;
             default -> RoverWire.LIGHTS;
         };
-        int button = switch (name) {
-            case "front" -> PadState.X;
-            case "rear" -> PadState.B;
-            default -> PadState.A;
+        int button = switch (name) { // the pad's one table (round 5: Y the lights)
+            case "front" -> de.droiddrone.pc.rover.PadButtons.button(de.droiddrone.pc.rover.PadButtons.Act.FRONT_DIFF);
+            case "rear" -> de.droiddrone.pc.rover.PadButtons.button(de.droiddrone.pc.rover.PadButtons.Act.REAR_DIFF);
+            default -> de.droiddrone.pc.rover.PadButtons.button(de.droiddrone.pc.rover.PadButtons.Act.LIGHTS);
         };
         int want = "on".equals(arg) ? RoverWire.POS_ON : RoverWire.POS_OFF;
         RoverWire.State s = state;

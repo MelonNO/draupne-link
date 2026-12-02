@@ -28,7 +28,7 @@ final class RoverDriveElements {
 
     static final String LIGHTS = "roverLights", LOCK = "roverLock", WORDS = "roverWords", LINK_LOSS = "roverLinkLoss",
             HEALTH = "roverHealth", PARKED = "roverParked", APPROVAL = "roverApproval", AUTO_STATUS = "roverAutoStatus",
-            ARM_HINT = "roverArmHint";
+            ARM_HINT = "roverArmHint", WARNINGS = "roverWarnings";
     /** Round 4: the pad menu is gone - no element under this key any more (a saved line of it is ignored). */
     static final String MENU = "roverMenu";
 
@@ -46,9 +46,8 @@ final class RoverDriveElements {
     }
 
     static Rectangle2D lockBox(Rectangle p) {
-        Rectangle l = RoverDriveOsd.lockedBox(p), h = RoverDriveOsd.holdBox(p); // round 4: the ring beside LOCKED
-        double top = l.y - 2, bottom = l.y + l.height + 2;
-        return new Rectangle2D.Double(l.x - 4, top, h.x + h.width + 4 - (l.x - 4), bottom - top);
+        Rectangle h = RoverDriveOsd.holdBox(p); // round 6: the ring alone (no LOCKED)
+        return new Rectangle2D.Double(h.x - 4, h.y - 2, h.width + 8, h.height + 4);
     }
 
     static Rectangle2D wordsBox(Rectangle p) {
@@ -76,8 +75,10 @@ final class RoverDriveElements {
 
     /** Round 4: the parked line right of the base OSD's fly time and core temperature (lower left), above the health line. */
     static Rectangle2D parkedBox(Rectangle p) {
-        Rectangle2D h = parkedWasBox(p);
-        return new Rectangle2D.Double(p.x + p.width * 0.2, h.getY(), h.getWidth() - p.width * 0.2, h.getHeight());
+        // round 6: the pilot's dials sit along the bottom middle - the parked line goes up the left edge, right above the
+        // lights block (which ends above the base OSD's ARMED)
+        Rectangle2D h = parkedWasBox(p), l = lightsBox(p);
+        return new Rectangle2D.Double(p.x + p.width * RoverDriveOsd.LIGHTS_LEFT, l.getY() - h.getHeight() - 4, p.width * 0.32, h.getHeight());
     }
 
     /** Where N's painter draws the parked line (over the health line, from the left edge): the element moves it from there. */
@@ -105,32 +106,17 @@ final class RoverDriveElements {
                         (g, p, c) -> RoverDriveOsd.paintLights(g, p, c.preview() ? sample() : state(c),
                                 c.driving() != null && (c.driving().drive().sets().pending(RoverWire.FRONT_DIFF)
                                         || c.driving().drive().sets().pending(RoverWire.REAR_DIFF)), System.currentTimeMillis()), true),
-                element(LOCK, "Rover: LOCKED and the hold ring", "LOCKED until unlocked; the ring of a Menu / View hold. Always on.",
-                        lockBox(REF), RoverDriveElements::lockBox, (g, p, c) -> {
-                            RoverWire.State s = c.preview() ? sample() : state(c);
-                            if (s != null && s.has(RoverWire.FLAG_LOCKED)) RoverDriveOsd.paintLocked(g, p);
-                            DriveInput.Hold h = c.preview() ? new DriveInput.Hold("UNLOCK", 0.6f) : c.driving() == null ? null : c.driving().drive().hold();
-                            RoverDriveOsd.paintHold(g, p, h);
-                        }, false),
-                element(WORDS, "Rover: words", "THROTTLE BLOCKED, the throttle limit for 3 s after a change, DRIVE BACK, keys or "
-                                + "radio driving, warnings, refusals. Always on.",
+                element(LOCK, "Rover: hold ring", "The ring while Menu is held: what it will do (ARM, DISARM). Always on.",
+                        lockBox(REF), RoverDriveElements::lockBox, (g, p, c) -> RoverDriveOsd.paintHold(g, p,
+                                c.preview() ? new DriveInput.Hold("ARM", 0.6f) : c.driving() == null ? null : c.driving().drive().hold()), false),
+                element(WORDS, "Rover: words", "Keys or radio driving, the throttle limit for 3 s after a change, DRIVE BACK. Always on.",
                         wordsBox(REF), RoverDriveElements::wordsBox, (g, p, c) -> {
-                            List<RoverDriveOsd.Line> l = c.preview() ? List.of(new RoverDriveOsd.Line("THROTTLE 40 %", Theme.TEXT),
-                                    new RoverDriveOsd.Line("NO GPS", Theme.WARN),
-                                    new RoverDriveOsd.Line("ARM refused: centre steering", Theme.BAD))
+                            List<RoverDriveOsd.Line> l = c.preview() ? List.of(new RoverDriveOsd.Line("RADIO", OsdRenderer.WHITE),
+                                    new RoverDriveOsd.Line("THROTTLE 40 %", OsdRenderer.WHITE))
                                     : c.driving() == null ? List.of() : WORDS_STATE.lines(c.driving(), state(c), c.driving().drive().now());
                             RoverDriveOsd.paintText(g, p, l);
                         }, false),
-                element(LINK_LOSS, "Rover: link lost", "What the rover does without its link, and its countdown. Always on.",
-                        linkLossBox(REF), RoverDriveElements::linkLossBox,
-                        (g, p, c) -> RoverOsd.paintBanner(g, p, c.preview() ? sampleLinkLoss() : c.state()), false),
-                element(ARM_HINT, "Rover: not armed", "The throttle asked of a rover that is not armed: hold Menu to arm "
-                                + "(to unlock when LOCKED). Always on.", armHintBox(REF), RoverDriveElements::armHintBox, (g, p, c) -> {
-                            DriveInput.ArmHint h = c.preview() ? DriveInput.ArmHint.NOT_ARMED
-                                    : c.driving() == null ? null : c.driving().drive().armHint(c.driving().drive().now());
-                            String who = c.preview() || c.driving() == null ? "Pad" : c.driving().drive().armHintSource();
-                            RoverDriveOsd.paintArmHint(g, armHintBox(p), h, who);
-                        }, false),
+                warnings(),
                 element(HEALTH, "Rover: health", "The Pi, the mobile network, the video; faults in the warning colour. Always on.",
                         healthBox(REF), RoverDriveElements::healthBox,
                         (g, p, c) -> RoverOsd.paintHealth(g, p, c.preview() ? sampleHealth() : c.state()), false),
@@ -147,8 +133,64 @@ final class RoverDriveElements {
                                 RoverAutoUi ui = RoverAutoUi.current();
                                 l = ui == null ? List.of() : ui.osdLines();
                             }
-                            RoverAutoOsd.paintLinesIn(g, autoStatusBox(p), l, Math.max(11f, p.height / 38f));
+                            List<RoverAutoOsd.Line> status = new java.util.ArrayList<>(); // round 6: its warnings are in the box
+                            for (RoverAutoOsd.Line x : l) if (!x.warn()) status.add(x);
+                            RoverAutoOsd.paintLinesIn(g, autoStatusBox(p), status, Math.max(11f, p.height / 38f));
                         }, false));
+    }
+
+    /**
+     * Round 6: the one warnings box - every warning and notice of the rover stacked, most serious first, in the base
+     * OSD's own text. Its default place is the one the pilot gave the NOT ARMED hint (round 6's layout); its size: room
+     * for about eight lines across 0.42 of the width. It cannot be switched off.
+     */
+    static RoverOsdElement warnings() {
+        double share = 0.26, aspect = 0.42 * REF.width / (share * REF.height);
+        return new RoverOsdElement(WARNINGS, "Rover: warnings", "NOT ARMED, LINK LOST, the battery, TILT, NO GPS, the self-driving's "
+                + "refusals, THROTTLE BLOCKED, refusals and notes - stacked, the most serious first. Always on.", true,
+                WARNINGS_X, WARNINGS_Y, share, aspect, false, null, (g, box, c) -> {
+                    List<RoverDriveOsd.Line> l;
+                    if (c.preview()) l = sampleWarnings(3);
+                    else if (c.driving() == null) l = List.of();
+                    else {
+                        RoverAutoUi ui = RoverAutoUi.current();
+                        List<String> auto = new java.util.ArrayList<>();
+                        if (ui != null) for (RoverAutoOsd.Line x : ui.osdLines()) if (x.warn()) auto.add(x.text());
+                        l = new java.util.ArrayList<>(WORDS_STATE.warnings(c.driving(), state(c), c.driving().drive().now(), auto));
+                        withBase(l, OsdRenderer.groundWarningsNow);
+                    }
+                    RoverDriveOsd.paintWarnings(g, box, l, c.picture());
+                }).alwaysOn();
+    }
+
+    /**
+     * Round 6: the base OSD's own warnings for a ground vehicle (OsdRenderer.groundWarnings - its WARNINGS element is
+     * hidden on a rover) after NOT ARMED and its hint, a LINK LOST not twice. @return l
+     */
+    static List<RoverDriveOsd.Line> withBase(List<RoverDriveOsd.Line> l, List<String[]> base) {
+        boolean linkSaid = l.stream().anyMatch(x -> x.text().startsWith("LINK LOST") || x.text().startsWith("NO LINK"));
+        int at = 0;
+        while (at < l.size() && (l.get(at).text().equals("NOT ARMED") || l.get(at).text().startsWith("HOLD ")
+                || l.get(at).text().startsWith("SWITCH ARM"))) at++;
+        for (String[] b : base) {
+            if (linkSaid && b[0].startsWith("LINK LOST")) continue;
+            l.add(at++, new RoverDriveOsd.Line(b[0], "red".equals(b[1]) ? OsdRenderer.RED : OsdRenderer.YELLOW));
+        }
+        return l;
+    }
+
+    /** The pilot's place for the NOT ARMED hint (round 6's layout): the warnings box's. */
+    static final double WARNINGS_X = 0.51563, WARNINGS_Y = 0.31111;
+
+    /** The first n of a full stack of warnings, for the editor's preview and the shots. */
+    static List<RoverDriveOsd.Line> sampleWarnings(int n) {
+        List<RoverDriveOsd.Line> all = List.of(new RoverDriveOsd.Line("NOT ARMED", OsdRenderer.RED),
+                new RoverDriveOsd.Line("HOLD ≡ TO ARM", OsdRenderer.WHITE),
+                new RoverDriveOsd.Line("LINK LOST - DRIVING BACK IN 21 s", OsdRenderer.RED),
+                new RoverDriveOsd.Line("BATTERY LOW", OsdRenderer.YELLOW), new RoverDriveOsd.Line("TILT", OsdRenderer.RED),
+                new RoverDriveOsd.Line("NO GPS", OsdRenderer.YELLOW), new RoverDriveOsd.Line("HOME: no position", OsdRenderer.YELLOW),
+                new RoverDriveOsd.Line("THROTTLE BLOCKED", OsdRenderer.RED));
+        return all.subList(0, Math.min(n, all.size()));
     }
 
     /** I's approval box where I put it (left column, under the menu); the editor's sample in the preview. */

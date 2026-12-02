@@ -10,7 +10,11 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Round 4, the pilot's "compass": a rover's heading strip has its number under the strip; a drone's as it was. */
+/**
+ * Round 4, the pilot's "compass": a rover's heading strip has its number under the strip. Round 5 (the pilot: "make the
+ * compass bearing also be shown at the bottom of the compass in the same way it is in the rover for the drones"): a
+ * drone's too.
+ */
 class RoverHeadingStripTest {
     private static Rectangle2D heading(OsdLayout l) {
         BufferedImage img = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_ARGB);
@@ -22,11 +26,12 @@ class RoverHeadingStripTest {
     }
 
     @Test
-    void aRoversNumberIsUnderTheStripADronesOverIt() {
+    void theNumberIsUnderTheStripForARoverAndADrone() {
         Rectangle2D drone = heading(OsdLayout.defaults()), rover = heading(OsdLayout.forGround(OsdLayout.defaults()));
         double top = OsdElement.HEADING.defaultY * 720; // the strip's place (the formation block not shown for a rover)
         assertEquals(top, rover.getMinY(), 0.5, "a rover's strip starts with its ticks at its place: " + rover);
         assertTrue(rover.getMaxY() >= top + 80 - 0.5, "and its number box comes under the letters: " + rover);
-        assertTrue(drone.getMinY() < drone.getMaxY() - 70, "a drone's: its number box on top, the letters and marks under it: " + drone);
+        assertEquals(rover.getHeight(), drone.getHeight(), 0.5, "a drone's strip has the rover's shape: " + drone);
+        assertTrue(drone.getMaxY() >= drone.getMinY() + 80 - 0.5, "its number box under the letters too: " + drone);
     }
 }

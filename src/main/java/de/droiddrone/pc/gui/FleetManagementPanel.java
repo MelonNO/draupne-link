@@ -199,7 +199,7 @@ final class FleetManagementPanel extends JPanel {
                     g.setColor(Theme.ACCENT);
                     FontMetrics fm = g.getFontMetrics();
                     g.drawString("FLEET MANAGEMENT", 2, fm.getAscent());
-                    String n = count + (count == 1 ? " DRONE" : " DRONES");
+                    String n = countText();
                     g.setFont(Theme.headingFont(11f));
                     g.setColor(Theme.MUTED);
                     g.drawString(n, getWidth() - 2 - g.getFontMetrics().stringWidth(n), fm.getAscent());
@@ -225,12 +225,14 @@ final class FleetManagementPanel extends JPanel {
         // 2026-11-10 (the pilot): four modes at the top - PILOTED, STANDBY, OVERWATCH, DEEP SLEEP - then CLIPS and the
         // check-in list
         JPanel modes = new JPanel(new GridLayout(1, 4, 4, 0));
+        modesRow = modes;
         modes.setOpaque(false);
         modes.add(fly);
         modes.add(standby);
         modes.add(watch);
         modes.add(sleep);
         JPanel more = new JPanel(new GridLayout(1, 2, 4, 0));
+        moreRow = more;
         more.setOpaque(false);
         more.add(clips);
         TacticalCombo.install(every);
@@ -469,6 +471,7 @@ final class FleetManagementPanel extends JPanel {
         lastCards = cards;
         if (group != null && groupOpen && open) group.refresh(cards); // GROUP FLIGHT: refreshed with the cards, while shown
         count = cards.size();
+        rovers = (int) cards.stream().filter(FleetCards.Card::ground).count();
         boolean changed = cards.size() != views.size();
         List<String> names = new ArrayList<>();
         for (FleetCards.Card c : cards) {
@@ -497,6 +500,14 @@ final class FleetManagementPanel extends JPanel {
         }
         refreshStrip();
         repaint();
+    }
+
+    /** How many of the cards are rovers (round 5: the count over the list names both kinds). */
+    private int rovers;
+
+    /** The count over the list: "3 DRONES", "1 ROVER", "4 VEHICLES" (Words.fleetCount). */
+    String countText() {
+        return de.droiddrone.pc.Words.fleetCount(count - rovers, rovers);
     }
 
     /** For tests and pictures: the row shown for this phone, or null. */
@@ -619,6 +630,7 @@ final class FleetManagementPanel extends JPanel {
      */
     private void refreshStrip() {
         FleetCards.Card c = selectedCard();
+        roverLook(c != null && c.ground());
         // F-043: an OUT OF ACTION drone checks in every 30 min, whatever was chosen - EVERY says so, and is not to be
         // changed (it showed the pilot's own 5 min beside it)
         boolean outOfAction = c != null && c.kind() == MapView.Kind.OUT_OF_ACTION;
@@ -646,10 +658,34 @@ final class FleetManagementPanel extends JPanel {
         detail.repaint();
     }
 
+    /** The rows the mode buttons and CLIPS / CHECK EVERY are in (round 6: a rover's card leaves some out). */
+    private JPanel modesRow, moreRow;
+
+    /**
+     * Round 6 (the pilot: "When pressing a rover in the fleet management the deep sleep and check every buttons should be
+     * removed"): a rover's card without DEEP SLEEP and CHECK EVERY, as its PILOT / CONTROL card since round 4; a
+     * drone's with them, where they were.
+     */
+    private void roverLook(boolean rover) {
+        if (modesRow != null && (sleep.getParent() == modesRow) == rover) {
+            if (rover) modesRow.remove(sleep);
+            else modesRow.add(sleep);
+            modesRow.revalidate();
+            modesRow.repaint();
+        }
+        if (moreRow != null && (every.getParent() == moreRow) == rover) {
+            if (rover) moreRow.remove(every);
+            else moreRow.add(every);
+            moreRow.revalidate();
+            moreRow.repaint();
+        }
+    }
+
     /** A mode button's look: grey text for the mode it is in, yellow for a queued one, red for the rest. */
     private static void mark(JButton b, FleetCards.Card c, int mode) {
-        // rover work: a rover has none of a phone's power modes (standby, deep sleep, overwatch) - off for its card
-        b.setEnabled(c != null && !(c.ground() && mode >= 0));
+        // rover work: a rover has none of a phone's power modes (standby, deep sleep) - off for its card; round 6 (the
+        // pilot): its OVERWATCH stays, and goes (constant for a rover)
+        b.setEnabled(c != null && !(c.ground() && mode >= 0 && mode != ControlLink.POWER_OVERWATCH));
         b.setBackground(Theme.BG);
         // 2026-11-26 (F-218): a drone with no phone app (the lab's fleet-only drones) - PILOTED and every mode grey, the
         // reason on them; still pressable, as every button here (2026-11-10): a press shakes and says it

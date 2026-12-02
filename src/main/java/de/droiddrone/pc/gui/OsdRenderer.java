@@ -185,10 +185,10 @@ final class OsdRenderer {
     static final int PING_EXCESS_ALARM_MS = 150;
 
     private static final Color ACCENT = Theme.ACCENT; // symbols and labels
-    private static final Color YELLOW = Theme.WARN;  // warnings only
+    static final Color YELLOW = Theme.WARN;  // warnings only
     private static final Color GREEN = Theme.OK;
-    private static final Color RED = Theme.BAD;
-    private static final Color WHITE = new Color(0xf2f2ea);
+    static final Color RED = Theme.BAD;
+    static final Color WHITE = new Color(0xf2f2ea);
     private static final Color STALE = Theme.MUTED; // values frozen since the flight controller went quiet
     private static final Color OUTLINE = new Color(0, 0, 0, 200);
     private static final long STALE_MS = 2000;
@@ -478,6 +478,7 @@ final class OsdRenderer {
             }
 
             if (d.recording()) recordingMark(now);
+            if (layout.ground()) groundWarningsNow = groundWarnings(d, s); // round 6: into the rover's warnings box
             element(OsdElement.WARNINGS, (ex, ey, a) -> {
                 backed = true; // F-043: on a dark ground, readable over the pitch ladder
                 try {
@@ -740,11 +741,11 @@ final class OsdRenderer {
         float span = 360 * unit;        // pixels for the visible arc
         float cx = startX(x, span, align) + span / 2;
         float pxPerDeg = span / 90f;    // 90 degrees visible
-        // round 4, a rover (the pilot: "move the compass number below the compass"): the ticks at the top, the letters
-        // under them, the heading's box under those; a drone's strip as it always was
-        boolean below = layout.ground();
-        float tickTop = top + (below ? 0 : 22) * unit, letterY = top + (below ? 30 : 52) * unit, markY = top + (below ? 48 : 70) * unit;
-        float boxTop = top + (below ? 56 : -4) * unit, numberY = top + (below ? 74 : 14) * unit;
+        // round 4, a rover (the pilot: "move the compass number below the compass"); round 5, a drone too (the pilot:
+        // "make the compass bearing also be shown at the bottom of the compass in the same way it is in the rover for
+        // the drones"): the ticks at the top, the letters under them, the heading's box under those
+        float tickTop = top, letterY = top + 30 * unit, markY = top + 48 * unit;
+        float boxTop = top + 56 * unit, numberY = top + 74 * unit;
         g.setFont(Theme.headingFont(15 * unit));
         for (int deg = heading - 50; deg <= heading + 50; deg++) {
             if (Math.floorMod(deg, 5) != 0) continue;
@@ -752,7 +753,7 @@ final class OsdRenderer {
             if (Math.abs(tx - cx) > span / 2) continue;
             int norm = Math.floorMod(deg, 360);
             boolean major = norm % 30 == 0;
-            stroke(line(tx, tickTop, tx, top + (below ? (major ? 12 : 7) : (major ? 34 : 29)) * unit), WHITE, 1.6f); // a drone's: the same sums as ever
+            stroke(line(tx, tickTop, tx, top + (major ? 12 : 7) * unit), WHITE, 1.6f);
             if (major) {
                 String label = switch (norm) {
                     case 0 -> "N";
@@ -1244,6 +1245,41 @@ final class OsdRenderer {
         return "RC OFF - " + ("ARM SWITCH OFF".equals(waiting) ? "TURN ARM OFF" : waiting);
     }
 
+    /**
+     * Round 6 (builder G): what the WARNINGS element would say for a GROUND vehicle - the rover's warnings box stacks
+     * these (a ground layout hides this element: OsdLayout.FLYING_ONLY). The same conditions as {@link #warnings} for a
+     * rover's link: LINK LOST (or the spectator's words), LINK STALL, NO FLIGHT CONTROLLER, FAILSAFE, RC OFF ..., NO
+     * STICKS AT FC, RADIO FROZEN?, VIDEO FROZEN, RELAY - MORE DELAY, PAUSED (PILOT LINK SLOW), why the link is down,
+     * RC SIGNAL GAP, ARMING BLOCKED: ... The battery is the box's own (RoverWarnings, from the same FcTelemetry); a
+     * phone's lines (its battery, its OTG cable, Drone setup's arm switch, the drone's rescue) are no rover's.
+     * {text, "red" | "yellow"}.
+     */
+    static List<String[]> groundWarnings(Data d, FcTelemetry.Status s) {
+        List<String[]> out = new ArrayList<>();
+        if (d == null) return out;
+        if (!d.linkReady()) out.add(new String[]{d.lostText() != null ? d.lostText() : "LINK LOST", "red"});
+        else if (d.linkStalled()) out.add(new String[]{"LINK STALL", "red"});
+        if (d.fcLost()) out.add(new String[]{"NO FLIGHT CONTROLLER", "red"});
+        boolean failsafe = s != null && s.blockers().stream().anyMatch(b -> b.osdName().equals("FAILSAFE"));
+        boolean rcGap = !failsafe && s != null && s.armed() && s.blockers().stream().anyMatch(b -> b.osdName().equals("RXLOSS"));
+        if (failsafe) out.add(new String[]{"FAILSAFE", "red"});
+        if (d.linkReady() && !d.rcLive()) out.add(new String[]{rcOffText(d.rcWaiting()), "yellow"});
+        if (d.linkReady() && d.rcLive() && d.sticksLost() && !d.linkStalled()) out.add(new String[]{"NO STICKS AT FC", "red"});
+        if (d.radioFrozen()) out.add(new String[]{"RADIO FROZEN?", "yellow"});
+        if (d.videoFrozen() && d.linkReady()) out.add(new String[]{"VIDEO FROZEN", "yellow"});
+        if (d.relayed() && d.linkReady()) out.add(new String[]{"RELAY - MORE DELAY", "yellow"});
+        if (d.spectatorPaused()) out.add(new String[]{"PAUSED (PILOT LINK SLOW)", "yellow"});
+        if (!d.linkReady() && d.linkHint() != null) out.add(new String[]{d.linkHint(), "yellow"});
+        else if (rcGap) out.add(new String[]{"RC SIGNAL GAP", "yellow"});
+        else if (!d.fcLost() && s != null && !s.armed() && !s.blockers().isEmpty())
+            out.add(new String[]{"ARMING BLOCKED: " + s.blockers().stream().map(FcTelemetry.Blocker::osdName).reduce((p, c) -> p + " " + c)
+                    .orElse(""), "yellow"});
+        return out;
+    }
+
+    /** Round 6: the ground vehicle's base warnings at the last frame drawn (RoverDriveElements' warnings box reads them). */
+    static volatile List<String[]> groundWarningsNow = List.of();
+
     private void warnings(float x, float y, OsdLayout.Align a, Data d, FcTelemetry.Status s, FcTelemetry t, long now) {
         List<String> big = new ArrayList<>();
         if (observer) {
@@ -1545,6 +1581,18 @@ final class OsdRenderer {
      * 0.12-0.17 ms: the stroke is rasterised afresh every time. A whole HUD is about 60 strings, under 2 ms.
      */
     private void text(String s, float x, float y, Color c) {
+        outlined(g, s, x, y, c);
+        if (box != null) {
+            FontMetrics fm = g.getFontMetrics();
+            mark(x - 1.5, y - fm.getAscent() - 1.5, fm.stringWidth(s) + 3, fm.getAscent() + fm.getDescent() + 3);
+        }
+    }
+
+    /**
+     * The OSD's own text (round 5, builder G: the rover's elements draw their words with it too - the Betaflight OSD
+     * style): the string eight times in the outline colour, shifted 1.5 px, then itself in c, in g's font.
+     */
+    static void outlined(Graphics2D g, String s, float x, float y, Color c) {
         g.setColor(OUTLINE);
         for (int dx = -1; dx <= 1; dx++) {
             for (int dy = -1; dy <= 1; dy++) {
@@ -1553,10 +1601,11 @@ final class OsdRenderer {
         }
         g.setColor(c);
         g.drawString(s, x, y);
-        if (box != null) {
-            FontMetrics fm = g.getFontMetrics();
-            mark(x - 1.5, y - fm.getAscent() - 1.5, fm.stringWidth(s) + 3, fm.getAscent() + fm.getDescent() + 3);
-        }
+    }
+
+    /** The OSD's value font at this unit (picture height / 720): what ARMED, SAT, the speed are drawn in. */
+    static Font valueFont(float unit) {
+        return Theme.monoFont(Font.BOLD, 18 * unit);
     }
 
     private void centered(String s, float cx, float y, Color c) {
