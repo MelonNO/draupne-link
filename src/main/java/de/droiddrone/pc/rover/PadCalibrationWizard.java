@@ -100,6 +100,19 @@ public final class PadCalibrationWizard {
         return w;
     }
 
+    /** Nothing saved: "Check and save" with nothing learnt - every control NOT SEEN until CALIBRATE. */
+    public static PadCalibrationWizard notCalibrated() {
+        PadCalibrationWizard w = new PadCalibrationWizard();
+        w.index = STEPS.size() - 1;
+        w.fromSaved = true;
+        return w;
+    }
+
+    /** Learnt nothing (opened with nothing saved, no steps since). */
+    public boolean isEmpty() {
+        return Float.isNaN(min(PadState.LEFT_X)) && seen.isEmpty();
+    }
+
     public boolean isCheckingSaved() {
         return fromSaved;
     }

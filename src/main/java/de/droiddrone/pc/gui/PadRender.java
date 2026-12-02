@@ -290,6 +290,12 @@ final class PadRender extends JComponent {
         return act;
     }
 
+    /** Pictures of a window: the clock stands this far into the step shown (-1: runs again). */
+    void holdClock(long msIntoStep) {
+        fixedNow = msIntoStep < 0 ? -1 : shownAt + msIntoStep;
+        repaint();
+    }
+
     /** LIVE: the pad as it reads now (null: none). */
     void setLive(PadState s) {
         live = s;
@@ -839,11 +845,11 @@ final class PadRender extends JComponent {
         double z = m.faceZ + 0.3, off = 2.2;
         double[] ls = m.pivot[LSTICK], rs = m.pivot[RSTICK];
         switch (act.control()) {
-            case STEER, CAMERA -> {
+            case STEER, CAMERA -> { // above the stick for a sideways move, to its left for up / down: clear of the D-pad and buttons
                 double[] p = act.control() == Control.STEER ? ls : rs;
                 if (act.x() == 0 && act.y() == 0) centreMark(g, p[0], p[1], z);
-                else if (act.y() == 0) arrow(g, p[0] - 1.4 * act.x(), p[1] - off, p[0] + 1.4 * act.x(), p[1] - off, z);
-                else arrow(g, p[0] + off, p[1] - 1.4 * act.y(), p[0] + off, p[1] + 1.4 * act.y(), z);
+                else if (act.y() == 0) arrow(g, p[0] - 1.4 * act.x(), p[1] + off, p[0] + 1.4 * act.x(), p[1] + off, z);
+                else arrow(g, p[0] - off, p[1] - 1.4 * act.y(), p[0] - off, p[1] + 1.4 * act.y(), z);
             }
             case NONE -> {
                 if (act == Act.REST) for (double[] p : new double[][]{ls, rs}) centreMark(g, p[0], p[1], z);
