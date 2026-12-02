@@ -121,10 +121,16 @@ class Review3RouteSpeedTest {
         put(pts);
         assertEquals(4, fc.mission().size(), "the route on the Pixhawk");
         upAndArmed(60); // 6 km/h, the default
-        start();
+        // (coordinator, after the fix: such a route is refused for good - "send the route again" - so START is pressed
+        // without waiting for the Pi to allow it; the finding's point stands: it must never drive above the limit)
+        Thread.sleep(3000); // everything else START needs has settled
+        pc.raw(FcCommand.simple(FcCommand.MISSION_START));
+        pc.raw(FcCommand.simple(FcCommand.MISSION_START));
         double peak = peakOver(25_000);
         assertTrue(peak <= ALLOWED_PEAK_MS, "a route the Pi never checked drove at " + peak + " m/s under a "
                 + LIMIT_MS + " m/s limit");
+        assertTrue(pi.modeRefused(RoverRules.MODE_AUTO) != null, "a route this Pi run did not upload and read back is refused");
+        assertTrue(fc.snapshot().mode() != RoverRules.MODE_AUTO, "it never started");
     }
 
     /**
