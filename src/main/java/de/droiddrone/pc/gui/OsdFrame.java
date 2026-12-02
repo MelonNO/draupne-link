@@ -68,6 +68,24 @@ final class OsdFrame {
      * @param data the OSD's figures, or null for none
      */
     void draw(VideoDecoder decoder, boolean flipX, boolean flipY, OsdRenderer.Data data, OsdLayout layout, double displayMs) {
+        draw(decoder, flipX, flipY, data, layout, displayMs, null);
+    }
+
+    /**
+     * Round 6 (L): a rover's own OSD layers (the screen's, {@link VideoView#roverOverlay}) drawn over the picture's place
+     * after the base OSD, scaled from the screen's size: a rover's copy shows what its screen shows.
+     */
+    static void drawRoverLayers(Graphics2D g, BufferedImage layers, int x, int y, int w, int h) {
+        if (layers == null || w <= 0 || h <= 0) return;
+        Object was = g.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.drawImage(layers, x, y, w, h, null);
+        if (was != null) g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, was);
+    }
+
+    /** As above, with a rover's own OSD layers (null: a drone's copy, as ever). */
+    void draw(VideoDecoder decoder, boolean flipX, boolean flipY, OsdRenderer.Data data, OsdLayout layout, double displayMs,
+              BufferedImage roverLayers) {
         int w = canvas.getWidth(), h = canvas.getHeight();
         int[] at = fit(decoder.width(), decoder.height(), w, h);
         boolean whole = at[2] == w && at[3] == h;
@@ -93,6 +111,7 @@ final class OsdFrame {
                 osd.setDisplayMs(displayMs);
                 osd.setPictureFlip(flipX, flipY); // the motion boxes (1.0.46) as the screen draws them
                 osd.paint(g, at[0], at[1], at[2], at[3], data, layout);
+                drawRoverLayers(g, roverLayers, at[0], at[1], at[2], at[3]);
             }
         } finally {
             g.dispose();
