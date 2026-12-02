@@ -17,6 +17,9 @@ public final class AutoCheck {
 
     /** A ROVER_STATE older than this is no word from the rover. */
     public static final long STATE_FRESH_MS = 2000;
+    /** The refusal of every self-driving start while the rover is not armed. */
+    public static final String ARM_FIRST = "Not armed: ARM first";
+
     /** Closer than this the rover is already there. */
     public static final double ALREADY_THERE_M = 2.0;
 
@@ -35,6 +38,10 @@ public final class AutoCheck {
 
     /** "FRONT DIFF LOCKED, REAR DIFF OPEN, GEAR LOW" as the rover says them ("?" not known, "MOVING" between ends). */
     public static String outputs(RoverWire.State s) {
+        if (s != null && noneSwitched(s)) {
+            RoverDriveWire.State d = RoverDriveWire.State.of(s);
+            if (d != null && d.has(RoverDriveWire.FLAG_OUTPUTS_OK)) return "none switched by this rover";
+        }
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < WORDS.length; i++) {
             if (i > 0) b.append(", ");
@@ -49,19 +56,30 @@ public final class AutoCheck {
         return b.toString();
     }
 
-    /** The first diff or the gear not at an end, in words ("Rear diff not at an end"); null: all three at an end. */
+    /**
+     * The first diff or the gear not at an end, in words ("Rear diff still moving: not at an end"); null: all three at an
+     * end. A rover whose Pi switches no diffs or gear (no outputs part: all three unknown) and says its outputs are fine
+     * (RoverDriveWire.FLAG_OUTPUTS_OK) has none to wait for; one unknown among known ones is never taken.
+     */
     static String outputRefusal(RoverWire.State s) {
         if (s == null) return "Diffs and gear not known";
-        for (int i = 0; i < WORDS.length; i++) {
+        RoverDriveWire.State d = RoverDriveWire.State.of(s);
+        boolean noneSwitched = noneSwitched(s) && d != null && d.has(RoverDriveWire.FLAG_OUTPUTS_OK);
+        for (int i = 0; i < WORDS.length && !noneSwitched; i++) {
             int pos = s.aux[i];
             if (pos == RoverWire.POS_OFF || pos == RoverWire.POS_ON) continue;
             String name = WORDS[i][0].charAt(0) + WORDS[i][0].substring(1).toLowerCase(Locale.ROOT);
             return name + (pos == RoverWire.POS_BETWEEN ? " still moving" : " not known") + ": not at an end";
         }
-        RoverDriveWire.State d = RoverDriveWire.State.of(s);
         if (d != null && !d.has(RoverDriveWire.FLAG_OUTPUTS_OK)) return "Diffs or gear not at an end";
         if (s.has(RoverWire.FLAG_THROTTLE_BLOCKED)) return "A diff or the gear just moved: wait";
         return null;
+    }
+
+    /** All three read "not known": the rover's Pi switches no diffs or gear. */
+    static boolean noneSwitched(RoverWire.State s) {
+        for (int i = 0; i < WORDS.length; i++) if (s.aux[i] != RoverWire.POS_UNKNOWN) return false;
+        return true;
     }
 
     /**
@@ -74,7 +92,9 @@ public final class AutoCheck {
         if (s == null || !f.stateFresh()) return "No word from the rover";
         if (s.has(RoverWire.FLAG_LOCKED)) return "LOCKED: press UNLOCK first";
         if (!s.has(RoverWire.FLAG_FC_LINK)) return "The Pi has no link to the Pixhawk";
-        if (!f.armed() && !s.has(RoverWire.FLAG_ARMED)) return "Not armed: ARM first";
+        // armed by both words (telemetry and the Pi's own): ArduRover 4.7.3 asked for RTL while disarmed raises an internal
+        // error and then refuses to arm until restarted - nothing self-driving is ever asked of a disarmed rover
+        if (!f.armed() || !s.has(RoverWire.FLAG_ARMED)) return ARM_FIRST;
         String out = outputRefusal(s);
         if (out != null) return out;
         if (needPosition) {

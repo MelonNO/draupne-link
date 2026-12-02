@@ -84,6 +84,49 @@ class RoverAutoGoToTest {
     }
 
     @Test
+    void aRoverThatSwitchesNoDiffsOrGearHasNoneToWaitFor() {
+        for (int i = 0; i < 3; i++) rover.state.aux[i] = RoverWire.POS_UNKNOWN; // no outputs part on its Pi
+        assertNull(auto.planGoTo(LAT, LON).refusal(), "the Pi says its outputs are fine");
+        assertEquals("none switched by this rover", auto.planGoTo(LAT, LON).outputs());
+        RoverDriveWire.State d = RoverDriveWire.State.of(rover.state);
+        d.flags = RoverDriveWire.FLAG_POSITION_OK;
+        rover.state.extras.put(RoverDriveWire.EXTRA_ID, d.encode());
+        assertEquals("Front diff not known: not at an end", auto.planGoTo(LAT, LON).refusal(), "the Pi does not say so");
+        rover.state.extras.clear();
+        assertEquals("Front diff not known: not at an end", auto.planGoTo(LAT, LON).refusal(), "an older Pi: the PC's own reading");
+    }
+
+    /**
+     * The coordinator's rule (ArduRover 4.7.3: RTL asked while disarmed raises an internal error, then it refuses to arm
+     * until restarted): nothing self-driving is asked of a rover that is not armed by both words - its telemetry and its
+     * Pi's flag.
+     */
+    @Test
+    void onlyAnArmedRoverIsAskedAnything() {
+        rover.state.flags &= ~RoverWire.FLAG_ARMED; // the Pi says disarmed, the telemetry still armed
+        assertEquals(AutoCheck.ARM_FIRST, auto.planGoTo(LAT, LON).refusal());
+        rover.state = FakeAutoPort.ready();
+        rover.armed = false; // the telemetry says disarmed, the Pi's flag still armed
+        RoverRoute r = new RoverRoute("Track", java.util.List.of(new RoverRoute.Point(LAT, LON)), 5, false);
+        for (RoverAuto.Plan p : new RoverAuto.Plan[]{auto.planGoTo(LAT, LON), auto.planHome(), auto.planHomeTrack(), auto.planRoute(r)}) {
+            assertEquals(AutoCheck.ARM_FIRST, p.refusal(), p.kind().toString());
+        }
+        auto.setHomePoint(LAT, LON);
+        assertEquals(AutoCheck.ARM_FIRST, auto.planHomePoint().refusal());
+        // plans made armed, the rover disarmed before GO: nothing goes
+        rover.armed = true;
+        RoverAuto.Plan go = auto.planGoTo(LAT, LON), home = auto.planHome(), route = auto.planRoute(r);
+        assertNull(go.refusal());
+        rover.armed = false;
+        assertEquals(AutoCheck.ARM_FIRST, auto.start(go));
+        assertEquals(AutoCheck.ARM_FIRST, auto.start(home));
+        assertEquals(AutoCheck.ARM_FIRST, auto.startRoute(route, r, false));
+        assertTrue(rover.sent.isEmpty());
+        assertTrue(rover.places.isEmpty());
+        assertTrue(rover.uploads.isEmpty());
+    }
+
+    @Test
     void aStaleStateIsNoWord() {
         assertNull(auto.planGoTo(LAT, LON).refusal());
         now += AutoCheck.STATE_FRESH_MS + 1; // nothing new from the rover
@@ -151,11 +194,26 @@ class RoverAutoGoToTest {
         assertFalse(auto.busy());
         rover.state = FakeAutoPort.ready();
         assertNull(auto.start(auto.planGoTo(LAT, LON)));
-        rover.tunnelAnswers("ArduRover refused (4)");
-        assertEquals("REFUSED: ArduRover refused (4)", auto.status(), "nothing the PC sees: ArduRover's own word");
+        rover.tunnelAnswers(RoverGuided.refused(4));
+        assertEquals("REFUSED: ArduRover could not take GUIDED (no position estimate yet?)", auto.status(), "nothing the PC sees: ArduRover's own word");
         for (int i = 0; i < 30; i++) tick(200);
         assertEquals(2, rover.places.size(), "never sent again by itself");
         assertTrue(rover.sent.isEmpty());
+    }
+
+    /** SITL: ArduRover answered the place FAILED and still went into GUIDED (standing, no target): it is held. */
+    @Test
+    void aStartRefusedThatEnteredGuidedAnywayIsHeld() {
+        assertNull(auto.start(auto.planGoTo(LAT, LON)));
+        rover.tunnelAnswers(RoverGuided.refused(4));
+        assertEquals(0, rover.stops);
+        rover.mode = RoverRules.MODE_GUIDED;
+        tick(200);
+        assertEquals(1, rover.stops, "HOLD");
+        rover.mode = RoverRules.MODE_HOLD;
+        for (int i = 0; i < 30; i++) tick(200);
+        assertEquals(1, rover.stops);
+        assertTrue(rover.log.stream().anyMatch(l -> l.startsWith("HOLD: the rover showed GUIDED")), rover.log.toString());
     }
 
     @Test

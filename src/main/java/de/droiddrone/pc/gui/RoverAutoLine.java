@@ -31,6 +31,34 @@ final class RoverAutoLine {
         }
     }
 
+    /** A route's legs, dashed, its points ringed. */
+    static void paintPath(Graphics2D g, MapProjection proj, java.util.List<double[]> path) {
+        if (path.size() < 1) return;
+        Graphics2D g2 = (Graphics2D) g.create();
+        try {
+            Theme.smooth(g2);
+            java.awt.geom.Path2D line = new java.awt.geom.Path2D.Double();
+            for (int i = 0; i < path.size(); i++) {
+                Point2D p = MapRouteLayer.at(proj, path.get(i)[0], path.get(i)[1]);
+                if (i == 0) line.moveTo(p.getX(), p.getY());
+                else line.lineTo(p.getX(), p.getY());
+            }
+            g2.setColor(new Color(0, 0, 0, 150));
+            g2.setStroke(new BasicStroke(4.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.draw(line);
+            g2.setColor(MapView.GUIDED_COLOR);
+            g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[]{8f, 5f}, 0f));
+            g2.draw(line);
+            g2.setStroke(new BasicStroke(1.5f));
+            for (double[] ll : path) {
+                Point2D p = MapRouteLayer.at(proj, ll[0], ll[1]);
+                g2.draw(new java.awt.geom.Ellipse2D.Double(p.getX() - 3, p.getY() - 3, 6, 6));
+            }
+        } finally {
+            g2.dispose();
+        }
+    }
+
     /** The mark's label: the straight distance, "111 M" / "1.24 KM"; "?" not known. */
     static String label(double m) {
         if (Double.isNaN(m)) return "?";

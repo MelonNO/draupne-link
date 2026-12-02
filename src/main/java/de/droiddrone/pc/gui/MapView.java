@@ -1801,6 +1801,11 @@ class MapView extends JComponent {
         default double[] lineFrom() {
             return null;
         }
+
+        /** Rover round 2: the route the rover is shown or drives, {lat, lon} each; null: none. */
+        default List<double[]> path() {
+            return null;
+        }
     }
 
     private GuidedHost guided;
@@ -1828,7 +1833,7 @@ class MapView extends JComponent {
         String guidedDrone = gh == null ? null : gh.drone();
         String guidedNo = gh == null || guidedDrone != null ? null : gh.whyNot();
         if (guidedNo != null) { // always in the right-click (2026-11-24): greyed out, with why it can't go now
-            JMenuItem no = new JMenuItem(GuidedPoint.ITEM + " (" + guidedNo + ")");
+            JMenuItem no = new JMenuItem((flies ? GuidedPoint.ITEM : GuidedPoint.ROVER_ITEM) + " (" + guidedNo + ")");
             no.setEnabled(false);
             menu.add(no);
             menu.addSeparator();
@@ -2985,6 +2990,8 @@ class MapView extends JComponent {
         double[] p = gh == null ? null : gh.point();
         if (p == null) return;
         Point2D s = proj.toScreen(p[0], p[1]);
+        List<double[]> path = gh.path(); // rover round 2: the route the rover's box shows, or the one it drives
+        if (path != null) RoverAutoLine.paintPath(g, proj, path);
         double[] from = gh.lineFrom(); // rover round 2: the straight line from the rover, the label its length
         if (from != null) RoverAutoLine.paint(g, proj.toScreen(from[0], from[1]), s);
         if (s.getX() < -40 || s.getY() < -40 || s.getX() > proj.w() + 40 || s.getY() > proj.h() + 40) return;

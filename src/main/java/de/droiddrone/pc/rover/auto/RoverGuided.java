@@ -36,13 +36,23 @@ public final class RoverGuided {
             if (!stillWanted.getAsBoolean()) return STOPPED;
             int r = s.commandInt(CMD_DO_REPOSITION, (float) speedMs, CHANGE_TO_GUIDED, (int) Math.round(lat * 1e7),
                     (int) Math.round(lon * 1e7), 0f, FRAME_RELATIVE_ALT, ANSWER_MS);
-            return r == 0 ? null : r < 0 ? "the rover said no, or did not answer" : "ArduRover refused (" + r + ")";
+            return r == 0 ? null : r < 0 ? "the rover said no, or did not answer" : refused(r);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return "stopped";
         } catch (Exception e) {
             return e.getMessage() == null ? e.toString() : e.getMessage();
         }
+    }
+
+    /** ArduRover's MAV_RESULT for the place, in words. */
+    static String refused(int result) {
+        return switch (result) {
+            case 1 -> "ArduRover is busy: try again";
+            case 2 -> "ArduRover refused it (DENIED)";
+            case 4 -> "ArduRover could not take GUIDED (no position estimate yet?)";
+            default -> "ArduRover refused (" + result + ")";
+        };
     }
 
     /**

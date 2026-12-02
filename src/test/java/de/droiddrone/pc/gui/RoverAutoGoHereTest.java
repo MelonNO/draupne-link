@@ -121,8 +121,10 @@ class RoverAutoGoHereTest {
             return RoverRules.MODE_HOLD;
         }
 
+        boolean armed = true;
+
         public boolean armed() {
-            return true;
+            return armed;
         }
 
         public double[] home() {
@@ -274,6 +276,74 @@ class RoverAutoGoHereTest {
         assertEquals(2, port.sent.size());
         assertEquals(59.902, port.places.get(0)[0], 1e-9);
         assertEquals(10.701, port.places.get(0)[1], 1e-9);
+    }
+
+    /** Disarmed: HOME and ROUTE greyed with "ARM first", GO HERE greyed on the map ("arm first"), no box opens. */
+    @Test
+    void disarmedNothingIsOffered() throws Exception {
+        Port port = new Port();
+        port.armed = false;
+        RoverAutoStrip[] strip = {null};
+        onSwing(() -> {
+            strip[0] = new RoverAutoStrip(null, port);
+            strip[0].showBoxes = false;
+            strip[0].tick();
+        });
+        RoverAutoStrip s = strip[0];
+        onSwing(() -> {
+            assertTrue(s.isVisible());
+            for (Component c : allButtons(s)) {
+                if (c instanceof javax.swing.JButton b && (b.getText().equals("HOME") || b.getText().equals("ROUTE"))) {
+                    assertFalse(b.isEnabled(), b.getText());
+                    assertEquals("ARM first", b.getToolTipText());
+                }
+                if (c instanceof javax.swing.JButton b && b.getText().equals("STOP")) assertTrue(b.isEnabled(), "STOP always");
+            }
+            assertEquals("arm first", s.goHereWhyNot());
+            assertTrue(s.goHere("RoverAlpha", 59.901, 10.7), "handled (a menu left open): nothing opened");
+            assertNull(s.box());
+            s.openHome();
+            assertNull(s.box());
+        });
+        // the map: GO HERE greyed with why
+        MapView map = new MapView(new TileCache(dir, "test", false));
+        map.setSize(400, 300);
+        map.centreOn(59.9, 10.7, 15);
+        map.setGuided(new MapView.GuidedHost() {
+            public String drone() {
+                return s.goHereWhyNot() != null ? null : "RoverAlpha";
+            }
+
+            public String whyNot() {
+                return s.goHereWhyNot();
+            }
+
+            public double[] point() {
+                return null;
+            }
+
+            public void here(String to, double lat, double lon) {
+                fail("not offered");
+            }
+
+            public void changeHeight() {
+            }
+
+            public boolean flies() {
+                return false;
+            }
+        });
+        List<String> t = texts(map.menu(200, 150));
+        assertTrue(t.contains("GO HERE (arm first)"), t.toString());
+        for (Component c : map.menu(200, 150).getComponents()) {
+            if (c instanceof JMenuItem i && i.getText().startsWith("GO HERE")) assertFalse(i.isEnabled());
+        }
+        // armed: offered
+        port.armed = true;
+        onSwing(s::tick);
+        assertNull(s.goHereWhyNot());
+        assertTrue(texts(map.menu(200, 150)).contains("GO HERE: RoverAlpha"));
+        assertTrue(port.sent.isEmpty() && port.places.isEmpty());
     }
 
     private static List<Component> allButtons(java.awt.Container root) {

@@ -168,6 +168,52 @@ class RoverAutoRoutesTest {
         assertFalse(looked.isEmpty());
     }
 
+    /** Earlier drives: the list (rovers only), DRIVE IT AGAIN or BACKWARDS into the route box; nothing sent by either. */
+    @Test
+    void anEarlierDriveGoesIntoTheRouteBox() throws Exception {
+        double m = 1 / 111_320.0, mlon = 1 / (111_320.0 * Math.cos(Math.toRadians(59.9)));
+        de.droiddrone.pc.map.FlightTrack live = new de.droiddrone.pc.map.FlightTrack(dir);
+        long t = 1000;
+        for (int i = 0; i <= 30; i++) {
+            double n = i <= 15 ? i * 2.0 : 30, e = i <= 15 ? 0 : (i - 15) * 2.0;
+            live.sample(new de.droiddrone.pc.FcTelemetry.Gps(2, 12, 6.0, 100, 0, 0, 59.9 + n * m, 10.7 + e * mlon, 0, 0, 0.8, t += 500), true);
+        }
+        live.close();
+        Path gpx = null;
+        for (int i = 0; i < 50 && gpx == null; i++) {
+            gpx = de.droiddrone.pc.map.FlightTrack.newest(dir);
+            if (gpx == null) Thread.sleep(50);
+        }
+        Thread.sleep(300);
+        Path track = gpx;
+        Port port = new Port();
+        RoverAutoStrip[] strip = {null};
+        onSwing(() -> {
+            strip[0] = new RoverAutoStrip(null, port);
+            strip[0].showBoxes = false;
+            strip[0].drivesSource = () -> de.droiddrone.pc.rover.auto.Drives.of(List.of(
+                    new de.droiddrone.pc.flights.FlightLibrary.Flight(1000, 9000, "RoverBravo", track, null, null, null, null, 60),
+                    new de.droiddrone.pc.flights.FlightLibrary.Flight(2000, 9000, "MobileOscar", track, null, null, null, null, 60)), "RoverAlpha");
+            strip[0].openDrives();
+        });
+        RoverAutoDrives drives = strip[0].drivesBox();
+        de.droiddrone.testing.Waits.waitForOnSwing(() -> drives.listed() > 0, 5000, "the drives listed");
+        onSwing(() -> {
+            assertEquals(1, drives.listed(), "another rover's drive; never a drone's");
+            drives.pick(0);
+            drives.clickBackwards();
+        });
+        de.droiddrone.testing.Waits.waitForOnSwing(() -> strip[0].box() != null, 5000, "the route box");
+        onSwing(() -> {
+            List<String> texts = strip[0].box().texts();
+            assertTrue(texts.contains("3 points, BACKWARDS (reverse gear)."), texts.toString());
+            List<double[]> path = strip[0].mapPath();
+            assertEquals(3, path.size(), "drawn on the map");
+            assertEquals(10.7 + 30 * mlon, path.get(0)[1], 1e-6, "from the drive's end");
+        });
+        assertTrue(port.uploads.isEmpty() && port.sent.isEmpty(), "nothing sent before START");
+    }
+
     /** MAV_CMD_DO_SET_REVERSE, as the route builds it. */
     static final class RoverAutoRouteHelpers {
         static final int REVERSE = de.droiddrone.pc.rover.auto.RoverRoute.DO_SET_REVERSE;

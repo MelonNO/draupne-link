@@ -7,6 +7,7 @@ import de.droiddrone.pc.rover.auto.AutoCheck;
 import de.droiddrone.pc.rover.auto.AutoPort;
 import de.droiddrone.pc.rover.auto.LinkAutoPort;
 import de.droiddrone.pc.rover.auto.RoverAuto;
+import de.droiddrone.rover.RoverWire;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -42,6 +43,7 @@ final class RoverAutoStrip extends JPanel {
     private final JButton home = button("HOME", "HOME: back to where it was armed, to your home point, or the way it came");
     private final JButton route = button("ROUTE", "ROUTE: the route drawn on the map (ROUTE, then click points), START from its box");
     private final JButton pause = button("PAUSE", "PAUSE the route: HOLD where it is; CONTINUE goes on");
+    private final JButton drives = button("DRIVES", "Earlier drives of this rover and others: drive one again, forwards or backwards");
     private final JButton cont = button("CONTINUE", "CONTINUE the paused route from where it was");
     private final JButton stop = button("STOP", "STOP: hold where it is. Always wins; nothing goes on by itself");
     private final JLabel words = Theme.label(" ", Theme.font(Font.BOLD, 11f), Theme.TEXT);
@@ -63,7 +65,7 @@ final class RoverAutoStrip extends JPanel {
         JLabel title = Theme.label("SELF", Theme.headingFont(10.5f), Theme.MUTED);
         title.setAlignmentX(CENTER_ALIGNMENT);
         add(title);
-        for (Component c : new Component[]{home, route, pause, cont, stop}) {
+        for (Component c : new Component[]{home, route, drives, pause, cont, stop}) {
             add(Box.createVerticalStrut(3));
             add(c);
         }
@@ -75,6 +77,7 @@ final class RoverAutoStrip extends JPanel {
         home.addActionListener(e -> openHome());
         cont.addActionListener(e -> continueRoute());
         route.addActionListener(e -> routes.open());
+        drives.addActionListener(e -> openDrives());
         pause.addActionListener(e -> auto.pause("Screen"));
         pause.setVisible(false);
         stop.addActionListener(e -> auto.stop("Screen"));
@@ -84,8 +87,22 @@ final class RoverAutoStrip extends JPanel {
         timer.start();
     }
 
+    private static final String TIP = "rover.tip";
+
+    /** The rover flown here is armed, by its telemetry and its Pi's own word: self-driving may be offered. */
+    boolean armed() {
+        RoverWire.State s = port.state();
+        return port.pilotOfRover() && port.armed() && s != null && s.has(RoverWire.FLAG_ARMED);
+    }
+
+    /** Why the map's GO HERE is greyed for the rover flown here; null: it is offered (or no rover). */
+    String goHereWhyNot() {
+        return port.pilotOfRover() && !armed() ? "arm first" : null;
+    }
+
     private static JButton button(String text, String tip) {
         JButton b = Theme.secondaryButton(text);
+        b.putClientProperty(TIP, tip);
         b.setFont(Theme.headingFont(11f));
         b.setFocusable(false);
         b.setToolTipText(tip);
@@ -137,6 +154,11 @@ final class RoverAutoStrip extends JPanel {
         words.setToolTipText(s.isEmpty() ? null : s);
         cont.setVisible(auto.paused() != null && auto.running() == null);
         pause.setVisible(auto.running() == RoverAuto.Kind.ROUTE);
+        boolean armed = armed(); // a disarmed rover is asked nothing self-driving: the buttons say so
+        for (JButton b : new JButton[]{home, route, cont}) {
+            b.setEnabled(armed);
+            b.setToolTipText(armed ? (String) b.getClientProperty(TIP) : "ARM first");
+        }
     }
 
     private static String esc(String s) {
@@ -151,6 +173,10 @@ final class RoverAutoStrip extends JPanel {
      */
     boolean goHere(String labelled, double lat, double lon) {
         if (!port.pilotOfRover()) return false;
+        if (!armed()) { // never offered disarmed; a menu left open while it disarmed: said, nothing opened
+            port.log("GO HERE not opened: " + AutoCheck.ARM_FIRST + ".");
+            return true;
+        }
         String name = port.name();
         if (labelled != null && name != null && !labelled.equalsIgnoreCase(name)) {
             port.log("GO HERE not opened: " + labelled + " is no longer the rover flown here (" + name + " is).");
@@ -171,7 +197,7 @@ final class RoverAutoStrip extends JPanel {
     private HomeWay homeWay = HomeWay.ARMED;
 
     void openHome() {
-        if (!port.pilotOfRover()) return;
+        if (!port.pilotOfRover() || !armed()) return;
         if (homeWay == HomeWay.POINT && auto.homePoint() == null) homeWay = HomeWay.ARMED;
         RoverAutoBox b = open("HOME", this::homePlan, auto::start, List.of());
         if (b == null) return;
@@ -215,6 +241,40 @@ final class RoverAutoStrip extends JPanel {
 
     void setHomeWay(HomeWay way) {
         homeWay = way;
+    }
+
+    // ------------------------------------------------------------------ earlier drives
+
+    /** Where the drives are read from; null: the flight library's folders. Tests give their own. */
+    Supplier<List<de.droiddrone.pc.rover.auto.Drives.Drive>> drivesSource;
+
+    /** The rovers' drives in the app's own folders (the flight library's), this rover's first. */
+    private List<de.droiddrone.pc.rover.auto.Drives.Drive> savedDrives() {
+        java.nio.file.Path tracks = null, videos = null;
+        try {
+            tracks = de.droiddrone.pc.map.FlightTrack.defaultDir();
+        } catch (java.io.IOException ignored) {
+        }
+        try {
+            videos = de.droiddrone.pc.AppPaths.videosDir();
+        } catch (java.io.IOException ignored) {
+        }
+        return de.droiddrone.pc.rover.auto.Drives.find(tracks, videos, de.droiddrone.pc.AppPaths.dataDir().resolve("logs"), port.name());
+    }
+
+    private RoverAutoDrives drivesBox;
+
+    void openDrives() {
+        if (drivesBox != null && drivesBox.isDisplayable()) {
+            drivesBox.toFront();
+            return;
+        }
+        drivesBox = new RoverAutoDrives(owner, drivesSource != null ? drivesSource : this::savedDrives, routes);
+        if (showBoxes) drivesBox.setVisible(true);
+    }
+
+    RoverAutoDrives drivesBox() {
+        return drivesBox;
     }
 
     // ------------------------------------------------------------------ CONTINUE
@@ -280,6 +340,19 @@ final class RoverAutoStrip extends JPanel {
         AutoPort.Fix x = port.fix();
         double d = x == null ? Double.NaN : de.droiddrone.pc.map.Mercator.distanceM(x.lat(), x.lon(), t[0], t[1]);
         return new double[]{t[0], t[1], d};
+    }
+
+    /** The route the map draws: the route box's, else the one the rover drives (started here); null: none. */
+    java.util.List<double[]> mapPath() {
+        if (!port.pilotOfRover()) return null;
+        RoverAutoBox b = box();
+        RoverAuto.Plan p = b == null ? null : b.shown();
+        java.util.List<de.droiddrone.pc.rover.auto.RoverRoute.Point> pts = p != null && p.kind() == RoverAuto.Kind.ROUTE
+                ? routes.route().points() : auto.runningRoute();
+        if (pts == null || pts.isEmpty()) return null;
+        java.util.List<double[]> out = new java.util.ArrayList<>(pts.size());
+        for (de.droiddrone.pc.rover.auto.RoverRoute.Point x : pts) out.add(new double[]{x.lat(), x.lon()});
+        return out;
     }
 
     /** Where the map's line to the point starts: the rover now {lat, lon}; null: no point, or no place. */

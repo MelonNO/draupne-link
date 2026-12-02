@@ -89,6 +89,8 @@ public final class RoverAuto {
         double endLat, endLon;
         /** A route: seen away from its last point since it ran (a loop ends where it starts). */
         boolean leftEnd;
+        /** A route's points (the map draws them); null: not a route started here. */
+        List<RoverRoute.Point> points;
 
         Job(Plan plan, long sentAt) {
             this.plan = plan;
@@ -201,6 +203,7 @@ public final class RoverAuto {
             j.answeredAt = clock.getAsLong();
             if (why == null) return; // ArduRover took it: GUIDED shows soon
             job = null;
+            stoppedAt = clock.getAsLong(); // SITL: a FAILED place may leave it in GUIDED all the same - held (the guard)
             String own = AutoCheck.refusal(facts(), true);
             said = own != null ? own : why;
             say("REFUSED: " + said);
@@ -252,6 +255,7 @@ public final class RoverAuto {
             j = new Job(now, clock.getAsLong());
             j.viaUpload = true;
             j.keepGoing = continueWithoutLink;
+            j.points = r.points();
             RoverRoute.Point last = r.points().get(r.size() - 1);
             j.endLat = last.lat();
             j.endLon = last.lon();
@@ -390,9 +394,17 @@ public final class RoverAuto {
         return paused;
     }
 
+    /** The points of the route under way (started here); null: none. */
+    public synchronized List<RoverRoute.Point> runningRoute() {
+        return job == null ? null : job.points;
+    }
+
     // ------------------------------------------------------------------ watching
 
-    /** After STOP this long, a self-driving mode the rover shows is held again (a start that arrived late). */
+    /**
+     * After STOP, or a start refused or not taken, this long: a self-driving mode the rover shows is held (a start that
+     * arrived late, or one ArduRover refused but entered GUIDED for all the same - seen in SITL).
+     */
     public static final long STOP_GUARD_MS = 4000;
     /** Click-to-go: the tunnel's answer waited for this long at most. */
     static final long ANSWER_WAIT_MS = 8000;
@@ -413,7 +425,7 @@ public final class RoverAuto {
         }
         if (hold) {
             port.stop();
-            port.log("STOP held again: the rover showed " + AutoCheck.modeWord(f.mode()) + " after it.");
+            port.log("HOLD: the rover showed " + AutoCheck.modeWord(f.mode()) + " after a STOP or a start not taken.");
             return;
         }
         synchronized (this) {
@@ -432,6 +444,7 @@ public final class RoverAuto {
                 boolean late = j.answered ? now - j.answeredAt > TAKE_MS : now - j.sentAt > ANSWER_WAIT_MS;
                 if (!late) return;
                 job = null;
+                stoppedAt = now; // not taken: if it arrives late after all, it is held (the guard)
                 say("NOT TAKEN: still " + AutoCheck.modeWord(mode));
                 port.log(k.word + " not taken by " + j.plan.rover() + (j.answered ? " (mode " + AutoCheck.modeWord(mode) + ")" : ": no answer") + ".");
                 return;
@@ -449,12 +462,14 @@ public final class RoverAuto {
                     }
                 } else if (ack != null && ack.at() >= j.sentAt && ack.result() != RESULT_ACCEPTED && answers(k, ack.command())) {
                     job = null;
+                    stoppedAt = now; // refused: a self-driving mode showing after it is held (the guard)
                     String why = AutoCheck.refusal(f, true);
                     say("REFUSED: " + (why != null ? why : "the rover's rules"));
                     port.log(k.word + " refused by " + j.plan.rover() + ": " + (why != null ? why : "its rules (see the rover's log)") + ".");
                     return;
                 } else if (now - j.sentAt > TAKE_MS) {
                     job = null;
+                    stoppedAt = now; // not taken: if it arrives late after all, it is held (the guard)
                     say("NOT TAKEN: still " + AutoCheck.modeWord(mode));
                     port.log(k.word + " not taken by " + j.plan.rover() + " in " + TAKE_MS / 1000 + " s (mode " + AutoCheck.modeWord(mode) + ").");
                     return;

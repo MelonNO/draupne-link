@@ -7133,12 +7133,14 @@ public class MainWindow extends JFrame {
     final MapView.GuidedHost guidedHost = new MapView.GuidedHost() {
         @Override
         public String drone() {
+            if (roverAuto.goHereWhyNot() != null) return null; // rover round 2: a disarmed rover gets no GO HERE
             return guidedDrone();
         }
 
         @Override
         public String whyNot() {
-            return guidedWhyNot();
+            String rover = roverAuto.goHereWhyNot(); // rover round 2: "arm first"
+            return rover != null ? rover : guidedWhyNot();
         }
 
         @Override
@@ -7171,6 +7173,11 @@ public class MainWindow extends JFrame {
         @Override
         public double[] lineFrom() {
             return roverAuto.mapFrom(); // rover round 2: the straight line from the rover to its point
+        }
+
+        @Override
+        public java.util.List<double[]> path() {
+            return roverAuto.mapPath(); // rover round 2: the route the rover's box shows or it drives
         }
     };
 
