@@ -1,10 +1,7 @@
 package de.droiddrone.pc.gui;
 
-import de.droiddrone.pc.MonoClock;
-import de.droiddrone.pc.rover.PadMenu;
 import de.droiddrone.pc.rover.RoverDriving;
 import de.droiddrone.pc.rover.RoverUiPart;
-import de.droiddrone.pc.rover.park.RoverParkMenu;
 import de.droiddrone.pc.rover.park.RoverParkText;
 import de.droiddrone.rover.RoverWire;
 
@@ -13,21 +10,15 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
-import java.util.List;
 
 /**
- * Builder N's part of the rover's screen (round 3, joined by META-INF/services): the parked rover's pad-menu items
- * (OVERWATCH HOLD / SWEEP, SAVE VIEW, CLEAR VIEWS - {@link RoverParkMenu}) and its short OSD line ("watching",
- * "sweeping 2 of 4", "3 views saved" - {@link RoverParkText#osdLine}), in the picture's lower left corner one line
- * above the health line, in its style: small, on a dark backing, out of the centre.
+ * Builder N's part of the rover's screen (joined by META-INF/services): the parked rover's short OSD line ("watching",
+ * "sweeping 2 of 4", "3 views saved" - {@link RoverParkText#osdLine}) in the health line's style, painted by G's
+ * movable PARKED element. Round 4: no pad-menu items any more (the pad menu is gone) - the overwatch settings are in
+ * TOOLS > Rover settings (builder M) through {@link de.droiddrone.pc.rover.park.RoverParkControls}.
  */
 public final class RoverParkUi implements RoverUiPart {
     public RoverParkUi() {}
-
-    @Override
-    public List<PadMenu.Item> menuItems(RoverDriving d) {
-        return new RoverParkMenu(() -> d.drive().freshState(), (item, value) -> d.drive().sets().request(item, value, MonoClock.ms())).items();
-    }
 
     @Override
     public void paintOsd(Graphics2D g, Rectangle picture, RoverDriving d, RoverWire.State s) {
