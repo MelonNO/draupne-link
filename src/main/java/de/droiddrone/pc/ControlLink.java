@@ -2235,8 +2235,10 @@ public class ControlLink {
         if (telemetry.getPhonePcBuild() < FC_COMMAND_MIN_PC_BUILD) return false;
         FcInfo fc = fcInfo;
         if (fc == null || fc.getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT) return false;
-        if (!vehicleForCommands().tunnelAllowed(frames)) { // rover work: nothing that moves a rover or changes its mode
-            refusedForGround("MAVLink command");
+        // rover work (review A7): the Pi's whitelist mirrored - read commands, MANUAL / HOLD, parameters only DISARMED
+        String refusal = vehicleForCommands().tunnelRefusal(frames, telemetry.isDisarmedNow(MonoClock.ms(), RcSession.FC_ARMED_FRESH_MS));
+        if (refusal != null) {
+            refusedForGround("Tunnel: " + refusal);
             return false;
         }
         try {
@@ -2787,10 +2789,8 @@ public class ControlLink {
     private volatile long groundRefusedSaidAt;
 
     private void refusedForGround(String what) {
-        long now = MonoClock.ms();
-        if (now - groundRefusedSaidAt < 1000) return;
-        groundRefusedSaidAt = now;
-        log("Rover: " + what + " not sent - not for a ground vehicle.");
+        groundRefusedSaidAt = MonoClock.ms();
+        log("Rover: " + what + " not sent - not for a ground vehicle."); // review A7: each refusal one line
     }
 
     public long getRcFramesSent() {

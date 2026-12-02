@@ -84,14 +84,12 @@ public enum ArduVehicle {
 
     /**
      * The modes this PC may send this vehicle by command (FcCommand MODE, DO_SET_MODE, SET_MODE). A copter: any, as
-     * before. A rover, for now: the ones the pilot drives in or that stop it where it is - MANUAL, ACRO, STEERING, HOLD,
-     * LOITER (the mode bar offers MANUAL and HOLD). Never one it drives off in by itself: RTL, SMART RTL, GUIDED, AUTO,
-     * FOLLOW, CIRCLE, DOCK ... - not rover-correct yet. Copter's RTL 6 is FOLLOW here and LAND 9 CIRCLE: both refused.
+     * before. A rover (review A7: as the Pi's whitelist): MANUAL and HOLD only - the mode bar's two. Everything else
+     * (ACRO, STEERING, LOITER, RTL, GUIDED, AUTO ...) refused; Copter's RTL 6 is FOLLOW here and LAND 9 CIRCLE.
      */
     public boolean modeAllowed(int mode) {
         if (!ground()) return true;
-        return mode == RoverRules.MODE_MANUAL || mode == RoverRules.MODE_ACRO || mode == RoverRules.MODE_STEERING
-                || mode == RoverRules.MODE_HOLD || mode == RoverRules.MODE_LOITER;
+        return mode == RoverRules.MODE_MANUAL || mode == RoverRules.MODE_HOLD;
     }
 
     /**
@@ -106,70 +104,107 @@ public enum ArduVehicle {
         return k.kind == FcCommand.MODE ? modeAllowed(k.mode) : k.kind == FcCommand.BARO_CAL;
     }
 
-    /** MAVLink messages that move a vehicle or change its mode: never through the tunnel to a rover (for now). */
-    private static final int MSG_SET_MODE = 11, MSG_MANUAL_CONTROL = 69, MSG_RC_OVERRIDE = 70, MSG_ATTITUDE_TARGET = 82,
-            MSG_POSITION_TARGET_LOCAL = 84, MSG_POSITION_TARGET_GLOBAL = 86, MSG_COMMAND_INT = 75, MSG_COMMAND_LONG = 76;
+    /** MAVLink messages that move a vehicle or set its sticks: never through the tunnel to a rover. */
+    private static final int MSG_SET_MODE = 11, MSG_PARAM_SET = 23, MSG_MANUAL_CONTROL = 69, MSG_RC_OVERRIDE = 70,
+            MSG_ATTITUDE_TARGET = 82, MSG_POSITION_TARGET_LOCAL = 84, MSG_POSITION_TARGET_GLOBAL = 86, MSG_COMMAND_INT = 75,
+            MSG_COMMAND_LONG = 76, MSG_PARAM_EXT_SET = 323;
     /**
-     * MAV_CMDs that move a vehicle, arm it or change its mode: NAV_WAYPOINT, LOITER_UNLIM, RETURN_TO_LAUNCH, LAND, TAKEOFF,
-     * DO_CHANGE_SPEED, DO_SET_SERVO, DO_REPEAT_SERVO, DO_REPOSITION, DO_PAUSE_CONTINUE, DO_MOTOR_TEST, MISSION_START,
-     * COMPONENT_ARM_DISARM. DO_SET_MODE (176) and SET_MODE go through to a mode {@link #modeAllowed} has.
+     * Review A7: the MAV_CMDs that go through the tunnel to a rover - the ones that only read: GET_HOME_POSITION,
+     * SET_MESSAGE_INTERVAL, REQUEST_MESSAGE, REQUEST_PROTOCOL_VERSION, REQUEST_AUTOPILOT_CAPABILITIES - and DO_SET_MODE
+     * to MANUAL or HOLD. Everything else (DO_AUX_FUNCTION, DO_SET_SERVO, arming, repositions, DO_SET_PARAMETER ...) not.
      */
-    private static final int[] MOVING_COMMANDS = {16, 17, 20, 21, 22, 178, 183, 184, 192, 193, 209, 300, 400};
+    private static final int[] READ_COMMANDS = {410, 511, 512, 519, 520};
     private static final int CMD_DO_SET_MODE = 176;
+    /**
+     * Review A7: parameters never written to a rover through the tunnel - the stick map, the mode switch and modes, the
+     * failsafes, the RC override's timing and options, arming, the ground station's and its own id, the servo outputs'
+     * functions, the safety switch, scripting and the fence (the Pi has the same list).
+     */
+    static final java.util.regex.Pattern PROTECTED_PARAMS = java.util.regex.Pattern.compile(
+            "RCMAP_.*|RC\\d+_.*|MODE_CH|MODE\\d+|INITIAL_MODE|FS_.*|RC_FS_TIMEOUT|RC_OVERRIDE_TIME|RC_OPTIONS|ARMING_.*"
+                    + "|MAV_GCS_SYSID.*|MAV_SYSID|SERVO\\d+_FUNCTION|BATT\\d*_FS_.*|BRD_SAFETY.*|SCR_ENABLE|FENCE_.*");
+
+    /** Whether these MAVLink frames may go through the tunnel to this vehicle (FC not known disarmed). */
+    public boolean tunnelAllowed(byte[] frames) {
+        return tunnelRefusal(frames, false) == null;
+    }
 
     /**
-     * Whether these MAVLink frames may go through the phone's (the Pi's) tunnel to this vehicle. A copter: all, as
-     * before. A rover: none that moves it, arms it or changes its mode (GUIDED POINT, GO LOOK, a group's orders, a
-     * ground station's buttons) - its sticks and the mode bar's MANUAL / STOP are the only ways for now. Parameters,
-     * missions uploaded, streams asked: through. Frames that can't be read: not through.
+     * Why these MAVLink frames may not go through the phone's (the Pi's) tunnel to this vehicle; null: they may. A copter:
+     * all, as before. A rover (review A7, the Pi's whitelist mirrored): only read-type commands, DO_SET_MODE and SET_MODE
+     * to MANUAL or HOLD (a whole-number mode), and parameters written only while its FC says DISARMED and never a
+     * {@link #PROTECTED_PARAMS} one; never stick, attitude or position messages. Frames that can't be read: not through.
+     * @param disarmed the FC said DISARMED, fresh
      */
-    public boolean tunnelAllowed(byte[] frames) {
-        if (!ground()) return true;
-        if (frames == null) return false;
+    public String tunnelRefusal(byte[] frames, boolean disarmed) {
+        if (!ground()) return null;
+        if (frames == null) return "no frames";
         int i = 0;
         while (i < frames.length) {
             int stx = frames[i] & 0xff;
             int len, msgId, payload, total;
             if (stx == 0xFE) { // MAVLink 1
-                if (i + 6 > frames.length) return false;
+                if (i + 6 > frames.length) return "a frame cut short";
                 len = frames[i + 1] & 0xff;
                 msgId = frames[i + 5] & 0xff;
                 payload = i + 6;
                 total = len + 8;
             } else if (stx == 0xFD) { // MAVLink 2
-                if (i + 10 > frames.length) return false;
+                if (i + 10 > frames.length) return "a frame cut short";
                 len = frames[i + 1] & 0xff;
                 int incompat = frames[i + 2] & 0xff;
                 msgId = (frames[i + 7] & 0xff) | (frames[i + 8] & 0xff) << 8 | (frames[i + 9] & 0xff) << 16;
                 payload = i + 10;
                 total = len + 12 + ((incompat & 1) != 0 ? 13 : 0);
             } else {
-                return false;
+                return "not MAVLink";
             }
-            if (i + total > frames.length) return false;
-            switch (msgId) {
+            if (i + total > frames.length) return "a frame cut short";
+            String why = switch (msgId) {
                 case MSG_MANUAL_CONTROL, MSG_RC_OVERRIDE, MSG_ATTITUDE_TARGET, MSG_POSITION_TARGET_LOCAL,
-                     MSG_POSITION_TARGET_GLOBAL -> {
-                    return false;
-                }
+                     MSG_POSITION_TARGET_GLOBAL -> "message " + msgId + " (sticks or targets)";
                 case MSG_SET_MODE -> { // custom_mode u32 at payload offset 0
-                    if (!modeAllowed(leInt(frames, payload, len, 0))) return false;
+                    int m = leInt(frames, payload, len, 0);
+                    yield modeAllowed(m) ? null : "SET_MODE " + m;
                 }
+                case MSG_PARAM_SET -> paramRefusal(text(frames, payload, len, 6, 16), disarmed); // param_id at offset 6
+                case MSG_PARAM_EXT_SET -> paramRefusal(text(frames, payload, len, 2, 16), disarmed); // param_id at offset 2
                 case MSG_COMMAND_INT, MSG_COMMAND_LONG -> {
                     // both carry the command at payload offset 28 (u16, little end); MAVLink 2 cuts trailing zeros
                     int lo = len > 28 ? frames[payload + 28] & 0xff : 0, hi = len > 29 ? frames[payload + 29] & 0xff : 0;
                     int command = lo | hi << 8;
-                    for (int c : MOVING_COMMANDS) if (c == command) return false;
-                    // DO_SET_MODE: param2 (float, offset 4) is the custom mode
-                    if (command == CMD_DO_SET_MODE && !modeAllowed(Math.round(Float.intBitsToFloat(leInt(frames, payload, len, 4))))) {
-                        return false;
+                    if (command == CMD_DO_SET_MODE) { // param2 (float, offset 4): the custom mode, a whole number
+                        float f = Float.intBitsToFloat(leInt(frames, payload, len, 4));
+                        yield f == Math.rint(f) && modeAllowed((int) f) ? null : "DO_SET_MODE " + f;
                     }
+                    boolean read = false;
+                    for (int c : READ_COMMANDS) read |= c == command;
+                    yield read ? null : "MAV_CMD " + command;
                 }
-                default -> { }
-            }
+                default -> null;
+            };
+            if (why != null) return why;
             i += total;
         }
-        return true;
+        return null;
+    }
+
+    /** A parameter write to a rover: only DISARMED, never a protected one. */
+    private static String paramRefusal(String name, boolean disarmed) {
+        String n = name.trim().toUpperCase(java.util.Locale.ROOT);
+        if (PROTECTED_PARAMS.matcher(n).matches()) return "parameter " + n + " (never through the tunnel)";
+        return disarmed ? null : "parameter " + n + " (only while DISARMED)";
+    }
+
+    /** A fixed-length text field (NUL-padded) at off in a payload of len bytes. */
+    private static String text(byte[] f, int payload, int len, int off, int n) {
+        StringBuilder sb = new StringBuilder(n);
+        for (int k = 0; k < n && off + k < len; k++) {
+            int c = f[payload + off + k] & 0xff;
+            if (c == 0) break;
+            sb.append((char) c);
+        }
+        return sb.toString();
     }
 
     /** A little-end int32 at off in a MAVLink payload of len bytes (the bytes past len are zeros: MAVLink 2's cut). */
