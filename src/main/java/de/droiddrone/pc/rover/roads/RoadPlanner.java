@@ -71,6 +71,7 @@ public final class RoadPlanner {
     private int n;
     private double[] cost;
     private int[] prevNode, prevSeg;
+    private boolean[] prevFwd;
 
     /** The nodes from the start's point to the end's (n ... n+1), each reached over prevSeg; null: no path. */
     private List<Integer> search(Snap s, Snap e) {
@@ -80,6 +81,7 @@ public final class RoadPlanner {
         Arrays.fill(cost, Double.POSITIVE_INFINITY);
         prevNode = new int[n + 2];
         prevSeg = new int[n + 2];
+        prevFwd = new boolean[n + 2];
         boolean[] done = new boolean[n + 2];
         double gLat = e.lat, gLon = e.lon;
         PriorityQueue<double[]> open = new PriorityQueue<>((x, y) -> Double.compare(x[0], y[0]));
@@ -95,23 +97,22 @@ public final class RoadPlanner {
             double uLat = u == start ? s.lat : g.lat(u), uLon = u == start ? s.lon : g.lon(u);
             if (u == start) {
                 // along the start's own segment to either end, and straight on to the end's point on the same one
-                if (ss.bwd()) relax(open, start, ss.a(), s.seg, Geo.distanceM(s.lat, s.lon, g.lat(ss.a()), g.lon(ss.a())) * ss.factor(), gLat, gLon);
-                if (ss.fwd()) relax(open, start, ss.b(), s.seg, Geo.distanceM(s.lat, s.lon, g.lat(ss.b()), g.lon(ss.b())) * ss.factor(), gLat, gLon);
-                if (s.seg == e.seg && ((s.t <= e.t && ss.fwd()) || (s.t >= e.t && ss.bwd()))) {
-                    relax(open, start, goal, s.seg, Geo.distanceM(s.lat, s.lon, gLat, gLon) * ss.factor(), gLat, gLon);
+                relax(open, start, ss.a(), s.seg, false, Geo.distanceM(s.lat, s.lon, g.lat(ss.a()), g.lon(ss.a())) * ss.factor(false), gLat, gLon);
+                relax(open, start, ss.b(), s.seg, true, Geo.distanceM(s.lat, s.lon, g.lat(ss.b()), g.lon(ss.b())) * ss.factor(true), gLat, gLon);
+                if (s.seg == e.seg) {
+                    boolean fwd = s.t <= e.t;
+                    relax(open, start, goal, s.seg, fwd, Geo.distanceM(s.lat, s.lon, gLat, gLon) * ss.factor(fwd), gLat, gLon);
                 }
                 continue;
             }
-            if (u == es.a() && es.fwd()) relax(open, u, goal, e.seg, Geo.distanceM(uLat, uLon, gLat, gLon) * es.factor(), gLat, gLon);
-            if (u == es.b() && es.bwd()) relax(open, u, goal, e.seg, Geo.distanceM(uLat, uLon, gLat, gLon) * es.factor(), gLat, gLon);
+            if (u == es.a()) relax(open, u, goal, e.seg, true, Geo.distanceM(uLat, uLon, gLat, gLon) * es.factor(true), gLat, gLon);
+            if (u == es.b()) relax(open, u, goal, e.seg, false, Geo.distanceM(uLat, uLon, gLat, gLon) * es.factor(false), gLat, gLon);
             int[] adj = g.adj(u);
             for (int k : adj) {
                 RoadGraph.Seg sg = g.segs.get(k);
-                int v;
-                if (sg.a() == u && sg.fwd()) v = sg.b();
-                else if (sg.b() == u && sg.bwd()) v = sg.a();
-                else continue;
-                if (!done[v]) relax(open, u, v, k, sg.lengthM() * sg.factor(), gLat, gLon);
+                boolean fwd = sg.a() == u;
+                int v = fwd ? sg.b() : sg.a();
+                if (!done[v]) relax(open, u, v, k, fwd, sg.lengthM() * sg.factor(fwd), gLat, gLon);
             }
         }
         if (!done[goal]) return null;
@@ -122,7 +123,7 @@ public final class RoadPlanner {
         return chain;
     }
 
-    private void relax(PriorityQueue<double[]> open, int u, int v, int seg, double step, double gLat, double gLon) {
+    private void relax(PriorityQueue<double[]> open, int u, int v, int seg, boolean fwd, double step, double gLat, double gLon) {
         if (v < n) {
             WayRules.Point p = g.point(v);
             if (p.blocked()) return;
@@ -133,6 +134,7 @@ public final class RoadPlanner {
         cost[v] = c;
         prevNode[v] = u;
         prevSeg[v] = seg;
+        prevFwd[v] = fwd;
         double h = v < n ? Geo.distanceM(g.lat(v), g.lon(v), gLat, gLon) : 0;
         open.add(new double[]{c + h, v});
     }
@@ -166,7 +168,7 @@ public final class RoadPlanner {
                 continue;
             }
             pts.add(p);
-            legMarks.add(g.segs.get(prevSeg[v]).marks());
+            legMarks.add(g.segs.get(prevSeg[v]).marks(prevFwd[v]));
             at.add(here);
         }
         if (e.distM >= ON_WAY_M) {
