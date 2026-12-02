@@ -478,6 +478,7 @@ final class OsdRenderer {
             }
 
             if (d.recording()) recordingMark(now);
+            if (layout.ground()) groundWarningsNow = groundWarnings(d, s); // round 6: into the rover's warnings box
             element(OsdElement.WARNINGS, (ex, ey, a) -> {
                 backed = true; // F-043: on a dark ground, readable over the pitch ladder
                 try {
@@ -1243,6 +1244,41 @@ final class OsdRenderer {
         if (waiting == null) return "RC OFF - THROTTLE DOWN";
         return "RC OFF - " + ("ARM SWITCH OFF".equals(waiting) ? "TURN ARM OFF" : waiting);
     }
+
+    /**
+     * Round 6 (builder G): what the WARNINGS element would say for a GROUND vehicle - the rover's warnings box stacks
+     * these (a ground layout hides this element: OsdLayout.FLYING_ONLY). The same conditions as {@link #warnings} for a
+     * rover's link: LINK LOST (or the spectator's words), LINK STALL, NO FLIGHT CONTROLLER, FAILSAFE, RC OFF ..., NO
+     * STICKS AT FC, RADIO FROZEN?, VIDEO FROZEN, RELAY - MORE DELAY, PAUSED (PILOT LINK SLOW), why the link is down,
+     * RC SIGNAL GAP, ARMING BLOCKED: ... The battery is the box's own (RoverWarnings, from the same FcTelemetry); a
+     * phone's lines (its battery, its OTG cable, Drone setup's arm switch, the drone's rescue) are no rover's.
+     * {text, "red" | "yellow"}.
+     */
+    static List<String[]> groundWarnings(Data d, FcTelemetry.Status s) {
+        List<String[]> out = new ArrayList<>();
+        if (d == null) return out;
+        if (!d.linkReady()) out.add(new String[]{d.lostText() != null ? d.lostText() : "LINK LOST", "red"});
+        else if (d.linkStalled()) out.add(new String[]{"LINK STALL", "red"});
+        if (d.fcLost()) out.add(new String[]{"NO FLIGHT CONTROLLER", "red"});
+        boolean failsafe = s != null && s.blockers().stream().anyMatch(b -> b.osdName().equals("FAILSAFE"));
+        boolean rcGap = !failsafe && s != null && s.armed() && s.blockers().stream().anyMatch(b -> b.osdName().equals("RXLOSS"));
+        if (failsafe) out.add(new String[]{"FAILSAFE", "red"});
+        if (d.linkReady() && !d.rcLive()) out.add(new String[]{rcOffText(d.rcWaiting()), "yellow"});
+        if (d.linkReady() && d.rcLive() && d.sticksLost() && !d.linkStalled()) out.add(new String[]{"NO STICKS AT FC", "red"});
+        if (d.radioFrozen()) out.add(new String[]{"RADIO FROZEN?", "yellow"});
+        if (d.videoFrozen() && d.linkReady()) out.add(new String[]{"VIDEO FROZEN", "yellow"});
+        if (d.relayed() && d.linkReady()) out.add(new String[]{"RELAY - MORE DELAY", "yellow"});
+        if (d.spectatorPaused()) out.add(new String[]{"PAUSED (PILOT LINK SLOW)", "yellow"});
+        if (!d.linkReady() && d.linkHint() != null) out.add(new String[]{d.linkHint(), "yellow"});
+        else if (rcGap) out.add(new String[]{"RC SIGNAL GAP", "yellow"});
+        else if (!d.fcLost() && s != null && !s.armed() && !s.blockers().isEmpty())
+            out.add(new String[]{"ARMING BLOCKED: " + s.blockers().stream().map(FcTelemetry.Blocker::osdName).reduce((p, c) -> p + " " + c)
+                    .orElse(""), "yellow"});
+        return out;
+    }
+
+    /** Round 6: the ground vehicle's base warnings at the last frame drawn (RoverDriveElements' warnings box reads them). */
+    static volatile List<String[]> groundWarningsNow = List.of();
 
     private void warnings(float x, float y, OsdLayout.Align a, Data d, FcTelemetry.Status s, FcTelemetry t, long now) {
         List<String> big = new ArrayList<>();

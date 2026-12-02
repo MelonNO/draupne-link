@@ -156,10 +156,27 @@ final class RoverDriveElements {
                         RoverAutoUi ui = RoverAutoUi.current();
                         List<String> auto = new java.util.ArrayList<>();
                         if (ui != null) for (RoverAutoOsd.Line x : ui.osdLines()) if (x.warn()) auto.add(x.text());
-                        l = WORDS_STATE.warnings(c.driving(), state(c), c.driving().drive().now(), auto);
+                        l = new java.util.ArrayList<>(WORDS_STATE.warnings(c.driving(), state(c), c.driving().drive().now(), auto));
+                        withBase(l, OsdRenderer.groundWarningsNow);
                     }
                     RoverDriveOsd.paintWarnings(g, box, l, c.picture());
                 }).alwaysOn();
+    }
+
+    /**
+     * Round 6: the base OSD's own warnings for a ground vehicle (OsdRenderer.groundWarnings - its WARNINGS element is
+     * hidden on a rover) after NOT ARMED and its hint, a LINK LOST not twice. @return l
+     */
+    static List<RoverDriveOsd.Line> withBase(List<RoverDriveOsd.Line> l, List<String[]> base) {
+        boolean linkSaid = l.stream().anyMatch(x -> x.text().startsWith("LINK LOST") || x.text().startsWith("NO LINK"));
+        int at = 0;
+        while (at < l.size() && (l.get(at).text().equals("NOT ARMED") || l.get(at).text().startsWith("HOLD ")
+                || l.get(at).text().startsWith("SWITCH ARM"))) at++;
+        for (String[] b : base) {
+            if (linkSaid && b[0].startsWith("LINK LOST")) continue;
+            l.add(at++, new RoverDriveOsd.Line(b[0], "red".equals(b[1]) ? OsdRenderer.RED : OsdRenderer.YELLOW));
+        }
+        return l;
     }
 
     /** The pilot's place for the NOT ARMED hint (round 6's layout): the warnings box's. */

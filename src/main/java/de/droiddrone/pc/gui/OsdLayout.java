@@ -189,7 +189,8 @@ final class OsdLayout {
             OsdElement.ALTITUDE, OsdElement.VARIO, OsdElement.FLOOR, OsdElement.GROUP, OsdElement.FORMATION,
             OsdElement.LANDING, OsdElement.LEAD_DOWN, OsdElement.RESERVES, OsdElement.MINI_VIEWS, OsdElement.TRAFFIC,
             OsdElement.HOME_NOW, OsdElement.THROTTLE,
-            OsdElement.EFFICIENCY, OsdElement.DEBUG); // round 4 (N, the pilot): no mAh/km, no video text at the bottom middle
+            OsdElement.EFFICIENCY, OsdElement.DEBUG, // round 4 (N, the pilot): no mAh/km, no video text at the bottom middle
+            OsdElement.WARNINGS); // round 6 (G): a rover's warnings are in its own warnings box (OsdRenderer.groundWarnings)
 
     /** Rover work: this layout for a ground vehicle - the flying-only elements off, the rest as the pilot set them. */
     static OsdLayout forGround(OsdLayout layout) {
