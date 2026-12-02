@@ -43,7 +43,7 @@ import static de.droiddrone.bench.ui.BaselineFleetKit.*;
 class BaselineFleetGroupScenario {
     @Test
     void groupFlightReservesFloorEndTrafficStart() throws Exception {
-        AppRig.scenario("baseline-fleet-group").run(rig -> {
+        AppRig.scenario("baseline-fleet-group").setting("advanced", "true").setting("developerMenu", "true").run(rig -> {
             Ui ui = rig.ui;
             List<String> wedge = startDemo(rig);
             Window map = ui.window(MAP);
@@ -354,7 +354,7 @@ class BaselineFleetGroupScenario {
     @Test
     @Tag("finding")
     void aFollowerHeldAfterEndShowsNoTakeoffSign() throws Exception {
-        AppRig.scenario("baseline-fleet-finding-takeoff-sign").run(rig -> {
+        AppRig.scenario("baseline-fleet-finding-takeoff-sign").setting("advanced", "true").setting("developerMenu", "true").run(rig -> {
             Ui ui = rig.ui;
             List<String> wedge = startDemo(rig);
             Window map = ui.window(MAP);

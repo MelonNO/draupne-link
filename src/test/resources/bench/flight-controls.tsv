@@ -80,9 +80,7 @@ setup.demo	MainWindow	DEMO MODE*	-	none planned: made-up drones only
 setup.fleet-demo	MainWindow	FLEET DEMO*	-	none planned: made-up drones only
 setup.new-drone	MainWindow	SET UP A NEW DRONE*	-	none planned
 setup.ardupilot	MainWindow	ARDUPILOT DRONE SETUP*	S	A1 ArduSetupSitlScenario.confirmReadBackRestore
-setup.ardupilot-logs	MainWindow	ARDUPILOT FLIGHT LOGS*	-	none planned
 setup.pc	MainWindow	PC SETUP*	-	none planned: this PC's own setup
-setup.mission-planner	MainWindow	MISSION PLANNER BRIDGE*	-	not in this lab (Mission Planner)
 setup.reset	MainWindow	RESET SETUP*	-	none planned
 calibrate.open	MainWindow	CALIBRATE	-	none planned (radio calibration via RC_CHANNELS doesn't fit)
 calibrate.next	CalibrationDialog	NEXT	S	none planned (radio calibration via RC_CHANNELS doesn't fit)
