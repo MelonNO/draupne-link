@@ -502,6 +502,10 @@ public final class DriveInput {
     private void aim(int yaw, int pitch, int zoom, boolean lookForward, long now) {
         synchronized (aimLock) {
             if (lookForward) lookPending = true;
+            // round 5 (T): the camera's tracking - its rates while it holds a target; a clear stick move or a look lets go
+            int[] tracked = de.droiddrone.pc.rover.track.RoverTracking.merge(this, yaw, pitch, lookPending, now);
+            yaw = tracked[0];
+            pitch = tracked[1];
             boolean moving = yaw != 0 || pitch != 0 || zoom != 0;
             aimYaw = yaw;
             aimPitch = pitch;

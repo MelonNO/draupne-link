@@ -727,6 +727,7 @@ public class VideoPipeline implements ControlLink.VideoListener, AutoCloseable {
             while (running) {
                 framesDone = taken; // back here: every frame taken so far is done with
                 if (stillWanted.get() != null) handStill(decoder); // between frames: the one just shown waited for nothing
+                if (pictureTap != null) handTap(decoder); // round 5 (T): the rover camera's tracker, while it wants one
                 Object item;
                 try {
                     item = queue.poll(200, TimeUnit.MILLISECONDS);
@@ -816,6 +817,7 @@ public class VideoPipeline implements ControlLink.VideoListener, AutoCloseable {
                         }
                         convertMs = smooth(convertMs, (System.nanoTime() - t1) / 1e6);
                         shown++;
+                        presentedCount++;
                     } catch (Throwable e) {
                         // one bad frame must not end the video: a fresh decoder, from the next key frame
                         error = e.toString();
@@ -991,6 +993,45 @@ public class VideoPipeline implements ControlLink.VideoListener, AutoCloseable {
             to.accept(kept); // null: told so, not left waiting
         } catch (Throwable e) {
             log("Video: no still - " + e);
+            if (kept != null) kept.close();
+        }
+    }
+
+    // ------------------------------------------------------------------ round 5: the rover camera's tracking
+
+    /**
+     * Round 5 (T): gets the picture just shown, while it wants one - the rover camera's tracker. Asked on the decode thread
+     * between frames: {@link #wants()} must be a field read; {@link #take} gets a second reference to the picture (nothing
+     * copied, nothing converted here) and must only hand it to a thread of its own, which converts and closes it. What it
+     * costs the video: one field read a frame, and while tracking one reference (av_frame_clone) per picture taken.
+     */
+    public interface PictureTap {
+        /** Ready for a picture (its thread is idle and tracking is on). */
+        boolean wants();
+
+        /** The picture just shown (shownAtMs: MonoClock); pass it on at once. */
+        void take(VideoDecoder.Kept picture, long shownAtMs);
+    }
+
+    private volatile PictureTap pictureTap;
+    /** Pictures shown so far, and the count when the tap last got one (decode thread). */
+    private long presentedCount, tappedCount = -1;
+
+    /** Sets (null: takes away) the tap. */
+    public void setPictureTap(PictureTap t) {
+        pictureTap = t;
+    }
+
+    /** The decode thread, between frames: the newest shown picture to the tap if it wants one and has not had it. */
+    private void handTap(VideoDecoder decoder) {
+        PictureTap t = pictureTap;
+        if (t == null || decoder == null || presentedCount == tappedCount || !t.wants()) return;
+        tappedCount = presentedCount;
+        VideoDecoder.Kept kept = null;
+        try {
+            kept = decoder.keep();
+            if (kept != null) t.take(kept, lastPresentedAt);
+        } catch (Throwable e) { // the tracker's problem, never the video's
             if (kept != null) kept.close();
         }
     }

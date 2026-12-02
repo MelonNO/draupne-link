@@ -305,6 +305,61 @@ public final class VideoDecoder implements AutoCloseable {
     }
 
     /**
+     * Round 5 (T): a kept picture's brightness at another size, one byte a pixel - for the rover camera's tracker, on its
+     * own thread (never the decode thread). Its scaler is kept between pictures of one size: one thread, fast bilinear,
+     * about 0.3 ms for 1280 x 720 to 640 x 360. One thread at a time; close() it.
+     */
+    public static final class GreyScaler implements AutoCloseable {
+        private SwsContext sws;
+        private int srcW, srcH, srcFmt = -1, dstW, dstH;
+        private BytePointer out;
+        private long outBytes;
+        private final PointerPointer<BytePointer> data = new PointerPointer<>(4);
+        private final IntPointer stride = new IntPointer(4);
+
+        /** The picture's brightness scaled to w x h into dst (length >= w * h). */
+        public void grey(Kept k, byte[] dst, int w, int h) {
+            AVFrame src = k.picture;
+            if (src == null) throw new IllegalStateException("The picture was let go");
+            if (sws == null || src.width() != srcW || src.height() != srcH || src.format() != srcFmt || w != dstW || h != dstH) {
+                if (sws != null) sws_freeContext(sws);
+                sws = sws_getContext(src.width(), src.height(), src.format(), w, h, AV_PIX_FMT_GRAY8, SWS_FAST_BILINEAR, null, null, (double[]) null);
+                if (sws == null || sws.isNull()) {
+                    sws = null;
+                    throw new IllegalStateException("No grey scaler for pixel format " + src.format());
+                }
+                srcW = src.width();
+                srcH = src.height();
+                srcFmt = src.format();
+                dstW = w;
+                dstH = h;
+            }
+            int rowBytes = (w + ROW_ALIGN - 1) & -ROW_ALIGN;
+            long bytes = (long) rowBytes * h + PICTURE_PADDING;
+            if (out == null || outBytes < bytes) {
+                if (out != null) av_free(out.position(0));
+                out = new BytePointer(av_malloc(bytes)).capacity(bytes);
+                outBytes = bytes;
+            }
+            data.put(0, out.position(0));
+            stride.put(0, rowBytes);
+            sws_scale(sws, src.data(), src.linesize(), 0, src.height(), data, stride);
+            for (int y = 0; y < h; y++) out.position((long) y * rowBytes).get(dst, y * w, w);
+            out.position(0);
+        }
+
+        @Override
+        public void close() {
+            if (sws != null) sws_freeContext(sws);
+            sws = null;
+            if (out != null) av_free(out.position(0));
+            out = null;
+            data.close();
+            stride.close();
+        }
+    }
+
+    /**
      * The scaler for this picture and screen size, kept between frames like sws_getCachedContext would - made by hand
      * so its options can be set before it is initialised: slice threads (FFmpeg 5.1 on; the bundled one is 7.1) share
      * the scaling of a big picture between cores. The colour matrix follows the picture: the phone's H.265 is BT.709
