@@ -17,8 +17,12 @@ import georegression.struct.shapes.RectangleLength2D_F32;
  * again. Why this tracker and these numbers: docs/rover/TRACKING.md. Not thread-safe: the tracking thread only.
  */
 final class CirculantTarget {
-    /** BoofCV's defaults (ConfigCirculantTracker) but the search window: padding 2 = three times the box across. */
-    static final double OUTPUT_SIGMA = 1.0 / 16, SIGMA = 0.2, LAMBDA = 0.01, LEARN_RATE = 0.075, PADDING = 2.0;
+    /**
+     * BoofCV's defaults (ConfigCirculantTracker), its search window too: padding 1 = twice the box across. A wider one
+     * (padding 2) took in so much of a gravel track's pattern round a cart that the box slid off the cart with the
+     * ground as the camera turned to follow it (TrackOnVirtualRoverTest, docs/rover/TRACKING.md).
+     */
+    static final double OUTPUT_SIGMA = 1.0 / 16, SIGMA = 0.2, LAMBDA = 0.01, LEARN_RATE = 0.075, PADDING = 1.0;
     /** The model's size, pixels a side (BoofCV's default). */
     static final int WORK = 64;
     /** The PSR at or above which the peak is clear (the model learns, a lost target is found again). */

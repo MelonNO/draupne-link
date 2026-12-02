@@ -29,7 +29,7 @@ The bench is a scratch program (not in the repository); the same kind of sequenc
 | Tracker | Licence | Added download (Windows) | ms a picture, 1280x720 | ms a picture, 640x360 | move / zoom / pan on target | after the cover | says LOST while covered | box follows the zoom |
 |---|---|---|---|---|---|---|---|---|
 | BoofCV circulant, as BoofCV runs it | Apache-2.0 | 7.5 MB (jars) | 0.5 - 1.3 | 0.4 - 0.6 | 100 / 100 / 100 % | 0 % (learns the cover) | 0 of 10 | no (0.40 of true size at 2.5x) |
-| **BoofCV circulant + PSR check (chosen)** | Apache-2.0 | 7.5 MB (jars) | 0.5 - 0.6 | 0.4 - 0.6 | 100 / 100 / 100 % | **100 %** | **10 of 10** | from the camera's zoom (below) |
+| **BoofCV circulant + PSR check (chosen)** | Apache-2.0 | 7.5 MB (jars) | 0.4 - 0.9 | 0.37 - 0.38 | 100 / 100 / 100 % | **100 %** | **10 of 10** | from the camera's zoom (below) |
 | BoofCV sparse flow (KLT points) | Apache-2.0 | 7.5 MB | 0.1 - 12 | 0.0 - 6.9 | 8 / 100 / 34 % | 3 % | 10 of 10 | yes (0.90) |
 | BoofCV TLD | Apache-2.0 | 7.5 MB | - (too slow to try) | 6.4 - 9.0 | 100 / 100 / 100 % | 100 % | 10 of 10 | yes (0.86) |
 | OpenCV 4.10 KCF (bytedeco) | Apache-2.0 (OpenCV, contrib `tracking`), BSD-3 (OpenBLAS), Apache-2.0 / GPL-2.0+CPE (JavaCPP) | **63.8 MB** (opencv 34.6 MB + openblas 29.2 MB; JavaCPP is shipped already) | 1.7 - 7.1 | 1.4 - 1.9 | 100 / 100 / 100 % | 100 % | 10 of 10 | no (0.40) |
@@ -51,17 +51,22 @@ the version pair that matches the project's JavaCPP 1.5.11; a newer OpenCV prese
   cover becomes the target (0 % after the cover). The PSR check is MOSSE's, the standard failure test for correlation
   trackers: clear peak (PSR 7 or more) - the box moves and the model learns; no peak (under 5) - the box stays where the
   target was last seen and nothing is learnt; two pictures running without one - LOST, and every new picture is
-  searched there until the peak is clear again. Measured: the lowest PSR of a visible target 12, the highest of a covered
-  one 2.2.
+  searched there until the peak is clear again. Measured: the lowest PSR of a visible target 15.6, the highest of a
+  covered one 1.8.
 - **Scale**: the circulant tracker keeps its box size. It still held the centre through a 2.5x zoom; the box is fitted
   from what the rover says its zoom is (ROVER_STATE): a zoom by k moves what is d from the picture's centre to k * d and
   makes it k times bigger, so the box is moved and resized by that (the model is drawn to its own 64 x 64 from whatever
   box it is given, so it fits again). A target that grows by itself (the rover drives up to it) keeps its square size; the
   centre is still followed. CSRT and TLD fit the size themselves but cost 15 - 30x the time (CSRT also lost the target
-  after the cover); BoofCV's three-scale search (SAMF's way) was tried and shrank the box: not used.
-- **Camera motion**: the search window is three times the box (BoofCV's padding 2 instead of its 1): the target may move
-  a box width between two pictures - at 640 wide and a 54 px box, 54 px, about 5 degrees at 1x zoom, more than the gimbal
-  turns in one picture at its full 30 deg/s. Padding 1 lost the target after the cover (it had moved out of the window).
+  after the cover); BoofCV's three-scale search (SAMF's way) was tried in a first bench run and shrank the box: not
+  used (that run still had BoofCV's learning in the search; not tried again since).
+- **Camera motion**: BoofCV's own search window, twice the box across (padding 1): the target may move half a box
+  between two pictures - at 640 wide and a 54 px box, 27 px, about 2.6 degrees at 1x zoom, more than the gimbal turns in
+  one picture at its full 30 deg/s. A wider window (padding 2) was tried and is worse: on DEMO's virtual camera a cart on
+  a gravel track was left behind - the window took in so much of the track's pattern that the box slid away with the
+  ground while the camera turned to follow the cart (TrackOnVirtualRoverTest; with padding 1 the gimbal stays within
+  1.5 deg of the cart). (A first bench run of padding 1 lost the target after the cover only because BoofCV's own
+  learning was still running in the search; with it taken out, padding 1 holds every sequence.)
 
 Nothing invented here: the search and the learning are BoofCV's own code (`CirculantTracker.updateTrackLocation`,
 `performLearning`); the PSR is MOSSE's formula. Only BoofCV's `performTracking` is overridden, to take its learning out
