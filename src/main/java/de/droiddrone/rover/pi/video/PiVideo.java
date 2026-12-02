@@ -105,7 +105,7 @@ public final class PiVideo implements AutoCloseable {
     }
 
     public void start() {
-        cameraOn(true);
+        cameraOn(true, "the program's start");
     }
 
     // ------------------------------------------------------------------ standby: the camera's stream closed
@@ -124,10 +124,15 @@ public final class PiVideo implements AutoCloseable {
      * CPU). Never blocks: done in order on a thread of the video's own. A StartVideo from any session opens it at once.
      */
     public void cameraOn(boolean on) {
+        cameraOn(on, "");
+    }
+
+    /** As {@link #cameraOn(boolean)}, the log line saying why (who asked it open, or why nobody does). */
+    public void cameraOn(boolean on, String why) {
         if (on == cameraWanted) return;
         cameraWanted = on;
         if (on) cameraOnAskedNs = System.nanoTime();
-        log.accept(on ? "camera: stream opened" : "camera: stream closed (standby: nobody watches)");
+        log.accept((on ? "camera: stream opened" : "camera: stream closed (standby)") + (why == null || why.isEmpty() ? "" : ": " + why));
         try {
             cameraSwitch.execute(() -> {
                 if (cameraWanted) source.start();
@@ -150,7 +155,7 @@ public final class PiVideo implements AutoCloseable {
 
     /** A packet from the PC, whole (with its number if numbered); true if it was a video one. */
     public boolean handle(byte[] d, int len) {
-        if (d != null && len > 0 && d[0] == de.droiddrone.common.UdpCommon.StartVideo) cameraOn(true); // back from standby at once
+        if (d != null && len > 0 && d[0] == de.droiddrone.common.UdpCommon.StartVideo) cameraOn(true, "a StartVideo"); // back from standby at once
         boolean changed;
         synchronized (route) {
             changed = ask.packet(d, len);

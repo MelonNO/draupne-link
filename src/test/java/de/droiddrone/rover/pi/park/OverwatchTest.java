@@ -74,6 +74,7 @@ class OverwatchTest {
         return new ParkPart.Link() {
             @Override public InetSocketAddress pilot() { return pilot; }
             @Override public boolean sendTo(InetSocketAddress to, byte[] packet) { return false; }
+            @Override public long pilotSilentMs() { return Long.MAX_VALUE / 2; }
         };
     }
 

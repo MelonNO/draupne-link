@@ -39,7 +39,19 @@ public final class ParkPart implements PiPart {
 
         /** PiLink.sendTo: from the link's port (its Tailscale address); answers come back to {@link #onPacket}. */
         boolean sendTo(InetSocketAddress to, byte[] packet);
+
+        /** PiLink.pilotSilentMs: since the last packet of a pilot's session (pings 20 a second), large: none. */
+        long pilotSilentMs();
     }
+
+    /**
+     * The camera's stream stays open this long after the last pilot's packet and after the rover was last armed (the
+     * coordinator's rule after the field, 2 Dec 14:40): standby only for a rover with no pilot session at all, no
+     * observer and no overwatch.
+     */
+    public static final long KEEP_MS = 60_000;
+    private final Link link;
+    private long lastArmedAt = Long.MIN_VALUE / 2;
 
     /**
      * Deep sleep and overwatch are refused until PiLink hands this part the PC's answers ({@link #wired}): without them
@@ -53,6 +65,7 @@ public final class ParkPart implements PiPart {
      * @param runner    the system's (the deep sleep's helper); a virtual rover's runs nothing
      */
     public ParkPart(PiVideo video, ObserverTiles tiles, Overwatch overwatch, Link link, CommandRunner runner) {
+        this.link = link;
         this.video = video;
         this.tiles = tiles;
         this.overwatch = overwatch;
@@ -163,15 +176,38 @@ public final class ParkPart implements PiPart {
         h.sendToPilot(UdpCommon.TelemetryData, r);
     }
 
-    /** Somebody or something needs the camera's pictures. */
+    /**
+     * Why the camera's stream must stay open now, null: nothing (standby may close it). Never on a packet the PC sends
+     * only now and then (a StartVideo, a config ask): a pilot's session up or heard within {@link #KEEP_MS}, the rover
+     * armed (or not known disarmed) or armed within {@link #KEEP_MS}, a session's video asked, an observer, the overwatch.
+     */
+    String keepOpen(long now) {
+        Host h = host;
+        boolean armed = h == null || h.fc() == null || !h.fc().disarmedKnown();
+        if (armed) {
+            lastArmedAt = now;
+            return "armed";
+        }
+        if (link != null && link.pilot() != null) return "a pilot's session";
+        if (link != null && link.pilotSilentMs() < KEEP_MS) return "a pilot heard within a minute";
+        if (h != null && h.pilotFresh()) return "the pilot's frames";
+        if (now - lastArmedAt < KEEP_MS) return "armed within a minute";
+        if (video.pilotWatching()) return "a session's video";
+        if (tiles != null && tiles.watched()) return "an observer";
+        if (overwatch != null && overwatch.running()) return "the overwatch";
+        return null;
+    }
+
+    /** Somebody or something needs the camera's pictures (see {@link #keepOpen}). */
     public boolean watched() {
-        return video.pilotWatching() || (tiles != null && tiles.watched()) || (overwatch != null && overwatch.running());
+        return keepOpen(System.nanoTime() / 1_000_000L) != null;
     }
 
     @Override
     public void tick(long nowMs) {
         if (overwatch != null) overwatch.tick(nowMs);
-        video.cameraOn(standby.tick(watched(), nowMs));
+        String why = keepOpen(nowMs);
+        video.cameraOn(standby.tick(why != null, nowMs), why != null ? why : "nobody: no pilot's session, not armed, no observer, no overwatch for a minute");
     }
 
     @Override
