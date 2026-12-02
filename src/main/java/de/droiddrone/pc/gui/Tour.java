@@ -878,7 +878,7 @@ final class Tour {
 
     static void start(MainWindow main) {
         if (main.demoRunning()) { // both would put out the same virtual drones and clean up after each other
-            Dialogs.message(main, "End the demo first (SETUP > End demo).", "Tour", JOptionPane.INFORMATION_MESSAGE);
+            Dialogs.message(main, "End the demo first (DEVELOPER > End demo).", "Tour", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         if (refusedInTheAir(main)) return; // 2026-12-01 (F-178)

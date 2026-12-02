@@ -148,7 +148,7 @@ class BaselineToolsMenusScenario {
      */
     @Test
     void theToolsRowsAndTheWindowsTheyOpenDoWhatTheySay() throws Exception {
-        AppRig.scenario("baseline-tools-menus-rows").drones(2).setting("advanced", "true").run(rig -> {
+        AppRig.scenario("baseline-tools-menus-rows").drones(2).setting("advanced", "true").setting("developerMenu", "true").run(rig -> {
             Ui ui = rig.ui;
             Window main = rig.main();
 
@@ -180,7 +180,7 @@ class BaselineToolsMenusScenario {
             // VIRTUAL FLEET: the fleet program started through the bench's door
             int started = rig.doors.asked("start").size();
             int from3 = rig.log().size();
-            ui.click(row(rig, "TOOLS", "VIRTUAL FLEET"));
+            ui.click(row(rig, "DEVELOPER", "VIRTUAL FLEET"));
             Ui.pause(800);
             List<String> starts = rig.doors.asked("start").subList(started, rig.doors.asked("start").size());
             boolean already = !logSince(rig, from3, "Virtual fleet already runs").isEmpty();
@@ -239,7 +239,7 @@ class BaselineToolsMenusScenario {
             // round 4: ARDUPILOT FLIGHT LOGS and MISSION PLANNER BRIDGE removed (the pilot's order)
 
             // RC CHECK before and after PILOT UAV; RESET SETUP refused while the link is up
-            ui.click(row(rig, "TOOLS", "RC CHECK"));
+            ui.click(row(rig, "DEVELOPER", "RC CHECK"));
             ui.until("the RC check window", 5000, () -> ui.window("RC check") != null);
             Window rc = ui.window("RC check");
             Component output = Ui.edt(() -> BaselineToolsAccess.checkRow(rc, "RC output from this PC"));
@@ -251,7 +251,7 @@ class BaselineToolsMenusScenario {
             Pilot pilot = new Pilot(rig);
             ui.front(main);
             pilot.connect();
-            ui.click(row(rig, "TOOLS", "RC CHECK"));
+            ui.click(row(rig, "DEVELOPER", "RC CHECK"));
             ui.until("the RC check window again", 5000, () -> ui.window("RC check") != null);
             Window rc2 = ui.window("RC check");
             Component out2 = Ui.edt(() -> BaselineToolsAccess.checkRow(rc2, "RC output from this PC"));

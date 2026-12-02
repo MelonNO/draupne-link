@@ -535,6 +535,13 @@ public class MainWindow extends JFrame {
      */
     static final String ADVANCED_KEY = "advanced";
     private boolean advanced;
+    /**
+     * Round 4 (the pilot: "hidden in a new tab called developer ... only shown when developer tab is enabled, and this
+     * can only be enabled once advanced is enabled"): TOOLS > Developer menu, off by default, only while Advanced is on.
+     */
+    static final String DEVELOPER_KEY = "developerMenu";
+    private boolean developer;
+    private final JButton developerButton = Theme.secondaryButton("Developer");
     /** SETTINGS > Record video: every connection records its video (Videos\DRAUPNE Link). */
     private boolean recordVideo;
     /** The connection's timeline (10 rows a second) for finding the cause of failsafes; null when not connected. */
@@ -1650,6 +1657,8 @@ public class MainWindow extends JFrame {
         recordVideo = !"false".equalsIgnoreCase(config.getString(RECORD_KEY));
         hardwareDecode = !"false".equalsIgnoreCase(config.getString(HW_DECODE_KEY)); // on unless turned off (1.0.50)
         advanced = "true".equalsIgnoreCase(config.getString(ADVANCED_KEY));
+        developer = developerOn(advanced, config.getString(DEVELOPER_KEY)); // round 4
+        refreshDeveloperButton();
         videoView.setOsdEnabled(!"false".equalsIgnoreCase(config.getString(OSD_KEY)));
         videoView.setUpsideDown(upsideDownFor(config.getString(Names.PHONE_NAME_KEY))); // the chosen phone's (1.0.41)
         setAudioMuted(mutedFor(config.getString(Names.PHONE_NAME_KEY)), false); // the chosen phone's (1.0.45)
@@ -1753,15 +1762,9 @@ public class MainWindow extends JFrame {
         }
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));
-            // fleet PRD TO-5: the tour's ArduPilot and fleet steps on their own
-            addMenuItem(menu, "Fleet demo", "ArduPilot drones, routes, groups, reserves: virtual", () -> Tour.fleetDemo(this));
         }
         menu.addSeparator();
         addMenuItem(menu, "Tour", "Buttons and map, one by one", () -> Tour.start(this));
-        // DEMO mode (2026-11-10, the pilot; it takes the Overwatch demo's place): everything virtual up, nothing in the way
-        // 2026-11-26 (Q-99 flyable demo): the wedge to fly is part of it - SETUP > Wedge demo went, one entry for both
-        if (demo == null) addMenuItem(menu, "Demo mode", "Every virtual drone and scene up, and a wedge to fly", this::startDemo);
-        else addMenuItem(menu, "End demo", "Every demo drone and what it left gone", this::endDemo);
         return menu;
     }
 
@@ -1836,14 +1839,6 @@ public class MainWindow extends JFrame {
         if (roverDriving != null) menu.add(new MenuRows.WindowRow(RoverCamFilesDialog.MENU_TITLE, RoverCamFilesDialog.MENU_LINE,
                 () -> RoverCamFilesDialog.open(this, () -> this.roverDriving)));
         if (!advanced) return menu; // the rest: TOOLS > Advanced (POP OUT VIDEO and FULL SCREEN are on the video card)
-        menu.add(new MenuRows.SwitchRow("Hardware video decoding", "GPU, from the next connection",
-                hardwareDecode, on -> {
-                    hardwareDecode = on;
-                    save(Map.of(HW_DECODE_KEY, Boolean.toString(on)));
-                    logLine(on ? "Hardware decoding from the next connection (software if the GPU can't)."
-                            : "Software decoding from the next connection.");
-                }));
-        menu.addSeparator();
         menu.add(new MenuRows.SwitchRow("OSD", "The HUD over the video (F2)", videoView.isOsdEnabled(), on -> {
             videoView.setOsdEnabled(on);
             save(Map.of(OSD_KEY, Boolean.toString(on)));
@@ -1906,31 +1901,87 @@ public class MainWindow extends JFrame {
                     if (mapWindow != null) mapWindow.setPreferPhone(preferPhone);
                 }));
         menu.addSeparator();
-        menu.add(new MenuRows.WindowRow("RC check", RcCheckDialog.MENU_LINE, () -> RcCheckDialog.open(this)));
         menu.add(new MenuRows.SwitchRow("Latency test", "Measures the real video delay",
                 latencyMeter != null, this::setLatencyTest));
-        if (advanced) menu.add(new MenuRows.WindowRow("Virtual fleet", "Virtual drones, no hardware needed", this::openVirtualFleet));
-        // the SITL lab (2026-11-24, the pilot): only in a build run from the source tree, which has the lab's script
-        if (SitlLabSwitch.available()) menu.add(new MenuRows.SwitchRow("SITL lab", "6 SITL drones, each with an emulated drone app",
-                sitlLab.running(), on -> sitlLab.set(on)));
-        // the lab's BTR scenario (2026-11-25, the pilot: it replaces the tour's BTR crash while the lab runs)
-        if (SitlLabSwitch.available()) menu.add(new MenuRows.WindowRow("BTR scenario", "The lab's BTR: overwatch, reserves, crash",
-                () -> LabBtrScenario.open(this)));
         if (advanced) menu.add(new MenuRows.WindowRow("Reset setup", "Settings back to a fresh install", () -> ResetSetup.ask(this)));
         menu.addSeparator();
         menu.add(new MenuRows.SwitchRow("Advanced", "Shows the settings few pilots need",
                 advanced, on -> {
                     advanced = on;
+                    if (!on && developer) setDeveloper(false); // round 4: the developer menu needs Advanced
                     save(Map.of(ADVANCED_KEY, Boolean.toString(on)));
                     logLine(on ? "Advanced settings shown."
                             : "Advanced settings hidden; their values stay.");
                 }));
+        if (advanced) menu.add(new MenuRows.SwitchRow("Developer menu", "Demos, labs and tests in DEVELOPER", developer, this::setDeveloper));
         menu.addSeparator();
         JLabel about = Theme.label("PC " + AppInfo.version() + "   /   DRONE APP " + ApkShare.VERSION,
                 Theme.headingFont(11f), Theme.MUTED);
         about.setBorder(BorderFactory.createEmptyBorder(6, 14, 8, 14));
         menu.add(about);
         return menu;
+    }
+
+    /**
+     * Round 4: DEVELOPER - the demos, the labs and the tests (the pilot's list: Fleet demo, Demo, SITL lab, BTR scenario,
+     * Virtual fleet, RC check, hardware video decoding), out of SETUP, VIDEO and TOOLS.
+     */
+    private JPopupMenu developerMenu() {
+        JPopupMenu menu = styledMenu();
+        // fleet PRD TO-5: the tour's ArduPilot and fleet steps on their own
+        addMenuItem(menu, "Fleet demo", "ArduPilot drones, routes, groups, reserves: virtual", () -> Tour.fleetDemo(this));
+        // DEMO mode (2026-11-10, the pilot; it takes the Overwatch demo's place): everything virtual up, nothing in the way
+        // 2026-11-26 (Q-99 flyable demo): the wedge to fly is part of it - SETUP > Wedge demo went, one entry for both
+        if (demo == null) addMenuItem(menu, "Demo mode", "Every virtual drone and scene up, and a wedge to fly", this::startDemo);
+        else addMenuItem(menu, "End demo", "Every demo drone and what it left gone", this::endDemo);
+        menu.addSeparator();
+        menu.add(new MenuRows.WindowRow("Virtual fleet", "Virtual drones, no hardware needed", this::openVirtualFleet));
+        // the SITL lab (2026-11-24, the pilot): only in a build run from the source tree, which has the lab's script
+        if (SitlLabSwitch.available()) menu.add(new MenuRows.SwitchRow("SITL lab", "6 SITL drones, each with an emulated drone app",
+                sitlLab.running(), on -> sitlLab.set(on)));
+        // the lab's BTR scenario (2026-11-25, the pilot: it replaces the tour's BTR crash while the lab runs)
+        if (SitlLabSwitch.available()) menu.add(new MenuRows.WindowRow("BTR scenario", "The lab's BTR: overwatch, reserves, crash",
+                () -> LabBtrScenario.open(this)));
+        menu.addSeparator();
+        menu.add(new MenuRows.WindowRow("RC check", RcCheckDialog.MENU_LINE, () -> RcCheckDialog.open(this)));
+        menu.add(new MenuRows.SwitchRow("Hardware video decoding", "GPU, from the next connection",
+                hardwareDecode, on -> {
+                    hardwareDecode = on;
+                    save(Map.of(HW_DECODE_KEY, Boolean.toString(on)));
+                    logLine(on ? "Hardware decoding from the next connection (software if the GPU can't)."
+                            : "Software decoding from the next connection.");
+                }));
+        return menu;
+    }
+
+    /** Round 4: TOOLS > Developer menu on or off (on only while Advanced is): kept, and DEVELOPER shown or hidden. */
+    private void setDeveloper(boolean on) {
+        developer = on && advanced;
+        save(Map.of(DEVELOPER_KEY, Boolean.toString(developer)));
+        logLine(developer ? "Developer menu shown." : "Developer menu hidden.");
+        refreshDeveloperButton();
+    }
+
+    /** The setting as read: on only when it says true and Advanced is on (round 4). */
+    static boolean developerOn(boolean advanced, String setting) {
+        return advanced && "true".equalsIgnoreCase(setting);
+    }
+
+    /** DEVELOPER is shown while its setting is on - and while a demo or the SITL lab runs, so either can be ended. */
+    static boolean developerShown(boolean developer, boolean demoRunning, boolean labRunning) {
+        return developer || demoRunning || labRunning;
+    }
+
+    private void refreshDeveloperButton() {
+        boolean shown = developerShown(developer, demo != null, sitlLab.running());
+        if (developerButton.isVisible() == shown) return;
+        developerButton.setVisible(shown);
+        headerMenu.revalidate();
+        headerMenu.repaint();
+    }
+
+    JComponent tourDeveloperButton() {
+        return developerButton;
     }
 
     /**
@@ -2028,7 +2079,7 @@ public class MainWindow extends JFrame {
         demoBadge.setOpaque(true);
         demoBadge.setBackground(Theme.WARN);
         demoBadge.setBorder(BorderFactory.createEmptyBorder(3, 10, 3, 10));
-        demoBadge.setToolTipText("DEMO mode: virtual drones. SETUP > End demo");
+        demoBadge.setToolTipText("DEMO mode: virtual drones. DEVELOPER > End demo");
         demoBadge.setVisible(false);
         titles.add(demoBadge);
         header.add(titles, BorderLayout.WEST);
@@ -2047,11 +2098,14 @@ public class MainWindow extends JFrame {
         dropdown(linkButton, this::linkMenu);
         toolsButton.setToolTipText("GPS source, tests, versions");
         dropdown(toolsButton, this::toolsMenu);
+        developerButton.setToolTipText("Demos, labs and tests (TOOLS > Developer menu)"); // round 4
+        dropdown(developerButton, this::developerMenu);
+        developerButton.setVisible(developerShown(developer, demo != null, false));
         updateButton.setVisible(false);
         updateButton.addActionListener(e -> startUpdate());
         popOutButton.addActionListener(e -> togglePopOut());
         // the first added sits nearest MENU: TOOLS, then the rest, SETUP at the far left
-        for (JButton b : new JButton[]{toolsButton, linkButton, videoButton, setupButton}) headerMenu.addItem(b);
+        for (JButton b : new JButton[]{developerButton, toolsButton, linkButton, videoButton, setupButton}) headerMenu.addItem(b);
         headerMenu.finishNow();
         right.add(headerMenu);
         // UPDATE next to MENU, outside the slide-out: an update must stay in sight with the menu folded
@@ -5163,7 +5217,7 @@ public class MainWindow extends JFrame {
             setLabel(fcStateLabel, readyToArmText(unread), unread ? Theme.WARN : Theme.OK);
         } else {
             setLabel(fcStateLabel, "FC: ARMING BLOCKED BY " + fc.blockers().stream().map(FcTelemetry.Blocker::osdName)
-                    .reduce((a, b) -> a + ", " + b).orElse("") + "  (TOOLS > RC CHECK)", Theme.WARN); // F-043: all in capitals
+                    .reduce((a, b) -> a + ", " + b).orElse("") + "  (DEVELOPER > RC CHECK)", Theme.WARN); // F-043: all in capitals
         }
     }
 
@@ -8193,6 +8247,7 @@ public class MainWindow extends JFrame {
     /** @param slow the texts' round too (1.0.64: SLOW_REFRESH_MS); the link's state and what follows it every time */
     private void refreshLink(boolean slow) {
         if (slow) {
+            refreshDeveloperButton(); // round 4: shown while a demo or the lab runs
             refreshPhone();
             refreshConnectText(); // the wake countdown
             markModeButtons();
