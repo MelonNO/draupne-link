@@ -3137,6 +3137,7 @@ public class MainWindow extends JFrame {
         roverDriving = rover;
         if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);
         if (rover != null) rover.settings(new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)); // Rover: CONTROLS, the pad's feel, tilt
+        if (rover != null) rover.focusAction(rover.cam()::focus); // Rover round 5 (L): the right-stick click focuses the camera at the picture's centre
         ControlLink roverLink = connection.getLink();
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)
         cameraView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its camera's view on the map

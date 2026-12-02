@@ -138,7 +138,7 @@ class CamPartReverseTest {
     }
 
     @Test
-    void reversedOutputDisarmedLockedAndASwitchedOffRule() {
+    void reversedOutputDisarmedAndASwitchedOffRule() { // round 6: the lock's part went with the lock
         make(-135, 135);
         host.fc.params.put("SERVO2_REVERSED", 1f);
         drive(1700, 1000);
@@ -150,10 +150,6 @@ class CamPartReverseTest {
         drive(1300, 2000);
         assertEquals(2, looks(), "disarmed: no direction");
         host.fc.armed = true;
-        host.locked = true;
-        drive(1300, 1000);
-        assertEquals(2, looks(), "locked: nothing goes");
-        host.locked = false;
         drive(1700, 1000);
         assertEquals(PiPart.NOT_MINE, part.set(RoverWire.SET_THROTTLE_LIMIT, 50, t));
         assertEquals(RoverWire.RESULT_BAD_VALUE, part.set(RoverCamWire.SET_BACK_WHEN_REVERSING, 2, t));
@@ -165,21 +161,18 @@ class CamPartReverseTest {
     }
 
     @Test
-    void theSwitchesAreKeptOverARestart() throws Exception {
+    void theSwitchIsKeptOverARestart() throws Exception { // round 6: REC WHEN ARMED went from the rover
         make(-135, 135);
-        assertTrue(part.backWhenReversing() && part.recordWhenArmed(), "both on to start");
+        assertTrue(part.backWhenReversing(), "on to start");
         part.set(RoverCamWire.SET_BACK_WHEN_REVERSING, 0, t);
-        part.set(RoverCamWire.SET_RECORD_WHEN_ARMED, 0, t);
         assertTrue(Files.exists(dir.resolve(CamPart.FILE)));
         CamPart again = new CamPart(gimbal, () -> t);
         again.start(host);
         assertFalse(again.backWhenReversing());
-        assertFalse(again.recordWhenArmed());
-        again.set(RoverCamWire.SET_RECORD_WHEN_ARMED, 1, t);
+        again.set(RoverCamWire.SET_BACK_WHEN_REVERSING, 1, t);
         CamPart third = new CamPart(gimbal, () -> t);
         third.start(host);
-        assertTrue(third.recordWhenArmed());
-        assertFalse(third.backWhenReversing());
+        assertTrue(third.backWhenReversing());
     }
 
     @Test

@@ -87,10 +87,9 @@ class RoverCamUiTest {
         d.drive().onRoverState(s);
     }
 
-    private static RoverCamWire.State cam(int flags, int recordS) {
+    private static RoverCamWire.State cam(int flags) {
         RoverCamWire.State c = new RoverCamWire.State();
         c.flags = flags;
-        c.recordS = recordS;
         return c;
     }
 
@@ -100,12 +99,6 @@ class RoverCamUiTest {
     @Test
     void joinedThroughTheHookWithoutPadMenuItems() {
         assertTrue(RoverUiPart.all().stream().anyMatch(p -> p instanceof RoverCamUi), "META-INF/services names it");
-    }
-
-    private static RoverCamWire.State withNoCard() {
-        RoverCamWire.State c = cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN);
-        c.flags2 = RoverCamWire.FLAG2_NO_CARD;
-        return c;
     }
 
     private static int lit(BufferedImage img, Rectangle r) {
@@ -120,37 +113,28 @@ class RoverCamUiTest {
         Rectangle picture = new Rectangle(0, 0, 1280, 720);
         BufferedImage img = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = img.createGraphics();
-        List<String> drawn = RoverCamUi.paintLights(g, picture, cam(RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORDING, 83),
-                new RoverCamControl.Flash(true, 12), null);
+        List<String> drawn = RoverCamUi.paintLights(g, picture, true, null, 25);
         g.dispose();
-        assertEquals(List.of("REC 01:23", "PHOTO 12"), drawn);
+        assertEquals(List.of("FOCUS", "2.5 x"), drawn, "round 6: no REC from the camera's card");
         assertTrue(lit(img, new Rectangle(0, 0, 400, 140)) > 1000, "upper left");
         assertEquals(0, lit(img, new Rectangle(320, 180, 640, 360)), "nothing in the middle");
-        assertEquals(List.of("NO CARD"), RoverCamUi.paintLights(img.createGraphics(), picture, withNoCard(), null, null));
-        RoverCamWire.State dead = cam(RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORDING | RoverCamWire.FLAG_GIMBAL_FROZEN, 83);
-        assertEquals(List.of(), RoverCamUi.paintLights(img.createGraphics(), picture, dead, null, null), "a dead camera's REC is no word");
-        assertEquals(List.of("PHOTO !", "PHOTO FAILED"), RoverCamUi.paintLights(img.createGraphics(), picture, null,
-                new RoverCamControl.Flash(false, 3), "PHOTO FAILED"));
-        assertEquals(List.of("2.5x"), RoverCamUi.paintLights(img.createGraphics(), picture, null, null, null, 25), "zoomed in");
-        assertEquals(List.of(), RoverCamUi.paintLights(img.createGraphics(), picture, null, null, null, 10), "1.0x: nothing");
+        assertEquals(List.of("FOCUS FAILED"), RoverCamUi.paintLights(img.createGraphics(), picture, false, "FOCUS FAILED", 0));
+        assertEquals(List.of("2.5 x"), RoverCamUi.paintLights(img.createGraphics(), picture, false, null, 25), "zoomed in");
+        assertEquals(List.of("1.0 x"), RoverCamUi.paintLights(img.createGraphics(), picture, false, null, 10), "round 5: 1.0 x too");
+        assertEquals(List.of(), RoverCamUi.paintLights(img.createGraphics(), picture, false, null, 0), "not known: nothing");
+        assertEquals("30.0 x", RoverCamUi.zoomWords(300));
     }
 
     @Test
-    void thePhotoFlashFollowsThisPcsPhotoAnswer() {
+    void theFocusWordFollowsThisPcsPress() { // round 5: was the PHOTO flash (PHOTO went from the PC)
         RoverCamControl c = d.cam();
-        rover(RoverWire.FLAG_FC_LINK, cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN));
+        rover(RoverWire.FLAG_FC_LINK, cam(0));
         BufferedImage img = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_ARGB);
         RoverCamUi.paintLightsElement(img.createGraphics(), RoverCamUi.lightsStandardBox(new Rectangle(0, 0, 1280, 720)), new de.droiddrone.pc.rover.RoverOsdElement.Context(d, null, null, false, false, now, new Rectangle(0, 0, 1280, 720))); // the lights' element
-        c.photo();
-        RoverCamWire.State took = cam(RoverCamWire.FLAG_REPORTED, RoverCamWire.UNKNOWN);
-        took.photoAnswers = 1;
-        took.photoResult = 0;
-        took.images = 5;
-        rover(RoverWire.FLAG_FC_LINK, took);
-        RoverCamUi.paintLightsElement(img.createGraphics(), RoverCamUi.lightsStandardBox(new Rectangle(0, 0, 1280, 720)), new de.droiddrone.pc.rover.RoverOsdElement.Context(d, null, null, false, false, now, new Rectangle(0, 0, 1280, 720))); // the lights' element
-        assertEquals(new RoverCamControl.Flash(true, 5), c.photoFlash(now));
-        now += RoverCamControl.PHOTO_FLASH_MS + 1;
-        assertNull(c.photoFlash(now), "a short flash");
+        c.focus();
+        assertTrue(c.focusing(now), "FOCUS at once");
+        now += RoverCamControl.FOCUS_SHOWN_MS + 1;
+        assertFalse(c.focusing(now), "a short word");
     }
 
     /** Pictures for the eye: build/test-work/round3-shots/L-osd-*.png (copied to round3\shots). */
@@ -159,8 +143,8 @@ class RoverCamUiTest {
         Path dir = Path.of("round3-shots").toAbsolutePath();
         Files.createDirectories(dir);
         Object[][] cases = {
-                {"rec-photo", cam(RoverCamWire.FLAG_REPORTED | RoverCamWire.FLAG_RECORDING, 83), new RoverCamControl.Flash(true, 12), null},
-                {"nocard-photofailed", withNoCard(), new RoverCamControl.Flash(false, 3), "PHOTO FAILED"}};
+                {"focus", true, null},
+                {"focusfailed", false, "FOCUS FAILED"}};
         for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
             for (String bg : new String[]{"grey", "busy"}) {
                 for (Object[] c : cases) {
@@ -173,7 +157,7 @@ class RoverCamUiTest {
                         g.drawImage(RoverInstrumentsTest.busy(size[0], size[1]), 0, 0, null);
                     }
                     Rectangle picture = new Rectangle(0, 0, size[0], size[1]);
-                    RoverCamUi.paintLights(g, picture, (RoverCamWire.State) c[1], (RoverCamControl.Flash) c[2], (String) c[3], 35);
+                    RoverCamUi.paintLights(g, picture, (Boolean) c[1], (String) c[2], 35);
                     RoverInstruments.paint(g, picture, new RoverInstruments.Values(-30, 20, 8, -4), de.droiddrone.pc.rover.cam.RoverCamView.Tilt.DEFAULT);
                     g.dispose();
                     String name = "L-osd-" + size[0] + "x" + size[1] + "-" + bg + "-" + c[0];
