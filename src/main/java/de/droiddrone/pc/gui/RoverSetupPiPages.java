@@ -211,9 +211,10 @@ final class RoverSetupPiPages {
         private void copy() {
             String k = key;
             if (k == null) return;
-            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(k), null);
-            done = true;
-            RoverSetupPages.append(imager, "Key copied.");
+            ClipboardCopy.copy(k, imager, null, () -> { // through the app's one clipboard door, tried again while busy
+                done = true;
+                RoverSetupPages.append(imager, "Key copied.");
+            }, () -> RoverSetupPages.append(imager, ClipboardCopy.BUSY));
         }
 
         @Override
@@ -322,7 +323,8 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "Over 4G, as you will drive it, WHEELS OFF THE GROUND: connect, arm, steer and drive, cut 4G (the wheels stop), "
+            return "Over the mobile network, as you will drive it, WHEELS OFF THE GROUND: connect, arm, steer and drive, cut the "
+                    + "mobile network (the wheels stop), "
                     + "stop the Pi (the wheels stop). Then the router's Wi-Fi goes off.";
         }
 

@@ -360,7 +360,7 @@ class RoverWizardWalkTest {
             click(button(link.view(), s.words.toUpperCase(java.util.Locale.ROOT)));
             waitForOnSwing(() -> link.passed.contains(s) && !link.busy, 3000, s.words);
         }
-        assertEquals(before + 4, asked.stream().filter("Wheels off the ground"::equals).count(), "arm, drive, cut 4G, stop the Pi asked");
+        assertEquals(before + 4, asked.stream().filter("Wheels off the ground"::equals).count(), "arm, drive, cut the mobile network, stop the Pi asked");
         assertTrue(link.done);
         next();
         assertEquals("FIRST DRIVE", wizard.titleText());
