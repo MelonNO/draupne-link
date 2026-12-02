@@ -89,6 +89,33 @@ final class RoverOsd extends JComponent {
         return cx - x;
     }
 
+    /**
+     * The rover's link-loss phase large over the picture's upper third (DriveSettings.linkLoss: LINK LOST - DRIVING BACK
+     * IN 23 s ...), from its state as it reports it; nothing while there is none. For VideoView, beside paintRoverLine.
+     * @return true if drawn
+     */
+    static boolean paintBanner(Graphics2D g, java.awt.Rectangle picture, RoverWire.State s) {
+        de.droiddrone.pc.rover.DriveSettings.Banner b = de.droiddrone.pc.rover.DriveSettings.linkLoss(
+                de.droiddrone.rover.RoverDriveWire.State.of(s));
+        if (b == null || picture == null || picture.width <= 0) return false;
+        Graphics2D r = Theme.smooth((Graphics2D) g.create());
+        try {
+            int h = Math.max(28, Math.min(56, picture.height / 12));
+            r.setFont(Theme.headingFont(h * 0.62f));
+            FontMetrics fm = r.getFontMetrics();
+            int w = Math.min(picture.width - 8, fm.stringWidth(b.text()) + h);
+            int x = picture.x + (picture.width - w) / 2, y = picture.y + picture.height / 4;
+            boolean alarm = b.level() == de.droiddrone.pc.rover.DriveSettings.Level.ALARM;
+            r.setColor(alarm ? Theme.ACCENT : Theme.WARN);
+            r.fillRoundRect(x, y, w, h, 8, 8);
+            r.setColor(alarm ? Theme.TEXT : Theme.BG);
+            r.drawString(b.text(), x + (w - fm.stringWidth(b.text())) / 2, y + (h + fm.getAscent()) / 2 - 3);
+        } finally {
+            r.dispose();
+        }
+        return true;
+    }
+
     /** Colour of a mark: on lit, between yellow, off dim, unknown muted. */
     static Color markColor(int pos) {
         return switch (pos) {

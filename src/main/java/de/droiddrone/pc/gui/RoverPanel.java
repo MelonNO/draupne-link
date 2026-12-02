@@ -3,6 +3,7 @@ package de.droiddrone.pc.gui;
 import de.droiddrone.pc.rover.DriveInput;
 import de.droiddrone.pc.rover.DriveSettings;
 import de.droiddrone.pc.rover.RoverDriving;
+import de.droiddrone.pc.rover.RoverWarnings;
 import de.droiddrone.rover.RoverDriveWire;
 import de.droiddrone.rover.RoverRules;
 import de.droiddrone.rover.RoverWire;
@@ -67,6 +68,10 @@ final class RoverPanel extends JPanel {
     private final JButton driveBack = small("DRIVE BACK: OFF");
     private final JButton waitShorter = small("-"), waitLonger = small("+");
     private boolean settingKmh;
+    /** Battery LOW / CRITICAL, TILT, NO GPS: warnings only (they stop nothing); this connection's pack count with them. */
+    private RoverWarnings warnings;
+    private final JLabel warningsLabel = Theme.label(" ", Theme.headingFont(13f), Theme.BG);
+    private final JLabel batteryLabel = Theme.label(" ", Theme.headingFont(12f), Theme.TEXT);
 
     RoverPanel() {
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
@@ -130,6 +135,12 @@ final class RoverPanel extends JPanel {
         third.add(waitShorter);
         third.add(waitLonger);
         top.add(stateWords);
+        warningsLabel.setOpaque(true);
+        warningsLabel.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+        warningsLabel.setVisible(false);
+        top.add(warningsLabel);
+        batteryLabel.setToolTipText("The rover's pack: cells (4S or 6S Li-ion, from its voltage) and volts");
+        top.add(batteryLabel);
         top.add(noPad);
         top.add(Box.createHorizontalStrut(4));
         top.add(new RoverOsd(() -> shown));
@@ -251,6 +262,7 @@ final class RoverPanel extends JPanel {
         if (d != settingsFor) {
             settingsFor = d;
             settings = d == null ? null : new DriveSettings(d.drive());
+            warnings = d == null ? null : new RoverWarnings();
         }
         boolean ground = d != null && d.port().isGroundVehicle();
         if (ground != isVisible()) setVisible(ground);
@@ -315,6 +327,7 @@ final class RoverPanel extends JPanel {
         if (text == null) text = in.note(now);
         if (text == null) text = who(d);
         refreshSettings(in, s, now);
+        refreshWarnings(d, now);
         status.setText(text);
         status.setForeground(alarm != null || refused != null ? Theme.BAD : PAD_TRIGGERS_FIRST.equals(text) ? Theme.WARN : Theme.MUTED);
     }
@@ -365,6 +378,31 @@ final class RoverPanel extends JPanel {
             banner.setForeground(b.level() == DriveSettings.Level.ALARM ? Theme.TEXT : Theme.BG);
             banner.setVisible(true);
         }
+    }
+
+    /** The warnings in a few words, the worst one's colour (red: CRITICAL; yellow: the rest), and the pack. */
+    private void refreshWarnings(RoverDriving d, long now) {
+        RoverWarnings w = warnings;
+        de.droiddrone.pc.FcTelemetry t = d.port().telemetry();
+        java.util.List<RoverWarnings.Warning> list = w == null ? java.util.List.of() : w.now(t, now);
+        if (list.isEmpty()) {
+            warningsLabel.setVisible(false);
+        } else {
+            StringBuilder b = new StringBuilder();
+            boolean alarm = false;
+            for (RoverWarnings.Warning x : list) {
+                if (b.length() > 0) b.append("   ");
+                b.append(x.text());
+                alarm |= x.level() == RoverWarnings.Level.ALARM;
+            }
+            warningsLabel.setText(b.toString());
+            warningsLabel.setBackground(alarm ? Theme.ACCENT : Theme.WARN);
+            warningsLabel.setForeground(alarm ? Theme.TEXT : Theme.BG);
+            warningsLabel.setVisible(true);
+        }
+        String battery = w == null ? null : w.batteryText(t);
+        batteryLabel.setText(battery == null ? "" : battery);
+        batteryLabel.setVisible(battery != null);
     }
 
     /** A2: the pad's triggers not trusted yet (some drivers say 0 until first used). */
@@ -456,6 +494,14 @@ final class RoverPanel extends JPanel {
 
     boolean modeEnabled(int which) {
         return (which == 0 ? manualButton : speedButton).isEnabled();
+    }
+
+    String warningsText() {
+        return warningsLabel.isVisible() ? warningsLabel.getText() : null;
+    }
+
+    String batteryText() {
+        return batteryLabel.isVisible() ? batteryLabel.getText() : null;
     }
 
     String bannerText() {

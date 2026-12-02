@@ -151,4 +151,23 @@ class RoverPanelSettingsTest {
             assertNull(p.bannerText(), "back, nothing going on");
         });
     }
+
+    @Test
+    void theBannerOnThePicture() {
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(640, 360, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = img.createGraphics();
+        try {
+            java.awt.Rectangle picture = new java.awt.Rectangle(0, 0, 640, 360);
+            RoverDriveWire.State d = new RoverDriveWire.State();
+            assertFalse(RoverOsd.paintBanner(g, picture, state(d)), "nothing going on: nothing drawn");
+            assertFalse(RoverOsd.paintBanner(g, picture, null));
+            d.phase = RoverDriveWire.PHASE_WAITING;
+            d.waitS = 30;
+            d.leftS = 9;
+            assertTrue(RoverOsd.paintBanner(g, picture, state(d)));
+            assertNotEquals(0, img.getRGB(320, 90 + 20) & 0xFFFFFF, "drawn in the upper third");
+        } finally {
+            g.dispose();
+        }
+    }
 }
