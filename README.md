@@ -115,12 +115,6 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
 - **MASTS** shows power lines and masts near the route (OpenStreetMap, not complete). **FENCE** makes the airspace
   areas on the map the drone's own fence: it stops at the edge.
 
-**Fleet dispatch**
-- Right-click landed drones: **SAFE TO AUTOLAUNCH: mark**. Then right-click the map: **DISPATCH ... here**.
-- First a preview: each drone's time out, its wait for you, and the way back. **RUNS LOW** means its battery won't do it.
-- Each drone gets its own spot, height layer and route. They take off a few seconds apart and wait at their spots
-  (**YOUR TURN**). Right-click one: **TAKE CONTROL** gives you its sticks, **VIEW** shows its camera.
-
 **Follow group and DISCARD LEAD**
 - Fly the lead. Right-click others: **FOLLOW GROUP: add**, then **start**. They keep a block near the lead and don't
   move while you circle near it. They catch up when you fly away.
@@ -140,7 +134,7 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
 - Before the motors start it checks it is level, where it was marked, not moved and healthy, then beeps 2 s.
 - The climb is watched on the drone: tipping, a hit, no climb or drifting stops the motors at once (**LAUNCH FAILED**)
   and the next reserve is called. A small view of its camera shows in your corner until it is above the floor.
-- Each drone sent out (dispatch, reserve, a route's GO) first gets its own landing spot for RTL: where it took off,
+- Each drone sent out (a reserve, a route's GO) first gets its own landing spot for RTL: where it took off,
   or the nearest spot 20 m from the others. It goes on the drone before take-off; if it can't in 10 s, you are told.
 - Only a marked drone ever starts by itself, and only when you call. One moved or tipped since it was marked won't
   start (**MOVED**, **TIPPED**). One OUT OF ACTION is never called.

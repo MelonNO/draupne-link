@@ -4,7 +4,6 @@ import de.droiddrone.common.Observe;
 import de.droiddrone.common.ObserveGate;
 import de.droiddrone.pc.FleetSwitches;
 import de.droiddrone.pc.PcConfig;
-import de.droiddrone.pc.route.Dispatch;
 import de.droiddrone.pc.setup.ModeSwitch;
 import org.junit.jupiter.api.Test;
 
@@ -100,21 +99,6 @@ class FleetOsdTest {
         assertEquals(0.1, d.ratePerS(), 1e-9);
         assertEquals("NE", FleetOps.compass(44));
         assertEquals("N", FleetOps.compass(359));
-    }
-
-    @Test
-    void theDispatchPreviewCountsTheWaitForThePilotAndWhoRunsLow() {
-        List<Dispatch.Leg> legs = List.of(
-                new Dispatch.Leg("D1", 60.01, 10, 0, null, 60, 0),
-                new Dispatch.Leg("D2", 60.01, 10.001, 10, null, 70, 10),
-                new Dispatch.Leg("D3", 60.05, 10, 20, null, 80, 20));
-        List<FleetOps.Preview> p = FleetOps.preview(legs, n -> new double[]{60.0, 10.0});
-        assertEquals(0, p.get(0).waitS(), 1e-9, "the first: no wait");
-        assertTrue(p.get(1).waitS() > 200, "the second waits for the pilot's turn with the first: " + p.get(1).waitS());
-        assertFalse(p.get(0).runsLow());
-        assertTrue(p.get(2).runsLow(), "the third: far, and waits two turns");
-        String text = FleetOps.previewText(p);
-        assertTrue(text.contains("RUNS LOW") && text.contains("TRANSIT"), text);
     }
 
     @Test

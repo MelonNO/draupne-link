@@ -95,10 +95,6 @@ class FleetFlowLoopbackTest {
                 return true;
             }
 
-            public boolean confirmTitled(String title, String text) {
-                return true;
-            }
-
             public de.droiddrone.pc.route.TerrainSource terrain() {
                 return (lat, lon) -> terrainNow;
             }
@@ -217,115 +213,6 @@ class FleetFlowLoopbackTest {
         SwingUtilities.invokeAndWait(ops::callReserve);
         until(() -> r.isFollower() && ops.memberStateForTests("R1") != null, 60_000, "R1 joins the new group");
         assertEquals(2, r.arms.size(), "armed twice, each on a call: " + r.arms);
-    }
-
-    /**
-     * A drone dispatched, back on the ground and marked again is offered to DISPATCH (and CALL RESERVE) again. Before,
-     * it stayed "dispatched": DISPATCH left it out and so did CALL RESERVE ("none marked").
-     */
-    @Test
-    void aDroneDispatchedOnceCanBeDispatchedAgain() throws Exception {
-        VirtualFleetPhone d = onTheGround("D1", 0, 0);
-        d.copter.guidedSpeed = 20;
-        d.copter.maxSpeed = 20;
-        flown = null;
-        ops = ops();
-        mark("D1");
-        double[] target = de.droiddrone.common.group.GeoLocal.offset(LAT, LON, 0, 200);
-        SwingUtilities.invokeAndWait(() -> ops.dispatch(target[0], target[1]));
-        until(d::routeDone, 90_000, "D1 at its slot");
-        until(() -> { try { return String.valueOf(state("D1")).startsWith("YOUR TURN"); } catch (Exception e) { return false; } }, 5000, "FLEET says YOUR TURN at the slot (ArduPilot holds there in AUTO)");
-        land(d);
-        Thread.sleep(1500); // its next report says so
-        mark("D1");
-        List<JMenuItem>[] place = new List[1];
-        SwingUtilities.invokeAndWait(() -> place[0] = ops.placeItems(target[0], target[1]));
-        assertEquals(1, place[0].size(), "DISPATCH offered again: " + log);
-        assertTrue(place[0].get(0).getText().startsWith("DISPATCH 1 marked drone"), place[0].get(0).getText());
-        assertEquals("RESERVE", state("D1"), "a reserve again, not an old dispatch's word");
-    }
-
-    /**
-     * AC-2: a second DISPATCH while the first one's drone is still out gets layers above it; one while a follower group
-     * flies goes above the group's layers. Before, every DISPATCH started at the same 60 m layer.
-     */
-    @Test
-    void dispatchesTakeLayersNobodyElseHas() throws Exception {
-        onTheGround("D1", 0, 0);
-        onTheGround("D2", 25, 0);
-        flown = null;
-        ops = ops();
-        mark("D1");
-        double[] target = de.droiddrone.common.group.GeoLocal.offset(LAT, LON, 0, 300);
-        SwingUtilities.invokeAndWait(() -> ops.dispatch(target[0], target[1]));
-        until(() -> log.stream().anyMatch(l -> l.contains("D1 launching")), 30_000, "D1 launching");
-        mark("D2");
-        double[] other = de.droiddrone.common.group.GeoLocal.offset(LAT, LON, 100, 300);
-        SwingUtilities.invokeAndWait(() -> ops.dispatch(other[0], other[1]));
-        until(() -> log.stream().anyMatch(l -> l.contains("D2 launching")), 30_000, "D2 launching");
-        assertTrue(log.stream().anyMatch(l -> l.contains("D1 launching (climbs to 60 m)")), log.toString());
-        assertTrue(log.stream().anyMatch(l -> l.contains("D2 launching (climbs to 70 m)")), "D2 above D1: " + log);
-
-        // a group flying: a new DISPATCH goes above its layers and its reserves' approach layers
-        group();
-        flown = "Lead";
-        onTheGround("D3", 50, -100);
-        form("F1", "F2");
-        mark("D3");
-        List<JMenuItem>[] place = new List[1];
-        SwingUtilities.invokeAndWait(() -> place[0] = ops.placeItems(target[0], target[1]));
-        // 2026-11-25 WEDGE (Q-51, Q-54): two followers - the point at 50 m (a step over the 40 m floor), rank 1 at 60,
-        // the over-layer at 70, a reserve's approach layer at 80: the DISPATCH a step over that (the cube's was 80)
-        assertTrue(place[0].get(0).getText().contains("(90 m above ground)"), place[0].get(0).getText());
-    }
-
-    /**
-     * AC-4: a dispatched drone leaves its column only at its own layer. Before, its route started at the follower floor
-     * (40 m) and it climbed the rest on the way - through the layers of the drones sent before it (10 SITL drones: one
-     * passed 2 m beside another holding at its slot, 3 m under it).
-     */
-    @Test
-    void aDispatchedDroneLeavesItsColumnOnlyAtItsOwnLayer() throws Exception {
-        VirtualFleetPhone d1 = onTheGround("D1", 0, 0), d2 = onTheGround("D2", 25, 0);
-        flown = null;
-        ops = ops();
-        mark("D1");
-        mark("D2");
-        double[] target = de.droiddrone.common.group.GeoLocal.offset(LAT, LON, 0, 300);
-        SwingUtilities.invokeAndWait(() -> ops.dispatch(target[0], target[1]));
-        double[] at = {Double.NaN, Double.NaN};
-        long end = System.currentTimeMillis() + 90_000;
-        for (int i = 0; System.currentTimeMillis() < end && (Double.isNaN(at[0]) || Double.isNaN(at[1])); i++) {
-            if (i % 12 == 0) tick();
-            if (Double.isNaN(at[0]) && log.stream().anyMatch(l -> l.contains("D1 TRANSIT"))) at[0] = d1.copter.u;
-            if (Double.isNaN(at[1]) && log.stream().anyMatch(l -> l.contains("D2 TRANSIT"))) at[1] = d2.copter.u;
-            Thread.sleep(20);
-        }
-        assertTrue(at[0] >= 58, "D1's route starts at its 60 m layer, not the 40 m floor: " + at[0] + " " + log);
-        assertTrue(at[1] >= 68, "D2's at its 70 m: " + at[1] + " " + log);
-    }
-
-    /**
-     * A dispatched drone its phone does not launch (here LOW BATTERY): the pilot is told and FLEET stops saying
-     * LAUNCHING. Before, only a failed launch was said - such a drone stayed LAUNCHING for good, nobody told (the SITL
-     * lab found it with two real phone apps).
-     */
-    @Test
-    void aDispatchedDroneItsPhoneDoesNotLaunchIsSaidAndNotLeftLaunching() throws Exception {
-        VirtualFleetPhone d = onTheGround("D1", 0, 0);
-        d.copter.battery = 20; // under the launch's 40 %
-        flown = null;
-        ops = ops();
-        mark("D1");
-        double[] target = de.droiddrone.common.group.GeoLocal.offset(LAT, LON, 0, 300);
-        SwingUtilities.invokeAndWait(() -> ops.dispatch(target[0], target[1]));
-        until(() -> log.stream().anyMatch(l -> l.contains("D1 NOT LAUNCHED - LOW BATTERY")), 60_000, "the pilot told: NOT LAUNCHED, LOW BATTERY");
-        assertEquals(List.of(), d.arms, "never armed");
-        String s = state("D1");
-        assertNotEquals("LAUNCHING", s, "FLEET no longer says LAUNCHING");
-        List<JMenuItem>[] place = new List[1];
-        SwingUtilities.invokeAndWait(() -> place[0] = ops.placeItems(target[0], target[1]));
-        assertTrue(place[0].isEmpty() || !place[0].get(0).getText().startsWith("DISPATCH 1"), "not offered for DISPATCH until marked again: " + place[0]);
     }
 
     /** AL-5: the last call is cancelled from the lead's menu before its drone arms; the drone stays marked and callable. */

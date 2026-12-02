@@ -126,14 +126,6 @@ class RallyLoopbackTest {
             assertEquals(1, sent.get(n), n + ": one rally block");
             assertEquals(1, phones.get(n).rallyBlocks.stream().distinct().count(), n + ": the same one, not a new one");
         }
-
-        // DISPATCH: every one leaves the ground with its rally point on it
-        double[] target = GeoLocal.offset(LAT, LON, 40, 250);
-        javax.swing.SwingUtilities.invokeAndWait(() -> ops.dispatch(target[0], target[1]));
-        long end = System.currentTimeMillis() + 120_000;
-        while (System.currentTimeMillis() < end && !phones.values().stream().allMatch(p -> p.arms.size() == 1)) tick(200);
-        for (VirtualFleetPhone p : phones.values()) assertEquals(List.of(p.copter.id + " marked"), p.arms, "armed once, with its rally point: " + log);
-        assertTrue(log.stream().noneMatch(l -> l.contains("rally point not confirmed")), log.toString());
     }
 
     @Test

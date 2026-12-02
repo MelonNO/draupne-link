@@ -73,12 +73,7 @@ class FleetWatchOnlyClickTest {
                 // the pilot's PC again: the same menu item works
                 ops.items("MobileB").stream().filter(i -> i.getText().startsWith("SAFE TO AUTOLAUNCH, ADD TO RESERVE")).findFirst().orElseThrow().doClick();
                 assertTrue(ops.isMarked("MobileB"));
-                List<JMenuItem> place = ops.placeItems(59.9, 10.7);
-                host.watchOnly = true;
-                for (JMenuItem i : place) i.doClick();
             });
-            assertTrue(host.log.stream().anyMatch(l -> l.startsWith("Watching only: DISPATCH")), host.log.toString());
-            assertTrue(host.log.stream().noneMatch(l -> l.startsWith("! DISPATCH")), "DISPATCH never ran: " + host.log);
         } finally {
             ops.close();
         }

@@ -69,10 +69,6 @@ final class TourArdu {
                     return ops.allItems(phone); // the right-click's and GROUP FLIGHT's (2026-11-24)
                 }
 
-                public void dispatch(double la, double lo) {
-                    ops.dispatch(la, lo);
-                }
-
                 public void callReserve() {
                     ops.callReserve();
                 }
@@ -115,11 +111,6 @@ final class TourArdu {
     static boolean formGroup(ArduShow show) {
         for (String f : ArduShow.FOLLOWERS) press(show, f, "FOLLOW GROUP: add");
         return press(show, ArduShow.FOLLOWERS.get(0), "FOLLOW GROUP: start");
-    }
-
-    /** SAFE TO AUTOLAUNCH on the two scouts (the DISPATCH step sends every marked drone). */
-    static void markScouts(ArduShow show) {
-        for (String s : ArduShow.SCOUTS) press(show, s, "SAFE TO AUTOLAUNCH, ADD TO RESERVE");
     }
 
     /** SAFE TO AUTOLAUNCH on the reserve (after the scouts have gone). */
