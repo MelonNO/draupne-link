@@ -129,8 +129,6 @@ final class RoverDriveElements {
                 element(PARKED, "Rover: parked", "Overwatch, sweep, alerts, saved views.", parkedBox(REF), RoverDriveElements::parkedBox,
                         (g, p, c) -> RoverParkUi.paintLine(g, p, c.preview() ? "watching, sweeping 2 of 4 · 1 alert"
                                 : de.droiddrone.pc.rover.park.RoverParkText.osdLine(c.state())), true),
-                element(APPROVAL, "Rover: self-driving approval", "HOME and the other self-driving starts: hold A 1 s to go. Always on.",
-                        approvalBox(REF), RoverDriveElements::approvalBox, RoverDriveElements::paintApproval, false),
                 element(AUTO_STATUS, "Rover: self-driving", "What the self-driving does now (route, HOME, why it stopped). Always on.",
                         autoStatusBox(REF), RoverDriveElements::autoStatusBox, (g, p, c) -> {
                             List<RoverAutoOsd.Line> l;

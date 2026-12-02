@@ -21,9 +21,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class RoverDriveElementsTest {
     static final List<String> KEYS = List.of(RoverDriveElements.LIGHTS, RoverDriveElements.LOCK, RoverDriveElements.WORDS,
             RoverDriveElements.LINK_LOSS, RoverDriveElements.ARM_HINT, RoverDriveElements.HEALTH, RoverDriveElements.PARKED,
-            RoverDriveElements.APPROVAL, RoverDriveElements.AUTO_STATUS);
+            RoverDriveElements.AUTO_STATUS);
     static final List<String> ALWAYS_ON = List.of(RoverDriveElements.LOCK, RoverDriveElements.WORDS, RoverDriveElements.LINK_LOSS,
-            RoverDriveElements.ARM_HINT, RoverDriveElements.HEALTH, RoverDriveElements.APPROVAL, RoverDriveElements.AUTO_STATUS);
+            RoverDriveElements.ARM_HINT, RoverDriveElements.HEALTH, RoverDriveElements.AUTO_STATUS);
 
     static RoverOsdItems.Item item(String key) {
         RoverOsdItems.Item i = RoverOsdItems.find(key);
@@ -39,7 +39,6 @@ class RoverDriveElementsTest {
             assertEquals(RoverDriveElements.lockBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.LOCK));
             assertEquals(RoverDriveElements.wordsBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.WORDS));
             assertEquals(RoverDriveElements.armHintBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.ARM_HINT));
-            assertEquals(RoverDriveElements.approvalBox(p), RoverOsdItems.boxIn(p, l, RoverDriveElements.APPROVAL));
         }
     }
 
