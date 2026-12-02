@@ -160,13 +160,13 @@ public final class NameService {
         // S-LINK-2: from this PC's address on the phone's side (loopback, Tailscale), never another
         try (PeerSocket socket = PeerSocket.forPeer(InetAddress.getByName(ip), 0, own, null)) {
             if (socket.waitsForTailscale()) {
-                log.accept("Names: renaming the phone at " + ip + " waits: " + LinkPlace.NO_TAILSCALE + " on this PC.");
+                log.accept("Names: renaming the drone at " + ip + " waits: " + LinkPlace.NO_TAILSCALE + " on this PC.");
             } else {
                 socket.send(new DatagramPacket(assign, assign.length, InetAddress.getByName(ip), VirtualFleet.portOf(ip, port)));
-                log.accept("Names: phone at " + ip + " renamed to " + name + ".");
+                log.accept("Names: drone at " + ip + " renamed to " + name + ".");
             }
         } catch (IOException e) {
-            log.accept("Names: rename failed for phone at " + ip + ": " + (e instanceof LinkPlace.NotTailscale ? e.getMessage() : e));
+            log.accept("Names: rename failed for the drone at " + ip + ": " + (e instanceof LinkPlace.NotTailscale ? e.getMessage() : e));
         }
         scanSoon();
     }
@@ -217,7 +217,7 @@ public final class NameService {
             Assign g = a.getValue();
             if (now - g.since() < assignKeepMs || !assigns.remove(a.getKey(), g)) continue;
             if (g.from() == null) {
-                log.accept("Names: phone at " + a.getKey() + " didn't take the name " + g.name() + ".");
+                log.accept("Names: drone at " + a.getKey() + " didn't take the name " + g.name() + ".");
             } else {
                 log.accept(g.from() + " didn't take the name " + g.name() + ".");
                 moveName(g.name(), g.from());
@@ -267,7 +267,7 @@ public final class NameService {
 
     /** What the log says when a new phone can't be named: all 26 names are in the name map. */
     static String noNameLeft(String ip) {
-        return "Names: no name left for the phone at " + ip + " - all 26 are taken. Remove one no longer used: MENU > LINK > Name map.";
+        return "Names: no name left for the drone at " + ip + " - all 26 are taken. Remove one no longer used: MENU > LINK > Name map.";
     }
 
     private final java.util.Map<String, Integer> saidMode = new java.util.concurrent.ConcurrentHashMap<>();
@@ -765,7 +765,7 @@ public final class NameService {
                     byte[] assign = Names.assign(key, name);
                     try {
                         socket.send(new DatagramPacket(assign, assign.length, InetAddress.getByName(ip), ports.getOrDefault(ip, port)));
-                        log.accept("Names: phone at " + ip + " is " + name + ".");
+                        log.accept("Names: drone at " + ip + " is " + name + ".");
                     } catch (IOException ignored) {
                     }
                 }
