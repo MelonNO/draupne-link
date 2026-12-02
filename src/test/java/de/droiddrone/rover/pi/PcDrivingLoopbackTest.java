@@ -44,8 +44,8 @@ class PcDrivingLoopbackTest {
     volatile PadState pad = PadState.rest();
     /** Set: this throttle goes out instead of the pad's (a frame the PC's own check never saw). */
     volatile int throttleOnTheWire = -1;
-    private volatile boolean pumping;
-    private Thread pump;
+    volatile boolean pumping;
+    Thread pump;
 
     /** What MainWindow's roverPort does with the link: the same calls. */
     static RoverLinkPort port(ControlLink link) {
@@ -275,5 +275,82 @@ class PcDrivingLoopbackTest {
             DriveSettings.Banner b = DriveSettings.linkLoss(RoverDriveWire.State.of(drive.freshState()));
             return b != null && b.text().equals("LINK LOST - HOLDING");
         }, 3000, "the rover's phase at the PC, large");
+    }
+
+    /** A TX16S as EdgeTX shows it: steering axis 0, throttle axis 2, ARM switch axis 4, SPEED switch button 3. */
+    static final de.droiddrone.pc.rover.RadioControls TX = de.droiddrone.pc.rover.RadioControls.parse(
+            "steer=a0+;throttle=a2+;arm=a4+;speed=b3+");
+    static final de.droiddrone.pc.Joystick.Info TX16S = new de.droiddrone.pc.Joystick.Info(2, "EdgeTX Radiomaster TX16S Joystick", "tx");
+    volatile float[] radioAxes;
+
+    @Test
+    void theRadioArmsAndDrivesAndUnpluggedTheFramesStopAndThePiHolds() throws Exception {
+        up();
+        pumping = false; // the pad's pump off: the radio drives through RoverDriving here
+        pump.join(2000);
+        de.droiddrone.pc.rover.GamepadInput.Source noPads = new de.droiddrone.pc.rover.GamepadInput.Source() {
+            @Override
+            public java.util.List<de.droiddrone.pc.Joystick.Info> pads() {
+                return java.util.List.of();
+            }
+
+            @Override
+            public PadState read(de.droiddrone.pc.Joystick.Info pad) {
+                return null;
+            }
+
+            @Override
+            public boolean isPad(de.droiddrone.pc.Joystick.Info device) {
+                return false;
+            }
+        };
+        de.droiddrone.pc.rover.RoverDriving driving = new de.droiddrone.pc.rover.RoverDriving(port(pc), drive,
+                new de.droiddrone.pc.rover.GamepadInput(noPads), () -> de.droiddrone.pc.rover.RoverDriving.Pick.AUTO, MonoClock::ms);
+        de.droiddrone.pc.rover.RoverSettings settings = de.droiddrone.pc.rover.RoverSettings.inMemory();
+        settings.radio(TX);
+        driving.settings(settings);
+        radioAxes = new float[]{0, 0, 0, 0, -1f, 0, 0, 0}; // at rest, ARM off
+        java.util.concurrent.atomic.AtomicInteger framesOut = new java.util.concurrent.atomic.AtomicInteger();
+        pumping = true;
+        Thread radioThread = new Thread(() -> {
+            while (pumping) {
+                float[] a = radioAxes;
+                de.droiddrone.pc.Joystick.State st = a == null ? null : new de.droiddrone.pc.Joystick.State(a.clone(), new boolean[24]);
+                de.droiddrone.pc.rover.RoverDriving.Out o = driving.poll(st, a == null ? null : TX16S);
+                if (o != null && o.frame() != null) {
+                    pc.sendRc(o.frame());
+                    framesOut.incrementAndGet();
+                }
+                try {
+                    Thread.sleep(20);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "testRadio");
+        radioThread.setDaemon(true);
+        radioThread.start();
+        pump = radioThread;
+        Waits.waitFor(() -> framesOut.get() > 20 && pi.sticks().frames() > 20, 5000, "the radio's frames at the Pi");
+        Thread.sleep(300);
+        float[] armed = radioAxes.clone();
+        armed[4] = 1f; // the ARM switch on, sticks at rest
+        radioAxes = armed;
+        Waits.waitFor(() -> rover.armed, 5000, "armed by the radio's ARM switch");
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_MANUAL, 5000, "GO by itself: MANUAL");
+        Thread.sleep(400); // a centred frame after the change into MANUAL
+        float[] forward = armed.clone();
+        forward[2] = 0.5f; // throttle stick up half
+        radioAxes = forward;
+        Waits.waitFor(() -> rover.lastOverride() != null && rover.lastOverride().chan2_raw > 1550, 3000, "driving forward (40 % limit)");
+        int sent = framesOut.get();
+        long unplugged = FcLink.now();
+        radioAxes = null; // the radio unplugged
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 3000, "the Pi's link-loss rule: HOLD");
+        long holdMs = FcLink.now() - unplugged;
+        assertTrue(holdMs <= 2000, "HOLD " + holdMs + " ms after the radio went");
+        assertEquals(1500, rover.lastOverride().chan2_raw, "neutral");
+        Thread.sleep(500);
+        assertTrue(framesOut.get() - sent <= 2, "one centred frame, then none: " + (framesOut.get() - sent));
     }
 }

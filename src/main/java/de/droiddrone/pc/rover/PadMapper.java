@@ -31,15 +31,49 @@ public final class PadMapper {
     private boolean leftSeenOut, rightSeenOut;
     private long menuDownAt = -1, viewDownAt = -1;
 
+    /**
+     * The pilot's feel, two settings (RoverSettings): how the triggers' travel becomes throttle, and the steering's expo -
+     * 0..1 each; 0 is straight, exactly as the first test build drove. k: out = (1 - k) * in + k * in^3 (fine near the
+     * middle, full at the end).
+     */
+    public record Curves(double trigger, double steer) {
+        public static final Curves STRAIGHT = new Curves(0, 0);
+        /** What the CONTROLS dialog offers first when the pilot finds the throttle too sharp. */
+        public static final double SOFT = 0.5;
+
+        public Curves {
+            trigger = Double.isFinite(trigger) ? Math.max(0, Math.min(1, trigger)) : 0;
+            steer = Double.isFinite(steer) ? Math.max(0, Math.min(1, steer)) : 0;
+        }
+    }
+
+    private volatile Curves curves = Curves.STRAIGHT;
+
+    /** The curves from now on (null: straight). */
+    public void curves(Curves c) {
+        curves = c == null ? Curves.STRAIGHT : c;
+    }
+
+    public Curves curves() {
+        return curves;
+    }
+
+    /** in (-1..1) through the curve k: unchanged at 0. */
+    static float curve(float in, double k) {
+        if (k <= 0) return in;
+        return (float) ((1 - k) * in + k * in * in * in);
+    }
+
     /** The reading of this poll at now (ms, any monotonic clock). */
     public PadReading next(PadState s, long now) {
         if (s == null) s = PadState.rest();
-        float steer = dead(s.axis(PadState.LEFT_X), STEER_DEAD);
+        Curves c = curves;
+        float steer = curve(dead(s.axis(PadState.LEFT_X), STEER_DEAD), c.steer());
         int steeringUs = toUs(steer);
         if (s.axis(PadState.LEFT_TRIGGER) <= TRIGGER_SEEN_OUT) leftSeenOut = true;
         if (s.axis(PadState.RIGHT_TRIGGER) <= TRIGGER_SEEN_OUT) rightSeenOut = true;
         boolean usable = leftSeenOut && rightSeenOut;
-        float lt = trigger(s.axis(PadState.LEFT_TRIGGER)), rt = trigger(s.axis(PadState.RIGHT_TRIGGER));
+        float lt = curve(trigger(s.axis(PadState.LEFT_TRIGGER)), c.trigger()), rt = curve(trigger(s.axis(PadState.RIGHT_TRIGGER)), c.trigger());
         // A2: a trigger not yet seen released may be a driver's 0 for "no data" (47 %): the throttle stays centred
         int throttleUs = usable ? toUs(rt - lt) : de.droiddrone.rover.RoverRules.NEUTRAL_US;
         boolean released = lt == 0f && rt == 0f;

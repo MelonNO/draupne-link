@@ -75,6 +75,9 @@ final class RoverPanel extends JPanel {
     private final JLabel batteryLabel = Theme.label(" ", Theme.headingFont(12f), Theme.TEXT);
     /** KEYS: the keyboard drives - only when switched on here, and never while a pad or a radio is there. */
     private final JButton keysButton = small("KEYS: OFF");
+    /** CONTROLS: the radio's assignment, the pad's feel, the tilt (only on a disarmed rover). */
+    private final JButton controlsButton = small("CONTROLS");
+    private RoverControlsDialog controls;
     /** Every key event of the app passes here first: while KEYS is on, the driving keys of this window are the rover's. */
     private final java.awt.KeyEventDispatcher keyDispatcher = this::dispatchKey;
     private final java.awt.event.WindowFocusListener focusLost = new java.awt.event.WindowAdapter() {
@@ -157,6 +160,9 @@ final class RoverPanel extends JPanel {
             refresh();
         });
         third.add(keysButton);
+        controlsButton.setToolTipText("CONTROLS: assign the radio (TX16S) by moving each control; the pad's throttle curve and steering expo; tilt");
+        controlsButton.addActionListener(e -> openControls());
+        third.add(controlsButton);
         top.add(stateWords);
         warningsLabel.setOpaque(true);
         warningsLabel.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
@@ -291,6 +297,24 @@ final class RoverPanel extends JPanel {
         watchFocus(null);
         clearKeys(null);
         super.removeNotify();
+    }
+
+    /** CONTROLS, on a disarmed rover only (its learning stops every controller's frames). */
+    void openControls() {
+        RoverDriving d = driving;
+        if (d == null) return;
+        RoverWire.State s = d.drive().freshState();
+        if (s != null && s.has(RoverWire.FLAG_ARMED)) {
+            d.drive().noteNow("CONTROLS: disarm first");
+            refresh();
+            return;
+        }
+        if (controls != null && controls.isDisplayable()) {
+            controls.toFront();
+            return;
+        }
+        controls = new RoverControlsDialog(javax.swing.SwingUtilities.getWindowAncestor(this), d);
+        controls.setVisible(true);
     }
 
     /** Let go of every key (in doubt). */
@@ -499,6 +523,7 @@ final class RoverPanel extends JPanel {
     private void refreshWarnings(RoverDriving d, long now) {
         RoverWarnings w = warnings;
         de.droiddrone.pc.FcTelemetry t = d.port().telemetry();
+        if (w != null) w.tiltDeg(d.settings().tiltDeg());
         java.util.List<RoverWarnings.Warning> list = w == null ? java.util.List.of() : w.now(t, now);
         if (list.isEmpty()) {
             warningsLabel.setVisible(false);
