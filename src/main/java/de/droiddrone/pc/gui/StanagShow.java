@@ -57,7 +57,7 @@ final class StanagShow {
     static java.util.List<Stat> stats(FleetCards.Card c, long wallNow) {
         java.util.List<Stat> out = new java.util.ArrayList<>();
         if (c.phonePercent() >= 0) {
-            out.add(new Stat("PHONE", c.phonePercent() + " %" + (c.charging() ? " CHARGING" : ""), c.phonePercent() < PHONE_LOW_PERCENT && !c.charging()));
+            out.add(new Stat("DEVICE", c.phonePercent() + " %" + (c.charging() ? " CHARGING" : ""), c.phonePercent() < PHONE_LOW_PERCENT && !c.charging()));
         }
         if (!Double.isNaN(c.cellVolts())) {
             int percent = dronePercent(c.cellVolts());
@@ -115,7 +115,7 @@ final class StanagShow {
         }
         switch (badge) {
             case "OVERWATCH":
-                if (c.blind()) return new Page("OVERWATCH - BLIND", "Camera stopped. The phone restarts it.", Tone.WARN);
+                if (c.blind()) return new Page("OVERWATCH - BLIND", "Camera stopped. The drone restarts it.", Tone.WARN);
                 return new Page("OVERWATCH", "Asleep, camera watching for motion.", Tone.PLAIN);
             case "ASLEEP":
                 return new Page("DEEP SLEEP", sleepText(c), Tone.PLAIN);

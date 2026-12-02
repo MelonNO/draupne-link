@@ -526,7 +526,7 @@ class VirtualDroneEndToEndTest {
         assertTrue((drone.fc.blockers(System.currentTimeMillis()) & FlightModel.FLAG_ARMSWITCH) != 0, "Betaflight's own lockout: the switch must go off first");
 
         drone.restartApp();
-        waitFor(() -> said("phone app back"), 6000, "the phone app back", log);
+        waitFor(() -> said("drone app back"), 6000, "the phone app back", log);
         waitFor(() -> (drone.fc.blockers(System.currentTimeMillis()) & FlightModel.FLAG_ARMSWITCH) == 0, 4000,
                 "the new app's own idle sticks at the flight controller: ARM off, and Betaflight's lockout is gone", log);
         // the outage goes on: by the time the link returns Betaflight has had a receiver again for a while - nothing
@@ -577,7 +577,7 @@ class VirtualDroneEndToEndTest {
         drone.restartApp();
         rollValue = 1900; // the pilot's stick, held over through the outage
         waitFor(() -> drone.fc.failsafe() == FlightModel.Failsafe.RESCUE, 4000, "no sticks: Betaflight's failsafe flies the rescue", log);
-        waitFor(() -> said("phone app back"), 6000, "the phone app back", log);
+        waitFor(() -> said("drone app back"), 6000, "the phone app back", log);
         assertTrue(drone.fc.isArmed(), "armed and in the air as the app comes back");
         int framesAt = drone.rcFramesTaken();
         waitFor(() -> drone.rcFramesTaken() > framesAt, 8000, "the PC connected again, its first stick frame taken", log);

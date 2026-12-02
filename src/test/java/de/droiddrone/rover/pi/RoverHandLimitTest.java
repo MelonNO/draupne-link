@@ -34,6 +34,7 @@ class RoverHandLimitTest {
         rover.params.put("RC2_MIN", 1000f); // the throttle channel's range (SPEED reads it)
         rover.params.put("RC2_MAX", 2000f);
         rover.params.put("RC2_TRIM", 1500f);
+        rover.params.put("RC2_DZ", 0f);
         rover.heartbeatMs = 100_000;
         rover.mode = RoverRules.MODE_MANUAL;
         rover.armed = true;

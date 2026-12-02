@@ -57,7 +57,7 @@ class KeptPilotEndToEndTest {
 
         wire.rule((toPhone, d, len) -> Wire.Rule.LOST); // the pilot's PC not heard (it goes on asking)
         drone.restartApp();
-        waitFor(() -> said("phone app back"), 6000, "the phone app back", log);
+        waitFor(() -> said("drone app back"), 6000, "the phone app back", log);
         assertTrue(drone.fc.isArmed(), "armed and in the air as the app comes back");
 
         // another PC with the key, at another address: told who flies (or that nobody does), never answered as a pilot
@@ -84,7 +84,7 @@ class KeptPilotEndToEndTest {
         waitFor(() -> drone.keptPilot() == null, 2000, "forgotten at the PC's Disconnect", log);
         waitFor(() -> !drone.isConnected(), 6000, "the session over", log);
         drone.restartApp();
-        waitFor(() -> said("phone app back"), 6000, "the phone app back", log);
+        waitFor(() -> said("drone app back"), 6000, "the phone app back", log);
         // nobody known: another PC is answered as a pilot at once, as before (the flight controller not even read yet)
         List<Byte> answers = otherPcAsks(config.getKey(), 1500);
         assertTrue(answers.contains(UdpCommon.Connect), "answered: " + answers);

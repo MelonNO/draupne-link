@@ -194,7 +194,7 @@ class LinkReviewRoundTest {
         assertEquals("WAKING", MainWindow.waitingPill(ControlLink.State.CONFIGURING, true, false));
         assertEquals("WAKING", MainWindow.waitingPill(ControlLink.State.CONNECTING, true, true), "a sleeper waited for is no loss");
         assertEquals("CONNECTING", MainWindow.waitingPill(ControlLink.State.CONNECTING, false, false));
-        assertEquals("WAITING FOR PHONE", MainWindow.waitingPill(ControlLink.State.CONFIGURING, false, false));
+        assertEquals("WAITING FOR DEVICE", MainWindow.waitingPill(ControlLink.State.CONFIGURING, false, false));
     }
 
     /**

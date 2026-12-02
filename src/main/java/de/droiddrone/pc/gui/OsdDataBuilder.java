@@ -144,8 +144,8 @@ final class OsdDataBuilder {
     static String linkHint(Tailscale.PhoneState tailscale, PhoneSilence.Wait wait, boolean sticksSent) {
         if (tailscale != null && tailscale.isProblem()) {
             return switch (tailscale) {
-                case OFFLINE -> "PHONE NOT ON TAILSCALE";
-                case NOT_FOUND -> "PHONE ADDRESS NOT ON YOUR TAILSCALE";
+                case OFFLINE -> "DEVICE NOT ON TAILSCALE";
+                case NOT_FOUND -> "DEVICE ADDRESS NOT ON YOUR TAILSCALE";
                 case PC_OFF -> "TAILSCALE ON THIS PC IS OFF";
                 case NOT_INSTALLED -> "TAILSCALE NOT INSTALLED ON THIS PC";
                 case ONLINE -> null;

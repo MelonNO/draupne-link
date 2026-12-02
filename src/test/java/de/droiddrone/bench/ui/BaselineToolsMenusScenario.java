@@ -115,7 +115,7 @@ class BaselineToolsMenusScenario {
             // TOOLS' Position from: PHONE
             JMenuItem position = row(rig, "TOOLS", "POSITION FROM");
             Map<String, String> p0 = rig.settingsOnDisk();
-            pick(ui, position, new String[]{"DRONE", "PHONE"}, 1);
+            pick(ui, position, new String[]{"DRONE", "DEVICE"}, 1);
             rig.check(Ui.edt(() -> BaselineToolsAccess.choiceSelected(position)) == 1, "Position from: PHONE picked");
             rig.check(within(3000, () -> "phone".equals(settings(rig).get("gpsSource"))), "gpsSource=phone is kept: " + changed(p0, rig.settingsOnDisk()));
             ui.shot("Position from: PHONE");
@@ -154,8 +154,8 @@ class BaselineToolsMenusScenario {
 
             // the about line
             MenusScenario.open(ui, "TOOLS");
-            String about = ui.texts().stream().filter(t -> t.startsWith("PC ") && t.contains("PHONE APP")).findFirst().orElse("");
-            String want = "PC " + de.droiddrone.pc.AppInfo.version() + " / PHONE APP " + de.droiddrone.pc.setup.ApkShare.VERSION;
+            String about = ui.texts().stream().filter(t -> t.startsWith("PC ") && t.contains("DRONE APP")).findFirst().orElse("");
+            String want = "PC " + de.droiddrone.pc.AppInfo.version() + " / DRONE APP " + de.droiddrone.pc.setup.ApkShare.VERSION;
             rig.check(about.equals(want), "TOOLS ends with this build's versions (\"dev\" when run from the build): \"" + about + "\", want \"" + want + "\"");
 
             // LATENCY TEST: its code over the video, Esc ends it

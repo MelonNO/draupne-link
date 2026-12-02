@@ -131,7 +131,7 @@ class RoverScreenTest {
         assertTrue(MainWindow.connectable(de.droiddrone.pc.Names.Kind.PHONE, false));
         assertFalse(MainWindow.connectable(de.droiddrone.pc.Names.Kind.ROVER, true), "WATCH is for pilot PCs");
         assertEquals("rover", NameMapDialog.kindWord(de.droiddrone.pc.Names.Kind.ROVER));
-        assertEquals("phone", NameMapDialog.kindWord(de.droiddrone.pc.Names.Kind.PHONE));
+        assertEquals("drone", NameMapDialog.kindWord(de.droiddrone.pc.Names.Kind.PHONE));
         assertEquals("PC", NameMapDialog.kindWord(de.droiddrone.pc.Names.Kind.PC));
     }
 

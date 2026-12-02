@@ -37,7 +37,7 @@ import java.util.function.Supplier;
  */
 final class LastKnownDialog extends JDialog {
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-    static final String[] COLUMNS = {"PHONE", "GRID", "AT", "AGO", "PHONE BATT", "DRONE", "LAST MODE"};
+    static final String[] COLUMNS = {"NAME", "GRID", "AT", "AGO", "DEVICE BATT", "DRONE", "LAST MODE"};
 
     private final LastKnown store;
     private final Supplier<Coordinates.Format> format;
@@ -45,7 +45,7 @@ final class LastKnownDialog extends JDialog {
     private List<LastKnown.Entry> rows = List.of();
     private final Model model = new Model();
     private final JTable table = new JTable(model);
-    private final JLabel none = Theme.label("No phone heard yet.", Theme.font(Font.PLAIN, 12.5f), Theme.MUTED);
+    private final JLabel none = Theme.label("No drone heard yet.", Theme.font(Font.PLAIN, 12.5f), Theme.MUTED);
     private final Timer follow = new Timer(1000, e -> refresh());
 
     /**

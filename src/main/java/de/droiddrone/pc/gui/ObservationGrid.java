@@ -182,7 +182,7 @@ final class ObservationGrid extends JPanel {
         if (tiles.isEmpty()) {
             g.setColor(Theme.MUTED);
             g.setFont(Theme.headingFont(14f));
-            String text = "OBSERVATION: no phone in the grid";
+            String text = "OBSERVATION: no drone in the grid";
             g.drawString(text, (getWidth() - g.getFontMetrics().stringWidth(text)) / 2, getHeight() / 2);
         }
     }

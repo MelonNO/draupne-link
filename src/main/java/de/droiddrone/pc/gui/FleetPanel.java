@@ -83,7 +83,7 @@ public final class FleetPanel {
         JPanel titles = new JPanel(new GridLayout(0, 1, 0, 2));
         Theme.transparent(titles);
         titles.add(Theme.sectionTitle("Virtual fleet"));
-        titles.add(Theme.label("Virtual drones on loopback, real phone protocol.",
+        titles.add(Theme.label("Virtual drones on loopback, real drone protocol.",
                 Theme.font(Font.PLAIN, 12.5f), Theme.TEXT));
         titles.add(Theme.label("In DRAUPNE Link they show as VIRTUAL. No serial port, no Tailscale.",
                 Theme.font(Font.PLAIN, 12.5f), Theme.TEXT));
@@ -130,7 +130,7 @@ public final class FleetPanel {
         JPanel logHead = new JPanel(new BorderLayout(8, 0));
         Theme.transparent(logHead);
         logHead.add(Theme.sectionTitle("Fleet log"), BorderLayout.WEST);
-        logHead.add(Theme.label("what the virtual phones do and are asked", Theme.font(Font.PLAIN, 12f), Theme.MUTED),
+        logHead.add(Theme.label("what the virtual drones do and are asked", Theme.font(Font.PLAIN, 12f), Theme.MUTED),
                 BorderLayout.CENTER);
         logHead.add(button("Clear", "Empty the log (drones keep running)", () -> logArea.setText("")), BorderLayout.EAST);
         logCard.add(logHead, BorderLayout.NORTH);
@@ -245,7 +245,7 @@ public final class FleetPanel {
             head.add(state, BorderLayout.CENTER);
             JPanel headButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
             Theme.transparent(headButtons);
-            headButtons.add(button("Place phone", "Move this drone: click a spot on the map (disarmed only)",
+            headButtons.add(button("Place drone", "Move this drone: click a spot on the map (disarmed only)",
                     () -> PlacePhoneDialog.open(frame, fleet, drone, FleetPanel.this::appendLog)));
             headButtons.add(button("Look", "Where its camera looks: degrees or a grid to look at (disarmed)", this::look));
             headButtons.add(button("Rename", "Another DRAUPNE name (MobileXxx)", this::rename));
@@ -280,7 +280,7 @@ public final class FleetPanel {
             actions.add(section("LINK PROBLEMS"));
             actions.add(row(button("Net loss", "No packets either way for these seconds", this::fourGLoss), lossSeconds,
                     Theme.label("s", Theme.font(Font.PLAIN, 12f), Theme.MUTED), fcLost,
-                    button("Phone restart", "App restarts: no link for 3 s, then a new session", drone::restartApp)));
+                    button("App restart", "App restarts: no link for 3 s, then a new session", drone::restartApp)));
             actions.add(row(button("Handover", "Cell change: packets held 1.5 s, then 80 ms slower for 15 s"
                             + " (\"new port\": new address too)", this::handover), newPort));
             actions.add(row(Theme.label("weak link:  loss %", Theme.font(Font.PLAIN, 12f), Theme.MUTED), loss,
@@ -298,10 +298,10 @@ public final class FleetPanel {
                     button("Vehicle", "A BTR on patrol 20-40 m out (lights at NIGHT). Fly into it: crash", () -> drone.addTarget("vehicle")),
                     button("Light", "Person with a lamp walks across, 15 m out (NIGHT)", () -> drone.addTarget("light")), night,
                     button("Someone now", "Someone crosses 6 m from the camera: motion detection must find it", drone::someoneNow)));
-            actions.add(row(button("Standby", "The phone's STANDBY button", () -> drone.requestMode(VirtualDrone.STANDBY, 0, "the phone's button")),
-                    button("Deep sleep", "The phone's DEEP SLEEP button", () -> drone.requestMode(VirtualDrone.DEEP_SLEEP, 0, "the phone's button")),
+            actions.add(row(button("Standby", "The drone's STANDBY button", () -> drone.requestMode(VirtualDrone.STANDBY, 0, "the drone's button")),
+                    button("Deep sleep", "The drone's DEEP SLEEP button", () -> drone.requestMode(VirtualDrone.DEEP_SLEEP, 0, "the drone's button")),
                     button("Check now", "Asleep: open the sleep check window now", drone::checkNow),
-                    button("Wake", "The phone's hold-to-wake", () -> drone.requestMode(VirtualDrone.NORMAL, 0, "the phone's button"))));
+                    button("Wake", "The drone's hold-to-wake", () -> drone.requestMode(VirtualDrone.NORMAL, 0, "the drone's button"))));
             actions.add(section("OBSERVATION + VIDEO"));
             actions.add(row(button("Beep", "Its motors beep now (its ESC tune)", drone::speakNow), voices,
                     button("New battery", "Full pack (on the ground)", drone::newBattery)));
@@ -372,7 +372,7 @@ public final class FleetPanel {
                 return;
             }
             if (fleet.nameTaken(s)) {
-                Dialogs.message(frame, s + " is already in the name map (a known phone).\n"
+                Dialogs.message(frame, s + " is already in the name map (a known drone).\n"
                         + "Virtual drones can't use it.", "Rename", JOptionPane.WARNING_MESSAGE);
                 return;
             }

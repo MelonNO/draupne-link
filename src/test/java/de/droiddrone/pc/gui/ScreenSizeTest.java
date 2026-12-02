@@ -20,7 +20,7 @@ class ScreenSizeTest {
     @Test
     void headingsGetTheWidthTheyPaintAtEveryScale() {
         Theme.install();
-        for (String s : new String[]{"CHECK EVERY", "COPY", "PHONE", "POP OUT MAP"}) {
+        for (String s : new String[]{"CHECK EVERY", "COPY", "DEVICE", "POP OUT MAP"}) {
             Font f = Theme.headingFont(11f);
             JLabel l = Theme.label(s, f, Theme.MUTED);
             for (double scale : new double[]{1.25, 1.5, 2.0}) {
@@ -188,7 +188,7 @@ class ScreenSizeTest {
         JLabel title = Theme.sectionTitle("Pilot mode");
         rows.add(title, c);
         JPanel fields = new JPanel(new java.awt.GridLayout(0, 1, 0, 6));
-        JLabel phone = Theme.label("PHONE", Theme.headingFont(11f), Theme.MUTED);
+        JLabel phone = Theme.label("DEVICE", Theme.headingFont(11f), Theme.MUTED);
         fields.add(phone);
         fields.add(new javax.swing.JComboBox<>(new String[]{"MobileYankee"}));
         fields.add(Theme.label("CONNECT AS", Theme.headingFont(11f), Theme.MUTED));
@@ -201,7 +201,7 @@ class ScreenSizeTest {
         rows.add(fold, c);
         rows.add(Theme.label("CHECK EVERY", Theme.headingFont(11f), Theme.MUTED), c); // the rows go on under it
         JPanel stats = new JPanel(new java.awt.GridLayout(2, 2, 8, 6));
-        for (String s : new String[]{"PHONE BATTERY", "-", "FLIGHT CONTROLLER", "-"}) stats.add(Theme.label(s, Theme.headingFont(11f), Theme.MUTED));
+        for (String s : new String[]{"DEVICE BATTERY", "-", "FLIGHT CONTROLLER", "-"}) stats.add(Theme.label(s, Theme.headingFont(11f), Theme.MUTED));
         rows.add(stats, c);
         JScrollPane scroll = new JScrollPane(rows, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.setBorder(javax.swing.BorderFactory.createEmptyBorder());

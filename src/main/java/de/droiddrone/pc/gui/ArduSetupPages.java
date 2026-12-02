@@ -1087,7 +1087,7 @@ final class ArduSetupPages {
 
         @Override
         String hint() {
-            return "USB stays MAVLink for the phone. Pick the GPS's port and the drone-to-drone radio's, if fitted "
+            return "USB stays MAVLink for the drone app. Pick the GPS's port and the drone-to-drone radio's, if fitted "
                     + "(the board's ArduPilot page says which UART is which SERIAL). A port that does something else is kept unless you tick REPLACE.";
         }
 
@@ -1680,7 +1680,7 @@ final class ArduSetupPages {
 
         @Override
         String hint() {
-            return "PROPS OFF, battery ON. ARM TEST sends ARM the way the phone will and waits for ArduPilot to say ARMED, "
+            return "PROPS OFF, battery ON. ARM TEST sends ARM the way the drone app will and waits for ArduPilot to say ARMED, "
                     + "then disarms. A refusal shows its reason.";
         }
 

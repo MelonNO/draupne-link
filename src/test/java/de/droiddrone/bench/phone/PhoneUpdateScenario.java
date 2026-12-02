@@ -140,10 +140,10 @@ class PhoneUpdateScenario {
                     ui.until("the phone in the PC's PHONE list", 60_000, () -> phones.getItemCount() > 0 && String.valueOf(phones.getItemAt(0)).contains("online"));
                     pilot.connect();
                     rig.waitForLog("Video: H.26", 60_000);
-                    ui.until("UPDATE PHONE APP offered", 30_000, () -> ui.has("UPDATE PHONE APP"));
+                    ui.until("UPDATE PHONE APP offered", 30_000, () -> ui.has("UPDATE DRONE APP"));
                     boolean oldSaid = false;
                     try {
-                        ui.until("the card's line about the old app", 5_000, () -> ui.sees("Old phone app"));
+                        ui.until("the card's line about the old app", 5_000, () -> ui.sees("Old drone app"));
                         oldSaid = true;
                     } catch (Throwable t) {
                         rig.film.remark("The card: " + t.getMessage());
@@ -155,7 +155,7 @@ class PhoneUpdateScenario {
                     // ---- A. "Install unknown apps" not allowed for the app (F-058, this scenario's first run: Android
                     // put its question up after the download): refused at once, the reason on the PC, nothing fetched
                     rig.check(!phone.shell("appops get " + APP + " REQUEST_INSTALL_PACKAGES").contains("allow"),"\"Install unknown apps\" off on the phone");
-                    ui.click("UPDATE PHONE APP");
+                    ui.click("UPDATE DRONE APP");
                     ui.until("the PC asks first", 10_000, () -> ui.sees(newVersion));
                     ui.click("Yes");
                     boolean said = false;
@@ -170,7 +170,7 @@ class PhoneUpdateScenario {
                     rig.check(!inFront(phone).contains("packageinstaller"), "and Android asks nothing on the phone");
                     ui.shot("not allowed to install: the PC says why");
                     phone.shot("not allowed to install: the phone");
-                    ui.until("UPDATE PHONE APP again", 30_000, () -> ui.has("UPDATE PHONE APP") && Ui.edt(() -> ui.find("UPDATE PHONE APP").isEnabled()));
+                    ui.until("UPDATE PHONE APP again", 30_000, () -> ui.has("UPDATE DRONE APP") && Ui.edt(() -> ui.find("UPDATE DRONE APP").isEnabled()));
 
                     // ---- B. allowed once by hand, as on a drone's phone that is set up: the update goes through
                     String pidBefore = phone.pid();
@@ -189,10 +189,10 @@ class PhoneUpdateScenario {
                     phone.launch();
                     phone.startIfAsked(); // START, where it shows; behind a real phone's lock screen the service has to have started by itself
                     ui.until("the PC's link back after \"Install unknown apps\" was allowed", 120_000, pilot::linkUp);
-                    ui.until("UPDATE PHONE APP offered again", 30_000, () -> ui.has("UPDATE PHONE APP") && Ui.edt(() -> ui.find("UPDATE PHONE APP").isEnabled()));
+                    ui.until("UPDATE PHONE APP offered again", 30_000, () -> ui.has("UPDATE DRONE APP") && Ui.edt(() -> ui.find("UPDATE DRONE APP").isEnabled()));
                     if (phone.device()) phone.reverseAgain(); // adb's way back to this PC's server, should the cable have been out
                     long t0 = System.currentTimeMillis();
-                    ui.click("UPDATE PHONE APP");
+                    ui.click("UPDATE DRONE APP");
                     ui.until("the PC asks first", 10_000, () -> ui.sees(newVersion));
                     ui.shot("the PC asks first");
                     ui.click("Yes");
@@ -248,12 +248,12 @@ class PhoneUpdateScenario {
                     }
                     rig.check(back, "the app open again by itself and the PC's link back, nobody touching the phone");
                     if (back) {
-                        ui.until("the PC to say the new version", 30_000, () -> rig.log().stream().anyMatch(l -> l.contains("Phone app updated to " + newVersion)));
+                        ui.until("the PC to say the new version", 30_000, () -> rig.log().stream().anyMatch(l -> l.contains("Drone app updated to " + newVersion)));
                         // the card is refreshed once a second and folds the button away: a few seconds, not the moment
                         boolean gone = false;
                         long by = System.currentTimeMillis() + 10_000;
                         while (!gone && System.currentTimeMillis() < by) {
-                            gone = !ui.has("UPDATE PHONE APP") || !ui.sees("Old phone app");
+                            gone = !ui.has("UPDATE DRONE APP") || !ui.sees("Old drone app");
                             if (!gone) Ui.pause(500);
                         }
                         rig.check(gone, "no longer offered: the phone has the newest");

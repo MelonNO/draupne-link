@@ -130,7 +130,7 @@ class RoverWalkScenario {
                 ui.choose(phones, item(phones, ROVER));
                 // as Pilot.connect, but a rover's link button says DISCONNECT once up (no phone's STANDBY MODE)
                 Pilot pilot = new Pilot(rig);
-                ui.click("PILOT UAV");
+                ui.click("CONTROL ROVER");
                 pilot.connecting(20_000);
                 ui.until("LINK READY in the header", 20_000, pilot::linkUp);
                 ui.waitForControl("DISCONNECT", 10_000);
@@ -145,7 +145,7 @@ class RoverWalkScenario {
                 rig.check(!shownIn(ui, main, "DEEP SLEEP") && !shownIn(ui, main, "OVERWATCH"), "no phone sleep modes on the LINK card for a rover");
                 // round 5: what a rover pilot sees on the LINK card, the OSD, the video and the controller card
                 until(ui, "the rover's LINK card rows", 5000, () -> ui.sees("ROVER PROGRAM") && ui.sees("ROVER ON TAILSCALE"));
-                rig.check(!shownIn(ui, main, "PHONE APP") && !shownIn(ui, main, "PHONE BATTERY"), "no phone rows on a rover's LINK card");
+                rig.check(!shownIn(ui, main, "DEVICE APP") && !shownIn(ui, main, "DEVICE BATTERY"), "no phone rows on a rover's LINK card");
                 rig.check(shownIn(ui, main, "DISCONNECT") && !shownIn(ui, main, "STANDBY MODE"), "DISCONNECT, not STANDBY MODE, for a rover");
                 rig.check("DRIVE".equals(Ui.edt(() -> RoverWalkAccess.timerWord(main))), "the OSD's timer says DRIVE");
                 until(ui, "No camera stream (the made-up rover has none)", 12_000,
@@ -283,7 +283,7 @@ class RoverWalkScenario {
                 ui.shot("locked again");
                 step(rig, "LOCK -> LOCKED");
                 ui.click("DISCONNECT");
-                until(ui, "PILOT UAV again", 10_000, () -> ui.has("PILOT UAV"));
+                until(ui, "CONTROL ROVER again", 10_000, () -> ui.has("CONTROL ROVER"));
                 step(rig, "DISCONNECT -> link ended");
             });
         } finally {

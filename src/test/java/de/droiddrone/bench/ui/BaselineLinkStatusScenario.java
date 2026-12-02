@@ -96,8 +96,8 @@ class BaselineLinkStatusScenario {
             rig.check(pressable(ui, main, "PILOT UAV"), "PILOT UAV can be pressed");
             rig.check(pressable(ui, main, "CALIBRATE"), "CALIBRATE can be pressed while nothing is connected");
             rig.check("RC OUTPUT: NOT CONNECTED".equals(lineText(ui, "RC OUTPUT")), "the controller card says RC OUTPUT: NOT CONNECTED: " + lineText(ui, "RC OUTPUT"));
-            rig.check(idleFigure(figureText(ui, main, "PHONE BATTERY")) && idleFigure(figureText(ui, main, "FLIGHT CONTROLLER")),
-                    "PHONE BATTERY and FLIGHT CONTROLLER say - (or are folded away): " + figureText(ui, main, "PHONE BATTERY") + ", " + figureText(ui, main, "FLIGHT CONTROLLER"));
+            rig.check(idleFigure(figureText(ui, main, "DEVICE BATTERY")) && idleFigure(figureText(ui, main, "FLIGHT CONTROLLER")),
+                    "PHONE BATTERY and FLIGHT CONTROLLER say - (or are folded away): " + figureText(ui, main, "DEVICE BATTERY") + ", " + figureText(ui, main, "FLIGHT CONTROLLER"));
             PaintedWords.Painted idleVideo = osd(ui);
             rig.check(idleVideo.texts().stream().anyMatch(t -> t.toLowerCase(Locale.ROOT).contains("not connected")),
                     "the video says it is not connected: " + idleVideo.texts());
@@ -154,7 +154,7 @@ class BaselineLinkStatusScenario {
 
             // ---- 4 connected on the ground: the LINK card against the drone
             ui.until("the flight controller named on the card", 10_000, () -> !idleFigure(figureText(ui, main, "FLIGHT CONTROLLER")));
-            ui.until("the phone's battery on the card", 10_000, () -> !idleFigure(figureText(ui, main, "PHONE BATTERY")));
+            ui.until("the phone's battery on the card", 10_000, () -> !idleFigure(figureText(ui, main, "DEVICE BATTERY")));
             // 2026-12-01 (fin-ui): the drone's name as the card's own label says it - ui.sees also read the LOG, which says
             // "Connecting to X (VIRTUAL)" and kept saying it after STANDBY MODE
             String named = drone.name() + " (VIRTUAL)";
@@ -163,16 +163,16 @@ class BaselineLinkStatusScenario {
             String fc = figureText(ui, main, "FLIGHT CONTROLLER");
             rig.check("Betaflight 4.4.1".equals(fc), "FLIGHT CONTROLLER says what the drone's board answered (Betaflight 4.4.1): " + fc);
             // 2026-12-01 (fin-ui): the phone's version comes a moment after its battery - read once it is there
-            long appIn = firstTrue(10_000, 100, () -> !idleFigure(figureText(ui, main, "PHONE APP")));
+            long appIn = firstTrue(10_000, 100, () -> !idleFigure(figureText(ui, main, "DEVICE APP")));
             rig.film.remark("PHONE APP filled " + appIn + " ms after the phone's battery.");
-            String app = figureText(ui, main, "PHONE APP");
-            rig.check(VirtualDrone.VERSION.equals(app) && same(figureColour(ui, main, "PHONE APP"), green),
-                    "PHONE APP says the phone's version " + VirtualDrone.VERSION + " in green: " + app + " " + hex(figureColour(ui, main, "PHONE APP")));
+            String app = figureText(ui, main, "DEVICE APP");
+            rig.check(VirtualDrone.VERSION.equals(app) && same(figureColour(ui, main, "DEVICE APP"), green),
+                    "PHONE APP says the phone's version " + VirtualDrone.VERSION + " in green: " + app + " " + hex(figureColour(ui, main, "DEVICE APP")));
             int phonePercent = BaselineWindowDroneAccess.phonePercent(drone);
-            String battery = figureText(ui, main, "PHONE BATTERY");
+            String battery = figureText(ui, main, "DEVICE BATTERY");
             Color batteryShould = BaselineWindowAccess.theme(phonePercent < 20 ? "BAD" : phonePercent < 40 ? "WARN" : "OK");
-            rig.check(Math.abs(number(battery) - phonePercent) <= 1 && same(figureColour(ui, main, "PHONE BATTERY"), batteryShould),
-                    "PHONE BATTERY says the phone's " + phonePercent + " % in its level's colour: " + battery + " " + hex(figureColour(ui, main, "PHONE BATTERY")));
+            rig.check(Math.abs(number(battery) - phonePercent) <= 1 && same(figureColour(ui, main, "DEVICE BATTERY"), batteryShould),
+                    "PHONE BATTERY says the phone's " + phonePercent + " % in its level's colour: " + battery + " " + hex(figureColour(ui, main, "DEVICE BATTERY")));
             Component calibrate = in(ui, main, "CALIBRATE");
             rig.check(calibrate != null && "it is greyed".equals(ui.whyNotPressable(calibrate, null)) && tip(calibrate).contains("Locked while connected"),
                     "CALIBRATE is greyed while connected, its tip says why: " + (calibrate == null ? "none" : tip(calibrate)));
@@ -203,7 +203,7 @@ class BaselineLinkStatusScenario {
             double volts = BaselineWindowDroneAccess.volts(drone);
             rig.check(pack != null && Math.abs(number(pack.text()) - volts) < 0.15, "the OSD's pack line has the drone's " + String.format(Locale.ROOT, "%.2f", volts)
                     + " V: " + (pack == null ? "none" : pack.text()));
-            PaintedWords.Word phone = ground.startingWith("PHONE ").stream().findFirst().orElse(null);
+            PaintedWords.Word phone = ground.startingWith("DEVICE ").stream().findFirst().orElse(null);
             rig.check(phone != null && Math.abs(number(phone.text()) - BaselineWindowDroneAccess.phonePercent(drone)) <= 1,
                     "the OSD's PHONE has the phone's battery: " + (phone == null ? "none" : phone.text()));
             rig.check(ground.startingWith("VID ").stream().anyMatch(w -> number(w.text()) > 0), "the OSD's video line counts frames: " + ground.startingWith("VID "));
@@ -280,7 +280,7 @@ class BaselineLinkStatusScenario {
             long unnamed = firstTrue(3000, 60, () -> label(ui, main, named) == null); // its line folds away (animated)
             rig.check(unnamed >= 0, "the LINK card no longer names the drone (its line folded away " + unnamed + " ms after)");
             rig.check(pressable(ui, main, "CALIBRATE") && pressable(ui, main, "PILOT UAV"), "CALIBRATE and PILOT UAV can be pressed again");
-            rig.check(idleFigure(figureText(ui, main, "FLIGHT CONTROLLER")) && idleFigure(figureText(ui, main, "PHONE BATTERY")),
+            rig.check(idleFigure(figureText(ui, main, "FLIGHT CONTROLLER")) && idleFigure(figureText(ui, main, "DEVICE BATTERY")),
                     "FLIGHT CONTROLLER and PHONE BATTERY say - again (or are folded away)");
             rig.check("RC OUTPUT: NOT CONNECTED".equals(lineText(ui, "RC OUTPUT")), "the controller card says RC OUTPUT: NOT CONNECTED again");
             rig.check(chosen(ui).equalsIgnoreCase(drone.name()), "the PHONE list still has the drone flown chosen: " + chosen(ui));
@@ -310,7 +310,7 @@ class BaselineLinkStatusScenario {
             ui.until("STOP on the LINK card", 10_000, () -> Pilot.showsStop(ui));
             Ui.pause(4000);
             Pill waiting = pillNow(pill);
-            rig.check((waiting.text().equals("CONNECTING") || waiting.text().equals("WAITING FOR PHONE")) && waiting.says(waiting.text(), "WARN"),
+            rig.check((waiting.text().equals("CONNECTING") || waiting.text().equals("WAITING FOR DEVICE")) && waiting.says(waiting.text(), "WARN"),
                     "the header says it is still connecting, in yellow, not lost: " + waiting);
             java.util.Map<String, Integer> seen = new java.util.LinkedHashMap<>();
             List<String> words = osdOver(ui, 1200, 60, seen);

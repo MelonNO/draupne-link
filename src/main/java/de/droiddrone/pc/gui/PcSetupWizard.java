@@ -116,7 +116,7 @@ final class PcSetupWizard {
 
         @Override
         String hint() {
-            return "Sign in when the browser opens. Use the same account on the phone.";
+            return "Sign in when the browser opens. Use the same account on the drone's device.";
         }
 
         @Override
@@ -264,7 +264,7 @@ final class PcSetupWizard {
     static final class FirewallPage extends Page {
         private final MainWindow main;
         private final CheckRow linkRule;
-        private final CheckRow apkRule = new CheckRow("Phone app download (TCP " + ApkShare.PORT + ")");
+        private final CheckRow apkRule = new CheckRow("Drone app download (TCP " + ApkShare.PORT + ")");
         private JButton addButton;
         private boolean checking;
         private long nextCheck;
@@ -336,7 +336,7 @@ final class PcSetupWizard {
             linkRule.set(link ? State.OK : State.WARN, link ? "UDP " + port + " open: name lookup and spectators work."
                     : "Recommended: UDP " + port + " for name lookup and spectators.");
             apkRule.set(apk ? State.OK : State.WARN, apk ? "Open to home network and Tailscale."
-                    : "Recommended: phone downloads the Flight app from this PC.");
+                    : "Recommended: the device downloads the Flight app from this PC.");
             addButton.setVisible(!(link && apk));
             if (!(link && apk) && !autoAddTried) { // nothing to click: add them straight away
                 autoAddTried = true;
@@ -617,7 +617,7 @@ final class PcSetupWizard {
 
         @Override
         String hint() {
-            return "Next: the drone's phone.";
+            return "Next: the drone's device.";
         }
 
         @Override
@@ -625,7 +625,7 @@ final class PcSetupWizard {
             JPanel col = WizardDialog.column();
             JPanel buttons = new JPanel(new BorderLayout());
             buttons.setOpaque(false);
-            JButton guide = Theme.primaryButton("Continue with phone setup");
+            JButton guide = Theme.primaryButton("Continue with device setup");
             guide.addActionListener(e -> {
                 openPhoneGuide[0] = true;
                 finished(main);

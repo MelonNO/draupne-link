@@ -43,7 +43,7 @@ class LinkLostWordsEndToEndTest {
         link = new ControlLink(config, InetAddress.getLoopbackAddress(), wire.port(), 0);
         wire.rule((toPhone, d, len) -> Wire.Rule.LOST); // nothing through yet: the link can't be up
         link.start();
-        assertEquals("Waiting for the phone... (DRAUPNE Flight open? On Tailscale? Same key?)",
+        assertEquals("Waiting for the device... (DRAUPNE Flight open? On Tailscale? Same key?)",
                 Connection.describe(link, ControlLink.State.CONNECTING), "no link up yet: the questions");
         assertFalse(link.wasEverReady(), "I-010: no link up yet - the LINK card's button says STOP");
         wire.clear();

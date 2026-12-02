@@ -179,8 +179,8 @@ class LostDroneAskTest {
      */
     @Test
     void theDisconnectSaysWhatThePhoneDoesWithTheLinkDown() {
-        assertEquals("Disconnected. Its phone holds it: LOITER where it is (a route in AUTO flies on).",
-                MainWindow.disconnectWords(true, true, false), "heard: its phone holds it");
+        assertEquals("Disconnected. The drone holds: LOITER where it is (a route in AUTO flies on).",
+                MainWindow.disconnectWords(true, true, false), "heard: the drone holds");
         String down = MainWindow.disconnectWords(true, false, false);
         assertFalse(down.contains("holds it"), down);
         assertTrue(down.contains("link-loss rule") && down.contains("home 20 s after the loss"), down);

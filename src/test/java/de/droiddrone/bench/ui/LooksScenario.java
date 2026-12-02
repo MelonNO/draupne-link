@@ -103,7 +103,7 @@ class LooksScenario {
 
     /** Buttons the presser leaves alone: they end the app, or start what the bench has no stand-in for. */
     private static final List<String> NOT_FOR_THE_MONKEY = List.of("RESET SETUP", "VIRTUAL FLEET", "FIRST-TIME SETUP", "SET UP A NEW DRONE", "PC SETUP",
-            "DEMO MODE", "TOUR", "CALIBRATE", "UPDATE", "UPDATE PHONE APP");
+            "DEMO MODE", "TOUR", "CALIBRATE", "UPDATE", "UPDATE DRONE APP");
 
     @Test
     void aRandomPresserFindsNoErrorAndNoFreeze() throws Exception {

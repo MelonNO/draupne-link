@@ -779,7 +779,7 @@ public class ControlLink {
             long now = MonoClock.ms();
             if (now - ownSessionNamedLog >= 2000) {
                 ownSessionNamedLog = now;
-                events.accept("Phone still holds this PC's old session - reconnecting.");
+                events.accept("Device still holds this PC's old session - reconnecting.");
             }
             ownSessionNamedAt = now;
             return;
@@ -1001,7 +1001,7 @@ public class ControlLink {
                 long now = MonoClock.ms();
                 boolean connected = isConnected();
                 if (wasConnected && !connected) {
-                    log(phoneHearsNothing(now) ? "The phone hears nothing from here (it still sends): reconnecting. Sticks still sent."
+                    log(phoneHearsNothing(now) ? "The device hears nothing from here (it still sends): reconnecting. Sticks still sent."
                             : "Link lost, reconnecting..." + (everReady ? " Sticks still sent." : ""));
                     lostAt = now;
                     configReceived = false;
@@ -1207,7 +1207,7 @@ public class ControlLink {
         answeredId = sessionIds.current();
         connectAnsweredAt = lastReceivedAt;
         sessionStarts.incrementAndGet();
-        log("Connect: the phone's new session came without its answer - taken as the answer.");
+        log("Connect: the device's new session came without its answer - taken as the answer.");
     }
 
     /**
@@ -1281,7 +1281,7 @@ public class ControlLink {
                 log("Connect: the answer to an older try came" + (took < 0 ? "" : ", " + took + " ms after its Connect") + " - waiting for this try's.");
                 return true;
             }
-            log("Connect: the third late answer in a row - taken (a very slow way to the phone).");
+            log("Connect: the third late answer in a row - taken (a very slow way to the device).");
         }
         olderAnswers = 0;
         answeredId = id;
@@ -1340,7 +1340,7 @@ public class ControlLink {
                     long now = MonoClock.ms();
                     if (now - versionAnswerSaidAt >= 5000) {
                         versionAnswerSaidAt = now;
-                        log("Link: a version answer from the phone while the link is up - nothing changed.");
+                        log("Link: a version answer from the device while the link is up - nothing changed.");
                     }
                     return;
                 }
@@ -1574,7 +1574,7 @@ public class ControlLink {
 
     /** The log's line for a phone gone quiet (dormant). */
     static String dormantLine(boolean overwatch) {
-        return "Phone in " + (overwatch ? "OVERWATCH" : "DEEP SLEEP") + ": quiet until it is woken.";
+        return "Drone in " + (overwatch ? "OVERWATCH" : "DEEP SLEEP") + ": quiet until it is woken.";
     }
 
     /**
@@ -1858,7 +1858,7 @@ public class ControlLink {
                 case SURVIVAL -> videoWidth <= Math.min(ROBUST_WIDTH, config.getCameraWidth() * 3 / 4); // or the nearest size it has
             };
             if (switched || verifyTries >= VERIFY_TRIES) {
-                if (!switched) events.accept("Video: phone kept the picture size (" + videoWidth + " wide).");
+                if (!switched) events.accept("Video: the device kept the picture size (" + videoWidth + " wide).");
                 verifyFrom = -1;
             } else {
                 verifyTries++;
@@ -2640,7 +2640,7 @@ public class ControlLink {
         return switch (c.phase()) {
             case WATCHING -> "SPECTATOR: watching " + who + (phone == null ? "" : " fly " + phone) + ", " + c.delayMs()
                     + " ms behind. No sticks sent.";
-            case JOINING -> p == null ? "SPECTATOR: asking phone which PC flies..."
+            case JOINING -> p == null ? "SPECTATOR: asking the drone which PC flies..."
                     : "SPECTATOR: joining " + who + "...";
             case REFUSED_NOT_FLYING -> "SPECTATOR: " + who + " not flying yet - waiting.";
             case REFUSED_FULL -> "SPECTATOR: " + who + " has " + SpectatorHost.MAX_SPECTATORS + " spectators - waiting for a place.";

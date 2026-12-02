@@ -53,7 +53,7 @@ final class NameMapDialog extends JDialog {
         }
     };
     /** I-009: what the empty list says (it stood empty). */
-    static final String EMPTY = "No phones yet - open DRAUPNE Flight";
+    static final String EMPTY = "No drones yet - open DRAUPNE Flight";
     private final JComboBox<String> ownName = new JComboBox<>();
     private final JTextField portField = new JTextField(6);
     private final JTextField keyField = new JTextField(10);
@@ -77,8 +77,8 @@ final class NameMapDialog extends JDialog {
         JPanel head = new JPanel(new BorderLayout(0, 6));
         head.setOpaque(false);
         head.add(Theme.label("NAME MAP", Theme.headingFont(14f), Theme.ACCENT), BorderLayout.NORTH);
-        WrappingText intro = new WrappingText("Every phone and PC on your Tailscale network. The PC with the highest letter "
-                + "names new phones (MobileAlpha, MobileBravo ...). A name stays with its device.", Theme.font(Font.PLAIN, 13f), Theme.MUTED);
+        WrappingText intro = new WrappingText("Every drone, rover and PC on your Tailscale network. The PC with the highest letter "
+                + "names new drones (MobileAlpha, MobileBravo ...). A name stays with its device.", Theme.font(Font.PLAIN, 13f), Theme.MUTED);
         head.add(intro, BorderLayout.CENTER);
         root.add(head, BorderLayout.NORTH);
 
@@ -127,7 +127,7 @@ final class NameMapDialog extends JDialog {
         keyField.setText(config.getKey());
         advanced.add(keyField);
         JButton apply = Theme.secondaryButton("Apply");
-        apply.setToolTipText("Link port and key, same on every phone. New port applies on restart");
+        apply.setToolTipText("Link port and key, same on every drone. New port applies on restart");
         apply.addActionListener(e -> applyAdvanced());
         advanced.add(apply);
         south.add(advanced, BorderLayout.CENTER);
@@ -135,7 +135,7 @@ final class NameMapDialog extends JDialog {
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         buttons.setOpaque(false);
         JButton rename = Theme.secondaryButton("Rename");
-        rename.setToolTipText("New Mobile name for the selected phone (must be online)");
+        rename.setToolTipText("New Mobile name for the selected drone (must be online)");
         rename.addActionListener(e -> renameSelected());
         buttons.add(rename);
         JButton remove = Theme.secondaryButton("Remove");
@@ -174,7 +174,7 @@ final class NameMapDialog extends JDialog {
 
     /** The WHAT column: phone, rover (rover work) or PC. */
     static String kindWord(Names.Kind kind) {
-        return kind == Names.Kind.PHONE ? "phone" : kind == Names.Kind.ROVER ? "rover" : "PC";
+        return kind == Names.Kind.PHONE ? "drone" : kind == Names.Kind.ROVER ? "rover" : "PC";
     }
 
     /** RENAME (1.0.37): the selected phone gets a free Mobile name; the phone is told, the map and the LINK card follow. */
@@ -183,12 +183,12 @@ final class NameMapDialog extends JDialog {
         if (row < 0 || row >= shown.size()) return;
         Names.Entry e = shown.get(row);
         if (e.kind() != Names.Kind.PHONE) {
-            Dialogs.message(this, "Only phones are renamed here. Set this PC's name under THIS PC IS.",
+            Dialogs.message(this, "Only drones are renamed here. Set this PC's name under THIS PC IS.",
                     "Rename", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         if (!e.online() || e.ip() == null || e.ip().isEmpty()) {
-            Dialogs.message(this, e.name() + " is offline. Only an online phone can be renamed.",
+            Dialogs.message(this, e.name() + " is offline. Only an online drone can be renamed.",
                     "Rename", JOptionPane.WARNING_MESSAGE);
             return;
         }
@@ -257,7 +257,7 @@ final class NameMapDialog extends JDialog {
         } finally {
             settingOwn = false;
         }
-        masterLine.setText(service.isMaster() ? "- master: names the phones" : "- a higher-letter PC names the phones");
+        masterLine.setText(service.isMaster() ? "- master: names the drones" : "- a higher-letter PC names the drones");
         List<Names.Entry> all = names.all();
         all.sort((a, b) -> a.kind() != b.kind() ? (a.kind() == Names.Kind.PHONE ? -1 : 1)
                 : a.online() != b.online() ? (a.online() ? -1 : 1) : Integer.compare(Names.letterOf(a.name()), Names.letterOf(b.name())));

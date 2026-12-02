@@ -155,7 +155,7 @@ public final class LinkAutoPort implements AutoPort {
         }
         FcTelemetry t = l.getTelemetry();
         RouteSender.send(items, l::sendRoverMissionBlock, t::getRouteUpload, null,
-                r -> done.accept(r.done() ? null : r.text().replace("The phone", "The rover").replace("the phone", "the rover")));
+                r -> done.accept(r.done() ? null : r.text().replace("The drone", "The rover").replace("the drone", "the rover")));
     }
 
     @Override

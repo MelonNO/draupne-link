@@ -90,7 +90,7 @@ public final class Beepers {
         if (silenced > 0) what.add(silenced + " beeper sound" + (silenced == 1 ? "" : "s") + " off");
         if (commands.size() - silenced - beacons > 0) what.add("receiver lost and BEEPER on");
         if (beacons > 0) what.add("motors beep with BEEPER and a lost link (DShot beacon)");
-        return new BetaflightPlan.Change("Beepers: " + String.join(", ", what) + " - silent unless BEEPER, a lost link or phone unplugged",
+        return new BetaflightPlan.Change("Beepers: " + String.join(", ", what) + " - silent unless BEEPER, a lost link or the device unplugged",
                 List.copyOf(commands));
     }
 }

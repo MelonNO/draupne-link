@@ -148,7 +148,7 @@ public final class FlightReport {
             for (FlightTrack.Point p : d.track) alt.add(new At(p.timeMs() - start, p.altM()));
         }
         String altTitle = summary.maxAltKind == null ? "ALTITUDE" : summary.maxAltKind == FlightSummary.AltitudeKind.ABOVE_TAKE_OFF
-                ? "HEIGHT ABOVE TAKE-OFF" : summary.maxAltKind == FlightSummary.AltitudeKind.PHONE_GPS ? "PHONE GPS ALTITUDE" : "GPS ALTITUDE";
+                ? "HEIGHT ABOVE TAKE-OFF" : summary.maxAltKind == FlightSummary.AltitudeKind.PHONE_GPS ? "DEVICE GPS ALTITUDE" : "GPS ALTITUDE";
         graph(sb, altTitle, "alt", alt, List.of(), length, "%.0f M", summary.maxAltKind == FlightSummary.AltitudeKind.ABOVE_TAKE_OFF);
 
         // the battery: a cell's voltage; the pack's when the cells weren't known

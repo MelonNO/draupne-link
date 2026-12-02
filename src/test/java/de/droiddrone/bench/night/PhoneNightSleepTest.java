@@ -103,7 +103,7 @@ class PhoneNightSleepTest {
         assertNull(PhoneNightSleep.refusal(List.of("WAIT")));
         assertNull(PhoneNightSleep.refusal(Arrays.asList(null, "ALREADY OVERWATCH")));
         assertEquals("NO PICTURE TO WATCH", PhoneNightSleep.refusal(List.of("WAIT", "NO PICTURE TO WATCH")));
-        assertEquals("UPDATE THE PHONE APP", PhoneNightSleep.refusal(List.of("Update the phone app")));
+        assertEquals("UPDATE THE DRONE APP", PhoneNightSleep.refusal(List.of("Update the drone app")));
     }
 
     @Test

@@ -141,8 +141,8 @@ final class StanagDialog extends JDialog {
         row(form, 1, "MISSION ID", mission, "Optional, shown by the player", null);
         row(form, 2, "COUNTRY", country, "Three letters. Marking: UNCLASSIFIED",
                 "ISO 3166, three letters. Marking is always UNCLASSIFIED");
-        row(form, 3, "CAMERA ANGLE ACROSS", hfov, "Degrees across (phone: ~70)",
-                "Degrees across the picture (phone main camera: ~70)");
+        row(form, 3, "CAMERA ANGLE ACROSS", hfov, "Degrees across (drone camera: ~70)",
+                "Degrees across the picture (drone's main camera: ~70)");
         row(form, 4, "CAMERA TILT UP", tilt, "Degrees up (0 = straight ahead)",
                 "FPV uptilt in degrees (0 = straight ahead)");
 

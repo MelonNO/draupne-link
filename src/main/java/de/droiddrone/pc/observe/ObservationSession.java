@@ -154,7 +154,7 @@ public final class ObservationSession {
         if (state != null && state.state != Observe.STREAMING && now - stateAt < 3000) {
             return "NOT STREAMING: " + Observe.stateName(state.state);
         }
-        if (lastPacketAt == 0) return asleep ? "DEEP SLEEP - joins at next check-in" : "Asking the phone...";
+        if (lastPacketAt == 0) return asleep ? "DEEP SLEEP - joins at next check-in" : "Asking the drone...";
         if (now - lastPacketAt > ObserverLink.SILENT_MS) return "NO SIGNAL for " + (now - lastPacketAt) / 1000 + " s";
         int[] p = picture.get();
         String status = p[0] > 0 ? p[0] + "x" + p[1] + "  " + p[2] + " FPS" : "Waiting for the picture...";

@@ -254,7 +254,7 @@ final class FleetCards {
      * 2026-11-26 (F-218): the card's note of a drone with no phone app (Names.Entry.fleetOnly): its PILOTED and power
      * buttons grey, a press shakes with these words; the map's right-click CONNECT greyed with them.
      */
-    static final String FLEET_ONLY = "Fleet-only: no phone app to fly";
+    static final String FLEET_ONLY = "Fleet-only: no drone app to fly";
 
     static Badge badge(boolean connectedHere, boolean asleep, boolean overwatch, long overdueMs, boolean standby, int saidMode,
                        long saidAgeMs, boolean heardRecently, boolean wasFlying) {

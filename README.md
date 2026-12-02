@@ -14,30 +14,30 @@ Radio --USB--> Windows PC  == 5G / mobile / Tailscale ==>  Android phone on the 
 
 1. Download `DRAUPNE-Link-Setup-<version>.exe` from the [latest release](../../releases/latest).
 2. Run it. It installs Tailscale, firewall rules and the power plan. Windows warns (not code-signed): **More info → Run anyway**.
-3. Follow the setup wizard (about 15 min): PC, drone over USB, radio, phone by QR code, connect. MENU > SETUP opens it again.
+3. Follow the setup wizard (about 15 min): PC, drone over USB, radio, the drone's device by QR code, connect. MENU > SETUP opens it again.
 
 **You need:** Windows 10/11, an EdgeTX radio as USB joystick, a Betaflight drone (4.4 or newer best, 4.2 flies, 2025.12 supported), an Android 8+ phone with mobile data and a USB data cable.
 
 ## Features
 
 **Link**
-- Phones and PCs get names (MobileAlpha, PCAlpha …). Pick by name, press **PILOT UAV**. No addresses.
+- Drones, rovers and PCs get names (MobileAlpha, RoverAlpha, PCAlpha …). Pick by name in the **DEVICE** list, press **PILOT UAV** (a rover: **CONTROL ROVER**). No addresses.
 - Sticks at 250 Hz, no queues. RC only goes out with throttle low and ARM off.
 - Red frame when sticks don't reach the drone: LINK LOST, LINK STALL, NO FLIGHT CONTROLLER.
 - **RC CHECK** (TOOLS): what Betaflight sees, and why it won't arm.
-- **UPDATE PHONE APP** over the link (disarmed).
+- **UPDATE DRONE APP** over the link (disarmed).
 
 **Video and sound**
 - AUTO picks SHARP (1080p) / NORMAL (720p) / ROBUST / SURVIVAL by link quality.
 - Record to MKV, plus a copy with the OSD burned in. Sound included.
-- Live sound from the phone's mic while disarmed. Arming mutes it. **M** mutes.
+- Live sound from the drone's mic while disarmed. Arming mutes it. **M** mutes.
 - **Motion detection** (disarmed): boxes round people, cars and lights; ignores wind in trees.
 - Hardware decoding, pop-out video, F11 full screen, OSD layout editor.
 
 **Power modes** (disarmed; arming ends them)
 - **STANDBY MODE** (once the link is up): camera off, back in about 2 s. Until then the button is **STOP**.
-- **DEEP SLEEP:** phone sleeps, checks in every 0/1/2/5 min (0 = always listening). PILOT UAV brings it back at its next check-in.
-- Mode changes on a sleeping phone are queued and sent at its next check-in, without connecting.
+- **DEEP SLEEP:** the drone sleeps, checks in every 0/1/2/5 min (0 = always listening). PILOT UAV brings it back at its next check-in.
+- Mode changes on a sleeping drone are queued and sent at its next check-in, without connecting.
 - **OVERWATCH:** asleep, camera watching. See [Overwatch](#overwatch).
 
 **Map** (F3 or POP OUT MAP)
@@ -54,9 +54,9 @@ Radio --USB--> Windows PC  == 5G / mobile / Tailscale ==>  Android phone on the 
 </tr>
 </table>
 
-- **FLEET** (map's right edge): every phone in one row, mode, batteries, last heard, next check-in. Queue modes without connecting. 10 phones without scrolling.
+- **FLEET** (map's right edge): every drone in one row, mode, batteries, last heard, next check-in. Queue modes without connecting. 10 drones without scrolling.
 
-**Drone setup** (over USB, backup first, CONFIRM to write). **SETUP > Set up a new drone** for one more drone and phone.
+**Drone setup** (over USB, backup first, CONFIRM to write). **SETUP > Set up a new drone** for one more drone.
 - Receiver to MSP, stick rate, cell count, GPS on one UART, compass and calibration. Failsafe GPS rescue by default.
 - Switches: ARM AUX1, flight modes AUX2, PREARM AUX3, GPS rescue AUX4. Failsafe.
 - Silent drone: beeps only on RX lost. **BEEPER** button (AUX12) beeps on demand.
@@ -74,7 +74,7 @@ Radio --USB--> Windows PC  == 5G / mobile / Tailscale ==>  Android phone on the 
 **More than one PC**
 - **Spectator:** a second PC watches the pilot's video and OSD (Allow spectators on the pilot PC). Never sends sticks.
 - **Observation:** up to six idle drones in a grid, with sound and view cones on the map. CONNECT on a tile to fly it.
-- **STANAG 4609:** one stream per drone, a port each (MPEG-TS + MISB ST 0601 over UDP) for ATAK, QGIS, VLC. Video with OSD while piloted or observed; an overwatch alert's picture, then its clip; else the drone's mode. Overwatch sectors in the metadata. Made on the PC: nothing extra from the phones (MENU > LINK, Advanced).
+- **STANAG 4609:** one stream per drone, a port each (MPEG-TS + MISB ST 0601 over UDP) for ATAK, QGIS, VLC. Video with OSD while piloted or observed; an overwatch alert's picture, then its clip; else the drone's mode. Overwatch sectors in the metadata. Made on the PC: nothing extra from the drones (MENU > LINK, Advanced).
 
 **TOOLS > Advanced** shows rarely needed settings, and **RESET SETUP** (settings only, like a fresh install).
 
@@ -82,11 +82,11 @@ Radio --USB--> Windows PC  == 5G / mobile / Tailscale ==>  Android phone on the 
 
 ## Overwatch
 
-A drone on the ground as a sentry. The phone sleeps with the camera watching (disarmed; arming ends it).
+A drone on the ground as a sentry. It sleeps with the camera watching (disarmed; arming ends it).
 
 - Motion (people, cars, lights; not trees in wind): the drone turns red on the map, with its view and the direction.
 - Alert card: live picture, **CONNECT** (wake and fly), **DISMISS**, **CLIPS**.
-- The phone records the event in full quality and sends the clip after. Clips: `Documents\DRAUPNE Link\Overwatch`.
+- The drone records the event in full quality and sends the clip after. Clips: `Documents\DRAUPNE Link\Overwatch`.
 - Under 20 % battery or too hot: deep sleep by itself. About 15-25 h on 5000 mAh (estimate).
 
 ![Overwatch alert on the map](docs/images/overwatch.png)
@@ -97,7 +97,7 @@ ArduPilot Copter 4.6 or newer (1 MB flash and up) beside Betaflight. Spec: [docs
 Nothing in this chapter has flown yet. Try each part on the bench, props off, before a field.
 
 **ArduPilot drones**
-- The phone tells ArduPilot from Betaflight by itself. FLEET and the drone's card say **ARDU** or **BTFL**.
+- The drone app tells ArduPilot from Betaflight by itself. FLEET and the drone's card say **ARDU** or **BTFL**.
 - Change the flight mode with the radio's mode switch. A 3-position switch gives STABILIZE, ALT HOLD and LOITER.
 - The buttons on the video are the backup: **LOI** (hold), **RTL** (home), **LND** (land), **GO** (start or pause a
   route). The lit one is the mode it is in. A red one: the drone said no. The mode switch wins again when you move it.
@@ -137,8 +137,8 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
 - Mark only a drone on clear ground with nothing above it: it climbs straight up to the floor. The app asks you first.
 - **CALL RESERVE** (radio switch, AUX6): each flip calls one more marked drone, the one that would get there first.
   The OSD lists them: **+2 RESERVES: R1 1:20 ...**. None left: **NO RESERVE**.
-- Before the motors start its phone checks it is level, where it was marked, not moved and healthy, then beeps 2 s.
-- The climb is watched on the phone: tipping, a hit, no climb or drifting stops the motors at once (**LAUNCH FAILED**)
+- Before the motors start it checks it is level, where it was marked, not moved and healthy, then beeps 2 s.
+- The climb is watched on the drone: tipping, a hit, no climb or drifting stops the motors at once (**LAUNCH FAILED**)
   and the next reserve is called. A small view of its camera shows in your corner until it is above the floor.
 - Each drone sent out (dispatch, reserve, a route's GO) first gets its own landing spot for RTL: where it took off,
   or the nearest spot 20 m from the others. It goes on the drone before take-off; if it can't in 10 s, you are told.
@@ -177,7 +177,7 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
 
 | Problem | Fix |
 |---|---|
-| Phone not in the PHONE list | Open DRAUPNE Flight, check Tailscale and mobile data. Name map > *Ask again* |
+| Drone not in the DEVICE list | Open DRAUPNE Flight, check Tailscale and mobile data. Name map > *Ask again* |
 | FC disconnected | USB-A data cable, OTG on, tap Allow. Tick *Always open* to stop the prompt |
 | RXLOSS / NO FLIGHT CONTROLLER | Run Drone setup (`serial_update_rate_hz`). Check the cable. The link log shows the cause |
 | Grey or green bands | Weak uplink. AUTO switches to ROBUST; or choose ROBUST |
@@ -186,22 +186,22 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
 | ARMING BLOCKED: MSP | Power-cycle the FC |
 | Relayed path | Wait a minute, *Check again*. OSD shows RELAY |
 | Map blank in the field | DOWNLOAD AREA before leaving |
-| OVERWATCH stops | Set DRAUPNE Flight to *unrestricted* in the phone's battery settings |
+| OVERWATCH stops | Set DRAUPNE Flight to *unrestricted* in the device's battery settings |
 | Drone leans when landed | Sticks not 1500 at rest: check trims, CALIBRATE |
 
 **Files:** settings `%APPDATA%\DraupneLink\draupne-link.properties`; logs `%APPDATA%\DraupneLink\logs` (link CSV per connection, app log); tracks, graphics, exports and clips in `Documents\DRAUPNE Link`; videos in `Videos\DRAUPNE Link`.
 
-**Updates:** UPDATE in the MENU bar (PC), *Update available* on the phone. Never while connected to the drone.
+**Updates:** UPDATE in the MENU bar (PC), *Update available* on the drone's device. Never while connected to the drone.
 
-## The phone app
+## The drone app
 
-**DRAUPNE Flight** (2.3.0-pc.52) is DroidDrone Flight 2.3.0 with: names, async USB writes (no RXLOSS), any FC USB chip, video tuned for weak coverage, sound, motion detection, standby / deep sleep / overwatch, phone GPS, touch lock, self-update. Source in [`flight-app/`](flight-app). Every release includes the APK.
+**DRAUPNE Flight** (2.3.0-pc.52) is DroidDrone Flight 2.3.0 with: names, async USB writes (no RXLOSS), any FC USB chip, video tuned for weak coverage, sound, motion detection, standby / deep sleep / overwatch, device GPS, touch lock, self-update. Source in [`flight-app/`](flight-app). Every release includes the APK.
 
 ## Testing without a drone
 
 The **virtual fleet** plays several drones on this PC: real protocol, Betaflight-like flight, link failures, walkers and cars for motion detection. Start it with TOOLS > Virtual fleet (Advanced on), `Virtual fleet.bat` in the install folder, or `.\gradlew.bat run --args=fleet`. Virtual drones are always marked VIRTUAL.
 
-The **test bench** tests the whole app on one PC - the real window with its buttons pressed, bad links, the phone app in an emulator: `.\bench.ps1 quick`, see [docs/TESTING.md](docs/TESTING.md).
+The **test bench** tests the whole app on one PC - the real window with its buttons pressed, bad links, the drone app in an emulator: `.\bench.ps1 quick`, see [docs/TESTING.md](docs/TESTING.md).
 
 ## For developers
 

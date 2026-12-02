@@ -52,7 +52,7 @@ public class Connection {
         int port = config.getPort();
         boolean watch = probe || watchOnly(config);
         if (config.getIp().isEmpty()) {
-            throw new IllegalArgumentException(watch && !probe ? "Pick the pilot PC to watch first." : "Pick the phone first.");
+            throw new IllegalArgumentException(watch && !probe ? "Pick the pilot PC to watch first." : "Pick the device first.");
         }
         InetAddress remoteIp = InetAddress.getByName(config.getIp());
         // a virtual drone (the virtual fleet on this PC) listens on a port of its own; a real phone on the link port
@@ -115,10 +115,11 @@ public class Connection {
             case CONNECTING -> link.isWatchOnly() ? "Waiting for the pilot PC... (connected? Allow spectators on?)"
                     // F-074: the questions until this connection's first link; a link that was up is lost
                     : link.wasEverReady() ? "Link lost - reconnecting."
-                    : "Waiting for the phone... (DRAUPNE Flight open? On Tailscale? Same key?)";
+                    : link.roverFarEnd() ? "Waiting for the rover... (powered? On Tailscale? Same key?)"
+                    : "Waiting for the device... (DRAUPNE Flight open? On Tailscale? Same key?)";
             case CONFIGURING -> "Connected. Sending settings...";
             case READY -> "Settings accepted - link ready.";
-            case VERSION_MISMATCH -> "VERSION MISMATCH: phone needs DRAUPNE Flight (or DroidDrone Flight 2.3.0).";
+            case VERSION_MISMATCH -> "VERSION MISMATCH: the device needs DRAUPNE Flight (or DroidDrone Flight 2.3.0).";
             case SPECTATING, SPECTATOR_WAITING -> link.spectatorStatus();
             case CLOSED -> "Link closed.";
         };

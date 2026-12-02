@@ -104,7 +104,7 @@ class LabMoreScenario {
         rig.check(menu.contains(MARK), "SAFE TO AUTOLAUNCH is offered for " + name);
         ui.rightClickAt(rowOf(ui, name), 100, 15);
         pickFromMenu(ui, MARK);
-        if (phoneAnswers) rig.waitForLog("SAFE TO AUTOLAUNCH: " + name + "'s phone took it", 150_000);
+        if (phoneAnswers) rig.waitForLog("SAFE TO AUTOLAUNCH: " + name + " took it", 150_000);
         else rig.waitForLog("SAFE TO AUTOLAUNCH: " + name + " marked", 10_000);
         ui.shot(name + " marked SAFE TO AUTOLAUNCH");
     }

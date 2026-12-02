@@ -636,7 +636,7 @@ final class FleetController {
             int build = fleet.pcBuild(e.name());
             if (build < 0) build = FleetProtocol.pcBuild(e.version());
             // the phone this PC flies takes its modes too (2026-11-10, the pilot: "not possible to select standby from the map")
-            String note = !here && build >= 0 && build < FleetProtocol.MIN_PC_BUILD ? "Needs phone app pc." + FleetProtocol.MIN_PC_BUILD : null;
+            String note = !here && build >= 0 && build < FleetProtocol.MIN_PC_BUILD ? "Needs drone app pc." + FleetProtocol.MIN_PC_BUILD : null;
             // fleet FD-2: TRANSIT, YOUR TURN, IN GROUP ... say why its modes wait - not RESERVE: a marked drone on the
             // ground takes any mode (2026-11-24, the pilot: "When in reserve it must still be possible to change the mode")
             String flightState = host.fleetState(e.name());

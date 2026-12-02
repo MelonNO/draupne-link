@@ -847,7 +847,7 @@ public class FcTelemetry {
      */
     public static String arduHint(String reason) {
         String r = reason.toLowerCase(java.util.Locale.ROOT);
-        if (r.contains("gcs failsafe")) return "The phone's heartbeat to the drone stopped (link lost, or STANDBY). Connect again: PILOT UAV.";
+        if (r.contains("gcs failsafe")) return "The device's heartbeat to the drone stopped (link lost, or STANDBY). Connect again: PILOT UAV.";
         if (r.contains("throttle below failsafe")) return "No stick values reach it yet. Check the link and RC OUTPUT.";
         if (r.contains("throttle") && (r.contains("high") || r.contains("neutral"))) return "Throttle fully down before arming.";
         if (r.contains("not neutral") || r.contains("yaw")) return "Centre the stick before arming.";

@@ -878,7 +878,7 @@ final class FleetOps {
             markRefused.remove(phone.toLowerCase(java.util.Locale.ROOT));
             // F-210: the scenario's marks again and again (its phone refused): said once
             if (say || saidMarked.add(phone.toLowerCase(java.util.Locale.ROOT))) {
-                host.log("SAFE TO AUTOLAUNCH: " + phone + " marked (its phone checks it is level, landed, with a fix).");
+                host.log("SAFE TO AUTOLAUNCH: " + phone + " marked (it checks itself: level, landed, with a fix).");
                 if (held) host.log("SAFE TO AUTOLAUNCH: " + phone + " - sent once its FC's data comes."); // F-239
             }
             return null;
@@ -1264,7 +1264,7 @@ final class FleetOps {
             fcHeld.remove(drone); // F-239
             markRefused.remove(id);
             saidMarked.remove(id);
-            host.log("SAFE TO AUTOLAUNCH: " + drone + "'s phone took it.");
+            host.log("SAFE TO AUTOLAUNCH: " + drone + " took it.");
             return;
         }
         // 2026-11-30 F-239: refused because its phone hadn't read its FC again yet - held, and sent again once fresh FC
@@ -1358,7 +1358,7 @@ final class FleetOps {
         again.dataAfter = now;
         again.waiting = true;
         fcHeld.put(drone, again);
-        host.log("SAFE TO AUTOLAUNCH: " + drone + "'s phone hasn't read its FC yet - sending again.");
+        host.log("SAFE TO AUTOLAUNCH: " + drone + " hasn't read its FC yet - sending again.");
         return true;
     }
 
@@ -2287,7 +2287,7 @@ final class FleetOps {
                         && !clearedHere(d, s.markId)) {
                     marked.put(d, new Marked(s.markId, s.lat, s.lon, now));
                     markAnswered.add(d + "#" + s.markId + "+"); // its phone holds it
-                    host.log("SAFE TO AUTOLAUNCH: " + d + " - its phone's mark, taken back.");
+                    host.log("SAFE TO AUTOLAUNCH: " + d + " - its own mark, taken back.");
                 }
                 if (roleOf(d) == FleetStatus.ROLE_NONE && takeRole(d, s.role, up, s)) {
                     roleGiven.put(d, s.role);
@@ -2336,7 +2336,7 @@ final class FleetOps {
         } else {
             return false;
         }
-        host.log(d + ": " + word + " - its role taken back from its phone.");
+        host.log(d + ": " + word + " - its role taken back from it.");
         return true;
     }
 
@@ -2455,7 +2455,7 @@ final class FleetOps {
                 // 2026-11-25 (test day, AG-TIDY): an older phone app (its reports carry no role, I-015) has no BARO_CAL -
                 // before, "calibrated" was said for it all the same
                 FleetStatus s = l.status(drone);
-                host.log(drone + (s != null && !s.roleSaid ? ": barometer not calibrated (older phone app)."
+                host.log(drone + (s != null && !s.roleSaid ? ": barometer not calibrated (older drone app)."
                         : ": barometer calibrated on the ground for its launch."));
             }
             return done;
@@ -4040,7 +4040,7 @@ final class FleetOps {
                 }
             }
             FleetStatus ls = l.status(lead);
-            String why = ls == null ? "the lead hasn't reported (phone app pc.65 or newer)." : l.form(lead, followers, groupGround(terrain, shape, l, followers, ls.homeAmsl));
+            String why = ls == null ? "the lead hasn't reported (drone app pc.65 or newer)." : l.form(lead, followers, groupGround(terrain, shape, l, followers, ls.homeAmsl));
             SwingUtilities.invokeLater(() -> {
                 if (why != null) host.alert("FOLLOW GROUP not started: " + why);
                 done.accept(why);

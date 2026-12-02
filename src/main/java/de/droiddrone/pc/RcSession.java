@@ -276,7 +276,7 @@ public class RcSession {
         lastChannels = channels;
         radioPresent = state != null;
         noteInput(state, clock.getAsLong());
-        if (rcEnabled) events.accept("Sticks paused (phone resting) - RC output off until it wakes and the throttle is low.");
+        if (rcEnabled) events.accept("Sticks paused (drone resting) - RC output off until it wakes and the throttle is low.");
         rcEnabled = false;
         frozenStopped = false;
         lostAt = 0;
@@ -1074,7 +1074,7 @@ public class RcSession {
         boolean noArm = channels != null && armBlocked.getAsBoolean() && !fcArmed
                 && (armSwitch == null || armSwitch.isUnknown(channels) || armSwitch.on(channels));
         if (noArm && rcEnabled) {
-            events.accept("Phone installs an update - RC output stopped. No arming until back (throttle low, arm off).");
+            events.accept("Drone app updating - RC output stopped. No arming until back (throttle low, arm off).");
             rcEnabled = false;
             lostAt = 0;
         }
@@ -1261,7 +1261,7 @@ public class RcSession {
         if (rcEnabled) return null;
         short[] ch = lastChannels;
         if (ch == null) return radioPresent ? "MAPPING INCOMPLETE" : "NO RADIO";
-        if (armBlocked.getAsBoolean()) return "PHONE UPDATING";
+        if (armBlocked.getAsBoolean()) return "DRONE APP UPDATING";
         if (readingFc) return "READING FC";
         if (armSwitch != null && armSwitch.isUnknown(ch)) return "ARM SWITCH NOT SENT";
         boolean ground = groundNow();
@@ -1308,7 +1308,7 @@ public class RcSession {
      * kept: the switch's position goes out, as before Q-4, and this is said (log once, OSD for
      * {@link #PHONE_TOO_OLD_OSD_MS}).
      */
-    public static final String PHONE_TOO_OLD = "Phone app too old to keep the mode - update it.";
+    public static final String PHONE_TOO_OLD = "Drone app too old to keep the mode - update it.";
     /** 2026-12-01 (Q-87): how long the OSD says {@link #PHONE_TOO_OLD} after the take-over (or until the switch moves). */
     static final long PHONE_TOO_OLD_OSD_MS = 10_000;
     /**

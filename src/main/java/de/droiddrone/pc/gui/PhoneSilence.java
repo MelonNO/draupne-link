@@ -19,7 +19,7 @@ import java.util.function.LongSupplier;
  */
 final class PhoneSilence {
     /** Under CONNECTING (the OSD's capitals): the pilot's words. */
-    static final String HINT = "PHONE ONLINE, NO ANSWER: DRAUPNE FLIGHT CLOSED, OR ANOTHER KEY? (MENU > LINK)";
+    static final String HINT = "DEVICE ONLINE, NO ANSWER: DRAUPNE FLIGHT CLOSED, OR ANOTHER KEY? (MENU > LINK)";
     /** Not one packet from the phone for this long: Tailscale's ping is asked (a phone answers within a second, relayed too). */
     static final long PING_FROM_MS = 2000;
     /** A ping that got no answer is asked again this long after it went. */
@@ -123,7 +123,7 @@ final class PhoneSilence {
     String logLine(Object connection) {
         Pong p = pong;
         int ms = p == null || p.of() != connection ? -1 : p.ms();
-        return "Phone online (Tailscale ping " + (ms >= 0 ? ms + " ms" : "1 s or more")
+        return "Device online (Tailscale ping " + (ms >= 0 ? ms + " ms" : "1 s or more")
                 + "), no answer: DRAUPNE Flight closed, or another key? (MENU > LINK)";
     }
 }

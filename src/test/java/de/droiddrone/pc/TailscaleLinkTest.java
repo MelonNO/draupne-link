@@ -128,7 +128,7 @@ class TailscaleLinkTest {
         now[0] = new OwnTailscale.Found(STAND_IN, null); // Tailscale comes up
         Waits.waitFor(() -> !link.waitsForTailscale(), 3000, "the link starting by itself");
         assertTrue(held(STAND_IN, port), "on this PC's Tailscale address at the link port");
-        assertTrue(Connection.describe(link, link.getState()).startsWith("Waiting for the phone"), "and it calls the phone as ever");
+        assertTrue(Connection.describe(link, link.getState()).startsWith("Waiting for the device"), "and it calls the device as ever");
         Waits.waitFor(() -> events.contains("Tailscale is up: the link goes on."), 3000, "said in the log", events);
 
         now[0] = new OwnTailscale.Found(STAND_IN_2, null); // its address changes
