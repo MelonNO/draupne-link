@@ -58,9 +58,17 @@ class RoverPiSitlTest {
         throw new IllegalStateException("instances 44 - 47 all busy");
     }
 
-    /** This class's own runs: instance 40 or 41, waiting for one to come free. */
-    static int ownInstance() throws InterruptedException {
-        return RoverSpeedExperiments.instance();
+    /** This class's own runs: instance 40 or 41, waiting for one to come free; given back after each test. */
+    private int ownInstance() throws InterruptedException {
+        return claimed = RoverSpeedExperiments.instance();
+    }
+
+    private int claimed = -1;
+
+    @org.junit.jupiter.api.AfterEach
+    void giveBack() {
+        if (claimed >= 0) RoverSpeedExperiments.release(claimed);
+        claimed = -1;
     }
 
     private void watch(RoverSitl sitl) throws Exception {
