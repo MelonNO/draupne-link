@@ -83,6 +83,17 @@ final class PowerController {
     }
 
     /**
+     * A new link (MainWindow's connect): NORMAL asked, nothing asleep, nothing sent on it yet. Round 5: the last link's
+     * first send stayed, and a rover's Pi (its power record only when asked) was called too old at once.
+     */
+    void linkStarted() {
+        wanted = ControlLink.POWER_NORMAL;
+        phoneAsleep = false;
+        awaitingWake = false;
+        notSent();
+    }
+
+    /**
      * The phone has had the mode for {@link #UNANSWERED_MS} and said nothing: its app is older than pc.21 ("The phone
      * doesn't answer the power mode: ... Update it."). Counted from the first send - until 2026-11-20 from when the
      * pilot asked: waking a sleeping phone, the ask waits a minute or more for its check, so at the link's first

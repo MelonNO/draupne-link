@@ -3159,9 +3159,7 @@ public class MainWindow extends JFrame {
             if (rover != null) rover.drive().radioSticks(s.getLastChannels()); // Rover: GO on the screen wants them at rest
         });
         if (!watch && WindowsTuning.keepAwake(true)) logLine("PC and screen stay awake while connected.");
-        power.wanted = ControlLink.POWER_NORMAL;
-        power.phoneAsleep = false;
-        power.awaitingWake = false;
+        power.linkStarted(); // round 5 (N): and nothing sent on this link yet (the last link's ask called a rover too old)
         lastState = null;
         lastStateText = null;
         lastSpectators = 0;
