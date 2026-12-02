@@ -215,4 +215,59 @@ class RoverMenuTest {
         assertTrue(sent.stream().anyMatch(s -> s.item == RoverDriveWire.SET_SPEED_LIMIT_AUTO && s.value == 80), "8 km/h: ROVER_SET 18, 80");
         assertTrue(sent.stream().anyMatch(s -> s.item == RoverDriveWire.SET_LINKLOSS_WAIT), "the wait: ROVER_SET 80");
     }
+
+    @Test
+    void cameraLookBackAndMastHeight() throws Exception {
+        d = rover();
+        d.drive().onRoverState(state(false));
+        menu(null);
+        de.droiddrone.pc.rover.cam.RoverCamView.Settings mastBefore = de.droiddrone.pc.rover.cam.RoverCamView.settings();
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                JPopupMenu m = menu.menu();
+                JMenuItem look = find(m, "Look back when reversing");
+                assertEquals("Look back when reversing", look.getText());
+                assertTrue(look.isEnabled());
+                assertFalse(look.isSelected(), "what the rover reports: off");
+                look.doClick();
+                find(menu.menu(), "2.0 m").doClick();
+                assertEquals(2.0, de.droiddrone.pc.rover.cam.RoverCamView.settings().mastM(), 1e-9);
+                assertEquals("2.0", saved.get(de.droiddrone.pc.rover.cam.RoverCamView.MAST_KEY), "this PC's, kept");
+                assertEquals("Mast height: 2.0 m", find(menu.menu(), "Mast height").getText());
+            });
+            for (int i = 0; i < 4; i++) {
+                now += 2100;
+                d.drive().sets().poll(now);
+            }
+            assertTrue(sent.stream().anyMatch(x -> x.item == RoverCamWire.SET_BACK_WHEN_REVERSING && x.value == 1), "the camera's own set " + sent);
+        } finally {
+            de.droiddrone.pc.rover.cam.RoverCamView.settings(mastBefore);
+        }
+    }
+
+    @Test
+    void homeRoutesOnlyWhileArmed() throws Exception {
+        d = rover();
+        d.drive().onRoverState(state(true));
+        RoverAutoGoHereTest.Port port = new RoverAutoGoHereTest.Port();
+        RoverAutoUi[] u = {null};
+        SwingUtilities.invokeAndWait(() -> {
+            u[0] = new RoverAutoUi(null, port);
+            u[0].showBoxes = false;
+        });
+        menu(u[0]);
+        SwingUtilities.invokeAndWait(() -> {
+            JMenuItem home = find(menu.menu(), "Home routes...");
+            assertEquals("Home routes...", home.getText());
+            assertTrue(home.isEnabled(), "armed: offered");
+            home.doClick();
+            assertNotNull(u[0].box(), "its HOME ROUTES box, nothing sent");
+            assertTrue(port.sent.isEmpty());
+            port.armed = false;
+            JMenuItem again = find(menu.menu(), "Home routes...");
+            assertEquals("Home routes... (arm first)", again.getText());
+            assertFalse(again.isEnabled());
+            u[0].box().dispose();
+        });
+    }
 }
