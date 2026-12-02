@@ -945,7 +945,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
         missions.tick(now);
         keepSelfDrivingSpeed(now);
-        if (outputsRunning() && fc.alive() && RoverRules.isSelfDriving(mode) && outputs.busy()) {
+        if (outputsRunning() && selfDrivingAskedOrShown() && outputs.busy()) {
             logLine("a diff or gear request ended: the rover drives itself (" + RoverRules.modeName(mode) + ")");
             outputs.cancel(RoverWire.RESULT_REFUSED_MODE, now);
         }
@@ -1128,7 +1128,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 if (item >= 0 && item < RoverWire.AUX_COUNT) {
                     // the pilot's rule: a diff or the gear never changes while the Pixhawk drives itself (it makes its
                     // own throttle, the interlock cannot hold it); the lights may
-                    if (item != RoverWire.LIGHTS && fc.alive() && RoverRules.isSelfDriving(fc.mode())) {
+                    if (item != RoverWire.LIGHTS && selfDrivingAskedOrShown()) {
                         logLine("output " + item + " refused: the rover drives itself (" + RoverRules.modeName(fc.mode()) + "), STOP first");
                         return RoverWire.RESULT_REFUSED_MODE;
                     }
@@ -1540,7 +1540,20 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     private long unaskedHoldAt;
 
     void askedSelf(int mode) {
+        lastSelfAskAt = FcLink.now();
         askedSelfModes.add(mode);
+    }
+
+    private volatile long lastSelfAskAt;
+    /** A mode change shows in the heartbeat (10 a second) within this: an older HOLD seen after an ask is no answer to it. */
+    static final long ASK_SHOWS_MS = 3000;
+
+    /**
+     * The Pi has asked a self-driving mode and the heartbeat has not shown HOLD or a stick mode since (or shows a
+     * self-driving one now): no diff or gear may move (review 3, 6) - the heartbeat lags the ask by about 100 ms.
+     */
+    boolean selfDrivingAskedOrShown() {
+        return !askedSelfModes.isEmpty() || fc.alive() && RoverRules.isSelfDriving(fc.mode());
     }
 
     /**
@@ -1552,7 +1565,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         int m = fc.mode();
         if (!fc.alive()) return;
         if (!RoverRules.isSelfDriving(m)) {
-            if (m == RoverRules.MODE_HOLD || RoverRules.isStickMode(m)) askedSelfModes.clear();
+            // HOLD or a stick mode shown well after the last ask: the self-driving is over (not the old heartbeat before it)
+            if ((m == RoverRules.MODE_HOLD || RoverRules.isStickMode(m)) && now - lastSelfAskAt > ASK_SHOWS_MS) askedSelfModes.clear();
             return;
         }
         if (!fc.armed() || askedSelfModes.contains(m) || !pilotFresh(now)) return;
