@@ -60,4 +60,17 @@ class RoverMenuShots {
         assertFalse(RoverOsd.paintMenu(picture(10, 10, false).createGraphics(), new Rectangle(0, 0, 10, 10),
                 new PadMenu.View(false, List.of(), -1)), "closed: nothing");
     }
+
+    @Test
+    void theHoldRing() throws Exception {
+        for (int[] size : new int[][]{{1280, 720}, {1920, 1080}}) {
+            BufferedImage img = picture(size[0], size[1], true);
+            Graphics2D g = img.createGraphics();
+            assertTrue(RoverDriveOsd.paintHold(g, new Rectangle(0, 0, size[0], size[1]), new de.droiddrone.pc.rover.DriveInput.Hold("ARM", 0.6f)));
+            assertTrue(RoverDriveOsd.paintHold(g, new Rectangle(0, 0, size[0], size[1] / 2), new de.droiddrone.pc.rover.DriveInput.Hold("DISARM", 0.3f)));
+            g.dispose();
+            File dir = new File(System.getenv().getOrDefault("LOCALAPPDATA", ""), "DraupneRover/round3/shots");
+            if (dir.isDirectory()) javax.imageio.ImageIO.write(img, "png", new File(dir, "g-hold-ring-" + size[0] + ".png"));
+        }
+    }
 }

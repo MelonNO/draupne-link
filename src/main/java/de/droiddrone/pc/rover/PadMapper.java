@@ -74,9 +74,11 @@ public final class PadMapper {
         if (s.axis(PadState.RIGHT_TRIGGER) <= TRIGGER_SEEN_OUT) rightSeenOut = true;
         boolean usable = leftSeenOut && rightSeenOut;
         float lt = curve(trigger(s.axis(PadState.LEFT_TRIGGER)), c.trigger()), rt = curve(trigger(s.axis(PadState.RIGHT_TRIGGER)), c.trigger());
-        // A2: a trigger not yet seen released may be a driver's 0 for "no data" (47 %): the throttle stays centred
-        int throttleUs = usable ? toUs(rt - lt) : de.droiddrone.rover.RoverRules.NEUTRAL_US;
-        boolean released = lt == 0f && rt == 0f;
+        // A2 (round 3: per trigger, silently): a trigger not yet seen released may be a driver's 0 for "no data" (47 %) -
+        // it counts as released (no throttle from it) until it has read fully released once; no step asked of the pilot
+        float ltUsed = leftSeenOut ? lt : 0f, rtUsed = rightSeenOut ? rt : 0f;
+        int throttleUs = toUs(rtUsed - ltUsed);
+        boolean released = ltUsed == 0f && rtUsed == 0f;
         int yaw = rate(s.axis(PadState.RIGHT_X));
         int pitch = rate(-s.axis(PadState.RIGHT_Y)); // GLFW: stick up is -1; the camera's + is up
         boolean in = s.button(PadState.RB), out = s.button(PadState.LB);
