@@ -157,6 +157,12 @@ public final class RoverDrive {
         }
     }
 
+    /** "Continue without link" ends now: its route ended (complete), a new route came, or the pilot's own word. */
+    public synchronized void endContinue() {
+        continueWithoutLink = false;
+        continueMode = -1;
+    }
+
     private void keep(Consumer<Runnable> keep, String name, int value) {
         if (keep == null || stateDir == null) return;
         keep.accept(() -> {

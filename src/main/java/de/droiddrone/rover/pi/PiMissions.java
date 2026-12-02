@@ -92,6 +92,10 @@ final class PiMissions {
     private volatile boolean routeVerified;
     /** The Pixhawk's id of the route it took from this Pi (MISSION_ACK opaque_id), and of the route it holds now (MISSION_CURRENT); 0: not said. */
     private volatile long ackedId, verifiedId, currentId;
+    /** The route on the Pixhawk has run to its end (MISSION_CURRENT state COMPLETE, or "Mission Complete" said). */
+    private volatile boolean routeComplete;
+    /** Told when a route is written (a block offered, the tunnel): "continue without link" ends with its route. */
+    private volatile Runnable onNewRoute = () -> { };
     private long saidAt;
 
     PiMissions(FcLink fc, PiTelemetry telemetry, BooleanSupplier locked, DoubleSupplier cruiseMs) {
@@ -101,7 +105,8 @@ final class PiMissions {
         this.cruiseMs = cruiseMs;
         for (int id : new int[]{msg_mission_request_int.MAVLINK_MSG_ID_MISSION_REQUEST_INT, msg_mission_request.MAVLINK_MSG_ID_MISSION_REQUEST,
                 msg_mission_ack.MAVLINK_MSG_ID_MISSION_ACK, msg_mission_count.MAVLINK_MSG_ID_MISSION_COUNT,
-                msg_mission_item_int.MAVLINK_MSG_ID_MISSION_ITEM_INT, com.MAVLink.common.msg_mission_current.MAVLINK_MSG_ID_MISSION_CURRENT}) {
+                msg_mission_item_int.MAVLINK_MSG_ID_MISSION_ITEM_INT, com.MAVLink.common.msg_mission_current.MAVLINK_MSG_ID_MISSION_CURRENT,
+                com.MAVLink.common.msg_statustext.MAVLINK_MSG_ID_STATUSTEXT}) {
             fc.onMessage(id, this::fromFc);
         }
     }
@@ -134,6 +139,8 @@ final class PiMissions {
             }
             if (c.missionType == MissionUpload.TYPE_MISSION) {
                 routeVerified = false; // the Pixhawk's route is being replaced: none may start until this one is read back
+                routeComplete = false;
+                onNewRoute.run();
                 double max = 0;
                 for (MissionItem m : c.items) if (m.command == DO_CHANGE_SPEED) max = Math.max(max, m.param2);
                 blockSpeed.put(c.blockId, max);
@@ -184,6 +191,22 @@ final class PiMissions {
     /** A route written through the tunnel (count, item, clear): not one this Pi read back - none may start. */
     void routeTouched() {
         routeVerified = false;
+        routeComplete = false;
+        onNewRoute.run();
+    }
+
+    void onNewRoute(Runnable r) {
+        onNewRoute = r == null ? () -> { } : r;
+    }
+
+    /** The route has run to its end ("continue without link" ends with it). */
+    boolean routeComplete() {
+        return routeComplete;
+    }
+
+    /** A route started from its first item (the Pi's START): not at its end any more. */
+    void routeStarted() {
+        routeComplete = false;
     }
 
     /**
@@ -274,7 +297,15 @@ final class PiMissions {
     private void fromFc(MAVLinkPacket p) {
         if (p.compid != 1) return;
         if (p.msgid == com.MAVLink.common.msg_mission_current.MAVLINK_MSG_ID_MISSION_CURRENT) {
-            currentId = new com.MAVLink.common.msg_mission_current(p).mission_id;
+            com.MAVLink.common.msg_mission_current c = new com.MAVLink.common.msg_mission_current(p);
+            currentId = c.mission_id;
+            if (c.mission_state == 5) routeComplete = true; // MISSION_STATE_COMPLETE
+            else if (c.mission_state == 3) routeComplete = false; // ACTIVE
+            return;
+        }
+        if (p.msgid == com.MAVLink.common.msg_statustext.MAVLINK_MSG_ID_STATUSTEXT) {
+            String t = new com.MAVLink.common.msg_statustext(p).getText();
+            if (t != null && t.contains("Mission Complete")) routeComplete = true;
             return;
         }
         MissionUpload u = uploads.current();

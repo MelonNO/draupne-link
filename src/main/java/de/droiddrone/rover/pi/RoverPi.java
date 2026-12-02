@@ -407,6 +407,12 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         }
     }
 
+    private static final java.util.concurrent.ExecutorService LOG = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "roverPiLog");
+        t.setDaemon(true);
+        return t;
+    });
+
     // ------------------------------------------------------------------ the parts (PiPart) and what the core gives them
 
     private final List<PiPart> parts = new CopyOnWriteArrayList<>();
@@ -854,7 +860,22 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         } else if (!fc.armed()) {
             leftDisarmAt = 0;
         }
+        // whatever was ticked: a rover with no pilot, standing still this long even while "continuing", is disarmed in the end
+        boolean stillNoPilot = fc.armed() && linkLoss.active() && !pilotFresh(now) && stopped();
+        if (!stillNoPilot) {
+            stillNoPilotSince = 0;
+        } else if (stillNoPilotSince == 0) {
+            stillNoPilotSince = now;
+        } else if (now - stillNoPilotSince >= Math.max(options.leftDisarmMs, STILL_NO_PILOT_MS) && now - leftDisarmAt >= 2000) {
+            log("standing " + (now - stillNoPilotSince) / 1000 + " s with no pilot (" + RoverRules.modeName(fc.mode()) + "): DISARM");
+            leftDisarmAt = now;
+            fc.armDisarm(false);
+        }
     }
+
+    /** A rover with no pilot standing still this long is disarmed whatever its mode or a route's tick (review 3, 7). */
+    static final long STILL_NO_PILOT_MS = 300_000;
+    private long stillNoPilotSince;
 
     private void tickLoop() {
         long stateAt = 0, telemetryAt = 0, phoneStateAt = 0, partsAt = 0;
@@ -918,6 +939,10 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     private void stateRound(long now) {
         int mode = fc.mode();
         drive.watch(fc.alive() ? mode : -1, fc.armed(), fc.disarmedKnown());
+        if (missions.routeComplete() && drive.continueWithoutLink()) {
+            logLine("the route ended: continue without link ends with it");
+            drive.endContinue();
+        }
         missions.tick(now);
         keepSelfDrivingSpeed(now);
         if (outputsRunning() && fc.alive() && RoverRules.isSelfDriving(mode) && outputs.busy()) {
@@ -1501,6 +1526,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
 
     /** The route from its first item: the Pixhawk's current mission item set to 1 (item 0 is home) before AUTO. */
     private void missionFromStart() {
+        missions.routeStarted();
         fc.send(new com.MAVLink.common.msg_mission_set_current(1, fc.target(), (short) FcLink.TARGET_COMPONENT, FcLink.GCS_SYSID,
                 FcLink.GCS_COMPID, true).pack());
     }
