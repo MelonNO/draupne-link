@@ -14,7 +14,11 @@ import java.util.Locale;
  */
 public record RoadPath(Status status, String message, List<double[]> points, double lengthM, double timeS, List<Stretch> stretches) {
 
-    public enum Status { FOUND, NO_ROADS, START_FAR, END_FAR, NO_PATH }
+    /**
+     * FOUND; NO_ROADS: none known for the area (not fetched); TOO_FAR: the area is more than one fetch may cover;
+     * START_FAR / END_FAR: no way near the clicked point; NO_PATH: the ways known do not join the two.
+     */
+    public enum Status { FOUND, NO_ROADS, TOO_FAR, START_FAR, END_FAR, NO_PATH }
 
     /**
      * One marked stretch: what it is, from which point to which (indices into {@link #points}), from which metre along
@@ -33,6 +37,11 @@ public record RoadPath(Status status, String message, List<double[]> points, dou
 
     static RoadPath failed(Status status, String message) {
         return new RoadPath(status, message, List.of(), 0, 0, List.of());
+    }
+
+    /** The same with another message (a found path's message is a note: "Roads missing for part of the area."). */
+    RoadPath withMessage(String m) {
+        return new RoadPath(status, m, points, lengthM, timeS, stretches);
     }
 
     public boolean found() {
