@@ -142,14 +142,14 @@ class RoverCamControlTest {
         RoverCamPad pad = new RoverCamPad();
         PadState rest = PadState.rest();
         assertEquals(new RoverCamPad.Presses(false, false), pad.next(rest));
-        PadState up = rest.press(PadState.DPAD_UP, true);
+        PadState up = rest.press(PadState.DPAD_RIGHT, true);
         assertEquals(new RoverCamPad.Presses(true, false), pad.next(up));
         assertEquals(new RoverCamPad.Presses(false, false), pad.next(up), "held: once");
         pad.next(rest);
         pad.apply(rest.press(PadState.DPAD_DOWN, true), c);
         assertEquals(1, port.aims.size());
         assertTrue(port.aims.get(0).lookBack);
-        pad.apply(rest.press(PadState.DPAD_UP, true), c);
+        pad.apply(rest.press(PadState.DPAD_RIGHT, true), c);
         assertEquals(RoverCamWire.SET_PHOTO, port.sets.get(port.sets.size() - 1).item);
         pad.apply(rest, null); // no rover: nothing
     }
