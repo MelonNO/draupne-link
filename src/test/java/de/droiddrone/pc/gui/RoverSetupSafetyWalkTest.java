@@ -220,4 +220,47 @@ class RoverSetupSafetyWalkTest {
         waitForOnSwing(() -> state.found != null, 10_000, "found");
         assertFalse(state.isRover());
     }
+
+    // ------------------------------------------------------------------ 3. leaving OUTPUTS cancels what was about to move
+
+    /** The OUTPUTS page shown on a set-up rover (found and read as the guide does), without walking the pages before. */
+    private RoverSetupBenchPages.OutputsPage outputsShown() throws Exception {
+        onUsb = setUpRover();
+        open();
+        ArduUsb.Found f = ArduUsb.find();
+        assertNotNull(f);
+        state.use(f);
+        state.params = f.session().readAllParams(10_000);
+        RoverSetupBenchPages.OutputsPage outs = page(RoverSetupBenchPages.OutputsPage.class);
+        SwingUtilities.invokeAndWait(() -> {
+            outs.view();
+            outs.onShow();
+        });
+        return outs;
+    }
+
+    @Test
+    void leavingOutputsCancelsAMoveAboutToStart() throws Exception {
+        RoverSetupBenchPages.OutputsPage.NEUTRAL_LEAD_MS = 400;
+        RoverSetupBenchPages.OutputsPage outs = outputsShown();
+        Thread.sleep(300);
+        // STEER RIGHT asked and answered, then BACK at once (the page left before the move ran)
+        SwingUtilities.invokeAndWait(() -> {
+            button(outs.view(), "STEER RIGHT").doClick();
+            outs.onHide();
+        });
+        Thread.sleep(1500);
+        assertTrue(onUsb.motorTests.isEmpty(), "nothing moved after the page was left: " + onUsb.motorTests.size());
+        int frames = onUsb.overrides.size();
+        Thread.sleep(500);
+        assertEquals(frames, onUsb.overrides.size(), "no stick frames after the page was left");
+        // shown again: a move works as before
+        SwingUtilities.invokeAndWait(outs::onShow);
+        click(button(outs.view(), "STEER RIGHT"));
+        waitForOnSwing(() -> onUsb.motorTests.size() == 1 && !outs.busy, 5000, "steered once the page is back");
+        SwingUtilities.invokeAndWait(outs::onHide);
+        frames = onUsb.overrides.size();
+        Thread.sleep(500);
+        assertTrue(onUsb.overrides.size() <= frames + 1, "neutral sticks stopped with the page");
+    }
 }
