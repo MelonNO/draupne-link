@@ -202,7 +202,7 @@ final class LabBtrScenario {
         long now = System.currentTimeMillis();
         LabBtrLink.State lab = LabBtrLink.read();
         if (lab == null || !lab.alive(now)) {
-            Dialogs.message(main, "Start the SITL lab first (TOOLS > SITL lab), and wait for it to say ready.", "BTR scenario",
+            Dialogs.message(main, "Start the SITL lab first (DEVELOPER > SITL lab), and wait for it to say ready.", "BTR scenario",
                     javax.swing.JOptionPane.INFORMATION_MESSAGE);
             return;
         }

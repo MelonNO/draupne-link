@@ -219,7 +219,7 @@ class RoverAutoGoHereTest {
             assertNull(s.box(), "GO closes the box");
             assertEquals("GO HERE: ASKED", s.words());
             s.auto().pilotActed("STOP"); // round 3: STOP is the pad's View and the mode bar's (their HOLD goes by the rover's port)
-            assertEquals("STOPPED", s.words());
+            assertEquals("CANCELLED", s.words());
         });
     }
 

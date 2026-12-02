@@ -127,7 +127,7 @@ class RoverAutoHomeTest {
         rover.mode = RoverRules.MODE_HOLD;
         for (int i = 0; i < 30; i++) tick(200);
         assertEquals(1, rover.sent.size(), "only the RTL; HOLD went by the STOP");
-        assertEquals("STOPPED", auto.status());
+        assertEquals("CANCELLED", auto.status());
         assertFalse(auto.busy());
     }
 

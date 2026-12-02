@@ -205,8 +205,11 @@ final class DroneSetupRun {
         List<Component> setup = ui.all("SETUP");
         if (setup.isEmpty() || ui.whyNotPressable(setup.get(0), null) != null) ui.click("MENU"); // a narrow window folds its header into MENU
         ui.click("SETUP");
-        ui.until("SETUP's menu to slide out", 8000, () -> ui.has("Set up a new drone"));
-        ui.click("Set up a new drone");
+        ui.until("SETUP's menu to slide out", 8000, () -> ui.has("Set up a new vehicle"));
+        ui.click("Set up a new vehicle");
+        ui.until("the vehicle choice", 10_000, () -> ui.window("Set up a new vehicle") != null); // round 4: one entry, a choice
+        ui.click("DRONE");
+        ui.click("BETAFLIGHT");
         ui.until("the new drone's guide", 15_000, () -> ui.window(GUIDE) != null);
         boolean read = within(READ_MS, () -> resting() && confirmOffered() && tap.quietFor(4000));
         List<String> w = words("STEP 1 (Betaflight), read");

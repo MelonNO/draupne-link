@@ -126,7 +126,7 @@ class RoverRouteTest {
         auto.stop("screen");
         rover.uploadEnds(null);
         assertTrue(rover.sent.isEmpty(), "on the rover, never started");
-        assertEquals("STOPPED", auto.status());
+        assertEquals("CANCELLED", auto.status());
         assertNull(auto.paused(), "not started: nothing to go on with");
     }
 

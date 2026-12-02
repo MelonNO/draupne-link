@@ -59,7 +59,7 @@ class DemoScenario {
 
     @Test
     void demoModeWithItsRealButtonsFromStartToEnd() throws Exception {
-        AppRig.scenario("demo").run(rig -> {
+        AppRig.scenario("demo").setting("advanced", "true").setting("developerMenu", "true").run(rig -> {
             Ui ui = rig.ui;
             Scene s = new Scene();
             s.main = rig.main();
@@ -173,7 +173,7 @@ class DemoScenario {
     private static void start(AppRig rig, Scene s, String stepNo) {
         Ui ui = rig.ui;
         long t0 = System.currentTimeMillis();
-        ui.click(LabSceneKit.openRow(rig, "SETUP", "DEMO MODE"));
+        ui.click(LabSceneKit.openRow(rig, "DEVELOPER", "DEMO MODE"));
         boolean badge = within(5000, () -> edt(() -> DemoBenchAccess.running(s.main)) && badgeShowing(ui, s.main));
         ui.shot(stepNo + " Demo mode pressed");
         rig.check(badge, "DEMO's badge shows in the main window");
@@ -665,7 +665,7 @@ class DemoScenario {
         List<String> all = new ArrayList<>(ten);
         all.addAll(s.six);
         Component card = edt(() -> DemoBenchAccess.wedgeCard(s.main));
-        ui.click(LabSceneKit.openRow(rig, "SETUP", "END DEMO"));
+        ui.click(LabSceneKit.openRow(rig, "DEVELOPER", "END DEMO"));
         boolean gone = within(30_000, () -> leftOver(s, all, card).isEmpty());
         ui.shot("8 End demo");
         rig.check(gone, "End demo leaves no demo drone, name, row, mark or card: " + leftOver(s, all, card));
@@ -699,7 +699,7 @@ class DemoScenario {
         List<String> again = new ArrayList<>(s.start == null ? List.of() : s.start.all());
         again.addAll(s.six);
         Component card2 = edt(() -> DemoBenchAccess.wedgeCard(s.main));
-        ui.click(LabSceneKit.openRow(rig, "SETUP", "END DEMO"));
+        ui.click(LabSceneKit.openRow(rig, "DEVELOPER", "END DEMO"));
         boolean gone2 = within(30_000, () -> leftOver(s, again, card2).isEmpty());
         rig.check(gone2, "the second End demo leaves nothing either: " + leftOver(s, again, card2));
         ui.shot("8b the second End demo");

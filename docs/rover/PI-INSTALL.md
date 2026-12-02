@@ -92,7 +92,7 @@ says `DRAUPNE Link dev` (no update check, no shortcuts). What the two copies sti
 - The link port (UDP 6286 on the Tailscale address): whichever copy starts first has it, the other cannot take phones
   or the rover. Run one at a time, or give the test copy another `port=` in its settings file and the rover the same.
 - The radio: both read the same joystick. Two copies connected to vehicles move both with the same sticks.
-- TCP 8765 (phone guide's app download) and the Mission Planner bridge's UDP 14550/14551, while those are on.
+- TCP 8765 (the device guide's app download), while it is on.
 - Windows may ask once whether java.exe may use the network: allow it (a "cancel" adds a block rule for java.exe).
 
 ## Logs

@@ -24,7 +24,7 @@ Radio --USB--> Windows PC  == 5G / mobile / Tailscale ==>  Android phone on the 
 - Drones, rovers and PCs get names (MobileAlpha, RoverAlpha, PCAlpha …). Pick by name in the **DEVICE** list, press **PILOT UAV** (a rover: **CONTROL ROVER**). No addresses.
 - Sticks at 250 Hz, no queues. RC only goes out with throttle low and ARM off.
 - Red frame when sticks don't reach the drone: LINK LOST, LINK STALL, NO FLIGHT CONTROLLER.
-- **RC CHECK** (TOOLS): what Betaflight sees, and why it won't arm.
+- **RC CHECK** (DEVELOPER): what Betaflight sees, and why it won't arm.
 - **UPDATE DRONE APP** over the link (disarmed).
 
 **Video and sound**
@@ -76,7 +76,7 @@ Radio --USB--> Windows PC  == 5G / mobile / Tailscale ==>  Android phone on the 
 - **Observation:** up to six idle drones in a grid, with sound and view cones on the map. CONNECT on a tile to fly it.
 - **STANAG 4609:** one stream per drone, a port each (MPEG-TS + MISB ST 0601 over UDP) for ATAK, QGIS, VLC. Video with OSD while piloted or observed; an overwatch alert's picture, then its clip; else the drone's mode. Overwatch sectors in the metadata. Made on the PC: nothing extra from the drones (MENU > LINK, Advanced).
 
-**TOOLS > Advanced** shows rarely needed settings, and **RESET SETUP** (settings only, like a fresh install).
+**TOOLS > Advanced** shows rarely needed settings, and **RESET SETUP** (settings only, like a fresh install). With Advanced on, **TOOLS > Developer menu** shows **DEVELOPER**: Fleet demo, Demo mode, Virtual fleet, SITL lab, BTR scenario, RC CHECK, hardware decoding.
 
 **Tour:** a guided walk through every part, ending with an overwatch alert you fly to. **SETUP > Overwatch demo** (Advanced) jumps to that part.
 
@@ -199,7 +199,7 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
 
 ## Testing without a drone
 
-The **virtual fleet** plays several drones on this PC: real protocol, Betaflight-like flight, link failures, walkers and cars for motion detection. Start it with TOOLS > Virtual fleet (Advanced on), `Virtual fleet.bat` in the install folder, or `.\gradlew.bat run --args=fleet`. Virtual drones are always marked VIRTUAL.
+The **virtual fleet** plays several drones on this PC: real protocol, Betaflight-like flight, link failures, walkers and cars for motion detection. Start it with DEVELOPER > Virtual fleet (TOOLS > Advanced and Developer menu on), `Virtual fleet.bat` in the install folder, or `.\gradlew.bat run --args=fleet`. Virtual drones are always marked VIRTUAL.
 
 The **test bench** tests the whole app on one PC - the real window with its buttons pressed, bad links, the drone app in an emulator: `.\bench.ps1 quick`, see [docs/TESTING.md](docs/TESTING.md).
 

@@ -254,7 +254,7 @@ class RoverAutoGoToTest {
         auto.stop("screen"); // while the tunnel still opens
         rover.tunnelAnswers(null);
         assertTrue(rover.placesSent.isEmpty(), "asked right before it goes: not wanted, not sent");
-        assertEquals("STOPPED", auto.status());
+        assertEquals("CANCELLED", auto.status());
     }
 
     @Test
@@ -263,7 +263,7 @@ class RoverAutoGoToTest {
         auto.pilotActed("STOP"); // the pad's View, the rover's own STOP button, the mode bar
         rover.tunnelAnswers(null);
         assertTrue(rover.placesSent.isEmpty());
-        assertEquals("STOPPED", auto.status());
+        assertEquals("CANCELLED", auto.status());
         assertNull(auto.start(auto.planGoTo(LAT, LON)));
         auto.pilotActed("GO"); // the pilot drives by hand
         rover.tunnelAnswers(null);
@@ -297,17 +297,17 @@ class RoverAutoGoToTest {
         assertNull(auto.start(auto.planGoTo(LAT, LON)));
         auto.stop("test");
         assertEquals(1, rover.stops);
-        assertEquals("STOPPED", auto.status());
+        assertEquals("CANCELLED", auto.status());
         assertNull(auto.target());
         rover.mode = RoverRules.MODE_HOLD;
         for (int i = 0; i < 30; i++) tick(200);
         assertTrue(rover.sent.isEmpty(), "nothing sent again after STOP");
-        assertEquals("STOPPED", auto.status());
+        assertEquals("CANCELLED", auto.status());
         auto.stop("again"); // STOP with nothing under way: still goes
         assertEquals(2, rover.stops);
         rover.linkUp = false;
         auto.stop("no link");
-        assertEquals("STOP NOT SENT", auto.status());
+        assertEquals("CANCEL NOT SENT", auto.status());
     }
 
     @Test

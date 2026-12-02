@@ -52,6 +52,12 @@ public final class RoverAuto {
         }
     }
 
+    /**
+     * Round 4 (the pilot: no STOP / GO for the driver): a self-driving action cancelled - by a tap of View, Space, the map's
+     * STOP - is HOLD, and the Pi then hands the rover back to the driver's stick mode by itself. The word for it.
+     */
+    public static final String CANCELLED = "CANCELLED";
+
     /** Taken: the rover's mode must say so this long after the command, else NOT TAKEN (never sent again). */
     public static final long TAKE_MS = 4000;
     /** Arrived: this close to the target and this slow - then HOLD. */
@@ -363,7 +369,7 @@ public final class RoverAuto {
         boolean sent = port.stop();
         synchronized (this) {
             keepPaused(was); // CONTINUE offered - pressed, never by itself
-            say(sent ? "STOPPED" : "STOP NOT SENT");
+            say(sent ? CANCELLED : "CANCEL NOT SENT");
         }
         port.log("STOP (" + who + ")" + (was == null ? "" : ": " + was.plan.kind().word + " ended") + (sent ? "." : " - not sent: no link."));
     }
@@ -395,7 +401,7 @@ public final class RoverAuto {
             stoppedAt = clock.getAsLong();
             if (j == null) return;
             keepPaused(j);
-            say("STOP".equals(what) ? "STOPPED" : "ENDED: " + what);
+            say("STOP".equals(what) ? CANCELLED : "ENDED: " + what);
         }
         port.log(what + " by the pilot: self-driving ended.");
     }

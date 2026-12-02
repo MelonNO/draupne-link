@@ -535,6 +535,13 @@ public class MainWindow extends JFrame {
      */
     static final String ADVANCED_KEY = "advanced";
     private boolean advanced;
+    /**
+     * Round 4 (the pilot: "hidden in a new tab called developer ... only shown when developer tab is enabled, and this
+     * can only be enabled once advanced is enabled"): TOOLS > Developer menu, off by default, only while Advanced is on.
+     */
+    static final String DEVELOPER_KEY = "developerMenu";
+    private boolean developer;
+    private final JButton developerButton = Theme.secondaryButton("Developer");
     /** SETTINGS > Record video: every connection records its video (Videos\DRAUPNE Link). */
     private boolean recordVideo;
     /** The connection's timeline (10 rows a second) for finding the cause of failsafes; null when not connected. */
@@ -625,6 +632,35 @@ public class MainWindow extends JFrame {
     private JPanel checkEveryRow;
     /** DEEP SLEEP / OVERWATCH, and STANDBY before them while the chosen phone sleeps (1.0.56). */
     private JPanel sleepButtonsRow;
+
+    /** Round 4 (N): a rover selected in the list or connected - it has no DEEP SLEEP, CHECK EVERY, microphone or device GPS. */
+    private boolean roverChosen() {
+        Connection c = connection;
+        if (c != null && c.getLink().isGroundVehicle()) return true;
+        return isRoverName(config.getString(Names.PHONE_NAME_KEY));
+    }
+
+    /**
+     * Round 4 (N, the pilot): what a rover does not have, out of sight while one is chosen - DEEP SLEEP (out of the
+     * buttons' row, OVERWATCH keeps it), CHECK EVERY, the microphone's MUTE, the Pi's temperature row in the card. A drone:
+     * all as before. Each only on a change.
+     */
+    private void roverLook(boolean rover) {
+        JPanel row = sleepButtonsRow;
+        if (row != null && (deepSleepButton.getParent() == row) == rover) {
+            if (rover) row.remove(deepSleepButton);
+            else row.add(deepSleepButton, standbyButton.getParent() == row ? 1 : 0);
+            fitSleepButtons();
+            row.revalidate();
+            row.repaint();
+        }
+        if (checkEveryRow != null && checkEveryRow.isVisible() == rover) checkEveryRow.setVisible(!rover);
+        if (muteButton.isVisible() == rover) muteButton.setVisible(!rover);
+        if (linkRowNames[0] != null && linkRowNames[0].isVisible() == rover) {
+            linkRowNames[0].setVisible(!rover);
+            phoneBatteryValue.setVisible(!rover);
+        }
+    }
 
     /** STANDBY in the sleep buttons' row: only for a phone in DEEP SLEEP or OVERWATCH (the pilot's three buttons otherwise). */
     private void showStandbyButton(boolean on) {
@@ -1646,6 +1682,8 @@ public class MainWindow extends JFrame {
         recordVideo = !"false".equalsIgnoreCase(config.getString(RECORD_KEY));
         hardwareDecode = !"false".equalsIgnoreCase(config.getString(HW_DECODE_KEY)); // on unless turned off (1.0.50)
         advanced = "true".equalsIgnoreCase(config.getString(ADVANCED_KEY));
+        developer = developerOn(advanced, config.getString(DEVELOPER_KEY)); // round 4
+        refreshDeveloperButton();
         videoView.setOsdEnabled(!"false".equalsIgnoreCase(config.getString(OSD_KEY)));
         videoView.setUpsideDown(upsideDownFor(config.getString(Names.PHONE_NAME_KEY))); // the chosen phone's (1.0.41)
         setAudioMuted(mutedFor(config.getString(Names.PHONE_NAME_KEY)), false); // the chosen phone's (1.0.45)
@@ -1688,7 +1726,7 @@ public class MainWindow extends JFrame {
         bindKey(KeyEvent.VK_F11, this::toggleFullScreen);
         // M: the live sound on / off (1.0.45) - a plain letter, so not while a text field takes the typing
         bindKey(KeyEvent.VK_M, () -> {
-            if (!(KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() instanceof JTextComponent)) toggleMute();
+            if (!(KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() instanceof JTextComponent) && !roverChosen()) toggleMute(); // a rover: no microphone
         });
         // P: MARK, S: STILL - plain letters as M
         bindKey(KeyEvent.VK_P, () -> {
@@ -1737,29 +1775,15 @@ public class MainWindow extends JFrame {
         menu.setBackground(Theme.PANEL_2);
         menu.setBorder(BorderFactory.createLineBorder(Theme.ACCENT, 1));
         addMenuItem(menu, "First-time setup", SetupWizard.menuLine(SetupWizard.finishedOnce(config)), () -> SetupWizard.open(this));
-        addMenuItem(menu, "Set up a new drone", "Another drone and its device", () -> DroneSetup.openNewDrone(this));
-        // fleet PRD area H: an ArduPilot flight controller on USB (a Betaflight board goes through Drone setup as before)
-        addMenuItem(menu, "ArduPilot drone setup", "ArduPilot board on USB", () -> ArduSetupPages.open(this));
-        addMenuItem(menu, "Controller calibration", "Drone or rover: radio, pad, warnings", this::calibrateAsk); // round 3 (M)
-        addMenuItem(menu, "Set up a new rover", "Router, Pi, Pixhawk on USB, camera, controls", () -> RoverSetupPages.open(this)); // rover
-        de.droiddrone.pc.rover.RoverDriving rd = roverDriving; // round 3: the rover's window things from the menu, not buttons
-        if (rd != null && rd.port().isGroundVehicle()) {
-            addMenuItem(menu, "Rover keys: " + (rd.keys().on() ? "ON" : "OFF"), "Drive with the keyboard (W/S, A/D, M the menu)",
-                    () -> rd.keys().on(!rd.keys().on(), rd.drive().now()));
-        }
-        addMenuItem(menu, "ArduPilot flight logs", "After landing: the drone's own log", () -> ArduLogsDialog.open(this)); // fleet AP-10
+        // round 4 (I, the pilot): one entry - ROVER or DRONE, a drone then ARDUPILOT or BETAFLIGHT, each into its own guide;
+        // controller calibration is CALIBRATE under the video, the rover's keys are in TOOLS > Rover settings
+        addMenuItem(menu, "Set up a new vehicle", "Rover or drone (ArduPilot or Betaflight), step by step", () -> VehicleSetupChooser.open(this,
+                () -> RoverSetupPages.open(this), () -> ArduSetupPages.open(this), () -> DroneSetup.openNewDrone(this)));
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));
-            // fleet PRD TO-5: the tour's ArduPilot and fleet steps on their own
-            addMenuItem(menu, "Fleet demo", "ArduPilot drones, routes, groups, reserves: virtual", () -> Tour.fleetDemo(this));
-            addMenuItem(menu, "Mission Planner bridge", mpBridge.menuLine(), mpBridge::toggle); // fleet AP-11
         }
         menu.addSeparator();
         addMenuItem(menu, "Tour", "Buttons and map, one by one", () -> Tour.start(this));
-        // DEMO mode (2026-11-10, the pilot; it takes the Overwatch demo's place): everything virtual up, nothing in the way
-        // 2026-11-26 (Q-99 flyable demo): the wedge to fly is part of it - SETUP > Wedge demo went, one entry for both
-        if (demo == null) addMenuItem(menu, "Demo mode", "Every virtual drone and scene up, and a wedge to fly", this::startDemo);
-        else addMenuItem(menu, "End demo", "Every demo drone and what it left gone", this::endDemo);
         return menu;
     }
 
@@ -1830,18 +1854,7 @@ public class MainWindow extends JFrame {
                         logLine("Recording stopped.");
                     }
                 }));
-        // Rover (round 3): the camera card's photos and videos - the camera row went; only while a rover is connected
-        if (roverDriving != null) menu.add(new MenuRows.WindowRow(RoverCamFilesDialog.MENU_TITLE, RoverCamFilesDialog.MENU_LINE,
-                () -> RoverCamFilesDialog.open(this, () -> this.roverDriving)));
         if (!advanced) return menu; // the rest: TOOLS > Advanced (POP OUT VIDEO and FULL SCREEN are on the video card)
-        menu.add(new MenuRows.SwitchRow("Hardware video decoding", "GPU, from the next connection",
-                hardwareDecode, on -> {
-                    hardwareDecode = on;
-                    save(Map.of(HW_DECODE_KEY, Boolean.toString(on)));
-                    logLine(on ? "Hardware decoding from the next connection (software if the GPU can't)."
-                            : "Software decoding from the next connection.");
-                }));
-        menu.addSeparator();
         menu.add(new MenuRows.SwitchRow("OSD", "The HUD over the video (F2)", videoView.isOsdEnabled(), on -> {
             videoView.setOsdEnabled(on);
             save(Map.of(OSD_KEY, Boolean.toString(on)));
@@ -1897,38 +1910,96 @@ public class MainWindow extends JFrame {
 
     private JPopupMenu toolsMenu() {
         JPopupMenu menu = styledMenu();
-        menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or its device's",
+        menu.add(new MenuRows.WindowRow("Rover settings", "Self-driving speed, drive back, keys, camera, overwatch, lock", // round 4 (I)
+                () -> RoverSettingsWindow.open(this, () -> roverDriving, roverAuto, config::getString, this::save)));
+        if (!roverChosen()) menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or its device's", // round 4 (N): a rover's own GPS only
                 new String[]{"DRONE", "DEVICE"}, preferPhone ? 1 : 0, i -> {
                     preferPhone = i == 1;
                     save(Map.of(GPS_SOURCE_KEY, preferPhone ? "phone" : "drone"));
                     if (mapWindow != null) mapWindow.setPreferPhone(preferPhone);
                 }));
         menu.addSeparator();
-        menu.add(new MenuRows.WindowRow("RC check", RcCheckDialog.MENU_LINE, () -> RcCheckDialog.open(this)));
         menu.add(new MenuRows.SwitchRow("Latency test", "Measures the real video delay",
                 latencyMeter != null, this::setLatencyTest));
-        if (advanced) menu.add(new MenuRows.WindowRow("Virtual fleet", "Virtual drones, no hardware needed", this::openVirtualFleet));
-        // the SITL lab (2026-11-24, the pilot): only in a build run from the source tree, which has the lab's script
-        if (SitlLabSwitch.available()) menu.add(new MenuRows.SwitchRow("SITL lab", "6 SITL drones, each with an emulated drone app",
-                sitlLab.running(), on -> sitlLab.set(on)));
-        // the lab's BTR scenario (2026-11-25, the pilot: it replaces the tour's BTR crash while the lab runs)
-        if (SitlLabSwitch.available()) menu.add(new MenuRows.WindowRow("BTR scenario", "The lab's BTR: overwatch, reserves, crash",
-                () -> LabBtrScenario.open(this)));
         if (advanced) menu.add(new MenuRows.WindowRow("Reset setup", "Settings back to a fresh install", () -> ResetSetup.ask(this)));
         menu.addSeparator();
         menu.add(new MenuRows.SwitchRow("Advanced", "Shows the settings few pilots need",
                 advanced, on -> {
                     advanced = on;
+                    if (!on && developer) setDeveloper(false); // round 4: the developer menu needs Advanced
                     save(Map.of(ADVANCED_KEY, Boolean.toString(on)));
                     logLine(on ? "Advanced settings shown."
                             : "Advanced settings hidden; their values stay.");
                 }));
+        if (advanced) menu.add(new MenuRows.SwitchRow("Developer menu", "Demos, labs and tests in DEVELOPER", developer, this::setDeveloper));
         menu.addSeparator();
         JLabel about = Theme.label("PC " + AppInfo.version() + "   /   DRONE APP " + ApkShare.VERSION,
                 Theme.headingFont(11f), Theme.MUTED);
         about.setBorder(BorderFactory.createEmptyBorder(6, 14, 8, 14));
         menu.add(about);
         return menu;
+    }
+
+    /**
+     * Round 4: DEVELOPER - the demos, the labs and the tests (the pilot's list: Fleet demo, Demo, SITL lab, BTR scenario,
+     * Virtual fleet, RC check, hardware video decoding), out of SETUP, VIDEO and TOOLS.
+     */
+    private JPopupMenu developerMenu() {
+        JPopupMenu menu = styledMenu();
+        // fleet PRD TO-5: the tour's ArduPilot and fleet steps on their own
+        addMenuItem(menu, "Fleet demo", "ArduPilot drones, routes, groups, reserves: virtual", () -> Tour.fleetDemo(this));
+        // DEMO mode (2026-11-10, the pilot; it takes the Overwatch demo's place): everything virtual up, nothing in the way
+        // 2026-11-26 (Q-99 flyable demo): the wedge to fly is part of it - SETUP > Wedge demo went, one entry for both
+        if (demo == null) addMenuItem(menu, "Demo mode", "Every virtual drone and scene up, and a wedge to fly", this::startDemo);
+        else addMenuItem(menu, "End demo", "Every demo drone and what it left gone", this::endDemo);
+        menu.addSeparator();
+        menu.add(new MenuRows.WindowRow("Virtual fleet", "Virtual drones, no hardware needed", this::openVirtualFleet));
+        // the SITL lab (2026-11-24, the pilot): only in a build run from the source tree, which has the lab's script
+        if (SitlLabSwitch.available()) menu.add(new MenuRows.SwitchRow("SITL lab", "6 SITL drones, each with an emulated drone app",
+                sitlLab.running(), on -> sitlLab.set(on)));
+        // the lab's BTR scenario (2026-11-25, the pilot: it replaces the tour's BTR crash while the lab runs)
+        if (SitlLabSwitch.available()) menu.add(new MenuRows.WindowRow("BTR scenario", "The lab's BTR: overwatch, reserves, crash",
+                () -> LabBtrScenario.open(this)));
+        menu.addSeparator();
+        menu.add(new MenuRows.WindowRow("RC check", RcCheckDialog.MENU_LINE, () -> RcCheckDialog.open(this)));
+        menu.add(new MenuRows.SwitchRow("Hardware video decoding", "GPU, from the next connection",
+                hardwareDecode, on -> {
+                    hardwareDecode = on;
+                    save(Map.of(HW_DECODE_KEY, Boolean.toString(on)));
+                    logLine(on ? "Hardware decoding from the next connection (software if the GPU can't)."
+                            : "Software decoding from the next connection.");
+                }));
+        return menu;
+    }
+
+    /** Round 4: TOOLS > Developer menu on or off (on only while Advanced is): kept, and DEVELOPER shown or hidden. */
+    private void setDeveloper(boolean on) {
+        developer = on && advanced;
+        save(Map.of(DEVELOPER_KEY, Boolean.toString(developer)));
+        logLine(developer ? "Developer menu shown." : "Developer menu hidden.");
+        refreshDeveloperButton();
+    }
+
+    /** The setting as read: on only when it says true and Advanced is on (round 4). */
+    static boolean developerOn(boolean advanced, String setting) {
+        return advanced && "true".equalsIgnoreCase(setting);
+    }
+
+    /** DEVELOPER is shown while its setting is on - and while a demo or the SITL lab runs, so either can be ended. */
+    static boolean developerShown(boolean developer, boolean demoRunning, boolean labRunning) {
+        return developer || demoRunning || labRunning;
+    }
+
+    private void refreshDeveloperButton() {
+        boolean shown = developerShown(developer, demo != null, sitlLab.running());
+        if (developerButton.isVisible() == shown) return;
+        developerButton.setVisible(shown);
+        headerMenu.revalidate();
+        headerMenu.repaint();
+    }
+
+    JComponent tourDeveloperButton() {
+        return developerButton;
     }
 
     /**
@@ -2026,7 +2097,7 @@ public class MainWindow extends JFrame {
         demoBadge.setOpaque(true);
         demoBadge.setBackground(Theme.WARN);
         demoBadge.setBorder(BorderFactory.createEmptyBorder(3, 10, 3, 10));
-        demoBadge.setToolTipText("DEMO mode: virtual drones. SETUP > End demo");
+        demoBadge.setToolTipText("DEMO mode: virtual drones. DEVELOPER > End demo");
         demoBadge.setVisible(false);
         titles.add(demoBadge);
         header.add(titles, BorderLayout.WEST);
@@ -2045,11 +2116,14 @@ public class MainWindow extends JFrame {
         dropdown(linkButton, this::linkMenu);
         toolsButton.setToolTipText("GPS source, tests, versions");
         dropdown(toolsButton, this::toolsMenu);
+        developerButton.setToolTipText("Demos, labs and tests (TOOLS > Developer menu)"); // round 4
+        dropdown(developerButton, this::developerMenu);
+        developerButton.setVisible(developerShown(developer, demo != null, false));
         updateButton.setVisible(false);
         updateButton.addActionListener(e -> startUpdate());
         popOutButton.addActionListener(e -> togglePopOut());
         // the first added sits nearest MENU: TOOLS, then the rest, SETUP at the far left
-        for (JButton b : new JButton[]{toolsButton, linkButton, videoButton, setupButton}) headerMenu.addItem(b);
+        for (JButton b : new JButton[]{developerButton, toolsButton, linkButton, videoButton, setupButton}) headerMenu.addItem(b);
         headerMenu.finishNow();
         right.add(headerMenu);
         // UPDATE next to MENU, outside the slide-out: an update must stay in sight with the menu folded
@@ -3058,7 +3132,6 @@ public class MainWindow extends JFrame {
         de.droiddrone.pc.rover.RoverDriving rover = watch ? null : roverDriving(connection.getLink());
         roverDriving = rover;
         if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);
-        connection.getLink().setRoverCamSink(de.droiddrone.pc.rover.cam.RoverCamFiles.sink(() -> this.roverDriving)); // Rover: the camera card's files (L)
         if (rover != null) rover.settings(new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)); // Rover: CONTROLS, the pad's feel, tilt
         ControlLink roverLink = connection.getLink();
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)
@@ -3407,7 +3480,7 @@ public class MainWindow extends JFrame {
         if (c != null && tr != null) {
             FcTelemetry t = c.getLink().getTelemetry();
             FcTelemetry.Status st = t.getStatus();
-            tr.sample(t.getGps(), t.getPhonePosition(), st != null && st.armed(), preferPhone); // the file goes on its own thread
+            tr.sample(t.getGps(), t.getPhonePosition(), st != null && st.armed(), preferPhone && !roverChosen()); // the file goes on its own thread
             FlightTrack.Point last = tr.last();
             if (last != null) {
                 if (track != tr) track = tr; // the new connection's first position: its track is the one shown now
@@ -5161,7 +5234,7 @@ public class MainWindow extends JFrame {
             setLabel(fcStateLabel, readyToArmText(unread), unread ? Theme.WARN : Theme.OK);
         } else {
             setLabel(fcStateLabel, "FC: ARMING BLOCKED BY " + fc.blockers().stream().map(FcTelemetry.Blocker::osdName)
-                    .reduce((a, b) -> a + ", " + b).orElse("") + "  (TOOLS > RC CHECK)", Theme.WARN); // F-043: all in capitals
+                    .reduce((a, b) -> a + ", " + b).orElse("") + "  (DEVELOPER > RC CHECK)", Theme.WARN); // F-043: all in capitals
         }
     }
 
@@ -5698,6 +5771,7 @@ public class MainWindow extends JFrame {
         int wantedInterval = power.intervalFor(mode);
         if (mode != ControlLink.POWER_STANDBY) showIntervalFor(mode == ControlLink.POWER_OVERWATCH);
         power.sentIntervalMin = SleepCheck.forPhone(wantedInterval, build);
+        if (roverChosen()) power.sentIntervalMin = SleepCheck.ALWAYS; // round 4 (N): a rover's overwatch always watches, no CHECK EVERY
         if (mode != ControlLink.POWER_STANDBY && power.sentIntervalMin != wantedInterval) {
             logLine("CHECK EVERY Constant needs drone app 2.3.0-pc." + SleepCheck.ALWAYS_MIN_PC_BUILD
                     + " (it has " + (build < 0 ? "an older one" : "pc." + build) + "): " + power.sentIntervalMin + " min instead.");
@@ -6488,6 +6562,7 @@ public class MainWindow extends JFrame {
 
     /** What the live audio does, said once a connection in the log, and always in the button's tooltip. */
     private void refreshAudio() {
+        if (roverChosen()) return; // round 4 (N): a rover has no microphone - no "sound muted", no "M unmutes"
         autoMuteAtArming();
         Connection c = connection;
         ControlLink.AudioState s = c == null ? ControlLink.AudioState.NONE : c.getLink().audioState();
@@ -7132,21 +7207,6 @@ public class MainWindow extends JFrame {
         tourGroup = g;
     }
 
-    /** Fleet AP-11: Mission Planner / QGroundControl over the link, while on (off by itself when its link ends). */
-    private final MpBridgeSwitch mpBridge = new MpBridgeSwitch(new MpBridgeSwitch.Host() {
-        public de.droiddrone.pc.ControlLink flownLink() {
-            return MainWindow.this.flownLink();
-        }
-
-        public void message(String text) {
-            Dialogs.message(MainWindow.this, text);
-        }
-
-        public void log(String line) {
-            logLine(line);
-        }
-    });
-
     // ------------------------------------------------------------------ the map's hover views (2026-11-24)
 
     /** The one unpinned hover view, and the pinned ones (kept until their X). */
@@ -7560,11 +7620,6 @@ public class MainWindow extends JFrame {
     String flownArduName() {
         de.droiddrone.pc.ControlLink l = flownLink();
         return l == null || l.getFcInfo() == null || l.getFcInfo().getFcVariant() != FcInfo.FC_VARIANT_ARDUPILOT ? null : flownName;
-    }
-
-    /** Fleet: the name of the phone this PC flies (a real one), or null. */
-    String flownPhoneName() {
-        return fcPhone;
     }
 
     /** Fleet AP-12: GO LOOK - the ArduPilot drone this PC flies goes to the alert's ground point and looks at it. */
@@ -8211,6 +8266,7 @@ public class MainWindow extends JFrame {
     /** @param slow the texts' round too (1.0.64: SLOW_REFRESH_MS); the link's state and what follows it every time */
     private void refreshLink(boolean slow) {
         if (slow) {
+            refreshDeveloperButton(); // round 4: shown while a demo or the lab runs
             refreshPhone();
             refreshConnectText(); // the wake countdown
             markModeButtons();
@@ -8230,13 +8286,11 @@ public class MainWindow extends JFrame {
             roverPanel.follow(null);
             roverCalibration.follow(null, false); // round 3 (M): the rover's calibration ends with its link
             if (sleepButtonsRow != null && !sleepButtonsRow.isVisible()) sleepButtonsRow.setVisible(true); // a rover's link over
-            if (checkEveryRow != null && !checkEveryRow.isVisible()) checkEveryRow.setVisible(true);
-            mpBridge.follow(null); // fleet AP-11: no link, no bridge
+            roverLook(isRoverName(config.getString(Names.PHONE_NAME_KEY))); // round 4 (N): CHECK EVERY, DEEP SLEEP, MUTE for the chosen kind
             return;
         }
         ControlLink link = connection.getLink();
         ControlLink.State state = link.getState();
-        mpBridge.follow(flownLink()); // fleet AP-11: the bridge goes with the link it was started on
         // fleet AP-6: the mode buttons of this PC's own ArduPilot drone (not a spectator's or a watcher's)
         FcTelemetry modeT = link.getTelemetry();
         arduModes.update(modeT.getStatus(), modeT.getArduMode(), modeT.getLastCommandAck(), MonoClock.ms(),
@@ -8265,7 +8319,7 @@ public class MainWindow extends JFrame {
         // reports the parked part (round 2: builder N's, the phone's own packets)
         boolean roverLink = roverParkedHidden(link.isGroundVehicle(), link.getRoverState());
         if (sleepButtonsRow != null && sleepButtonsRow.isVisible() == roverLink) sleepButtonsRow.setVisible(!roverLink);
-        if (checkEveryRow != null && checkEveryRow.isVisible() == roverLink) checkEveryRow.setVisible(!roverLink);
+        roverLook(link.isGroundVehicle() || isRoverName(config.getString(Names.PHONE_NAME_KEY))); // round 4 (N): no CHECK EVERY etc. for a rover
         if (!link.isSpectator() && link.getSpectatorCount() > 0) sharePilotView(link);
         if (link.isSpectator()) {
             followWatchedPhone(link);

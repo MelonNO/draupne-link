@@ -215,7 +215,7 @@ class RoverAutoLoopbackTest {
         }
         assertTrue(wire.places.isEmpty(), "never sent");
         assertEquals(RoverRules.MODE_HOLD, rover.mode);
-        assertEquals("STOPPED", auto.status());
+        assertEquals("CANCELLED", auto.status());
     }
 
     @Test

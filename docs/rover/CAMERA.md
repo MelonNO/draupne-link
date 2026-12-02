@@ -255,73 +255,16 @@ measured 2.76 % after 1 s of zooming in is 1.8x, not 1.25x. The Pi now takes the
 The PC's view on the map uses 61.5 at 1x (`rover.cam.hfovDeg`) narrowed by the zoom, the camera `rover.cam.mastM` (1.0 m)
 over the ground.
 
-## The camera's files over the network
+## The camera's files: removed (round 4, the pilot's word)
 
-**DOC (ZR10 manual v1.7, 3.5.7 "Interface Documentation for SIYI Gimbal Camera's Web Server", p.69-75):** the camera
-runs a web server on port 82. All calls are GET:
-
-| Call | Parameters | Answer (`data`) |
-|---|---|---|
-| `/cgi-bin/media.cgi/api/v1/getdirectories` | `media_type` (0 pictures, 1 videos) | `{"media_type":0,"directories":[{"name":"aa","path":"photo/aa"}]}` |
-| `/cgi-bin/media.cgi/api/v1/getmediacount` | `media_type`, `path` (empty: all) | `{"media_type","count","path"}` |
-| `/cgi-bin/media.cgi/api/v1/getmedialist` | `media_type`, `path` (empty: all), `start`, `count` | `{"media_type","path","list":[{"name":"aa.jpg","url":"http://xxx/yyy/aa.jpg"}]}` |
-
-Every answer is `{"code":200,"data":{...},"success":true}`, an error `{"code":400,"message":"...","success":false}`. A
-file is fetched from its `url`; the manual shows its form only as a placeholder. The manual prints the base with a double
-slash (`:82//cgi-bin/...`). No log-in is described. ArduPilot's own tool
-(`Tools/cameras_gimbals/siyi-download/siyi-download.py`, linked from the wiki's SIYI page) calls
-`http://<ip>:82/cgi-bin/media.cgi/api/v1/getdirectories?media_type=N` and
-`.../getmedialist?media_type=N&path=<dir>&start=0&count=9999`, fetches each `url`, and puts the camera's address into the
-returned URLs ("correct incorrect ip address in returned url"). Known trouble (ArduPilot forum, 2025-03-20): a ZR10 with
-gimbal firmware 0.4.0 answered getmedialist with 400 "invalid parameter" for `path=101SIYI_IMG`; a community SDK says
-`media_type` must come first in the query. The SIYI SDK (UDP 37260) has no file list or card space; 0x48 formats the card
-(never used here). No FTP, SMB or recorded-file RTSP is described.
-
-**Probed on the real ZR10 (2 Dec, round 3, read only from the rover's Pi; PROVEN):**
-
-| Call | The real camera's answer |
-|---|---|
-| `getdirectories?media_type=0` | HTTP 200, `[{"name":"101SIYI_IMG","path":"101SIYI_IMG"}]` |
-| `getdirectories?media_type=1` | HTTP 200, `[{"name":"100SIYI_VID","path":"100SIYI_VID"}]` |
-| `getmediacount?media_type=0&path=` (empty), and without `path` | delivered, but `{"code":401,"success":false,"message":"Invalid parameter"}` |
-| `getmedialist?media_type=0&path=&start=0&count=3` | delivered, but `{"code":400,"success":false,"message":"Invalid parameter"}` |
-| `getmediacount?media_type=0&path=101SIYI_IMG` | 200, `"count":-1` (no file on the card) |
-| `getmedialist?media_type=0&path=101SIYI_IMG&start=0&count=3` | 200, `"list":[]`; the same for videos with `100SIYI_VID` |
-
-So this firmware NEEDS a folder's path: the manual's "empty path = all files" does not hold. An error comes inside a
-delivered answer (judge by `success` and the body's `code`, which differs: 401 / 400). A folder without files says count
--1 and an empty list.
-
-**What is built:** FILES (round 3: in the VIDEO menu, "Rover camera files") opens the list (PHOTOS / VIDEOS, 20 a page,
-MORE) and DOWNLOAD saves into this PC's downloads folder, `rover-camera`. The Pi asks `getdirectories` first, then each
-folder's count by its path (a count below 0 is none), and pages across the folders in the camera's order with
-`getmedialist` per folder - never an empty path, `media_type` first. A card with no file is said as "No files on the
-camera's card"; NO CARD only when the camera itself says so in its texts. It fetches one file at a time from its `url`
-(the camera's address put into it, as ArduPilot's tool does) into memory, at most 64 MB; the PC asks over ROVER_CAM
-(0x4B, `RoverCamWire`) and pulls the file in 1000-byte pieces. The tests' made-up camera (`FakeZr10`) answers exactly as
-the table above. **NOT PROVEN:** the list's `url` form and the download itself (no file on the card when probed), whether
-the server takes HTTP Range, the speed; a card with more than one folder of a kind (built and tested made-up, not seen).
-Videos over 64 MB are refused (take the card out, or SIYI's own app); a file goes over the same 4G link as the picture.
-
-### Probe plan for the coordinator (read only, from the Pi, the camera powered)
-
-Each is a plain HTTP GET to the camera at `<camera>`, the host of the Pi's `--camera` RTSP URL (run them on the Pi). None changes anything on
-the camera.
-
-1. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getdirectories?media_type=0"`, then `media_type=1`.
-   Expect `"code":200` and the directories; note the `path` values. If 404: the same with `:82//cgi-bin/...`.
-2. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getmediacount?media_type=1&path="` (empty path: all
-   videos). Then with `path=<a path from 1>`.
-3. `curl -s -m 5 "http://<camera>:82/cgi-bin/media.cgi/api/v1/getmedialist?media_type=0&path=&start=0&count=5"`.
-   If 400 "invalid parameter": the same with `path=<a path from 1>`. Note the `url` form (host, port, path).
-4. With one photo's `url` from 3: `curl -s -I -m 5 "<url>"` (Content-Length, Content-Type, Accept-Ranges), then
-   `curl -s -m 10 -r 0-999 -o /dev/null -w "%{http_code} %{size_download}\n" "<url>"`: 206 1000 = Range works, 200 with
-   the whole size = it does not.
-5. The time for a whole photo: `curl -s -m 60 -o /tmp/p.jpg -w "%{time_total} %{size_download}\n" "<url>"`, then
-   `rm /tmp/p.jpg`.
-
-Send the answers (with the camera's firmware if known) to builder L: the Pi's `SiyiMedia` is written to the manual's
-samples and needs them checked.
+"Rover camera files" (the list and download of the ZR10 card's photos and videos through the Pi) is removed on the
+pilot's word: what is kept from a drive is the PC's own recording (armed recording) and overwatch clips. The code (the
+Pi's CamFiles / SiyiMedia, the PC's list, download and VIDEO menu entry, the ROVER_CAM file packets) and its tests went
+with it. What was learnt, kept as a note: SIYI's ZR10 manual v1.7 (3.5.7, p.69-75) describes a web server on port 82
+(`/cgi-bin/media.cgi/api/v1/getdirectories`, `getmediacount`, `getmedialist`); the real ZR10 (probed read only on
+2 Dec) answers getdirectories (`101SIYI_IMG`, `100SIYI_VID`), refuses an empty `path` inside a delivered answer
+(`{"code":401 / 400,"success":false,"message":"Invalid parameter"}`) and wants a folder's path; a folder without files
+says count -1 and an empty list. The download itself was never probed (no file on the card).
 
 ## Still to check on the real camera (round 2)
 
@@ -331,7 +274,7 @@ samples and needs them checked.
 | A dead gimbal is shown as dead | camera's power off (or the pack flat as on 2 Dec): within 5 s the PC's map loses the view and the camera row says CAMERA NOT ANSWERING; power on: back within 2 s |
 | The zoom scale | zoom fully in for 15 s, then the Pi's ROVER_STATE zoom: 10.0x at the optical end means CAMERA_SETTINGS stopped at 31 %; 30.0x means digital zoom went on to 100 % |
 | CAMERA_SETTINGS' mode follows recording | REC on the PC (unlocked, disarmed is fine): within 2 s the row shows REC 00:01...; the camera's own light / OSD records; REC again: NOT RECORDING |
-| A photo lands on the card | PHOTO, then probe 3 (getmedialist) shows one more picture |
+| A photo lands on the card | PHOTO, then the card (taken out, or SIYI's own app) has one more picture |
 | LOOK BACK | after MNT1_YAW_MIN -135 / MAX 135 (the pilot's word): LOOK BACK turns the camera right-rear and the map's view and NOSE arrow follow; LOOK FORWARD returns |
 | Look back while reversing | wheels off the ground, the pilot's word: reverse for 1 s - the camera turns back; forward 1 s - it returns; a stick move during reverse - it stays |
 | Recording while armed | arm (wheels off the ground): REC within 2 s; disarm: NOT RECORDING |

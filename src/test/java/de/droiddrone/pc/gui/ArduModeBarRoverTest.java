@@ -59,7 +59,7 @@ class ArduModeBarRoverTest {
 
     @Test
     void aRoversModeChipsAreItsOwn() {
-        assertEquals(DroneIcons.AP_LOITER, DroneIcons.apCodeOf(RoverRules.MODE_HOLD, true));
+        assertEquals(DroneIcons.AP_HOLD, DroneIcons.apCodeOf(RoverRules.MODE_HOLD, true)); // round 4: the rover pack's own HOLD form
         assertEquals(DroneIcons.AP_GUIDED, DroneIcons.apCodeOf(ArduModes.GUIDED, false), "a copter's 4 as before");
         assertEquals(DroneIcons.AP_RTL, DroneIcons.apCodeOf(RoverRules.MODE_RTL, true));
         assertEquals(DroneIcons.AP_RTL, DroneIcons.apCodeOf(RoverRules.MODE_SMART_RTL, true));

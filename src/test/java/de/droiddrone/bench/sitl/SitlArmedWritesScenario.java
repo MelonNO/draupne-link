@@ -233,8 +233,11 @@ class SitlArmedWritesScenario {
         List<Component> setup = ui.all("SETUP");
         if (setup.isEmpty() || ui.whyNotPressable(setup.get(0), null) != null) ui.click("MENU"); // a narrow window folds its header into MENU
         ui.click("SETUP");
-        ui.until("SETUP's menu to slide out", 8000, () -> ui.has("Set up a new drone"));
-        ui.click("Set up a new drone");
+        ui.until("SETUP's menu to slide out", 8000, () -> ui.has("Set up a new vehicle"));
+        ui.click("Set up a new vehicle");
+        ui.until("the vehicle choice", 10_000, () -> ui.window("Set up a new vehicle") != null); // round 4: one entry, a choice
+        ui.click("DRONE");
+        ui.click("BETAFLIGHT");
         ui.until("Drone setup's first step", 15_000, () -> ui.window("New drone") != null);
         ui.until("the first step to read Betaflight and offer CONFIRM", 150_000, () -> confirmOffered(ui));
         long readAt = System.currentTimeMillis();

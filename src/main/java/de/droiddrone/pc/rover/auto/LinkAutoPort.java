@@ -117,10 +117,13 @@ public final class LinkAutoPort implements AutoPort {
         t.start();
     }
 
+    /**
+     * HOLD: the cancel of a self-driving action (round 4: the driver has no STOP any more; the Pi hands the rover back to
+     * the driver's stick mode once his frames are fresh and centred). Sent through the self-driving path (twice); while a
+     * self-driving mode still shows, RoverAuto's guard sends it again twice a second for 4 s.
+     */
     @Override
     public boolean stop() {
-        RoverDriving d = driving.get();
-        if (d != null) return d.drive().stop("Self-driving"); // the rover's own STOP: again until the rover says HOLD
         return send(FcCommand.mode(RoverRules.MODE_HOLD));
     }
 

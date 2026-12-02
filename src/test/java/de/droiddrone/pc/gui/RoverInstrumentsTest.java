@@ -165,10 +165,11 @@ class RoverInstrumentsTest {
         g = dead.createGraphics();
         RoverInstruments.paintYaw(g, 0, 0, 272, new RoverInstruments.Values(Double.NaN, 0, 0, 0));
         g.dispose();
-        Rectangle gimbalLine = new Rectangle(16 + 135, 16 + 97, 20, 6); // right of the rover, short of the "3": yaw +90
+        int dy = (int) RoverInstruments.RING_DY; // round 4: the dial sits lower in its box (its value above or below)
+        Rectangle gimbalLine = new Rectangle(16 + 135, 16 + 97 + dy, 20, 6); // right of the rover, short of the "3": yaw +90
         assertTrue(count(alive, gimbalLine, RoverInstruments.GREEN) > 8, "the dashed line to 3 o'clock");
         assertEquals(0, count(dead, gimbalLine, RoverInstruments.GREEN), "none while the gimbal is dead");
-        Rectangle north = new Rectangle(16 + 92, 0, 16, 22); // above the ring at 12: heading 0
+        Rectangle north = new Rectangle(16 + 92, dy, 16, 22); // above the ring at 12: heading 0
         assertTrue(count(dead, north, RoverInstruments.GREEN) > 10, "north still there");
         BufferedImage grey = new BufferedImage(232, 272, BufferedImage.TYPE_INT_ARGB);
         g = grey.createGraphics();
@@ -181,7 +182,7 @@ class RoverInstrumentsTest {
         g = red.createGraphics();
         RoverInstruments.paintPitch(g, 0, 0, 272, 35, TILT);
         g.dispose();
-        Rectangle rover = new Rectangle(16 + 60, 16 + 60, 80, 40);
+        Rectangle rover = new Rectangle(16 + 60, 16 + 60 + dy, 80, 40);
         assertTrue(count(red, rover, RoverInstruments.RED) > 30, "35 degrees: the rover red");
         assertEquals(0, count(red, rover, RoverInstruments.GREEN));
     }

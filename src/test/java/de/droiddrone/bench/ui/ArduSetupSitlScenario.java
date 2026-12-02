@@ -742,7 +742,10 @@ class ArduSetupSitlScenario {
     /** SETUP &gt; ARDUPILOT DRONE SETUP pressed; its window. */
     private static Window openSetup(AppRig rig) {
         Ui ui = rig.ui;
-        ui.click(LabSceneKit.openRow(rig, "SETUP", "ARDUPILOT DRONE SETUP"));
+        ui.click(LabSceneKit.openRow(rig, "SETUP", "SET UP A NEW VEHICLE"));
+        ui.until("the vehicle choice", 10_000, () -> ui.window("Set up a new vehicle") != null); // round 4: one entry, a choice
+        ui.click("DRONE");
+        ui.click("ARDUPILOT");
         ui.until("the ArduPilot drone setup", 10_000, () -> LabSceneKit.dialog(ui, WIZARD) != null);
         return LabSceneKit.dialog(ui, WIZARD);
     }
