@@ -144,6 +144,14 @@ class FakeAutoPort implements AutoPort {
         return linkUp;
     }
 
+    /** A ROVER_SET refused by the rover, by item: its words (null: none). */
+    final java.util.Map<Integer, String> refusedSets = new java.util.HashMap<>();
+
+    @Override
+    public String setRefused(int item) {
+        return refusedSets.get(item);
+    }
+
     @Override
     public Ack lastAck() {
         return ack;

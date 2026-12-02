@@ -143,6 +143,15 @@ public final class LinkAutoPort implements AutoPort {
     }
 
     @Override
+    public String setRefused(int item) {
+        RoverDriving d = driving.get();
+        if (d == null) return null;
+        de.droiddrone.pc.rover.RoverSets.Outcome o = d.drive().sets().outcome();
+        if (o == null || o.item() != item || o.ok() || o.result() == de.droiddrone.rover.RoverWire.RESULT_WORKING) return null;
+        return de.droiddrone.pc.rover.RoverSets.text(o.result());
+    }
+
+    @Override
     public Ack lastAck() {
         ControlLink l = link.get();
         FcTelemetry.CommandAck a = l == null ? null : l.getTelemetry().getLastCommandAck();
