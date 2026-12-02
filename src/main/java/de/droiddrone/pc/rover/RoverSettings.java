@@ -118,6 +118,11 @@ public final class RoverSettings {
                 STEER_EXPO_KEY, String.format(java.util.Locale.ROOT, "%.2f", curves.steer())));
     }
 
+    /** Another of this PC's rover settings kept in the same file (the camera's mast height). */
+    public void saveOther(Map<String, String> values) {
+        if (values != null && !values.isEmpty()) save.accept(values);
+    }
+
     public int tiltDeg() {
         return tiltDeg;
     }

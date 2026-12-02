@@ -306,6 +306,11 @@ public final class RoverDriving {
         return lastRadio;
     }
 
+    /** Round 3: the pad's state at its last poll (null: none read) - the rover calibration's pad picture. */
+    public PadState padState() {
+        return pad == null ? null : pad.lastState();
+    }
+
     public Joystick.Info radioDevice() {
         return lastSelected;
     }
