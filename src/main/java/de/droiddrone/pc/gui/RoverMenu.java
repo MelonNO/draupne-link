@@ -349,7 +349,11 @@ final class RoverMenu {
             i.setEnabled(on);
             m.add(i);
         }
-        if (on) clear.setEnabled(p.clearPossible());
+        if (on) {
+            clear.setEnabled(p.clearPossible());
+            sweep.setEnabled(p.sweepPossible());
+            if (!p.sweepPossible()) sweep.setText("Overwatch SWEEP (save two views first)");
+        }
         return m;
     }
 

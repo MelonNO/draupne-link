@@ -270,4 +270,46 @@ class RoverMenuTest {
             u[0].box().dispose();
         });
     }
+
+    static RoverWire.State parked(boolean armed, int views) {
+        RoverWire.State s = state(armed);
+        s.extras.put(de.droiddrone.rover.RoverParkWire.EXTRA_PARK, new de.droiddrone.rover.RoverParkWire.Park(
+                de.droiddrone.rover.RoverParkWire.Park.NORMAL, 1, de.droiddrone.rover.RoverParkWire.OVERWATCH_OFF, 0, views, 0, 30,
+                de.droiddrone.rover.RoverParkWire.OVERWATCH_HOLD).encode());
+        return s;
+    }
+
+    @Test
+    void parkedOnlyWhileDisarmedThroughItsOwnersCalls() throws Exception {
+        d = rover();
+        d.drive().onRoverState(parked(false, 1));
+        menu(null);
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.menu();
+            assertEquals(List.of("Overwatch HOLD", "Overwatch SWEEP (save two views first)", "Save view (1 saved)", "Clear views"),
+                    texts((JMenu) m.getComponent(3)));
+            assertTrue(find(m, "Overwatch HOLD").isSelected(), "the rover's choice ticked");
+            assertFalse(find(m, "Overwatch SWEEP").isEnabled(), "one view: no sweep");
+            find(m, "Overwatch HOLD").doClick();
+            find(m, "Save view").doClick();
+            find(m, "Clear views").doClick();
+        });
+        for (int i = 0; i < 6; i++) {
+            now += 2100;
+            d.drive().sets().poll(now);
+        }
+        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_OVERWATCH), "HOLD " + sent);
+        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_SAVE_VIEW), "Save view " + sent);
+        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_CLEAR_VIEWS), "Clear views " + sent);
+        sent.clear();
+        d.drive().onRoverState(parked(true, 2));
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.menu();
+            for (String r : new String[]{"Overwatch HOLD", "Overwatch SWEEP", "Save view", "Clear views"}) {
+                JMenuItem i = find(m, r);
+                assertEquals(r + " (only while disarmed)", i.getText());
+                assertFalse(i.isEnabled(), r);
+            }
+        });
+    }
 }
