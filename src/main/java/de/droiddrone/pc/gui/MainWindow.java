@@ -861,6 +861,7 @@ public class MainWindow extends JFrame {
 
     /** Rover: its buttons and OSD line under the video (shown for a ground vehicle only), and the pad's driving (per connection). */
     private final RoverPanel roverPanel = new RoverPanel();
+    private final RoverCamBar roverCamBar = new RoverCamBar(() -> this.roverDriving, this::save); // Rover: the camera's row (L)
     private volatile de.droiddrone.pc.rover.RoverDriving roverDriving;
     static final String AUDIO_MUTED_KEY = "audio.muted";
     private boolean audioMuted;
@@ -2380,6 +2381,7 @@ public class MainWindow extends JFrame {
         videoBar.add(Box.createVerticalGlue());
         video.add(videoBar, BorderLayout.EAST);
         video.add(roverPanel, BorderLayout.SOUTH); // Rover: shown only while a ground vehicle is connected
+        roverPanel.add(roverCamBar); // Rover: the camera's row under the rover's two (L)
         videoView.setToolTipText("Double-click: video only    F11: full screen    F2: OSD    M: sound    P: mark    S: still");
         videoView.addMouseListener(new MouseAdapter() {
             @Override

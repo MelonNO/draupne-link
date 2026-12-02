@@ -48,7 +48,7 @@ public final class RoverCamView {
         }
     }
 
-    /** The settings in use on this PC (the window sets them from the settings file; the video's mark reads them). */
+    /** The settings in use on this PC: set from the settings file (CameraView.configure) and the camera row's MAST; the map's view and the video's mark read them. */
     private static volatile Settings current = Settings.DEFAULT;
 
     public static Settings settings() {

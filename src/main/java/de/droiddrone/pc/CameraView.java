@@ -49,8 +49,7 @@ public final class CameraView {
         hfovDeg = number(config.getString(HFOV_KEY), DEFAULT_HFOV, 5, 170);
         tiltDeg = number(config.getString(TILT_KEY), DEFAULT_TILT, -90, 90);
         invertPitch = "true".equalsIgnoreCase(config.getString("osdInvertPitch"));
-        roverSettings = RoverCamView.Settings.of(config::getString); // rover: the mast's height, the camera's angle
-        RoverCamView.settings(roverSettings);
+        RoverCamView.settings(RoverCamView.Settings.of(config::getString)); // rover: the mast's height, the camera's angle
     }
 
     public static double number(String s, double fallback, double min, double max) {
@@ -176,7 +175,7 @@ public final class CameraView {
 
     /** Where the terrain isn't known: the ground at launch, else below the drone by its height over launch, else 50 m. */
     private double groundFallback(FcTelemetry t, FlightTrack track, CameraFootprint.Pose p) {
-        if (rover()) return p.altM() - roverSettings.mastM(); // rover: the ground under it, the mast below the camera
+        if (rover()) return p.altM() - RoverCamView.settings().mastM(); // rover: the ground under it, the mast below the camera
         double ground = groundAtLaunch(track);
         FcTelemetry.Altitude baro = t.getAltitude();
         return !Double.isNaN(ground) ? ground : baro != null ? p.altM() - baro.meters() : p.altM() - 50;
@@ -277,7 +276,6 @@ public final class CameraView {
     private volatile BooleanSupplier roverGround;
     private volatile Supplier<RoverWire.State> roverState = () -> null;
     private final RoverCamView.Fresh roverFresh = new RoverCamView.Fresh();
-    private volatile RoverCamView.Settings roverSettings = RoverCamView.Settings.DEFAULT;
 
     /** Rover: where the vehicle's kind and its ROVER_STATE come from (the window, per connection); null, null: a drone. */
     public void setRover(BooleanSupplier ground, Supplier<RoverWire.State> state) {
@@ -303,12 +301,12 @@ public final class CameraView {
         if (aim == null || Double.isNaN(heading)) return null;
         double ground = terrain == null ? Double.NaN : terrain.heightM(last.lat(), last.lon());
         if (Double.isNaN(ground)) ground = Double.isNaN(last.altM()) ? 0 : last.altM(); // flat: the GPS's height
-        CameraFootprint.Pose p = RoverCamView.pose(last.lat(), last.lon(), ground, heading, aim, roverSettings, aspect);
+        CameraFootprint.Pose p = RoverCamView.pose(last.lat(), last.lon(), ground, heading, aim, RoverCamView.settings(), aspect);
         return p == null ? null : new RoverLook(p, heading, aim);
     }
 
     private double roverRange(CameraFootprint.Pose p) {
-        return RoverCamView.rangeM(RoverCamView.zoomOf(p.hfovDeg(), roverSettings.hfov1xDeg()));
+        return RoverCamView.rangeM(RoverCamView.zoomOf(p.hfovDeg(), RoverCamView.settings().hfov1xDeg()));
     }
 
     /**
