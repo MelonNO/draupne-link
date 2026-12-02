@@ -73,7 +73,7 @@ class DetectionControllerTest {
         d.sayNoPicture(none, 6000);
         assertTrue(log.isEmpty(), log.toString());
         d.sayNoPicture(none, 6500);
-        assertEquals(List.of("Motion detection: no picture from this camera. Update the phone app."), log);
+        assertEquals(List.of("Motion detection: no picture from this camera. Update the drone app."), log);
         d.sayNoPicture(none, 20_000);
         assertEquals(1, log.size(), "once");
         d.sayNoPicture(seen, 21_000);

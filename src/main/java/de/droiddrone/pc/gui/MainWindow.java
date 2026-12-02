@@ -205,7 +205,7 @@ public class MainWindow extends JFrame {
             double h = Double.isNaN(rel) ? heightM : Math.max(heightM, rel);
             de.droiddrone.pc.setup.ardu.TunnelWire wire = new de.droiddrone.pc.setup.ardu.TunnelWire(l);
             try (de.droiddrone.pc.setup.ardu.MavSession s = new de.droiddrone.pc.setup.ardu.MavSession(wire, false)) {
-                if (!s.openTunnel(3000)) return "no heartbeat through the phone";
+                if (!s.openTunnel(3000)) return "no heartbeat through the drone app";
                 // DO_REPOSITION (192): -1 speed as set, 1 = change to GUIDED; frame 6 = height over home
                 int r = s.commandInt(192, -1, 1, (int) Math.round(at[0] * 1e7), (int) Math.round(at[1] * 1e7), (float) h, 6, 3000);
                 if (r == 0) guidedSuperseded(l); // G4: it holds here now, not at its guided point
@@ -777,7 +777,7 @@ public class MainWindow extends JFrame {
         // A1 (review 2026-12-02): STP as every STOP - it ends the pad's GO still to come and is sent until HOLD is read
         if (groundBar && isRoverHold(c, true)) return rd.drive().stop("Mode bar");
         boolean sent = k != null && k.getLink().sendFcCommand(c);
-        if (!sent) logLine("Mode buttons: no ArduPilot drone of this PC's own connected (phone app pc."
+        if (!sent) logLine("Mode buttons: no ArduPilot drone of this PC's own connected (drone app pc."
                 + ControlLink.FC_COMMAND_MIN_PC_BUILD + " or newer).");
         return sent;
     });
@@ -1365,7 +1365,7 @@ public class MainWindow extends JFrame {
     /** The phone app is older than the one this PC brings: what to do about it. */
     private final WrappingText phoneAppWarning = new WrappingText("", Theme.font(Font.BOLD, 12.5f), Theme.WARN);
     /** Connected to a phone with an older app: UPDATE PHONE APP (phone app pc.32 on: over the link, 1.0.41). */
-    private final JButton updatePhoneButton = Theme.secondaryButton("Update phone app");
+    private final JButton updatePhoneButton = Theme.secondaryButton("Update drone app");
     /** The remote update asked for: when, and the version; 0 = none. */
     private long remoteUpdateAskedAt, remoteUpdateSentAt;
     /** How the last phone update ended, and until when the card says so (MonoClock ms). */
@@ -1725,7 +1725,7 @@ public class MainWindow extends JFrame {
         menu.setBackground(Theme.PANEL_2);
         menu.setBorder(BorderFactory.createLineBorder(Theme.ACCENT, 1));
         addMenuItem(menu, "First-time setup", SetupWizard.menuLine(SetupWizard.finishedOnce(config)), () -> SetupWizard.open(this));
-        addMenuItem(menu, "Set up a new drone", "Another drone and phone", () -> DroneSetup.openNewDrone(this));
+        addMenuItem(menu, "Set up a new drone", "Another drone and its device", () -> DroneSetup.openNewDrone(this));
         // fleet PRD area H: an ArduPilot flight controller on USB (a Betaflight board goes through Drone setup as before)
         addMenuItem(menu, "ArduPilot drone setup", "ArduPilot board on USB", () -> ArduSetupPages.open(this));
         addMenuItem(menu, "Set up a new rover", "Router, Pi, Pixhawk on USB, camera, controls", () -> RoverSetupPages.open(this)); // rover
@@ -1786,10 +1786,10 @@ public class MainWindow extends JFrame {
                     detection.set(level, connection);
                     areaLayer.setShown(level > 0);
                 });
-        motionRow.setToolTipText("<html>Disarmed: the phone boxes what moves in the picture"
+        motionRow.setToolTipText("<html>Disarmed: the drone boxes what moves in the picture"
                 + "<br>(people, cars, animals, birds - not swaying trees; lights at night).<br>"
                 + "HIGH also finds camouflage, but may box leaves in gusts: box them LOW or OFF with the areas button by the video.<br>"
-                + "Direction on the map. Per drone; needs phone app 2.3.0-pc.35 (HIGH, areas: pc.46).</html>");
+                + "Direction on the map. Per drone; needs drone app 2.3.0-pc.35 (HIGH, areas: pc.46).</html>");
         if (advanced) menu.add(motionRow); // TOOLS > Advanced
         // Detection areas: a button beside the video now (2026-11-10, the pilot: "Remove it from the settings")
         if (advanced) menu.add(new MenuRows.SwitchRow("Camera view on the map", "What the camera sees, on the maps",
@@ -1852,7 +1852,7 @@ public class MainWindow extends JFrame {
                     logLine(on ? "Spectators allowed: other PCs can watch through this one."
                             : "Spectators off.");
                 }));
-        menu.add(new MenuRows.WindowRow("Name map", "Every phone and PC, the port and key",
+        menu.add(new MenuRows.WindowRow("Name map", "Every drone, rover and PC, the port and key",
                 this::openNameMap));
         if (!advanced) return menu; // STANAG 4609: TOOLS > Advanced
         menu.addSeparator();
@@ -1876,8 +1876,8 @@ public class MainWindow extends JFrame {
 
     private JPopupMenu toolsMenu() {
         JPopupMenu menu = styledMenu();
-        menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or the phone's",
-                new String[]{"DRONE", "PHONE"}, preferPhone ? 1 : 0, i -> {
+        menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or its device's",
+                new String[]{"DRONE", "DEVICE"}, preferPhone ? 1 : 0, i -> {
                     preferPhone = i == 1;
                     save(Map.of(GPS_SOURCE_KEY, preferPhone ? "phone" : "drone"));
                     if (mapWindow != null) mapWindow.setPreferPhone(preferPhone);
@@ -1888,7 +1888,7 @@ public class MainWindow extends JFrame {
                 latencyMeter != null, this::setLatencyTest));
         if (advanced) menu.add(new MenuRows.WindowRow("Virtual fleet", "Virtual drones, no hardware needed", this::openVirtualFleet));
         // the SITL lab (2026-11-24, the pilot): only in a build run from the source tree, which has the lab's script
-        if (SitlLabSwitch.available()) menu.add(new MenuRows.SwitchRow("SITL lab", "6 SITL drones on emulated phones",
+        if (SitlLabSwitch.available()) menu.add(new MenuRows.SwitchRow("SITL lab", "6 SITL drones, each with an emulated drone app",
                 sitlLab.running(), on -> sitlLab.set(on)));
         // the lab's BTR scenario (2026-11-25, the pilot: it replaces the tour's BTR crash while the lab runs)
         if (SitlLabSwitch.available()) menu.add(new MenuRows.WindowRow("BTR scenario", "The lab's BTR: overwatch, reserves, crash",
@@ -1903,7 +1903,7 @@ public class MainWindow extends JFrame {
                             : "Advanced settings hidden; their values stay.");
                 }));
         menu.addSeparator();
-        JLabel about = Theme.label("PC " + AppInfo.version() + "   /   PHONE APP " + ApkShare.VERSION,
+        JLabel about = Theme.label("PC " + AppInfo.version() + "   /   DRONE APP " + ApkShare.VERSION,
                 Theme.headingFont(11f), Theme.MUTED);
         about.setBorder(BorderFactory.createEmptyBorder(6, 14, 8, 14));
         menu.add(about);
@@ -1917,14 +1917,14 @@ public class MainWindow extends JFrame {
      */
     private void openVirtualFleet() {
         if (!VirtualFleet.announced().isEmpty()) {
-            logLine("Virtual fleet already runs: its drones are in the PHONE list as VIRTUAL.");
+            logLine("Virtual fleet already runs: its drones are in the DEVICE list as VIRTUAL.");
             return;
         }
         List<String> command = appCommand();
         command.add("fleet");
         try {
             de.droiddrone.pc.Outside.start(new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD));
-            logLine("Virtual fleet starting: its drones appear in the PHONE list as VIRTUAL.");
+            logLine("Virtual fleet starting: its drones appear in the DEVICE list as VIRTUAL.");
         } catch (IOException e) {
             logLine("Virtual fleet couldn't start: " + e.getMessage());
         }
@@ -2016,7 +2016,7 @@ public class MainWindow extends JFrame {
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         right.setOpaque(false);
         menuButton.setToolTipText("Setup, video, link and tools");
-        setupButton.setToolTipText("Setup: first-time, PC, phone, drone");
+        setupButton.setToolTipText("Setup: first-time, PC, drone");
         dropdown(setupButton, this::setupMenu);
         videoButton.setToolTipText("Video mode, upside down, recording, OSD");
         dropdown(videoButton, this::videoMenu);
@@ -2165,7 +2165,7 @@ public class MainWindow extends JFrame {
         c.insets = new Insets(0, 0, 0, 0); // the gaps go in the folds, so a folded one leaves none
         rows.add(folded(phoneWarning, 8), c);
         rows.add(folded(phoneAppWarning, 8), c);
-        updatePhoneButton.setToolTipText("The phone installs the new app itself. Disarmed only; the link drops briefly");
+        updatePhoneButton.setToolTipText("The drone installs the new app itself. Disarmed only; the link drops briefly");
         updatePhoneButton.setFocusable(false);
         updatePhoneButton.addActionListener(e -> askRemoteUpdate());
         rows.add(folded(updatePhoneButton, 6), c);
@@ -2262,7 +2262,7 @@ public class MainWindow extends JFrame {
      */
     static final String BEEPER_ARDUPILOT = RcSession.ARDU_BEEPER_NOT_SET_UP;
     /** 2026-12-01 (Q-81): an ArduPilot drone's BEEPER is its AUX in the stick frames - none go while the phone rests. */
-    static final String BEEPER_ARDU_RESTING = "BEEPER: wake the phone - ArduPilot beeps only with sticks live.";
+    static final String BEEPER_ARDU_RESTING = "BEEPER: wake the drone - ArduPilot beeps only with sticks live.";
 
     /**
      * F-177 (2026-11-26): why BEEPER is greyed for this flight controller, or null: it may beep. BEEPER is AUX14 up -
@@ -2407,7 +2407,7 @@ public class MainWindow extends JFrame {
                 beepAsked = held;
                 boolean sent = linked.getLink().sendBeep(held ? (int) (RcSession.BEEPER_MAX_MS / 1000) : 0);
                 if (held) logLine(sent ? "BEEPER: the resting drone beeps, " + RcSession.BEEPER_MAX_MS / 1000 + " s max."
-                        : "BEEPER: needs phone app pc." + de.droiddrone.common.FleetProtocol.OUT_OF_ACTION_PC_BUILD + " while the phone rests.");
+                        : "BEEPER: needs drone app pc." + de.droiddrone.common.FleetProtocol.OUT_OF_ACTION_PC_BUILD + " while the drone rests.");
                 return;
             }
             if (s == null || s.isBeeperHeld() == held) return;
@@ -3223,7 +3223,7 @@ public class MainWindow extends JFrame {
         }
         service.setInputListener(idleSwitches()); // 2026-12-01 (Q-85): no drone connected - the fleet switches still read
         remoteUpdateAskedAt = 0; // a remote update in flight: the phone goes on with it, this PC stops following it
-        updatePhoneButton.setText("Update phone app");
+        updatePhoneButton.setText("Update drone app");
         updatePhoneButton.setEnabled(true);
         WindowsTuning.keepAwake(false);
         power.wanted = ControlLink.POWER_NORMAL;
@@ -3379,8 +3379,8 @@ public class MainWindow extends JFrame {
                 if (track != tr) track = tr; // the new connection's first position: its track is the one shown now
                 if (positionFromPhone == null || positionFromPhone != last.phone()) {
                     positionFromPhone = last.phone();
-                    logLine(last.phone() ? "Position: phone GPS" + (preferPhone ? "." : " (drone GPS has none).")
-                            : "Position: drone GPS" + (preferPhone ? " (phone GPS has none)." : "."));
+                    logLine(last.phone() ? "Position: device GPS" + (preferPhone ? "." : " (drone GPS has none).")
+                            : "Position: drone GPS" + (preferPhone ? " (device GPS has none)." : "."));
                 }
             }
         }
@@ -4759,7 +4759,7 @@ public class MainWindow extends JFrame {
         if (e != null && !e.isVirtual() && build >= 0 && build < ObserveSet.STANDBY_WAKE_BUILD) {
             if (observeTooOldSaid.add(phone)) {
                 logLine(phone + ": in standby - its app (pc." + build + ") can't be observed from standby. Update it to pc."
-                        + ObserveSet.STANDBY_WAKE_BUILD + " (UPDATE PHONE APP), or start DRAUPNE Flight again on the phone.");
+                        + ObserveSet.STANDBY_WAKE_BUILD + " (UPDATE DRONE APP), or start DRAUPNE Flight again on the drone.");
             }
             return;
         }
@@ -5541,26 +5541,26 @@ public class MainWindow extends JFrame {
         // 1.0.56 (the pilot): STANDBY joins them for a phone in DEEP SLEEP or OVERWATCH - queued for its next check
         standbyButton.setToolTipText("Standby at its next check");
         standbyButton.addActionListener(e -> askPower(ControlLink.POWER_STANDBY, standbyButton));
-        deepSleepButton.setToolTipText("Phone sleeps, checking in every CHECK EVERY. Not connected: queued for its next check");
+        deepSleepButton.setToolTipText("Drone sleeps, checking in every CHECK EVERY. Not connected: queued for its next check");
         deepSleepButton.addActionListener(e -> askPower(ControlLink.POWER_DEEP_SLEEP, deepSleepButton));
         buttons.add(deepSleepButton);
         buttons.add(overwatchButton);
         overwatchButton.setToolTipText("<html>DEEP SLEEP with the camera watching: motion calls this PC (map window) and is recorded.<br>"
-                + "Not connected: queued for its next check. Disarmed only; ~15-25 h on a 5000 mAh phone</html>");
+                + "Not connected: queued for its next check. Disarmed only; ~15-25 h on a 5000 mAh device battery</html>");
         overwatchButton.addActionListener(e -> askPower(ControlLink.POWER_OVERWATCH, overwatchButton));
         JPanel sleepButtons = new JPanel(new GridLayout(1, 1, 0, 6));
         sleepButtons.setOpaque(false);
         sleepButtons.add(buttons);
         sleepFold = new Fold(sleepButtons, true); // folds away while the drone is armed, and back when it is disarmed
         powerRow.add(sleepFold, c);
-        queuedLine.setToolTipText("Sent when the phone next listens; FLEET in the map window cancels it");
+        queuedLine.setToolTipText("Sent when the drone next listens; FLEET in the map window cancels it");
         // a mode queued for the chosen phone (not connected); F-075: scrolled into sight when it opens on a low window
         powerRow.add(folded(queuedLine, 0).whenOpened(() -> LinkCardLayout.reveal(queuedLine)), c);
         JPanel interval = new JPanel(new BorderLayout(8, 0));
         interval.setOpaque(false);
         interval.add(Theme.label("CHECK EVERY", Theme.headingFont(11f), Theme.MUTED), BorderLayout.WEST);
         TacticalCombo.install(checkIntervalCombo);
-        checkIntervalCombo.setToolTipText("<html>How often a sleeping phone listens for this PC. More often: a little more power.<br>"
+        checkIntervalCombo.setToolTipText("<html>How often a sleeping drone listens for this PC. More often: a little more power.<br>"
                 + "Constant: always listening, PILOT UAV reaches it at once. For DEEP SLEEP and OVERWATCH alike</html>");
         // F-046 (the pilot, 2026-11-20): one interval for DEEP SLEEP and OVERWATCH (1.0.56 - 1.0.71: each its own)
         power.checkIntervalMin = savedInterval(CHECK_INTERVAL_KEY, ControlLink.POWER_DEEP_SLEEP);
@@ -5665,7 +5665,7 @@ public class MainWindow extends JFrame {
         if (mode != ControlLink.POWER_STANDBY) showIntervalFor(mode == ControlLink.POWER_OVERWATCH);
         power.sentIntervalMin = SleepCheck.forPhone(wantedInterval, build);
         if (mode != ControlLink.POWER_STANDBY && power.sentIntervalMin != wantedInterval) {
-            logLine("CHECK EVERY Constant needs phone app 2.3.0-pc." + SleepCheck.ALWAYS_MIN_PC_BUILD
+            logLine("CHECK EVERY Constant needs drone app 2.3.0-pc." + SleepCheck.ALWAYS_MIN_PC_BUILD
                     + " (it has " + (build < 0 ? "an older one" : "pc." + build) + "): " + power.sentIntervalMin + " min instead.");
         }
         String listens = PowerController.listensText(power.sentIntervalMin);
@@ -5687,7 +5687,7 @@ public class MainWindow extends JFrame {
                                  boolean idle, boolean armed) {
         String word = PowerController.modeWord(mode);
         if (current == mode && mode != ControlLink.POWER_STANDBY) return new String[]{"ALREADY " + word, phone + " is already in " + word + "."};
-        if (connected && !spectator && !phoneAsleep && !idle) return new String[]{"WAIT", "The phone is changing mode."};
+        if (connected && !spectator && !phoneAsleep && !idle) return new String[]{"WAIT", "The drone is changing mode."};
         if (!connected || phoneAsleep && !spectator) return null; // queued for its next check
         if (armed) {
             return new String[]{"ARMED", (mode == ControlLink.POWER_STANDBY ? "No standby" : "No sleep") + " while the drone is armed: disarm first."};
@@ -5737,13 +5737,13 @@ public class MainWindow extends JFrame {
         ControlLink link = connection.getLink();
         int build = link.getTelemetry().getPhonePcBuild();
         if (build >= 0 && build < 36) {
-            refused(pressed, ControlLink.POWER_OVERWATCH, "UPDATE THE PHONE APP", "OVERWATCH needs DRAUPNE Flight "
-                    + OverwatchProtocol.MIN_PHONE_VERSION + ": UPDATE PHONE APP.");
+            refused(pressed, ControlLink.POWER_OVERWATCH, "UPDATE THE DRONE APP", "OVERWATCH needs DRAUPNE Flight "
+                    + OverwatchProtocol.MIN_PHONE_VERSION + ": UPDATE DRONE APP.");
             return false;
         }
         FcTelemetry.PhonePower pp = link.getTelemetry().getPhonePower();
         if (pp != null && build >= 36 && (pp.caps() & CAP_OVERWATCH) == 0) {
-            refused(pressed, ControlLink.POWER_OVERWATCH, "NO PICTURE TO WATCH", "This phone's camera gives motion detection no picture: "
+            refused(pressed, ControlLink.POWER_OVERWATCH, "NO PICTURE TO WATCH", "This drone's camera gives motion detection no picture: "
                     + "it can't overwatch. Use DEEP SLEEP.");
             return false;
         }
@@ -6171,7 +6171,7 @@ public class MainWindow extends JFrame {
         if (!text.equals(connectButton.getText())) {
             connectButton.setText(text);
             // what a press does while it waits (it read like a status, and a press let the phone sleep on)
-            String tip = waiting && !c.getLink().isSpectator() ? "Press: stop waiting - the phone sleeps on"
+            String tip = waiting && !c.getLink().isSpectator() ? "Press: stop waiting - the drone sleeps on"
                     : PowerController.STOP.equals(text) ? PowerController.STOP_TIP : null;
             if (!java.util.Objects.equals(tip, connectButton.getToolTipText())) connectButton.setToolTipText(tip);
             // I-010: CALIBRATE's lock names the button as it reads now (STOP, then STANDBY MODE once the link is up)
@@ -6462,11 +6462,11 @@ public class MainWindow extends JFrame {
         muteButton.setToolTipText(muteTip(s));
         if (c == null || !audioStatesTold.add(s)) return;
         String line = switch (s) {
-            case OLD_PHONE -> "Live sound needs DRAUPNE Flight 2.3.0-pc." + ControlLink.AUDIO_MIN_PC_BUILD + " (phone has "
+            case OLD_PHONE -> "Live sound needs DRAUPNE Flight 2.3.0-pc." + ControlLink.AUDIO_MIN_PC_BUILD + " (the drone has "
                     + c.getLink().getTelemetry().getPhoneAppVersion() + ").";
             case ON -> "Live sound on" + (audioMuted ? ", muted here (M)." : " (M mutes).");
-            case HELD -> "Live sound held: drone armed or state unknown" + (audioMuted ? "." : " (needs phone app pc.39 in the air).");
-            case FAILED -> "Live sound: phone microphone didn't start (allowed for DRAUPNE Flight?).";
+            case HELD -> "Live sound held: drone armed or state unknown" + (audioMuted ? "." : " (needs drone app pc.39 in the air).");
+            case FAILED -> "Live sound: the drone's microphone didn't start (allowed for DRAUPNE Flight?).";
             default -> null;
         };
         if (line != null) logLine(line);
@@ -6511,10 +6511,10 @@ public class MainWindow extends JFrame {
                 + ". Arming mutes it";
         if (s == null) return what;
         return switch (s) {
-            case OLD_PHONE -> what + ". Needs phone app pc." + ControlLink.AUDIO_MIN_PC_BUILD + ".";
+            case OLD_PHONE -> what + ". Needs drone app pc." + ControlLink.AUDIO_MIN_PC_BUILD + ".";
             case HELD -> what + ". Now: held, drone armed.";
-            case FAILED -> what + ". Now: phone microphone didn't start.";
-            case STOPPED -> what + ". Now: phone stopped sending.";
+            case FAILED -> what + ". Now: the drone's microphone didn't start.";
+            case STOPPED -> what + ". Now: the drone stopped sending.";
             case ON -> what + ". Now: on.";
             default -> what + ".";
         };
@@ -6767,7 +6767,7 @@ public class MainWindow extends JFrame {
             if (standbyName == null && sleeping == null && said >= 1 && said <= 3 && now - d.at() <= NameService.saidFreshMs(said)) {
                 // put to sleep by another PC (or by this one, forgotten): its own word, while it is heard
                 kind = said == 3 ? MapView.Kind.OVERWATCH : said == 1 ? MapView.Kind.STANDBY : MapView.Kind.ASLEEP;
-                doing = (said == 1 ? "STANDBY" : said == 2 ? "DEEP SLEEP" : "OVERWATCH") + " (the phone says)";
+                doing = (said == 1 ? "STANDBY" : said == 2 ? "DEEP SLEEP" : "OVERWATCH") + " (the drone says)";
             } else if (standbyName != null) {
                 kind = age > 120_000 ? MapView.Kind.UNKNOWN : MapView.Kind.STANDBY; // its own sign (was the moon: "jumps to deep sleep")
                 doing = age > 120_000 ? "STANDBY - NOT HEARD " + Names.agoText(now - age, now).toUpperCase(Locale.ROOT) + " - UNKNOWN"
@@ -6982,7 +6982,7 @@ public class MainWindow extends JFrame {
         if (fresh && Boolean.TRUE.equals(said.armed())) return "FLYING - THE LAB LANDS IT, WAIT";
         if (fresh && Boolean.FALSE.equals(said.armed())) PossiblyFlying.pc().markDown(phone);
         // the same OVERWATCH queued: its phone takes it at its next word; anything else queued from before is replaced
-        if (fleets.queued(phone, ControlLink.POWER_OVERWATCH, de.droiddrone.common.SleepCheck.ALWAYS)) return "OVERWATCH ASKED - WAITING FOR ITS PHONE";
+        if (fleets.queued(phone, ControlLink.POWER_OVERWATCH, de.droiddrone.common.SleepCheck.ALWAYS)) return "OVERWATCH ASKED - WAITING FOR THE DRONE";
         String why = fleets.requestWhy(phone, ControlLink.POWER_OVERWATCH, de.droiddrone.common.SleepCheck.ALWAYS);
         return why == null ? "OVERWATCH ASKED" : why.toUpperCase(Locale.ROOT);
     }
@@ -7852,8 +7852,8 @@ public class MainWindow extends JFrame {
         power.notSent();
         if (connection != null && power.phoneAsleep) {
             connection.getLink().setDormant(false);
-            logLine(SleepCheck.isAlways(power.sentIntervalMin) ? "Waking: the phone is listening: now."
-                    : "Waking: at the phone's next check (within " + power.sentIntervalMin + " min).");
+            logLine(SleepCheck.isAlways(power.sentIntervalMin) ? "Waking: the drone is listening: now."
+                    : "Waking: at the drone's next check (within " + power.sentIntervalMin + " min).");
         } else {
             logLine("Back to normal asked.");
         }
@@ -7939,7 +7939,7 @@ public class MainWindow extends JFrame {
         if (power.wanted != ControlLink.POWER_NORMAL && fcArmedNow()) {
             power.wanted = ControlLink.POWER_NORMAL;
             power.notSent();
-            logLine("Drone armed: sleep cancelled, phone woken.");
+            logLine("Drone armed: sleep cancelled, drone woken.");
         }
         refreshModeAsked(reported, now); // 1.0.64: a mode asked and not taken in 15 s is taken back
         // the phone said DEEP SLEEP (or OVERWATCH, 1.0.47), then the link went: it sleeps now, and this PC must not wake
@@ -7952,9 +7952,9 @@ public class MainWindow extends JFrame {
             power.sleepStartAt = pp.receivedAt() + pp.sleepInS() * 1000L;
             power.awaitedIp = config.getString(IP_KEY);
             link.setDormant(true, power.phoneOverwatching); // F-200: OVERWATCH said when it overwatches
-            logLine(power.phoneOverwatching ? "Phone overwatches: motion shows in the map window. "
+            logLine(power.phoneOverwatching ? "Drone overwatches: motion shows in the map window. "
                     + PowerController.listensText(power.sentIntervalMin) + "; PILOT UAV brings it back."
-                    : "Phone in deep sleep. " + PowerController.listensText(power.sentIntervalMin) + "; PILOT UAV brings it back.");
+                    : "Drone in deep sleep. " + PowerController.listensText(power.sentIntervalMin) + "; PILOT UAV brings it back.");
             autoDisconnect(link, "asleep"); // 1.0.50, the pilot: the sleep buttons end the connection by themselves
         }
         if (power.phoneAsleep) {
@@ -7966,7 +7966,7 @@ public class MainWindow extends JFrame {
                 link.setDormant(false);
                 link.setHoldConnects(false);
                 link.restartVideo();
-                logLine("Phone awake.");
+                logLine("Drone awake.");
                 power.clear(config.getString(IP_KEY));
             } else {
                 boolean always = SleepCheck.isAlways(power.sentIntervalMin);
@@ -7976,7 +7976,7 @@ public class MainWindow extends JFrame {
                 if (hello != null && hello.receivedAt() >= power.sleepStartAt - 5000 && power.phoneOverwatching && !hello.overwatch()
                         && hello.receivedAt() != power.lastHelloLogged) {
                     power.phoneOverwatching = false; // the floor: it left overwatch for deep sleep by itself (1.0.47)
-                    logLine("OVERWATCH ended on the phone: " + (hello.floorReason() != 0 ? PowerFloor.describe(hello.floorReason())
+                    logLine("OVERWATCH ended on the drone: " + (hello.floorReason() != 0 ? PowerFloor.describe(hello.floorReason())
                             : "it left overwatch") + " - now in deep sleep.");
                 }
                 if (hello != null && hello.receivedAt() >= power.sleepStartAt - 5000) {
@@ -7987,7 +7987,7 @@ public class MainWindow extends JFrame {
                             + (hello.charging() ? " (charging)" : "") + ". ";
                     if (hello.receivedAt() != power.lastHelloLogged) {
                         power.lastHelloLogged = hello.receivedAt();
-                        logLine("Phone asleep: battery " + (hello.batteryPercent() >= 0 ? hello.batteryPercent() + " %" : "unknown")
+                        logLine("Drone asleep: device battery " + (hello.batteryPercent() >= 0 ? hello.batteryPercent() + " %" : "unknown")
                                 + (hello.charging() ? ", charging" : "") + (SleepCheck.isAlways(hello.nextCheckMin())
                                 ? ", listening." : ", next check in " + hello.nextCheckMin() + " min."));
                     }
@@ -8002,10 +8002,10 @@ public class MainWindow extends JFrame {
                 String in = String.format(Locale.ROOT, "%d:%02d", left / 60, left % 60);
                 powerStatus.setText(link.isDormant()
                         ? "<html>" + (power.phoneOverwatching ? "OVERWATCH - its camera watches; an alert shows in the map window. " : "DEEP SLEEP - ") + alive
-                        + (always ? "The phone is listening for this PC.</html>"
-                        : "The phone checks for this PC every " + power.sentIntervalMin + " min; next check in " + in + ".</html>")
-                        : always ? "<html>Waking - " + alive + "The phone is listening: it wakes now, then its camera starts.</html>"
-                        : "<html>Waking - " + alive + "The phone takes it at its next check, in " + in + ", then its camera starts.</html>");
+                        + (always ? "The drone is listening for this PC.</html>"
+                        : "The drone checks for this PC every " + power.sentIntervalMin + " min; next check in " + in + ".</html>")
+                        : always ? "<html>Waking - " + alive + "The drone is listening: it wakes now, then its camera starts.</html>"
+                        : "<html>Waking - " + alive + "The drone takes it at its next check, in " + in + ", then its camera starts.</html>");
                 // waiting for it to wake (REGAINING CONTROL): the other sleep mode instead is queued, the same one is
                 // said to be on already
                 standbyButton.setEnabled(true); // 1.0.56: STANDBY instead, queued for its next check
@@ -8031,20 +8031,20 @@ public class MainWindow extends JFrame {
                 power.sent(now);
             }
             if (power.unanswered(now, pp != null)) {
-                powerStatus.setText("<html>The phone app doesn't answer: STANDBY and DEEP SLEEP need DRAUPNE Flight 2.3.0-pc.21 or newer (tap its Update available line).</html>");
+                powerStatus.setText("<html>The drone app doesn't answer: STANDBY and DEEP SLEEP need DRAUPNE Flight 2.3.0-pc.21 or newer (tap its Update available line).</html>");
                 if (!powerSilentSaid) { // 1.0.64: said in the log - the status line is on no card, and nothing told why no mode came
                     powerSilentSaid = true;
-                    logLine("The phone doesn't answer the power mode: its app is older than 2.3.0-pc.21. Update it.");
+                    logLine("The drone doesn't answer the power mode: its app is older than 2.3.0-pc.21. Update it.");
                 }
             } else if (power.wanted != ControlLink.POWER_NORMAL || reported > 0) {
-                powerStatus.setText("Asking the phone...");
+                powerStatus.setText("Asking the drone...");
             } else {
                 powerStatus.setText(" ");
             }
         } else if (!ready) {
             powerStatus.setText(" ");
         } else if (reported == ControlLink.POWER_STANDBY) {
-            powerStatus.setText("<html>STANDBY - the phone's camera is off, its GPS and telemetry slowed, its screen dimmed. No sticks are sent.</html>");
+            powerStatus.setText("<html>STANDBY - the drone's camera is off, its GPS and telemetry slowed, its screen dimmed. No sticks are sent.</html>");
             if (power.wanted == ControlLink.POWER_STANDBY && !link.isSpectator()) { // 1.0.50: STANDBY ends the connection too
                 String ip = config.getString(IP_KEY);
                 if (!ip.isEmpty()) standbyPhones.put(ip, config.getString(Names.PHONE_NAME_KEY));
@@ -8055,7 +8055,7 @@ public class MainWindow extends JFrame {
         } else if (reported == ControlLink.POWER_OVERWATCH) {
             powerStatus.setText("Going to overwatch in " + pp.sleepInS() + " s...");
         } else {
-            powerStatus.setText("<html>Before take-off: STANDBY saves power and is back in 2 s; DEEP SLEEP saves more and is back at the phone's next check; "
+            powerStatus.setText("<html>Before take-off: STANDBY saves power and is back in 2 s; DEEP SLEEP saves more and is back at the drone's next check; "
                     + "OVERWATCH sleeps with the camera watching.</html>");
         }
         boolean idle = ready && power.wanted == ControlLink.POWER_NORMAL && reported <= 0;
@@ -8081,7 +8081,7 @@ public class MainWindow extends JFrame {
             for (int i = 0; i < 3; i++) c.getLink().sendPowerMode(ControlLink.POWER_STANDBY, power.checkIntervalMin);
             String ip = config.getString(IP_KEY);
             if (!ip.isEmpty()) standbyPhones.put(ip, config.getString(Names.PHONE_NAME_KEY));
-            logLine("Phone in standby: PILOT UAV wakes it in ~2 s.");
+            logLine("Drone in standby: PILOT UAV wakes it in ~2 s.");
         }
         disconnect();
     }
@@ -8111,8 +8111,8 @@ public class MainWindow extends JFrame {
             autoDisconnecting = false;
             Connection c = connection;
             if (c == null || c.getLink() != link || fcArmedNow()) return;
-            logLine(why.equals("standby") ? "STANDBY: disconnected; PILOT UAV wakes the phone (~2 s)."
-                    : "Disconnected: the phone sleeps (PILOT UAV brings it back).");
+            logLine(why.equals("standby") ? "STANDBY: disconnected; PILOT UAV wakes the drone (~2 s)."
+                    : "Disconnected: the drone sleeps (PILOT UAV brings it back).");
             disconnect();
         });
     }
@@ -8249,7 +8249,7 @@ public class MainWindow extends JFrame {
         } else if (state == ControlLink.State.SPECTATING && !video.hasStream()) {
             videoView.setIdleText("Spectator: waiting for the pilot's video...");
         } else if (power.phoneAsleep) {
-            videoView.setIdleText(!link.isDormant() ? "Waking the phone at its next check..."
+            videoView.setIdleText(!link.isDormant() ? "Waking the drone at its next check..."
                     : power.phoneOverwatching ? "OVERWATCH - alerts in the map window"
                     : "DEEP SLEEP");
         } else if (state != ControlLink.State.READY && state != ControlLink.State.SPECTATING) {
@@ -8259,7 +8259,7 @@ public class MainWindow extends JFrame {
         } else if (link.isGroundVehicle() && roverCameraGone.look(link.getRoverState(), MonoClock.ms(), videoView::clear)) {
             videoView.setIdleText(ROVER_NO_CAMERA);
         } else if (!video.hasStream()) {
-            videoView.setIdleText(link.isGroundVehicle() ? roverCameraText(link.getRoverState(), MonoClock.ms()) : "Starting the phone's camera...");
+            videoView.setIdleText(link.isGroundVehicle() ? roverCameraText(link.getRoverState(), MonoClock.ms()) : "Starting the drone's camera...");
         } else {
             videoView.setIdleText("Waiting for the first key frame...");
         }
@@ -8391,11 +8391,11 @@ public class MainWindow extends JFrame {
         if (updateSaid) {
             phoneAppWarning.setHtml(phoneUpdateSaid);
         } else if (old) {
-            phoneAppWarning.setHtml("Old phone app" + (version == null ? "" : " (" + AsText.html(version) + ")")
-                    + "; newest is " + newest + ". Update: UPDATE PHONE APP or SETUP &gt; Set up a new drone.");
+            phoneAppWarning.setHtml("Old drone app" + (version == null ? "" : " (" + AsText.html(version) + ")")
+                    + "; newest is " + newest + ". Update: UPDATE DRONE APP or SETUP &gt; Set up a new drone.");
             if (!phoneAppWarned) {
                 phoneAppWarned = true;
-                logLine("Warning: old phone app" + (version == null ? " (older than 2.3.0-pc.5)" : " " + version)
+                logLine("Warning: old drone app" + (version == null ? " (older than 2.3.0-pc.5)" : " " + version)
                         + "; newest is " + newest + ".");
             }
         }
@@ -8435,29 +8435,29 @@ public class MainWindow extends JFrame {
         PossiblyFlying.Hold hold = PossiblyFlying.pc().why();
         if (hold != null) { // armed, or armed moments before the telemetry went quiet (1.0.49); F-062: or not known yet
             String why = PossiblyFlying.reasonNow();
-            new LockedNotice(updatePhoneButton, videoView, hold.notKnown() ? "WAIT" : "ARMED", "No update while the drone may be flying: it restarts the phone app and the sticks."
+            new LockedNotice(updatePhoneButton, videoView, hold.notKnown() ? "WAIT" : "ARMED", "No update while the drone may be flying: it restarts the drone app and the sticks."
                     + (why == null ? "" : " (" + why + ".)")).pop();
             return;
         }
         if (version == null || UpdateCheck.isNewer(REMOTE_UPDATE_MIN_PHONE, version)) {
-            Dialogs.message(this, "The phone runs " + (version == null ? "an old phone app" : version) + ": can't update it from here.\n"
-                    + "Update once on the phone (SETUP > Set up a new drone).\n"
-                    + "From " + REMOTE_UPDATE_MIN_PHONE + " on, UPDATE PHONE APP works.", "Update phone app", JOptionPane.INFORMATION_MESSAGE);
+            Dialogs.message(this, "The drone runs " + (version == null ? "an old drone app" : version) + ": can't update it from here.\n"
+                    + "Update once on the drone (SETUP > Set up a new drone).\n"
+                    + "From " + REMOTE_UPDATE_MIN_PHONE + " on, UPDATE DRONE APP works.", "Update drone app", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         if (!UpdateCheck.isNewer(newest, version)) {
-            Dialogs.message(this, "The phone already runs " + version + ".", "Update phone app", JOptionPane.INFORMATION_MESSAGE);
+            Dialogs.message(this, "The drone already runs " + version + ".", "Update drone app", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        int answer = Dialogs.confirm(this, "Update the phone to DRAUPNE Flight " + newest + "?\n\n"
-                + "The phone downloads (~23 MB) and installs it; the link drops briefly.\n"
-                + "Disarmed only - keep the drone on the ground.", "Update phone app", JOptionPane.YES_NO_OPTION);
+        int answer = Dialogs.confirm(this, "Update the drone to DRAUPNE Flight " + newest + "?\n\n"
+                + "The drone downloads (~23 MB) and installs it; the link drops briefly.\n"
+                + "Disarmed only - keep the drone on the ground.", "Update drone app", JOptionPane.YES_NO_OPTION);
         if (answer != JOptionPane.YES_OPTION) return;
         remoteUpdateAskedAt = MonoClock.ms();
         remoteUpdateSentAt = 0;
         remoteUpdateVersion = newest;
         lastPhoneUpdate = null;
-        logLine("Phone app update to " + newest + " asked.");
+        logLine("Drone app update to " + newest + " asked.");
     }
 
     /**
@@ -8483,8 +8483,8 @@ public class MainWindow extends JFrame {
      */
     static String noUpdateAnswer(String phoneVersion) {
         boolean known = phoneVersion != null && phoneVersion.matches(".*\\d.*");
-        if (known && !UpdateCheck.isNewer(REMOTE_UPDATE_MIN_PHONE, phoneVersion)) return "No answer from the phone (link lost) - press UPDATE PHONE APP again.";
-        return "No answer to the update: phone app older than " + REMOTE_UPDATE_MIN_PHONE + ".";
+        if (known && !UpdateCheck.isNewer(REMOTE_UPDATE_MIN_PHONE, phoneVersion)) return "No answer from the drone (link lost) - press UPDATE DRONE APP again.";
+        return "No answer to the update: drone app older than " + REMOTE_UPDATE_MIN_PHONE + ".";
     }
 
     /** While a remote update runs: the request again until the phone answers, and its progress on the card. */
@@ -8493,9 +8493,9 @@ public class MainWindow extends JFrame {
         long now = MonoClock.ms();
         String want = remoteUpdateVersion;
         if (phoneVersion != null && want != null && !UpdateCheck.isNewer(want, phoneVersion)) {
-            logLine("Phone app updated to " + phoneVersion + ".");
+            logLine("Drone app updated to " + phoneVersion + ".");
             remoteUpdateAskedAt = 0;
-            updatePhoneButton.setText("Update phone app");
+            updatePhoneButton.setText("Update drone app");
             updatePhoneButton.setEnabled(true);
             return;
         }
@@ -8503,9 +8503,9 @@ public class MainWindow extends JFrame {
         boolean answered = u != null && updateAnswered(u.receivedAt(), remoteUpdateSentAt, connection.getLink().getPing());
         if (!answered && PossiblyFlying.now()) {
             // armed since UPDATE PHONE APP was pressed: the request is not sent (1.0.49) - asked again from the button
-            logLine("Phone app update not sent: the drone may be flying.");
+            logLine("Drone app update not sent: the drone may be flying.");
             remoteUpdateAskedAt = 0;
-            updatePhoneButton.setText("Update phone app");
+            updatePhoneButton.setText("Update drone app");
             updatePhoneButton.setEnabled(true);
             return;
         }
@@ -8516,17 +8516,17 @@ public class MainWindow extends JFrame {
         String text;
         boolean over = false;
         if (!answered) {
-            text = now - remoteUpdateAskedAt < 10_000 ? "Asking the phone..." : "The phone doesn't answer the update.";
+            text = now - remoteUpdateAskedAt < 10_000 ? "Asking the drone..." : "The drone doesn't answer the update.";
             over = now - remoteUpdateAskedAt >= 10_000;
         } else {
             text = switch (u.state()) {
-                case 1 -> "Phone: downloading " + want + "... " + u.percent() + " %";
-                case 2 -> "Phone: installing - the link comes back by itself.";
-                case 3 -> "Phone: tap Update on its screen (Android asks once).";
-                case 4 -> "Phone: update failed - " + u.text();
-                case 5 -> "Phone: not updated - " + u.text() + ". Disarm first.";
-                case 6 -> "Phone: already runs " + u.text() + ".";
-                default -> "Phone: " + u.text();
+                case 1 -> "Drone: downloading " + want + "... " + u.percent() + " %";
+                case 2 -> "Drone: installing - the link comes back by itself.";
+                case 3 -> "Drone: tap Update on its device's screen (Android asks once).";
+                case 4 -> "Drone: update failed - " + u.text();
+                case 5 -> "Drone: not updated - " + u.text() + ". Disarm first.";
+                case 6 -> "Drone: already runs " + u.text() + ".";
+                default -> "Drone: " + u.text();
             };
             over = u.state() >= 4;
         }
@@ -8534,7 +8534,7 @@ public class MainWindow extends JFrame {
             if (u != null && answered) logLine(text);
             lastPhoneUpdate = answered ? u : null;
         }
-        updatePhoneButton.setText(over ? "Update phone app" : text.length() > 34 ? "Updating the phone..." : text);
+        updatePhoneButton.setText(over ? "Update drone app" : text.length() > 34 ? "Updating the drone..." : text);
         updatePhoneButton.setToolTipText(text);
         updatePhoneButton.setEnabled(over);
         phoneAppWarning.setHtml(AsText.html(text));

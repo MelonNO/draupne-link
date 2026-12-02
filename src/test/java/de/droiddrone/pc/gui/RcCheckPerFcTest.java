@@ -69,7 +69,7 @@ class RcCheckPerFcTest {
         RcCheckDialog.Words b = RcCheckDialog.Words.of(false);
         assertEquals("WHAT BETAFLIGHT SEES", b.heading());
         assertEquals("Sticks reach Betaflight", b.received());
-        assertEquals("Sent as Roll, Pitch, Yaw, Throttle, then " + aux + ". The phone reorders them to Betaflight's channel map.",
+        assertEquals("Sent as Roll, Pitch, Yaw, Throttle, then " + aux + ". The drone app reorders them to Betaflight's channel map.",
                 RcCheckDialog.sentLine(aux, false));
         // MENU's line under RC CHECK: true for both
         assertFalse(RcCheckDialog.MENU_LINE.contains("Betaflight") || RcCheckDialog.MENU_LINE.contains("ArduPilot"), RcCheckDialog.MENU_LINE);
@@ -118,7 +118,7 @@ class RcCheckPerFcTest {
     void theThrottleRowIsWhatThePcSendsWhereArduPilotsRcmapSays() {
         RcCheckDialog.Line down = rows(ardu(false), List.of(), sent(frame(1000, 1000), true, T)).throttle();
         assertEquals(CheckRow.State.OK, down.state());
-        assertEquals("Down. The phone puts it where ArduPilot's RCMAP says.", down.text());
+        assertEquals("Down. The drone app puts it where ArduPilot's RCMAP says.", down.text());
         RcCheckDialog.Line up = rows(ardu(false), List.of(), sent(frame(1500, 1000), true, T)).throttle();
         assertEquals(CheckRow.State.INFO, up.state());
         assertEquals("Up. It arms only with the throttle down.", up.text());

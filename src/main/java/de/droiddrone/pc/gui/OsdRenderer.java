@@ -201,7 +201,7 @@ final class OsdRenderer {
 
     /** Warnings that aren't (yet) a loss of control: yellow; the rest red. */
     private static final java.util.Set<String> YELLOW_WARNINGS = java.util.Set.of("RC OFF - THROTTLE DOWN", "RC OFF - NO RADIO", "RC OFF - READING FC",
-            "RC OFF - MAPPING INCOMPLETE", "PHONE BATTERY LOW", "LOW BATTERY", "RADIO FROZEN?", "VIDEO FROZEN", "RELAY - MORE DELAY",
+            "RC OFF - MAPPING INCOMPLETE", "DEVICE BATTERY LOW", "LOW BATTERY", "RADIO FROZEN?", "VIDEO FROZEN", "RELAY - MORE DELAY",
             "PILOT DISCONNECTED");
 
     private interface Element {
@@ -278,7 +278,7 @@ final class OsdRenderer {
                 }
                 if (d.roleAlarm()) {
                     g.setFont(Theme.headingFont(18 * unit));
-                    put("ANOTHER PC IS PILOT - YOUR STICKS NOT SENT", w / 2f, 162 * unit, YELLOW, OsdLayout.Align.CENTER);
+                    put(de.droiddrone.pc.Words.forVehicle("ANOTHER PC IS PILOT - YOUR STICKS NOT SENT", layout != null && layout.ground()), w / 2f, 162 * unit, YELLOW, OsdLayout.Align.CENTER);
                 }
             }
             // 1.0.71: the heading is the link's best one (a compass that agrees with the flight, the way travelled, the
@@ -996,7 +996,7 @@ final class OsdRenderer {
     private void phoneBattery(float x, float baseline, OsdLayout.Align a, int percent, boolean charging) {
         Color c = percent < 20 ? RED : percent < 40 ? YELLOW : GREEN;
         g.setFont(Theme.monoFont(Font.BOLD, 16 * unit));
-        String text = "PHONE " + percent + "%" + (charging ? " CHG" : "");
+        String text = "DEVICE " + percent + "%" + (charging ? " CHG" : "");
         float tw = g.getFontMetrics().stringWidth(text);
         float bw = 24 * unit, bh = 12 * unit;
         float bx = startX(x, bw + 10 * unit + tw, a), by = baseline - bh;
@@ -1272,7 +1272,7 @@ final class OsdRenderer {
             if (battery != null) big.add(battery);
         }
         // the phone is the radio: when it dies, the link goes
-        if (t != null && t.getPhoneBatteryPercent() >= 0 && t.getPhoneBatteryPercent() <= 15 && !t.isPhoneCharging()) big.add("PHONE BATTERY LOW");
+        if (t != null && t.getPhoneBatteryPercent() >= 0 && t.getPhoneBatteryPercent() <= 15 && !t.isPhoneCharging()) big.add("DEVICE BATTERY LOW");
         if (d.preview() && big.isEmpty()) big.add("LOW BATTERY"); // the editor: something to see and drag
         boolean blink = d.preview() || (now / 400) % 2 == 0;
         // the steady lines under the blinking block: why the link is down, the lost FC (two lines), a sticks gap or
@@ -1309,7 +1309,7 @@ final class OsdRenderer {
             put(d.linkHint(), x, ly, YELLOW, a);
             ly += 24 * unit;
         } else if (d.fcLost()) { // under the blinking title: what it means and where to look
-            put("PHONE LOST USB TO THE FC - STICKS DON'T REACH THE DRONE", x, ly, YELLOW, a);
+            put("DEVICE LOST USB TO THE FC - STICKS DON'T REACH THE DRONE", x, ly, YELLOW, a);
             put("CHECK THE OTG CABLE. REPEATS? SETUP > DRONE SETUP", x, ly + 24 * unit, YELLOW, a);
             ly += 48 * unit;
         } else if (rcGap) {
@@ -1362,7 +1362,7 @@ final class OsdRenderer {
             String battery = batteryWarning(b.cellVolts());
             if (battery != null) big.add(battery);
         }
-        if (t != null && t.getPhoneBatteryPercent() >= 0 && t.getPhoneBatteryPercent() <= 15 && !t.isPhoneCharging()) big.add("PHONE BATTERY LOW");
+        if (t != null && t.getPhoneBatteryPercent() >= 0 && t.getPhoneBatteryPercent() <= 15 && !t.isPhoneCharging()) big.add("DEVICE BATTERY LOW");
         if (big.isEmpty() || (now / 400) % 2 != 0) return;
         y = Math.min(y, h - 14 * unit - (big.size() - 1) * 38 * unit);
         g.setFont(Theme.headingFont(34 * unit));

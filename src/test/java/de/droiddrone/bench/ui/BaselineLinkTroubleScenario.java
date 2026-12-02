@@ -154,7 +154,7 @@ class BaselineLinkTroubleScenario {
             }
             PaintedWords.Painted o = osd(ui);
             rig.check(title != null && title.is(c("BAD")), "the OSD says NO FLIGHT CONTROLLER in red: " + title);
-            PaintedWords.Word why = o.find("PHONE LOST USB TO THE FC");
+            PaintedWords.Word why = o.find("DEVICE LOST USB TO THE FC");
             rig.check(why != null && why.is(c("WARN")), "and under it, steady and yellow, what it means: " + why);
             ui.until("the card's FC line", 5000, () -> String.valueOf(lineText(ui, "FC:")).startsWith("FC: NOT ON THE DEVICE"));
             JTextComponent fcLine = BaselineLinkStatusScenario.line(ui, "FC:");
@@ -165,7 +165,7 @@ class BaselineLinkTroubleScenario {
             long back = firstTrue(10_000, 60, () -> pillNow(pill).says("LINK READY", "OK"));
             rig.check(back >= 0, "the board back: LINK READY in green " + back + " ms after");
             long clear = osdGone(ui, "NO FLIGHT CONTROLLER", 5000);
-            rig.check(clear >= 0 && osdWithout(ui, "PHONE LOST USB", 300), "and the OSD's NO FLIGHT CONTROLLER and its lines are gone " + clear + " ms after");
+            rig.check(clear >= 0 && osdWithout(ui, "DEVICE LOST USB", 300), "and the OSD's NO FLIGHT CONTROLLER and its lines are gone " + clear + " ms after");
             ui.until("the card's FC line back", 5000, () -> !String.valueOf(lineText(ui, "FC:")).startsWith("FC: NOT ON THE DEVICE"));
             ui.shot("the board back");
             pilot.standby();

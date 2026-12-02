@@ -85,7 +85,7 @@ class StanagShowTest {
                 3, 1, 9, 0, 0, FleetCards.NO_TEMP, FleetCards.NO_TEMP, null, null, -1, false);
         StanagShow.Page p = StanagShow.page(c, false, null, false, now);
         assertEquals("DEEP SLEEP", p.title());
-        assertEquals(java.util.List.of(new StanagShow.Stat("PHONE", "87 %", false), new StanagShow.Stat("DRONE", "75 % AT 20:54", false),
+        assertEquals(java.util.List.of(new StanagShow.Stat("DEVICE", "87 %", false), new StanagShow.Stat("DRONE", "75 % AT 20:54", false),
                 new StanagShow.Stat("FLIGHT", "17 MIN", false), new StanagShow.Stat("RANGE", "10.5 KM", false),
                 new StanagShow.Stat("HEARD", "21:03", false), new StanagShow.Stat("NEXT CHECK", "21:08", false)), p.stats());
         // a second later the same page: a still picture stays one (clock times to the minute, no countdown)
@@ -95,14 +95,14 @@ class StanagShowTest {
         // low batteries are marked; a charging phone is not low; a fresh reading has no time; an always-listening sleeper no next check
         FleetCards.Card low = new FleetCards.Card("MobileAlpha", false, MapView.Kind.STANDBY, "STANDBY", 3.1, 0, 12, false, FleetCards.LISTENING, 255, 2000,
                 3, 1, 9, 0, 0, FleetCards.NO_TEMP, FleetCards.NO_TEMP, null, null, -1, false);
-        assertEquals(java.util.List.of(new StanagShow.Stat("PHONE", "12 %", true), new StanagShow.Stat("DRONE", "6 %", true),
+        assertEquals(java.util.List.of(new StanagShow.Stat("DEVICE", "12 %", true), new StanagShow.Stat("DRONE", "6 %", true),
                 new StanagShow.Stat("FLIGHT", "1 MIN", true), new StanagShow.Stat("RANGE", "0.8 KM", true),
                 new StanagShow.Stat("HEARD", "21:04", false)), StanagShow.stats(low, now));
         // the pilot: "flight time remaining and estimated range left" - none without a pack reading
         for (StanagShow.Stat s : StanagShow.stats(charging0(), now)) assertFalse(s.label().equals("FLIGHT") || s.label().equals("RANGE"), s.label());
         FleetCards.Card charging = new FleetCards.Card("MobileAlpha", false, MapView.Kind.STANDBY, "STANDBY", Double.NaN, -1, 12, true, -1, 0, 2000,
                 3, 1, 9, 0, 0, FleetCards.NO_TEMP, FleetCards.NO_TEMP, null, null, -1, false);
-        assertEquals(new StanagShow.Stat("PHONE", "12 % CHARGING", false), StanagShow.stats(charging, now).get(0));
+        assertEquals(new StanagShow.Stat("DEVICE", "12 % CHARGING", false), StanagShow.stats(charging, now).get(0));
         // the pilot: "give a percentage of the power in the drone battery, don't give the cell value" - as FLEET's gauge fills
         assertEquals(100, StanagShow.dronePercent(4.2));
         assertEquals(100, StanagShow.dronePercent(4.35), "never over");

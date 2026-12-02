@@ -203,7 +203,7 @@ class BaselineLinkStatusScenario {
             double volts = BaselineWindowDroneAccess.volts(drone);
             rig.check(pack != null && Math.abs(number(pack.text()) - volts) < 0.15, "the OSD's pack line has the drone's " + String.format(Locale.ROOT, "%.2f", volts)
                     + " V: " + (pack == null ? "none" : pack.text()));
-            PaintedWords.Word phone = ground.startingWith("PHONE ").stream().findFirst().orElse(null);
+            PaintedWords.Word phone = ground.startingWith("DEVICE ").stream().findFirst().orElse(null);
             rig.check(phone != null && Math.abs(number(phone.text()) - BaselineWindowDroneAccess.phonePercent(drone)) <= 1,
                     "the OSD's PHONE has the phone's battery: " + (phone == null ? "none" : phone.text()));
             rig.check(ground.startingWith("VID ").stream().anyMatch(w -> number(w.text()) > 0), "the OSD's video line counts frames: " + ground.startingWith("VID "));

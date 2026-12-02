@@ -66,7 +66,7 @@ final class DetectionController {
         if (c != null && !c.getLink().isSpectator()) {
             c.getLink().setDetection(level);
             if (!c.getLink().detectionSupported() && c.getLink().getTelemetry().getPhonePcBuild() >= 0) {
-                log.accept("Motion detection needs phone app 2.3.0-pc.35: update it.");
+                log.accept("Motion detection needs drone app 2.3.0-pc.35: update it.");
                 return;
             }
         }
@@ -116,7 +116,7 @@ final class DetectionController {
         if (noPictureSince < 0) noPictureSince = now;
         if (!noPictureSaid && now - noPictureSince >= NO_PICTURE_SAY_MS) {
             noPictureSaid = true;
-            log.accept("Motion detection: no picture from this camera. Update the phone app.");
+            log.accept("Motion detection: no picture from this camera. Update the drone app.");
         }
     }
 

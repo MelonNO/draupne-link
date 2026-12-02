@@ -124,7 +124,7 @@ class LinkCardTest {
         assertEquals("RC OUTPUT: OFF - ARM SWITCH OFF TO ENABLE", MainWindow.rcOffLine("ARM SWITCH OFF"));
         assertEquals("RC OUTPUT: OFF - THROTTLE DOWN, ARM OFF", MainWindow.rcOffLine("THROTTLE DOWN, ARM OFF"));
         assertEquals("RC OUTPUT: OFF - READING FC", MainWindow.rcOffLine("READING FC"));
-        assertEquals("RC OUTPUT: OFF - PHONE UPDATING", MainWindow.rcOffLine("PHONE UPDATING"));
+        assertEquals("RC OUTPUT: OFF - DRONE APP UPDATING", MainWindow.rcOffLine("DRONE APP UPDATING"));
         assertEquals("RC OUTPUT: OFF - LOWER THROTTLE TO ENABLE", MainWindow.rcOffLine(null), "as it was while nothing is known");
     }
 

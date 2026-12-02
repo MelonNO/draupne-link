@@ -66,7 +66,7 @@ class StanagPagePainterTest {
             new StanagShow.Page("LOST", "Link lost while flown.", StanagShow.Tone.ALARM),
             new StanagShow.Page("PILOTED", "Flown from PCBravo. Video on that PC.", StanagShow.Tone.PLAIN),
             new StanagShow.Page("OVERWATCH - ALERT", "Motion seen. See the map window.", StanagShow.Tone.ALARM),
-            new StanagShow.Page("OVERWATCH - BLIND", "Camera stopped. The phone restarts it.", StanagShow.Tone.WARN),
+            new StanagShow.Page("OVERWATCH - BLIND", "Camera stopped. The drone restarts it.", StanagShow.Tone.WARN),
             new StanagShow.Page("OVERWATCH", "Asleep, camera watching for motion.", StanagShow.Tone.PLAIN),
             new StanagShow.Page("DEEP SLEEP", "Asleep. Checks in every 5 min.", StanagShow.Tone.PLAIN),
             new StanagShow.Page("STANDBY", "Camera off. Ready for PILOT UAV.", StanagShow.Tone.PLAIN),
@@ -106,7 +106,7 @@ class StanagPagePainterTest {
     /** The pilot: "include some stats in the screen shown when no video is streamed, specifically battery level". */
     @Test
     void theFiguresGoInOneLineUnderTheTextAndALowBatteryIsYellow() throws Exception {
-        java.util.List<StanagShow.Stat> stats = java.util.List.of(new StanagShow.Stat("PHONE", "87 %", false), new StanagShow.Stat("DRONE", "69 % AT 20:54", false),
+        java.util.List<StanagShow.Stat> stats = java.util.List.of(new StanagShow.Stat("DEVICE", "87 %", false), new StanagShow.Stat("DRONE", "69 % AT 20:54", false),
                 new StanagShow.Stat("FLIGHT", "16 MIN", false), new StanagShow.Stat("RANGE", "9.6 KM", false),
                 new StanagShow.Stat("HEARD", "21:03", false), new StanagShow.Stat("NEXT CHECK", "21:08", false));
         BufferedImage img = image();
@@ -118,7 +118,7 @@ class StanagPagePainterTest {
         assertEquals(W - line[3], line[2], 14, "in the middle");
         assertFalse(has(img, 630, 700, Theme.WARN), "nothing low");
         BufferedImage low = image();
-        StanagPagePainter.page(low, "MobileAlpha", false, PAGES[7].with(java.util.List.of(new StanagShow.Stat("PHONE", "12 %", true),
+        StanagPagePainter.page(low, "MobileAlpha", false, PAGES[7].with(java.util.List.of(new StanagShow.Stat("DEVICE", "12 %", true),
                 new StanagShow.Stat("DRONE", "12 %", true))));
         shot(low, "page-stats-low");
         assertTrue(has(low, 630, 700, Theme.WARN), "a low battery in yellow");
