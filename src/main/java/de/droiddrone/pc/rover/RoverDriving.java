@@ -177,6 +177,8 @@ public final class RoverDriving {
         boolean radioMappedNow = radioPresent && controls.complete() && controls.matches(selected);
         // R4-10: the radio's STOP, and its ARM switch turned OFF, work whoever drives (the pad, the keys, the radio itself)
         radioGuard(controls, radioMappedNow ? radioState : null, want == Use.RADIO);
+        // round 3: Space is STOP whenever KEYS is on - also while the pad or the radio drives (at this poll: no delay added)
+        if (want != Use.KEYS && keys.on() && keys.takeStop()) drive.stop("Keys STOP");
         if (want == Use.KEYS) {
             hadInput = true;
             drive.source("Keys");

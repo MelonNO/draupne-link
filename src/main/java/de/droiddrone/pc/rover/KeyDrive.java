@@ -213,6 +213,20 @@ public final class KeyDrive {
         }
     }
 
+    /**
+     * Round 3 (G): KEYS is on but a pad or a radio drives - Space (or Backspace, View) still is STOP: whether one was
+     * pressed since the last look. The other presses of that time are dropped, so none acts later when the keys drive
+     * (one reader: the joystick thread, as reading).
+     */
+    public boolean takeStop() {
+        int e = enters.get(), sp = spaces.get(), h = homes.get();
+        boolean stop = sp != lastSpaces;
+        lastEnters = e;
+        lastSpaces = sp;
+        lastHomes = h;
+        return stop;
+    }
+
     /** The keys now as the pad's reading (one reader: the joystick thread). */
     public PadReading reading(long now) {
         stallRule(now);

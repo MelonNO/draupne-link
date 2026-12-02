@@ -44,7 +44,9 @@ import java.util.Map;
 final class OsdSettingsDialog extends JFrame {
     private static final int SNAP_X = 320, SNAP_Y = 180; // positions snap to 4 x 4 units of the 1280 x 720 OSD
 
-    private final MainWindow main;
+    /** The main window's layout, read and set (the window itself: a test gives its own). */
+    private final java.util.function.Supplier<OsdLayout> layoutNow;
+    private final java.util.function.Consumer<OsdLayout> layoutSet;
     private OsdLayout layout;
     private OsdItem selected; // round 3: a drone element or a rover's (OsdItem)
     private OsdItem hovered;
@@ -63,11 +65,17 @@ final class OsdSettingsDialog extends JFrame {
     private static OsdSettingsDialog open;
 
     private OsdSettingsDialog(Window owner, MainWindow main) {
+        this(owner, main::osdLayout, main::setOsdLayout);
+    }
+
+    /** Round 3 (G): the window for a layout of its own - offscreen in a test, never shown by itself. */
+    OsdSettingsDialog(Window owner, java.util.function.Supplier<OsdLayout> layoutNow, java.util.function.Consumer<OsdLayout> layoutSet) {
         super("OSD - DRAUPNE Link"); // a window of its own: Windows' minimise, maximise and close
         setIconImages(AppIcon.images());
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        this.main = main;
-        this.layout = main.osdLayout();
+        this.layoutNow = layoutNow;
+        this.layoutSet = layoutSet;
+        this.layout = layoutNow.get();
         JPanel root = new JPanel(new BorderLayout(14, 14));
         root.setBackground(Theme.BG);
         root.setBorder(BorderFactory.createEmptyBorder(18, 20, 16, 20));
@@ -132,7 +140,7 @@ final class OsdSettingsDialog extends JFrame {
     private void apply(OsdLayout next) {
         if (next.equals(layout)) return;
         layout = next;
-        main.setOsdLayout(next);
+        layoutSet.accept(next);
         refresh();
     }
 

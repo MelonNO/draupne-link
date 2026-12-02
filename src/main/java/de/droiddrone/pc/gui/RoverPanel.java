@@ -146,7 +146,8 @@ final class RoverPanel extends JPanel {
      * A key event of the app, before anything else sees it. While KEYS is on and this panel shows: the driving keys of
      * this panel's window go to the keys and nowhere else (S never saves a still, Space never presses a focused button);
      * typing in a text field is not driving (every key let go); a key with Ctrl, Alt or the Windows key lets every key go
-     * (its release may come as another key).
+     * (its release may come as another key). In another window of the app (the OSD editor, a settings window) only Space
+     * is the rover's: STOP (anotherWindowsKey).
      * @return true when the event was the rover's
      */
     boolean dispatchKey(java.awt.event.KeyEvent e) {
@@ -156,11 +157,27 @@ final class RoverPanel extends JPanel {
         java.awt.Window w = javax.swing.SwingUtilities.getWindowAncestor(this);
         java.awt.Component src = e.getComponent();
         java.awt.Window from = src instanceof java.awt.Window sw ? sw : src == null ? null : javax.swing.SwingUtilities.getWindowAncestor(src);
-        if (w == null || from != w) return false;
+        if (w == null) return false;
+        if (from != w) return anotherWindowsKey(k, e.getID(), e.getKeyCode(), e.getKeyChar(), d.drive().now());
         watchFocus(w);
         java.awt.Component f = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
         boolean typing = f instanceof javax.swing.text.JTextComponent t && t.isEditable();
         return handleKey(k, d.menu(), e.getID(), e.getKeyCode(), e.getModifiersEx(), e.getKeyChar(), typing, d.drive().now());
+    }
+
+    /**
+     * Round 3 (G): a key event of another window of the app while KEYS is on - the OSD editor, a settings window, a menu.
+     * The driving keys were let go when this window lost the focus (focusLost) and stay that window's: W, S, A, D, the
+     * arrows, Enter, Backspace and M neither drive, arm nor open anything there. Space is the one exception: STOP, as
+     * everywhere (it never presses that window's focused button or types a space then).
+     * @return true when the event is the rover's (Space)
+     */
+    static boolean anotherWindowsKey(KeyDrive k, int id, int code, char ch, long now) {
+        boolean space = code == java.awt.event.KeyEvent.VK_SPACE || id == java.awt.event.KeyEvent.KEY_TYPED && ch == ' ';
+        if (!space) return false;
+        if (id == java.awt.event.KeyEvent.KEY_PRESSED) k.press(java.awt.event.KeyEvent.VK_SPACE, now);
+        else if (id == java.awt.event.KeyEvent.KEY_RELEASED) k.release(java.awt.event.KeyEvent.VK_SPACE);
+        return true;
     }
 
     /**
