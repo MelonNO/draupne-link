@@ -289,9 +289,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             video = new de.droiddrone.rover.pi.video.PiVideo(v, link::sendPacket);
             link.onEveryPacket((d, off, len) -> video.handle(d, d.length));
             link.onSessionEnd(video::sessionEnded);
-            addStateFiller(st -> {
-                if (video.cameraStreaming()) st.flags |= RoverWire.FLAG_CAMERA;
-            });
+            addStateFiller(video::fill); // after the gimbal's filler: it sets OR clears FLAG_CAMERA
         } else {
             video = null;
         }
