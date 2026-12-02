@@ -65,6 +65,14 @@ public final class RoverDriving {
         }
     }
 
+    /** This connection's warnings (battery LOW / CRITICAL by its pack's count, TILT, NO GPS) - warn only. */
+    public RoverWarnings warnings() {
+        warnings.tiltDeg(settings.tiltDeg());
+        return warnings;
+    }
+
+    private final RoverWarnings warnings = new RoverWarnings();
+
     /** The pad menu of this connection (round 3: D-pad left). */
     public PadMenu menu() {
         return menu;
