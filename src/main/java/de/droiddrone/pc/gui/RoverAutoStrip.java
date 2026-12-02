@@ -117,6 +117,21 @@ final class RoverAutoStrip extends JPanel {
 
     /** The rover's routes (the map's route tools for a rover). */
     private final RoverAutoRoutes routes = new RoverAutoRoutes(this);
+    /** GO HERE BY ROADS (builder J's path finder), its path into the route box. */
+    private final RoverAutoRoads roads = new RoverAutoRoads(this);
+
+    Window owner() {
+        return owner;
+    }
+
+    RoverAutoRoads roads() {
+        return roads;
+    }
+
+    /** The map road paths are drawn on (the window gives it: the map window's if open, else the small one). */
+    void setMap(Supplier<MapView> map) {
+        roads.map = map == null ? () -> null : map;
+    }
 
     RoverAutoRoutes routes() {
         return routes;
@@ -183,7 +198,14 @@ final class RoverAutoStrip extends JPanel {
             return true;
         }
         open("GO HERE", () -> auto.planGoTo(lat, lon), auto::start,
-                List.of(new RoverAutoBox.Extra("SET AS HOME", "Make this the home point HOME drives to", p -> {
+                List.of(new RoverAutoBox.Extra("BY ROADS", "Along roads and trails instead of straight: find the path, then approve it", p -> {
+                    AutoPort.Fix x = port.fix();
+                    if (x == null || !x.ok()) {
+                        port.log("BY ROADS: the rover's place is not known.");
+                        return;
+                    }
+                    roads.ask(new double[]{x.lat(), x.lon()}, new double[]{p.lat(), p.lon()});
+                }), new RoverAutoBox.Extra("SET AS HOME", "Make this the home point HOME drives to", p -> {
                     auto.setHomePoint(p.lat(), p.lon());
                     port.log("Home point set for " + p.rover() + ": " + RoverAutoBox.place(p.lat(), p.lon()) + ".");
                 })));

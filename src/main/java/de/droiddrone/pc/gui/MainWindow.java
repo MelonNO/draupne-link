@@ -1591,6 +1591,7 @@ public class MainWindow extends JFrame {
         miniMap.setOnMenu(this::hoverMenu); // 2026-11-26 (Q-90): it moves off the right-click menu
         miniMap.setFlyHere(() -> fleetWatchOnly() ? null : flownArduName(), (lat, lon) -> mapWindow().routes().flyHereAuto(lat, lon));
         miniMap.setGuided(guidedHost); // GUIDED POINT HERE / GUIDED HEIGHT on the right-click, its marker (2026-11-24)
+        roverAuto.setMap(() -> mapWindowIfOpen() != null ? mapWindowIfOpen().map() : miniMap); // rover round 2: road paths
         miniMap.setCoordinateFormat(() -> coordinateFormat);
         miniMap.setGraphics(graphics);
         miniMap.setSource(mapSource);

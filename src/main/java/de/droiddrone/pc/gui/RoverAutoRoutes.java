@@ -34,6 +34,8 @@ final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
     private double speedKmh = Double.NaN;
     private boolean backwards;
     private boolean keepGoing;
+    /** The pilot's notes for this route (a road path's marked stretches); empty: none. */
+    private List<String> notes = List.of();
 
     RoverAutoRoutes(RoverAutoStrip strip) {
         this.strip = strip;
@@ -51,7 +53,22 @@ final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
         if (r != null) for (Route.Point x : r.points()) p.add(new RoverRoute.Point(x.lat(), x.lon()));
         points = p;
         name = r == null ? "Route" : r.name();
+        notes = List.of();
         open();
+    }
+
+    /** A road path approved in J's box (GO HERE BY ROADS): its points, forwards, and its marks as the pilot's notes. */
+    void showRoad(RoverRoute r, List<String> marks) {
+        points = new ArrayList<>(r.points());
+        name = r.name();
+        backwards = false;
+        notes = marks == null ? List.of() : List.copyOf(marks);
+        open();
+    }
+
+    /** The notes shown with the route (tests). */
+    List<String> notes() {
+        return notes;
     }
 
     /** An earlier drive's route (DRIVE IT AGAIN): its points, forwards or backwards, in the box. */
@@ -59,6 +76,7 @@ final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
         points = new ArrayList<>(r.points());
         name = r.name();
         backwards = r.backwards();
+        notes = List.of();
         open();
     }
 
@@ -110,6 +128,7 @@ final class RoverAutoRoutes implements RouteWindow.RoverRoutes {
         keep.setToolTipText("Ticked: if the link is lost, this route goes on to its end. Not ticked: the rover holds.");
         keep.addActionListener(e -> keepGoing = keep.isSelected());
         c.add(keep);
+        for (String n : notes) c.add(Theme.label(n, Theme.font(Font.BOLD, 12.5f), Theme.WARN)); // gates, fords, public road ...
         JLabel note = Theme.label("Draw or edit on the map: ROUTE, then click points.", Theme.font(Font.PLAIN, 12f), Theme.MUTED);
         note.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
         c.add(note);
