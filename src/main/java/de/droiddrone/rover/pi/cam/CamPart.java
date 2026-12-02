@@ -70,6 +70,8 @@ public final class CamPart implements PiPart {
     static final int OUTPUTS = 8;
 
     /** MAVLink commands and messages used here. */
+    /** MAV_CMD_SET_CAMERA_FOCUS and its FOCUS_TYPE_AUTO (round 5: ArduRover's SIYI driver focuses automatically). */
+    static final int CMD_SET_FOCUS = 532, FOCUS_TYPE_AUTO = 4;
     static final int CMD_IMAGE_START = 2000, CMD_VIDEO_START = 2500, CMD_VIDEO_STOP = 2501, CMD_REQUEST_MESSAGE = 512,
             MSG_CAMERA_INFORMATION = 259, MSG_CAMERA_SETTINGS = 260;
     /** No second record command within this long of the last: the camera's toggle must have been read back first. */
@@ -106,6 +108,8 @@ public final class CamPart implements PiPart {
     private int flags2;
     private int photoResult = RoverCamWire.RESULT_NONE, photoAnswers, recordResult = RoverCamWire.RESULT_NONE, recordAnswers;
     private long photoAskedAt = -1, recordAskedAt = -1;
+    private int focusResult = RoverCamWire.RESULT_NONE, focusAnswers;
+    private long focusAskedAt = -1;
     private int recordAskedCmd;
     private int images = RoverCamWire.UNKNOWN;
     private Boolean wantRecord;
@@ -147,6 +151,9 @@ public final class CamPart implements PiPart {
             case RoverCamWire.SET_PHOTO -> {
                 return photo(nowMs);
             }
+            case RoverCamWire.SET_FOCUS -> {
+                return focus(nowMs);
+            }
             case RoverCamWire.SET_RECORD -> {
                 if (value != 0 && value != 1) return RoverWire.RESULT_BAD_VALUE;
                 return askRecord(value == 1, nowMs);
@@ -175,6 +182,7 @@ public final class CamPart implements PiPart {
             sendRecordIfDue(nowMs);
             if (photoAskedAt >= 0 && nowMs - photoAskedAt > ACK_MS) answerPhoto(RoverCamWire.RESULT_NO_ANSWER);
             if (recordAskedAt >= 0 && nowMs - recordAskedAt > ACK_MS) answerRecord(RoverCamWire.RESULT_NO_ANSWER);
+            if (focusAskedAt >= 0 && nowMs - focusAskedAt > ACK_MS) answerFocus(RoverCamWire.RESULT_NO_ANSWER);
         }
     }
 
@@ -201,6 +209,8 @@ public final class CamPart implements PiPart {
             s.photoAnswers = photoAnswers & 0xFF;
             s.recordResult = recordResult;
             s.recordAnswers = recordAnswers & 0xFF;
+            s.focusResult = focusResult;
+            s.focusAnswers = focusAnswers & 0xFF;
         }
         if (recordWhenArmed) s.flags |= RoverCamWire.FLAG_RECORD_WHEN_ARMED;
         if (backWhenReversing) s.flags |= RoverCamWire.FLAG_BACK_WHEN_REVERSING;
@@ -311,6 +321,27 @@ public final class CamPart implements PiPart {
         photoAskedAt = -1;
     }
 
+    /**
+     * Autofocus at the picture's centre: one MAV_CMD_SET_CAMERA_FOCUS, FOCUS_TYPE_AUTO. It moves nothing but the lens; the
+     * Pi's lock decides whether it passes (LockRule: builder H's), so it is tried locked too.
+     */
+    synchronized int focus(long now) {
+        Host h = host;
+        if (h == null) return RoverWire.RESULT_NO_FC;
+        if (!h.fc().alive() || !h.fc().commandNoWait(CMD_SET_FOCUS, FOCUS_TYPE_AUTO, 0, 0, 0, 0, 0, 0)) {
+            answerFocus(RoverCamWire.RESULT_NOT_SENT);
+            return h.locked() ? RoverWire.RESULT_REFUSED_LOCKED : RoverWire.RESULT_NO_FC;
+        }
+        focusAskedAt = now;
+        return RoverWire.RESULT_DONE;
+    }
+
+    private void answerFocus(int result) {
+        focusResult = result;
+        focusAnswers++;
+        focusAskedAt = -1;
+    }
+
     private void answerRecord(int result) {
         recordResult = result;
         recordAnswers++;
@@ -328,6 +359,7 @@ public final class CamPart implements PiPart {
         }
         else if ((a.command == CMD_VIDEO_START || a.command == CMD_VIDEO_STOP) && recordAskedAt >= 0 && a.command == recordAskedCmd)
             answerRecord(a.result);
+        else if (a.command == CMD_SET_FOCUS && focusAskedAt >= 0) answerFocus(a.result);
     }
 
     private synchronized void onSettings(MAVLinkPacket p) {

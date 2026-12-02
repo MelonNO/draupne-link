@@ -30,6 +30,11 @@ public final class RoverCamWire {
      * mount that turns far enough ({@link #FLAG_LOOK_BACK_OK}).
      */
     public static final int SET_BACK_WHEN_REVERSING = 100;
+    /**
+     * Autofocus at the picture's centre (any value; round 5, the pad's right-stick click): MAV_CMD_SET_CAMERA_FOCUS with
+     * FOCUS_TYPE_AUTO. It moves nothing but the camera's lens; the Pi's lock decides whether it passes.
+     */
+    public static final int SET_FOCUS = 101;
     // 99 stays free: RoverPiPacketTest sends it as the item nobody knows
 
     // ------------------------------------------------------------------ the entry's flags
@@ -87,6 +92,9 @@ public final class RoverCamWire {
         public int recordAnswers;
         /** How far the mount turns right / left, degrees (MNT1_YAW_MAX / -MNT1_YAW_MIN); 0 = not known. */
         public int yawReachDeg;
+        /** The last autofocus command's MAV_RESULT (as photoResult), and a count of its answers (mod 256). */
+        public int focusResult = RESULT_NONE;
+        public int focusAnswers;
 
         public boolean has(int flag) {
             return (flags & flag) != 0;
@@ -97,13 +105,16 @@ public final class RoverCamWire {
         }
 
         public static final int SIZE = 12;
+        /** Round 5: the focus answer after the first twelve bytes (an older entry reads as "no answer"). */
+        public static final int SIZE_FOCUS = 14;
 
         public byte[] encode() {
-            ByteBuffer b = ByteBuffer.allocate(SIZE);
+            ByteBuffer b = ByteBuffer.allocate(SIZE_FOCUS);
             b.put((byte) flags).put((byte) flags2);
             b.putShort((short) recordS).putShort((short) images);
             b.put((byte) photoResult).put((byte) photoAnswers).put((byte) recordResult).put((byte) recordAnswers);
             b.put((byte) Math.max(0, Math.min(180, yawReachDeg))).put((byte) 0);
+            b.put((byte) focusResult).put((byte) focusAnswers);
             return b.array();
         }
 
@@ -121,6 +132,11 @@ public final class RoverCamWire {
             s.recordResult = b.get() & 0xFF;
             s.recordAnswers = b.get() & 0xFF;
             s.yawReachDeg = b.get() & 0xFF;
+            if (p.length >= SIZE_FOCUS) {
+                b.get();
+                s.focusResult = b.get() & 0xFF;
+                s.focusAnswers = b.get() & 0xFF;
+            }
             return s;
         }
 
