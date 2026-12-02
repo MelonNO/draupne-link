@@ -97,6 +97,49 @@ class RoverIconsTest {
         }
     }
 
+    static FleetCards.Card card(String name, MapView.Kind kind, String badge, int ap) {
+        return new FleetCards.Card(name, true, kind, badge, 3.9, 1000, 80, false, 60_000, 2, 5000, 3, 3, 10, 0, 0, 250, 20, null, null, -1,
+                false, null, null, false, Double.NaN, badge, false, false, ap);
+    }
+
+    /** FLEET's rows: drones and rovers in one list, each with its own kind of sign (the rover's from the pack). */
+    @Test
+    void fleetRowsShowRoversWithTheirOwnSigns() throws Exception {
+        FleetCards.Card[] cards = {
+                card("MobileAlpha", MapView.Kind.ACTIVE, "ACTIVE", 0),
+                card("RoverZulu", MapView.Kind.ACTIVE, "ACTIVE", 0),
+                card("MobileBravo", MapView.Kind.ACTIVE, FleetCards.ARMED_NO_PILOT, DroneIcons.AP_LOITER),
+                card("RoverYankee", MapView.Kind.ACTIVE, FleetCards.ARMED_NO_PILOT, DroneIcons.AP_HOLD),
+                card("RoverX-ray", MapView.Kind.ACTIVE, FleetCards.ARMED_NO_PILOT, DroneIcons.AP_GUIDED),
+                card("MobileCharlie", MapView.Kind.ASLEEP, "ASLEEP", 0),
+                card("RoverWhiskey", MapView.Kind.OVERWATCH, "OVERWATCH", 0),
+                card("RoverVictor", MapView.Kind.STANDBY, "STANDBY", 0),
+                card("RoverUniform", MapView.Kind.LOST, "LOST", 0)};
+        int w = 520, h = FleetManagementPanel.ROW;
+        BufferedImage img = new BufferedImage(w, h * cards.length, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        for (int i = 0; i < cards.length; i++) {
+            Graphics2D r = (Graphics2D) g.create(0, i * h, w, h);
+            FleetManagementPanel.paintRow(r, cards[i], w, h, false);
+            r.dispose();
+        }
+        g.dispose();
+        // the drone's row and the rover's of one state differ in the sign's place, nowhere else is asked
+        int differ = 0;
+        for (int y = 4; y < h - 4; y++) for (int x = 2; x < 36; x++) if (img.getRGB(x, y) != img.getRGB(x, h + y)) differ++;
+        assertTrue(differ > 80, "the rover's sign is not the drone's: " + differ);
+        File dir = new File(System.getenv().getOrDefault("LOCALAPPDATA", ""), "DraupneRover/round4/shots");
+        if (dir.isDirectory()) {
+            BufferedImage big = new BufferedImage(w * 2, h * cards.length * 2, BufferedImage.TYPE_INT_RGB);
+            Graphics2D b = big.createGraphics();
+            b.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            b.drawImage(img, 0, 0, w * 2, h * cards.length * 2, null);
+            b.dispose();
+            javax.imageio.ImageIO.write(img, "png", new File(dir, "k-fleet-rows.png"));
+            javax.imageio.ImageIO.write(big, "png", new File(dir, "k-fleet-rows-2x.png"));
+        }
+    }
+
     /** Each rover sign beside the drone's of its state: at map size (1x), then at 4x; a row each. */
     static BufferedImage sheet(Color bg) {
         RoverIcons.Form[] forms = RoverIcons.Form.values();
