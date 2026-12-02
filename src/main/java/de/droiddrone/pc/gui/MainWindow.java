@@ -861,6 +861,8 @@ public class MainWindow extends JFrame {
 
     /** Rover: its buttons and OSD line under the video (shown for a ground vehicle only), and the pad's driving (per connection). */
     private final RoverPanel roverPanel = new RoverPanel();
+    /** Rover round 2: self-driving (GO HERE, HOME, routes, earlier drives, STOP) beside the video, for a rover flown here. */
+    final RoverAutoStrip roverAuto = new RoverAutoStrip(this, this::flownLink, () -> this.flownName, () -> this.roverDriving, this::logLine);
     private volatile de.droiddrone.pc.rover.RoverDriving roverDriving;
     static final String AUDIO_MUTED_KEY = "audio.muted";
     private boolean audioMuted;
@@ -2377,6 +2379,7 @@ public class MainWindow extends JFrame {
         videoBar.add(Box.createVerticalStrut(8));
         arduModes.setAlignmentX(CENTER_ALIGNMENT);
         videoBar.add(arduModes); // shown only while an ArduPilot drone is connected
+        videoBar.add(roverAuto); // rover round 2: shown only while a rover is flown from here
         videoBar.add(Box.createVerticalGlue());
         video.add(videoBar, BorderLayout.EAST);
         video.add(roverPanel, BorderLayout.SOUTH); // Rover: shown only while a ground vehicle is connected
@@ -7138,6 +7141,7 @@ public class MainWindow extends JFrame {
 
         @Override
         public double[] point() {
+            if (roverAuto.ground()) return roverAuto.mapPoint(); // rover round 2: its point {lat, lon, metres to it}
             GuidedPoint.Point p = guidedNow();
             return p == null ? null : new double[]{p.lat(), p.lon(), p.heightM()};
         }
@@ -7155,6 +7159,16 @@ public class MainWindow extends JFrame {
         @Override
         public void changeHeight() {
             guidedChangeHeight();
+        }
+
+        @Override
+        public boolean flies() {
+            return !roverAuto.ground(); // rover round 2: no FLY HERE, no heights for a rover
+        }
+
+        @Override
+        public double[] lineFrom() {
+            return roverAuto.mapFrom(); // rover round 2: the straight line from the rover to its point
         }
     };
 
@@ -7207,6 +7221,7 @@ public class MainWindow extends JFrame {
      * could go to another drone, or nowhere without a word).
      */
     private void guidedHere(String labelled, double lat, double lon) {
+        if (roverAuto.goHere(labelled, lat, lon)) return; // rover round 2: GO HERE - the approval box first
         String d = guidedMay(labelled);
         if (d == null) return;
         double h = guidedHeightM;

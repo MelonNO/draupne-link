@@ -104,6 +104,24 @@ public enum ArduVehicle {
         return k.kind == FcCommand.MODE ? modeAllowed(k.mode) : k.kind == FcCommand.BARO_CAL;
     }
 
+    /**
+     * Rover self-driving (round 2): what the self-driving controls (click-to-go, HOME, routes) may send a rover, apart
+     * from {@link #commandAllowed} (the mode bar's MANUAL and HOLD, unchanged): HOLD, the four self-driving modes (GUIDED,
+     * AUTO, RTL, SMART_RTL), START (the route from its start), PAUSE, CONTINUE, and a place to drive to (GO_LOOK's
+     * place). The rover's Pi judges each again by its own rules (lock, diffs and gear at an end, a position). Never MANUAL
+     * or another stick mode: those are the mode bar's. A copter: false - its commands go the way they always went.
+     */
+    public boolean autoCommandAllowed(byte[] command) {
+        if (!ground()) return false;
+        FcCommand k = command == null ? null : FcCommand.read(command, command.length);
+        if (k == null) return false;
+        return switch (k.kind) {
+            case FcCommand.MODE -> k.mode == RoverRules.MODE_HOLD || RoverRules.isSelfDriving(k.mode);
+            case FcCommand.MISSION_START, FcCommand.PAUSE, FcCommand.CONTINUE, FcCommand.GO_LOOK -> true;
+            default -> false;
+        };
+    }
+
     /** MAVLink messages that move a vehicle or set its sticks: never through the tunnel to a rover. */
     private static final int MSG_SET_MODE = 11, MSG_PARAM_SET = 23, MSG_MANUAL_CONTROL = 69, MSG_RC_OVERRIDE = 70,
             MSG_ATTITUDE_TARGET = 82, MSG_POSITION_TARGET_LOCAL = 84, MSG_POSITION_TARGET_GLOBAL = 86, MSG_COMMAND_INT = 75,

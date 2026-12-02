@@ -1788,6 +1788,19 @@ class MapView extends JComponent {
         default String whyNot() {
             return null;
         }
+
+        /**
+         * Rover round 2: the vehicle flown here flies - false for a rover: no FLY HERE (AUTO), no heights (GUIDED HEIGHT,
+         * a route point's own height) on the right-click.
+         */
+        default boolean flies() {
+            return true;
+        }
+
+        /** Rover round 2: where the point's straight line starts {lat, lon} (the rover now); null: no line. */
+        default double[] lineFrom() {
+            return null;
+        }
     }
 
     private GuidedHost guided;
@@ -1801,7 +1814,9 @@ class MapView extends JComponent {
     JPopupMenu menu(int x, int y) {
         JPopupMenu menu = TacticalCombo.menu();
         menu.setBackground(Theme.PANEL_2);
-        String flyDrone = flyHere == null ? null : flyHereDrone.get();
+        GuidedHost flown = guided;
+        boolean flies = flown == null || flown.flies(); // rover round 2: a rover gets no FLY HERE and no heights
+        String flyDrone = flyHere == null || !flies ? null : flyHereDrone.get();
         if (flyDrone != null) { // FLY HERE (AUTO): planned over the terrain, uploaded, GO
             double[] at = toLatLon(x, y);
             JMenuItem fly = new JMenuItem("FLY HERE (AUTO): " + flyDrone);
@@ -1828,7 +1843,7 @@ class MapView extends JComponent {
             double[] p = gh.point();
             JMenuItem h = new JMenuItem(GuidedPoint.heightItem(p != null ? p[2] : gh.heightM()));
             h.addActionListener(e -> gh.changeHeight());
-            menu.add(h);
+            if (flies) menu.add(h);
             menu.addSeparator();
         }
         RouteHost rh = routeHost;
@@ -1839,7 +1854,7 @@ class MapView extends JComponent {
             if (point >= 0) {
                 JMenuItem height = new JMenuItem("Route point " + (point + 1) + ": its own height...");
                 height.addActionListener(e -> rh.askHeight(point));
-                menu.add(height);
+                if (flies) menu.add(height);
                 JMenuItem delete = new JMenuItem("Route point " + (point + 1) + ": delete");
                 delete.addActionListener(e -> {
                     route.delete(point);
@@ -1857,7 +1872,7 @@ class MapView extends JComponent {
                 menu.add(insert);
                 menu.addSeparator();
             }
-            JMenuItem fly = new JMenuItem("Fly to here");
+            JMenuItem fly = new JMenuItem(flies ? "Fly to here" : "Route to here");
             fly.addActionListener(e -> rh.flyToHere(ll[0], ll[1]));
             menu.add(fly);
             if (route != null && route.size() > 0) {
@@ -2970,8 +2985,10 @@ class MapView extends JComponent {
         double[] p = gh == null ? null : gh.point();
         if (p == null) return;
         Point2D s = proj.toScreen(p[0], p[1]);
+        double[] from = gh.lineFrom(); // rover round 2: the straight line from the rover, the label its length
+        if (from != null) RoverAutoLine.paint(g, proj.toScreen(from[0], from[1]), s);
         if (s.getX() < -40 || s.getY() < -40 || s.getX() > proj.w() + 40 || s.getY() > proj.h() + 40) return;
-        paintGuidedMark(g, s.getX(), s.getY(), Math.round(p[2]) + " M");
+        paintGuidedMark(g, s.getX(), s.getY(), from != null || !gh.flies() ? RoverAutoLine.label(p[2]) : Math.round(p[2]) + " M");
     }
 
     static void paintGuidedMark(Graphics2D g, double x, double y, String label) {
