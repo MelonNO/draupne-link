@@ -265,12 +265,26 @@ class RoverPiSitlTest {
                 // c. throttle 1650 at 40 % (the first limit): 1560 on RC2; the throttle output rises; steering follows
                 assertEquals(40, pi.sticks().limitPct());
                 radio = frame(1700, 1650, 2000);
-                until(() -> rc2 == 1560, 3000, "RC2 1560 (1650 at 40 %)");
+                // 1650 at 40 % is 1560, then past ArduRover's throttle dead zone as the Pi read it (RC2_DZ; round 4)
+                Float dzRead = pi.fcLink().param("RC2_DZ");
+                int dz = dzRead == null ? 0 : Math.round(dzRead);
+                int want = dz <= 0 ? 1560 : 1500 + dz + (int) Math.round(60.0 * (200 - dz) / 200);
+                say("c. RC2_DZ read " + dz + ": RC2 wanted " + want);
+                long t2 = now() + 3000;
+                while (rc2 != want && now() < t2) Thread.sleep(20);
+                assertEquals(want, rc2, "RC2 (1650 at 40 %, past the dead zone): the Pi last sent " + java.util.Arrays.toString(pi.sticks().lastSent())
+                        + ", its mode " + pi.fcLink().mode() + ", armed " + pi.fcLink().armed() + ", frames " + pi.sticks().frames()
+                        + ", late " + pi.link().lateFrames() + ", lag " + pi.link().stickLagMs() + ", map changed " + pi.sticks().mapChanged()
+                        + ", pilot sticks " + java.util.Arrays.toString(pi.sticks().pilotSticks()));
                 until(() -> out3 > 1520, 5000, "the throttle output rising (output 3)");
-                until(() -> rc1 == 1700 && Math.abs(out1 - 1500) > 50, 3000, "steering output following");
-                say("c. 1650 at 40 %: RC2 " + rc2 + ", throttle output " + out3 + ", steering RC1 " + rc1 + " output " + out1);
+                Float dzS = pi.fcLink().param("RC1_DZ");
+                int ds = dzS == null ? 0 : Math.round(dzS);
+                int wantS = ds <= 0 ? 1700 : 1500 + ds + (int) Math.round(200.0 * (500 - ds) / 500);
+                until(() -> rc1 == wantS && Math.abs(out1 - 1500) > 50, 3000, "steering output following (RC1 " + wantS + ", RC1_DZ " + ds + ")");
+                say("c. 1650 at 40 % (" + want + " past the dead zone): RC2 " + rc2 + ", throttle output " + out3 + ", steering RC1 " + rc1 + " output " + out1);
                 set(pc, pi, RoverWire.SET_THROTTLE_LIMIT, 100, () -> pi.sticks().limitPct() == 100);
-                until(() -> rc2 == 1650, 3000, "RC2 1650 at 100 %");
+                int want100 = dz <= 0 ? 1650 : 1500 + dz + (int) Math.round(150.0 * (500 - dz) / 500);
+                until(() -> rc2 == want100, 3000, "RC2 " + want100 + " at 100 %");
 
                 // d. the PC stops its frames: neutral + HOLD within 1.5 s; frames back: still HOLD
                 radioOn = false;
@@ -312,7 +326,7 @@ class RoverPiSitlTest {
 
                 // e. the Pi dies while driving (the wire cut, no neutral frame): ArduRover's own failsafe
                 radio = frame(1500, 1650, 2000);
-                until(() -> rc2 == 1650 && out3 > 1550, 5000, "driving at 1650");
+                until(() -> rc2 == want100 && out3 > 1550, 5000, "driving at 1650");
                 Thread.sleep(1000);
                 long dead = now();
                 wire.close(); // nothing more reaches the simulator: no shutdown path, no last frame
