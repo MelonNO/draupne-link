@@ -269,13 +269,12 @@ public final class RoverDriveOsd implements RoverUiPart {
 
     /** The hint's two lines for whose throttle it is: its title, and how that one arms (\u2261: the Menu sign, drawn). */
     static String[] hintWords(DriveInput.ArmHint h, String source) {
-        boolean locked = h == DriveInput.ArmHint.LOCKED;
-        String how = switch (source == null ? "Pad" : source) {
-            case "Keys" -> locked ? "hold Enter to unlock" : "hold Enter to arm";
-            case "Radio" -> locked ? "unlock it first" : "switch ARM on";
-            default -> locked ? "hold \u2261 to unlock" : "hold \u2261 to arm";
+        String how = switch (source == null ? "Pad" : source) { // round 6: no lock any more
+            case "Keys" -> "hold Enter to arm";
+            case "Radio" -> "switch ARM on";
+            default -> "hold ≡ to arm";
         };
-        return new String[]{locked ? "LOCKED" : "NOT ARMED", how};
+        return new String[]{"NOT ARMED", how};
     }
 
     /**

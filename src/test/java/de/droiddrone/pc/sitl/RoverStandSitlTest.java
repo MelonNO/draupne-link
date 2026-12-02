@@ -27,7 +27,7 @@ import org.junit.jupiter.api.io.TempDir;
 @Tag("roversitl")
 class RoverStandSitlTest {
     static final InetAddress LOOP = InetAddress.getLoopbackAddress();
-    static final String STEPS = "connect,unlock,arm-offcentre,arm,steer,throttle=15,1500,view,front=on,interlock,linkcut=2500,disarm,lock";
+    static final String STEPS = "connect,arm-offcentre,arm,steer,throttle=15,1500,view,front=on,interlock,linkcut=2500,disarm";
     @TempDir
     Path state;
 

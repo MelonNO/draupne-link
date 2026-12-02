@@ -177,17 +177,15 @@ class DriveInputTest {
     }
 
     @Test
-    void armIsRefusedWithoutARoverStateOrWhileLocked() {
+    void armIsRefusedWithoutARoverStateAndArmsAtOnceWithOne() {
         short[] f = hold(PadState.rest().press(MENU, true), 1200);
         assertEquals(1000, f[4]);
         assertEquals("ARM refused: no rover state", drive.note(now));
         hold(PadState.rest(), 20);
-        drive.onRoverState(state(false, true));
+        drive.onRoverState(state(false, false));
         f = hold(PadState.rest().press(MENU, true), 1200);
-        assertEquals(1000, f[4], "locked: never armed");
-        // round 3 (the Menu ladder): Menu held on a locked rover is UNLOCK, not ARM - one act per press
-        assertEquals("UNLOCK", drive.note(now));
-        assertTrue(port.sets.stream().anyMatch(x -> x.item == RoverWire.SET_LOCK && x.value == 0));
+        assertEquals(2000, f[4], "round 6 (no lock): Menu held on a disarmed rover arms at once");
+        assertTrue(port.sets.stream().noneMatch(x -> x.item == RoverWire.SET_LOCK), "no UNLOCK asked");
     }
 
     @Test
@@ -200,14 +198,6 @@ class DriveInputTest {
             hold(PadState.rest(), 200);
         }
         assertFalse(drive.armOn(), "never armed: ARM low, so the next ARM is a new one");
-    }
-
-    @Test
-    void lockedWhileArmOnTakesArmDown() {
-        drive.onRoverState(state(false, false));
-        hold(PadState.rest().press(MENU, true), 1000);
-        drive.onRoverState(state(false, true));
-        assertFalse(drive.armOn(), "an ARM left on would arm it at the unlock");
     }
 
     @Test
