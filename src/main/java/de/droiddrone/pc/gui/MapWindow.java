@@ -96,8 +96,28 @@ final class MapWindow extends JFrame {
     /** DEMO's wedge side view under the map; null takes it away (the slot hides). */
     void setDemoSide(javax.swing.JComponent side) {
         demoSide.removeAll();
-        if (side != null) demoSide.add(side, BorderLayout.CENTER);
-        demoSide.setVisible(side != null);
+        if (side != null) {
+            demoSide.add(side, BorderLayout.CENTER);
+            // round 6 (the pilot: "a big empty black bar at the bottom of the map"): the slot takes height only while its
+            // side view is shown - DEMO's wedge view hides itself while it has no group to draw
+            side.addComponentListener(new ComponentAdapter() {
+                @Override
+                public void componentShown(java.awt.event.ComponentEvent e) {
+                    followSide(side);
+                }
+
+                @Override
+                public void componentHidden(java.awt.event.ComponentEvent e) {
+                    followSide(side);
+                }
+            });
+        }
+        followSide(side);
+    }
+
+    private void followSide(javax.swing.JComponent side) {
+        boolean shown = side != null && side.isVisible() && side.getParent() == demoSide;
+        if (demoSide.isVisible() != shown) demoSide.setVisible(shown);
         demoSide.revalidate();
         demoSide.repaint();
     }
