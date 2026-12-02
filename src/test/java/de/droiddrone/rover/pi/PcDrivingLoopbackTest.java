@@ -9,6 +9,8 @@ import de.droiddrone.pc.MonoClock;
 import de.droiddrone.pc.PcConfig;
 import de.droiddrone.pc.RcSession;
 import de.droiddrone.pc.rover.DriveInput;
+import de.droiddrone.pc.rover.DriveSettings;
+import de.droiddrone.rover.RoverDriveWire;
 import de.droiddrone.pc.rover.PadMapper;
 import de.droiddrone.pc.rover.PadState;
 import de.droiddrone.pc.rover.RoverLinkPort;
@@ -38,7 +40,7 @@ class PcDrivingLoopbackTest {
     ControlLink pc;
     DriveInput drive;
     final PadMapper mapper = new PadMapper();
-    /** The pad as the pilot holds it; the frame pump reads it every 20 ms. */
+    /** The pad as the pilot holds it; the frame pump reads it every 20 ms (null: the pad unplugged). */
     volatile PadState pad = PadState.rest();
     /** Set: this throttle goes out instead of the pad's (a frame the PC's own check never saw). */
     volatile int throttleOnTheWire = -1;
@@ -118,7 +120,8 @@ class PcDrivingLoopbackTest {
         pumping = true;
         pump = new Thread(() -> {
             while (pumping) {
-                short[] f = drive.tick(mapper.next(pad, MonoClock.ms()));
+                PadState p = pad;
+                short[] f = drive.tick(p == null ? null : mapper.next(p, MonoClock.ms()));
                 if (f != null) {
                     int t = throttleOnTheWire;
                     if (t > 0) f[3] = (short) t;
@@ -230,5 +233,47 @@ class PcDrivingLoopbackTest {
         Waits.waitFor(() -> pc.getTelemetry().getLastCommandAck() != null && pc.getTelemetry().getLastCommandAck().result() == 2, 3000, "DENIED");
         assertEquals(0, asks(RoverRules.MODE_ACRO));
         assertEquals(RoverRules.MODE_MANUAL, rover.mode);
+    }
+
+    @Test
+    void theLimitsAndDriveBackSetOnTheRoverAndShownAsItReports() throws Exception {
+        up();
+        DriveSettings settings = new DriveSettings(drive);
+        Waits.waitFor(() -> settings.reported() != null, 3000, "the rover's driving entry at the PC");
+        assertEquals(RoverDriveWire.DEFAULT_HAND_LIMIT_X10, settings.reported().handLimitX10);
+        assertEquals(RoverDriveWire.WAIT_NEVER, settings.reported().waitS, "driving back off on a new rover");
+        assertTrue(settings.setHandKmh(12));
+        Waits.waitFor(() -> pi.drive().handLimitX10() == 120, 3000, "the hand limit on the Pi");
+        Waits.waitFor(() -> settings.reported().handLimitX10 == 120, 3000, "and reported back");
+        assertTrue(settings.setAutoKmh(8));
+        Waits.waitFor(() -> pi.drive().autoLimitX10() == 80 && settings.reported().autoLimitX10 == 80, 3000, "the self-driving limit");
+        // driving back: two presses, then 30 s; longer; off
+        assertFalse(settings.pressDriveBack());
+        Thread.sleep(300);
+        assertEquals(RoverDriveWire.WAIT_NEVER, pi.drive().waitS(), "one press switches nothing on");
+        assertTrue(settings.pressDriveBack());
+        Waits.waitFor(() -> pi.drive().waitS() == 30 && settings.reported().waitS == 30, 3000, "30 s");
+        assertTrue(settings.stepWait(1));
+        Waits.waitFor(() -> pi.drive().waitS() == 45 && settings.reported().waitS == 45, 3000, "45 s");
+        assertTrue(settings.pressDriveBack());
+        Waits.waitFor(() -> pi.drive().waitS() == RoverDriveWire.WAIT_NEVER && !DriveSettings.driveBackOn(settings.reported()), 3000, "off");
+        assertNull(drive.refusal(MonoClock.ms()), "nothing refused");
+        // every number from the link's one source: the Pi took each
+        assertTrue(pi.link().roverAware());
+    }
+
+    @Test
+    void thePadUnpluggedStopsTheFramesTheRoverHoldsAndThePcSaysSo() throws Exception {
+        up();
+        drivingInManual();
+        pad = PadState.rest().with(PadState.RIGHT_TRIGGER, 0.3f);
+        Waits.waitFor(() -> rover.lastOverride() != null && rover.lastOverride().chan2_raw > 1550, 3000, "driving");
+        pad = null; // unplugged: one centred frame, then none
+        Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 3000, "the Pi's link-loss rule: HOLD");
+        assertEquals(1500, rover.lastOverride().chan2_raw, "neutral");
+        Waits.waitFor(() -> {
+            DriveSettings.Banner b = DriveSettings.linkLoss(RoverDriveWire.State.of(drive.freshState()));
+            return b != null && b.text().equals("LINK LOST - HOLDING");
+        }, 3000, "the rover's phase at the PC, large");
     }
 }

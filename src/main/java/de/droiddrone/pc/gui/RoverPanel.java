@@ -1,7 +1,9 @@
 package de.droiddrone.pc.gui;
 
 import de.droiddrone.pc.rover.DriveInput;
+import de.droiddrone.pc.rover.DriveSettings;
 import de.droiddrone.pc.rover.RoverDriving;
+import de.droiddrone.rover.RoverDriveWire;
 import de.droiddrone.rover.RoverRules;
 import de.droiddrone.rover.RoverWire;
 
@@ -53,14 +55,80 @@ final class RoverPanel extends JPanel {
     /** MANUAL and SPEED: the one the rover reports is lit; the other asks for it (D-pad up on the pad). */
     private final ModeButton manualButton = new ModeButton(RoverRules.MODE_MANUAL), speedButton = new ModeButton(RoverRules.MODE_ACRO);
     private boolean settingLimit;
+    /** The driving settings of this connection's rover (made again for each connection: its DRIVE BACK confirm with it). */
+    private DriveSettings settings;
+    private RoverDriving settingsFor;
+    /** A link loss in progress, large: the rover's phase and countdown, or - no word from it - what it was set to do. */
+    private final JLabel banner = Theme.label(" ", Theme.headingFont(20f), Theme.BG);
+    private final JLabel handText = Theme.label("HAND -", Theme.headingFont(11.5f), Theme.TEXT);
+    private final JLabel autoText = Theme.label("SELF -", Theme.headingFont(11.5f), Theme.TEXT);
+    private final JSlider hand = kmhSlider(RoverDriveWire.DEFAULT_HAND_LIMIT_X10 / 10, "Speed limit driving by hand");
+    private final JSlider auto = kmhSlider(RoverDriveWire.DEFAULT_AUTO_LIMIT_X10 / 10, "Speed limit when it drives itself");
+    private final JButton driveBack = small("DRIVE BACK: OFF");
+    private final JButton waitShorter = small("-"), waitLonger = small("+");
+    private boolean settingKmh;
 
     RoverPanel() {
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setBackground(Theme.PANEL);
         setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.LINE));
-        JPanel top = row(), bottom = row();
+        JPanel bannerRow = new JPanel(new java.awt.BorderLayout());
+        bannerRow.setOpaque(false);
+        bannerRow.setAlignmentX(LEFT_ALIGNMENT);
+        banner.setOpaque(true);
+        banner.setHorizontalAlignment(JLabel.CENTER);
+        banner.setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 10));
+        banner.setVisible(false);
+        bannerRow.add(banner, java.awt.BorderLayout.CENTER);
+        bannerRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        add(bannerRow);
+        JPanel top = row(), bottom = row(), third = row();
         add(top);
         add(bottom);
+        add(third);
+        third.add(handText);
+        third.add(hand);
+        third.add(Box.createHorizontalStrut(6));
+        third.add(autoText);
+        third.add(auto);
+        third.add(Box.createHorizontalStrut(6));
+        hand.addChangeListener(e -> {
+            if (settingKmh || hand.getValueIsAdjusting()) {
+                handText.setText("HAND " + hand.getValue() + " km/h");
+                return;
+            }
+            DriveSettings st = settings;
+            if (st != null) st.setHandKmh(hand.getValue());
+        });
+        auto.addChangeListener(e -> {
+            if (settingKmh || auto.getValueIsAdjusting()) {
+                autoText.setText("SELF " + auto.getValue() + " km/h");
+                return;
+            }
+            DriveSettings st = settings;
+            if (st != null) st.setAutoKmh(auto.getValue());
+        });
+        driveBack.setToolTipText("Link lost: the rover holds, then drives back along its track after the wait. OFF: it only holds");
+        driveBack.addActionListener(e -> {
+            DriveSettings st = settings;
+            if (st != null) st.pressDriveBack();
+            refresh();
+        });
+        waitShorter.setToolTipText("Wait shorter before driving back");
+        waitShorter.addActionListener(e -> {
+            DriveSettings st = settings;
+            if (st != null) st.stepWait(-1);
+            refresh();
+        });
+        waitLonger.setToolTipText("Wait longer before driving back");
+        waitLonger.addActionListener(e -> {
+            DriveSettings st = settings;
+            if (st != null) st.stepWait(1);
+            refresh();
+        });
+        third.add(driveBack);
+        third.add(waitShorter);
+        third.add(waitLonger);
         top.add(stateWords);
         top.add(noPad);
         top.add(Box.createHorizontalStrut(4));
@@ -138,6 +206,15 @@ final class RoverPanel extends JPanel {
         setVisible(false);
     }
 
+    private static JSlider kmhSlider(int value, String tip) {
+        JSlider s = new JSlider(DriveSettings.MIN_KMH, DriveSettings.MAX_KMH, value);
+        s.setOpaque(false);
+        s.setFocusable(false); // the keys drive: never a slider's arrows
+        s.setPreferredSize(new Dimension(100, 24));
+        s.setToolTipText(tip + ", km/h");
+        return s;
+    }
+
     private static JPanel row() {
         JPanel r = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
         r.setOpaque(false);
@@ -171,6 +248,10 @@ final class RoverPanel extends JPanel {
     /** Each tick of the window: this connection's rover (null: none); shown only for a ground vehicle. */
     void follow(RoverDriving d) {
         driving = d;
+        if (d != settingsFor) {
+            settingsFor = d;
+            settings = d == null ? null : new DriveSettings(d.drive());
+        }
         boolean ground = d != null && d.port().isGroundVehicle();
         if (ground != isVisible()) setVisible(ground);
         if (!ground) {
@@ -233,8 +314,57 @@ final class RoverPanel extends JPanel {
         if (text == null && !in.triggersUsable()) text = PAD_TRIGGERS_FIRST;
         if (text == null) text = in.note(now);
         if (text == null) text = who(d);
+        refreshSettings(in, s, now);
         status.setText(text);
         status.setForeground(alarm != null || refused != null ? Theme.BAD : PAD_TRIGGERS_FIRST.equals(text) ? Theme.WARN : Theme.MUTED);
+    }
+
+    /**
+     * The two speed limits and DRIVE BACK as the rover reports them (a slider follows the rover except while the pilot
+     * moves it or a change is on its way), and the link-loss banner.
+     */
+    private void refreshSettings(DriveInput in, RoverWire.State s, long now) {
+        DriveSettings st = settings;
+        RoverDriveWire.State d = RoverDriveWire.State.of(s);
+        boolean known = d != null;
+        hand.setEnabled(known);
+        auto.setEnabled(known);
+        if (known) {
+            settingKmh = true;
+            try {
+                if (!hand.getValueIsAdjusting() && !in.sets().pending(RoverDriveWire.SET_SPEED_LIMIT_HAND)) {
+                    hand.setValue(d.handLimitX10 <= 0 ? DriveSettings.MAX_KMH : Math.round(d.handLimitX10 / 10f));
+                    handText.setText("HAND " + DriveSettings.kmh(d.handLimitX10));
+                }
+                if (!auto.getValueIsAdjusting() && !in.sets().pending(RoverDriveWire.SET_SPEED_LIMIT_AUTO)) {
+                    auto.setValue(Math.round(d.autoLimitX10 / 10f));
+                    autoText.setText("SELF " + DriveSettings.kmh(d.autoLimitX10));
+                }
+            } finally {
+                settingKmh = false;
+            }
+        } else {
+            handText.setText("HAND -");
+            autoText.setText("SELF -");
+        }
+        boolean on = DriveSettings.driveBackOn(d);
+        boolean asking = in.sets().pending(RoverDriveWire.SET_LINKLOSS_WAIT);
+        boolean confirm = st != null && st.confirming();
+        driveBack.setEnabled(known);
+        driveBack.setText(!known ? "DRIVE BACK: -" : confirm ? "PRESS AGAIN: ON"
+                : "DRIVE BACK: " + DriveSettings.waitWords(d.waitS) + (asking ? " ..." : ""));
+        driveBack.setForeground(confirm ? Theme.WARN : known ? Theme.TEXT : Theme.MUTED);
+        waitShorter.setVisible(on);
+        waitLonger.setVisible(on);
+        DriveSettings.Banner b = s != null ? DriveSettings.linkLoss(d) : DriveSettings.noLink(in.lastState(), in.lastStateAt(), now);
+        if (b == null) {
+            banner.setVisible(false);
+        } else {
+            banner.setText(b.text());
+            banner.setBackground(b.level() == DriveSettings.Level.ALARM ? Theme.ACCENT : Theme.WARN);
+            banner.setForeground(b.level() == DriveSettings.Level.ALARM ? Theme.TEXT : Theme.BG);
+            banner.setVisible(true);
+        }
     }
 
     /** A2: the pad's triggers not trusted yet (some drivers say 0 until first used). */
@@ -326,6 +456,38 @@ final class RoverPanel extends JPanel {
 
     boolean modeEnabled(int which) {
         return (which == 0 ? manualButton : speedButton).isEnabled();
+    }
+
+    String bannerText() {
+        return banner.isVisible() ? banner.getText() : null;
+    }
+
+    String handShown() {
+        return handText.getText();
+    }
+
+    String autoShown() {
+        return autoText.getText();
+    }
+
+    String driveBackText() {
+        return driveBack.getText();
+    }
+
+    boolean waitStepsShown() {
+        return waitShorter.isVisible() && waitLonger.isVisible();
+    }
+
+    void pressDriveBack() {
+        driveBack.doClick(0);
+    }
+
+    void pressWaitLonger() {
+        waitLonger.doClick(0);
+    }
+
+    void moveHand(int kmh) {
+        hand.setValue(kmh);
     }
 
     void pressMode(int which) {

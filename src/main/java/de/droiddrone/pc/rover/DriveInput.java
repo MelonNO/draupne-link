@@ -783,4 +783,18 @@ public final class DriveInput {
         note = text;
         noteAt = clock.getAsLong();
     }
+
+    /** A short note for the screen now (the settings' own words). */
+    public void noteNow(String text) {
+        note(text);
+    }
+
+    /** The newest ROVER_STATE however old (null: none yet), and when it came (this clock, ms; 0: never). */
+    public RoverWire.State lastState() {
+        return state;
+    }
+
+    public long lastStateAt() {
+        return stateAt;
+    }
 }
