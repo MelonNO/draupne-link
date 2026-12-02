@@ -16,7 +16,6 @@ import javax.swing.SpinnerNumberModel;
 import javax.swing.Timer;
 import java.awt.Color;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Font;
 import java.util.Locale;
 import java.util.Map;
@@ -59,7 +58,7 @@ final class RoverCamBar extends JPanel {
      * @param save    keeps a setting in the settings file (the window's)
      */
     RoverCamBar(Supplier<RoverDriving> driving, Predicate<Map<String, String>> save) {
-        super(new FlowLayout(FlowLayout.LEFT, 6, 3));
+        super(new RoverPanel.Wrap()); // wraps onto a second line in a narrow window, as the rover's rows
         this.driving = driving;
         this.save = save;
         setOpaque(false);
