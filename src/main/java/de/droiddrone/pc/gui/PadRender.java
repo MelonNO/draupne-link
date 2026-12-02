@@ -49,7 +49,7 @@ final class PadRender extends JComponent {
     /** A stick at full deflection, about its pivot in the well. */
     private static final double MAX_TILT = Math.toRadians(18);
     /** A trigger pulled fully, about its top hinge. */
-    private static final double TRIGGER_SWING = Math.toRadians(20);
+    private static final double TRIGGER_SWING = Math.toRadians(16);
     /** How far a button goes in, cm. */
     private static final double PRESS_CM = 0.16, BUMPER_CM = 0.22, CLICK_CM = 0.22;
     private static final double DPAD_ROCK = Math.toRadians(7);
@@ -121,12 +121,12 @@ final class PadRender extends JComponent {
             case "B_TXT" -> new Object[]{B, LETTER, 0xd8312e, Control.B};
             case "X_TXT" -> new Object[]{X, LETTER, 0x2f7fd8, Control.X};
             case "Y_TXT" -> new Object[]{Y, LETTER, 0xe8c22a, Control.Y};
-            case "DPAD" -> new Object[]{DPAD, GLOSS, 0x18191c, Control.NONE}; // the dish between the arms, darker: the cross shows
-            case "DCROSS" -> new Object[]{DPAD, GLOSS, 0x2c2e32, Control.NONE};
-            case "DUP" -> new Object[]{DPAD, GLOSS, 0x2c2e32, Control.DUP};
-            case "DDOWN" -> new Object[]{DPAD, GLOSS, 0x2c2e32, Control.DDOWN};
-            case "DLEFT" -> new Object[]{DPAD, GLOSS, 0x2c2e32, Control.DLEFT};
-            case "DRIGHT" -> new Object[]{DPAD, GLOSS, 0x2c2e32, Control.DRIGHT};
+            case "DPAD" -> new Object[]{DPAD, GLOSS, 0x1d1e21, Control.NONE}; // the dish between the arms, a little darker: the cross shows
+            case "DCROSS" -> new Object[]{DPAD, GLOSS, 0x2a2c30, Control.NONE};
+            case "DUP" -> new Object[]{DPAD, GLOSS, 0x2a2c30, Control.DUP};
+            case "DDOWN" -> new Object[]{DPAD, GLOSS, 0x2a2c30, Control.DDOWN};
+            case "DLEFT" -> new Object[]{DPAD, GLOSS, 0x2a2c30, Control.DLEFT};
+            case "DRIGHT" -> new Object[]{DPAD, GLOSS, 0x2a2c30, Control.DRIGHT};
             case "VIEW" -> new Object[]{VIEW, GLOSS, 0x1b1c1f, Control.VIEW};
             case "MENU" -> new Object[]{MENU, GLOSS, 0x1b1c1f, Control.MENU};
             case "GUIDE" -> new Object[]{GUIDE, CHROME, 0x9aa0a8, Control.GUIDE};
@@ -186,7 +186,7 @@ final class PadRender extends JComponent {
             double cx = (b[0] + b[3]) / 2, cy = (b[1] + b[4]) / 2, cz = (b[2] + b[5]) / 2;
             md.pivot[g] = switch (g) {
                 case LSTICK, RSTICK -> new double[]{cx, cy, b[2] - 0.9};
-                case LT, RT -> new double[]{cx, b[1] + 0.5, b[5] - 0.2}; // the hinge: its end by the body, under the bumper
+                case LT, RT -> new double[]{cx, b[4] - 0.1, b[5] - 0.1}; // the hinge: its top front edge, under the bumper (no gap opens there)
                 case DPAD -> new double[]{cx, cy, b[2] - 0.3};
                 default -> new double[]{cx, cy, cz};
             };
