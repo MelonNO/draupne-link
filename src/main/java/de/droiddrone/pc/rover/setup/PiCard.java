@@ -50,7 +50,7 @@ public final class PiCard {
         l.add("LAN: " + ROUTER + "/24");
         l.add("Fixed addresses: Pi " + PI + ", Pixhawk " + PIXHAWK + ", camera " + CAMERA);
         l.add("Mobile data: APN " + (apn == null || apn.isBlank() ? "(the SIM's own)" : apn));
-        l.add("A read-only user for the Pi (4G signal and data used)");
+        l.add("A read-only user for the Pi (mobile signal and data used)");
         l.add("Wi-Fi: on until the link check, then off");
         return l;
     }
