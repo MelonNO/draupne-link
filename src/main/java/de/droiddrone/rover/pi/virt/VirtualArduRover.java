@@ -84,10 +84,10 @@ import java.util.function.LongSupplier;
  *       SRTL_ACCURACY metres) - each needing a position as ArduRover's does, refused with result 4 and a text. LOITER
  *       holds the spot. DO_SET_MODE and SET_MODE (acknowledged with command 11).</li>
  *   <li>The switch script (tools/rover/draupne_switches.lua, which replaces the pilot's toggle_servos.lua, the same rule):
- *       RC3 / RC4 / RC6 above 1800 for 60 ms flips output 3 / 4 / 6
+ *       RC3 / RC4 above 1800 for 60 ms flips output 3 / 4 (the diffs; round 4: no gear servo, output 6 unused)
  *       between SERVOn_MIN (off) and SERVOn_MAX (on), once per press; below 1600 re-arms it; it starts off.
- *       Output 5 (lights) is RC5 passed through (no pulses until RC5 was sent); 7 and 8 pass RC6 through
- *       (SERVO7/8_FUNCTION 56). DO_SET_SERVO is refused on a script output ("ServoRelayEvent: Channel n is already in
+ *       Output 5 (lights) is RC5 passed through (no pulses until RC5 was sent); 6, 7 and 8 are unused (round 4).
+ *       DO_SET_SERVO is refused on a script output ("ServoRelayEvent: Channel n is already in
  *       use"), taken on a pass-through until its RC channel changes, latched on an unused one.</li>
  *   <li>The gimbal (MNT1_TYPE 8, CAM1_TYPE 4): DO_GIMBAL_MANAGER_PITCHYAW (angles or rates), GIMBAL_MANAGER_SET_PITCHYAW,
  *       DO_MOUNT_CONTROL, DO_GIMBAL_MANAGER_CONFIGURE, SET_CAMERA_ZOOM (continuous and range), IMAGE_START_CAPTURE;
@@ -189,9 +189,10 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
                 "COMPASS_USE", 0, "COMPASS_USE2", 1, "COMPASS_USE3", 1, "SCR_ENABLE", 1, "SERVO_RC_FS_MSK", 0,
                 "SYSID_THISMAV", 1,
                 // tools/rover/draupne-driveback.lua's table (the Pi writes DRV_WAIT: the pilot's link-loss wait; 0 off)
-                "DRV_WAIT", 0, "DRV_OUTS", 44, "DRV_OUT_LO", 1100, "DRV_OUT_HI", 1900, "DRV_GONE_MS", 3000};
+                "DRV_WAIT", 0, "DRV_OUTS", 12, "DRV_OUT_LO", 1100, "DRV_OUT_HI", 1900, "DRV_GONE_MS", 3000};
         for (int i = 0; i < v.length; i += 2) p.put((String) v[i], ((Number) v[i + 1]).floatValue());
-        int[] fn = {26, 70, 94, 95, 55, 96, 56, 56, 0, 0, 0, 0, 0, 0, 0, 0};
+        // round 4: no gear servo (output 6 unused) and nothing passes channel 6 through on 7 / 8 any more
+        int[] fn = {26, 70, 94, 95, 55, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         for (int i = 1; i <= 16; i++) {
             p.put("SERVO" + i + "_FUNCTION", (float) fn[i - 1]);
             p.put("SERVO" + i + "_MIN", 1100f);
@@ -252,8 +253,9 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
     // the pilot's Lua script
     private final boolean[] scriptOn = new boolean[17], scriptLatched = new boolean[17];
     private final long[] scriptHighSince = new long[17];
-    static final int[][] SCRIPT = {{3, 94}, {4, 95}, {6, 96}};
-    static final String[] SCRIPT_NAMES = {"Front diff", "Rear diff", "Gear"};
+    /** The switch script's switches: RC3 front diff, RC4 rear diff (round 4: the gear servo is removed, RC6 is nothing). */
+    static final int[][] SCRIPT = {{3, 94}, {4, 95}};
+    static final String[] SCRIPT_NAMES = {"Front diff", "Rear diff"};
 
     // the vehicle
     private double north, east, headingDeg, speedMs, yawRateDegS, steerFrac;
@@ -1209,7 +1211,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
             switch (fn) {
                 case 26 -> us = (int) Math.round(steerOutUs);
                 case 70 -> us = (int) Math.round(throttleOutUs);
-                case 94, 95, 96 -> {
+                case 94, 95 -> {
                     int k = fn - 94;
                     int ch = SCRIPT[k][0];
                     int min = iparam("SERVO" + i + "_MIN", 1100), max = iparam("SERVO" + i + "_MAX", 1900);
