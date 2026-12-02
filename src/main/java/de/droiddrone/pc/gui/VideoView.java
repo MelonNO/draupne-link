@@ -294,6 +294,7 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
             boolean ground = roverGround.getAsBoolean();
             osd.paint(g, (w - ow) / 2, (h - oh) / 2, ow, oh, data, ground ? groundLayout(osdLayout) : osdLayout);
             if (ground) paintRoverLine(g, pictureRect, roverState.get());
+            if (ground) RoverOsd.paintBanner(g, pictureRect, roverState.get()); // link lost: the rover's phase and countdown, large
             if (ground) RoverCamMark.paint(g, pictureRect, roverState.get()); // rover: the nose against the camera
         } else {
             paintStats(g);
