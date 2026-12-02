@@ -140,8 +140,8 @@ public final class RoverCamUi implements RoverUiPart {
                 x += tile(g, x, y, h, t, flash.good() ? Theme.TEXT : Theme.BAD, flash.good() ? CAMERA_GREEN : CAMERA_RED) + u * 0.25f;
                 drawn.add(t);
             }
-            if (zoomX10 > 10) { // the zoom (the old line under the picture said it; the instruments do not)
-                String t = String.format(Locale.ROOT, "%.1fx", zoomX10 / 10.0);
+            if (zoomX10 >= 10) { // round 5: the zoom whenever the camera has said it, 1.0 x too, as "n.n x"
+                String t = zoomWords(zoomX10);
                 tile(g, x, y, h, t, Theme.TEXT, null);
                 drawn.add(t);
             }
@@ -164,6 +164,11 @@ public final class RoverCamUi implements RoverUiPart {
     }
 
     static final Color AMBER = new Color(255, 176, 0), RED = new Color(0xff3b30);
+
+    /** The zoom as the camera reports it: "1.0 x" .. "30.0 x" (round 5, the pilot's "n.n x"). */
+    static String zoomWords(int zoomX10) {
+        return String.format(Locale.ROOT, "%.1f x", zoomX10 / 10.0);
+    }
     private static final int RED_DOT = 1, CAMERA_GREEN = 2, CAMERA_RED = 3;
 
     /** A dark tile h high: a mark (a red dot, a camera) and the words; returns its width. */

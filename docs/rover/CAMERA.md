@@ -255,6 +255,36 @@ measured 2.76 % after 1 s of zooming in is 1.8x, not 1.25x. The Pi now takes the
 The PC's view on the map uses 61.5 at 1x (`rover.cam.hfovDeg`) narrowed by the zoom, the camera `rover.cam.mastM` (1.0 m)
 over the ground.
 
+## Zoom: "not able to zoom to 10x" (round 5)
+
+The pilot could not reach the ZR10's 10x. What the code does (ArduRover 4.7.3's SIYI driver read again):
+- LB / RB send ROVER_AIM zoom -100 / +100 about 20 times a second while held; the Pi's GimbalControl sends
+  MAV_CMD_SET_CAMERA_ZOOM p1 1 (continuous), p2 +1 / -1 once per change and 0 when let go (or after 300 ms without an
+  aim - the watchdog). ArduPilot turns it into the camera's manual zoom (SIYI 0x05 +1 / -1 / 0) and sends it again once
+  a second while it is not 0 (`update_zoom_control`). Nothing of ours stops the zoom at a level: the camera zooms until
+  it is let go or reaches its end (optical 10x, then its digital zoom to 30x hybrid).
+- The level read back: ArduPilot updates its zoom only from the camera's answer to that manual zoom command (once a
+  second while zooming) and reports it in CAMERA_SETTINGS as `(zoom - 1) / (30 - 1) * 100` for a ZR10. The Pi asks for
+  CAMERA_SETTINGS once a second while zooming.
+- **What was ours (fixed):** until the camera named its model (CAMERA_INFORMATION, which ArduPilot sends only once it
+  has the camera's firmware version) the Pi read that percentage on a 10x scale: the optical end (31 %) showed as
+  3.8x, and the night build of 2 Dec (still on the Pi then) never had the model's scale at all. The Pi now reads the
+  ZR10's 30x scale from the start. And a zoom command the Pixhawk did not answer within a second held every new zoom
+  start back for 5 s; now only the Pixhawk's own refusal does. The picture shows the zoom as "n.n x" whenever known.
+- The absolute zoom (MAV_CMD_SET_CAMERA_ZOOM p1 2, p2 = percent: ArduPilot's ABSOLUTE_ZOOM, "only works on ZR10 and
+  ZR30") is not needed for the optical range; ArduPilot does not read the level back from it.
+
+**The check on the real camera (the rover on, unlocked, disarmed; it moves only the camera's zoom):**
+1. Hold RB for 20 s and watch the picture's "n.n x" and the picture itself: the number should climb past 10.0 x (the
+   picture sharp: optical) and on to 30.0 x if the camera's digital zoom is on. Note where it stops and how long it took.
+2. Hold LB until it reads 1.0 x.
+3. In the Pi's log (`tools/rover/pi-logs.ps1`), during step 1: no "zoom refused" lines; the Pixhawk's acks for 531 are
+   0 (accepted).
+4. If it stops short of 10.0 x: send once MAV_CMD_SET_CAMERA_ZOOM p1 2, p2 31.03 (ArduPilot's absolute zoom, 10x on
+   the 30x scale) from Mission Planner's MAVLink inspector or the PC's tunnel, and look whether the picture goes to
+   the optical end; then p2 0 back to 1x. If the absolute zoom reaches 10x and the held RB does not, the camera's
+   manual zoom stops early (tell builder L: the held RB can then step the absolute zoom instead).
+
 ## The camera's files: removed (round 4, the pilot's word)
 
 "Rover camera files" (the list and download of the ZR10 card's photos and videos through the Pi) is removed on the

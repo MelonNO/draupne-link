@@ -131,8 +131,10 @@ class RoverCamUiTest {
         assertEquals(List.of(), RoverCamUi.paintLights(img.createGraphics(), picture, dead, null, null), "a dead camera's REC is no word");
         assertEquals(List.of("PHOTO !", "PHOTO FAILED"), RoverCamUi.paintLights(img.createGraphics(), picture, null,
                 new RoverCamControl.Flash(false, 3), "PHOTO FAILED"));
-        assertEquals(List.of("2.5x"), RoverCamUi.paintLights(img.createGraphics(), picture, null, null, null, 25), "zoomed in");
-        assertEquals(List.of(), RoverCamUi.paintLights(img.createGraphics(), picture, null, null, null, 10), "1.0x: nothing");
+        assertEquals(List.of("2.5 x"), RoverCamUi.paintLights(img.createGraphics(), picture, null, null, null, 25), "zoomed in");
+        assertEquals(List.of("1.0 x"), RoverCamUi.paintLights(img.createGraphics(), picture, null, null, null, 10), "round 5: 1.0 x too");
+        assertEquals(List.of(), RoverCamUi.paintLights(img.createGraphics(), picture, null, null, null, 0), "not known: nothing");
+        assertEquals("30.0 x", RoverCamUi.zoomWords(300));
     }
 
     @Test

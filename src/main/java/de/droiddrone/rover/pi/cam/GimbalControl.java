@@ -483,7 +483,9 @@ public final class GimbalControl implements AutoCloseable {
                 .thenAccept(r -> {
                     int result = r == null ? -1 : r;
                     lastZoomResult = result;
-                    if (result != MAV_RESULT.MAV_RESULT_ACCEPTED && result != MAV_RESULT.MAV_RESULT_IN_PROGRESS) {
+                    // round 5: only the Pixhawk's own refusal holds new starts back - no answer in time (-1, a busy link) is no
+                    // refusal, and held the pilot's next zoom back for 5 s
+                    if (result >= 0 && result != MAV_RESULT.MAV_RESULT_ACCEPTED && result != MAV_RESULT.MAV_RESULT_IN_PROGRESS) {
                         zoomRefused++; // e.g. CAM1_TYPE = 0: no camera instance on the Pixhawk (ack 3)
                         zoomRefusedAtMs = nowMs; // the back-off counts from the send, on the aims' clock
                     }

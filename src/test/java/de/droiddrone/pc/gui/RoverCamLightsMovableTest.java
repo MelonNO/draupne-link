@@ -50,7 +50,7 @@ class RoverCamLightsMovableTest {
         Graphics2D g = img.createGraphics();
         List<String> drawn = RoverCamUi.paintLightsAt(g, b, recording(), new RoverCamControl.Flash(true, 4), null, 20);
         g.dispose();
-        assertEquals(List.of("REC 01:23", "PHOTO 4", "2.0x"), drawn);
+        assertEquals(List.of("REC 01:23", "PHOTO 4", "2.0 x"), drawn);
         assertTrue(lit(img, b) > 2000, "drawn at its new place");
         assertEquals(0, lit(img, RoverCamUi.lightsStandardBox(picture)), "not at the old one");
     }

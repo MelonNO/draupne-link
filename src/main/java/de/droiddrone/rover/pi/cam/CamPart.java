@@ -80,6 +80,8 @@ public final class CamPart implements PiPart {
     public static final long REPORT_FRESH_MS = 3000;
     /** A photo or record command unanswered this long: no answer. */
     public static final long ACK_MS = 1500;
+    /** CAMERA_SETTINGS' 100 % until the camera names its model: the ZR10's (zoomMaxFor("ZR10")). */
+    static final double ZOOM_MAX_ASSUMED = 30;
     /** CAMERA_SETTINGS.mode_id while it records. */
     static final int CAMERA_MODE_VIDEO = 1;
 
@@ -127,6 +129,9 @@ public final class CamPart implements PiPart {
         host = h;
         readSwitches();
         if (gimbal != null) seenMoves = gimbal.pilotMoves();
+        // round 5: the rover's camera is a ZR10 - ArduRover reports its zoom on the 30x hybrid scale; read it so until the
+        // camera names its model (CAMERA_INFORMATION), else the optical end (31 %) showed as 3.8x
+        if (gimbal != null) gimbal.zoomMaxX(ZOOM_MAX_ASSUMED);
         for (int i = 1; i <= OUTPUTS; i++) ask("SERVO" + i + "_FUNCTION");
         ask("CAM1_TYPE");
         FcPort fc = h.fc();
