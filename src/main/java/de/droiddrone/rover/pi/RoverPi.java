@@ -1117,7 +1117,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         return Math.max(0, Math.min(30, top));
     }
     static final int CMD_DO_CHANGE_SPEED_ = 178;
-    private long speedWrittenAt;
+    private long speedWrittenAt, driveWaitWrittenAt;
+    /** The drive-back script's wait (only there when the script runs on the Pixhawk). */
+    static final String DRV_WAIT = "DRV_WAIT";
     private int selfModeSeen = -1, limitSentX10 = -1;
 
     /** WP_SPEED read back at the self-driving limit, RTL_SPEED 0 (= WP_SPEED) or not above it. */
@@ -1149,6 +1151,14 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 wrote |= fc.setParam(RTL_SPEED, 0f);
             }
             if (wrote) speedWrittenAt = now;
+        }
+        // the Pixhawk's own drive back when the Pi is dead (tools/rover/draupne-driveback.lua): the pilot's wait, 0 = off
+        fc.requestParam(DRV_WAIT);
+        Float dw = fc.param(DRV_WAIT);
+        int waitWant = drive.waitS() == de.droiddrone.rover.RoverDriveWire.WAIT_NEVER ? 0 : drive.waitS();
+        if (dw != null && Math.round(dw) != waitWant && !lock.locked() && now - driveWaitWrittenAt >= 2000) {
+            logLine("DRV_WAIT " + Math.round(dw) + " -> " + waitWant + " s (the Pixhawk's own drive back when the Pi is gone)");
+            if (fc.setParam(DRV_WAIT, waitWant)) driveWaitWrittenAt = now;
         }
         int mode = fc.mode();
         if (RoverRules.isSelfDriving(mode) && fc.armed()) {
