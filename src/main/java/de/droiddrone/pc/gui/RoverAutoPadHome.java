@@ -24,6 +24,14 @@ final class RoverAutoPadHome {
     private boolean open;
     private long aDownAt = -1, lastPressAt;
     private RoverAuto.Plan shown;
+    /** The pad menu is open (its B closes it: the approval with it), and the pad's A held now; null: not bound. */
+    private java.util.function.BooleanSupplier menuOpen, aHeld;
+
+    /** The pad's side (RoverAutoUiPart): the menu's open state and A's. */
+    void bind(java.util.function.BooleanSupplier menuOpen, java.util.function.BooleanSupplier aHeld) {
+        this.menuOpen = menuOpen;
+        this.aHeld = aHeld;
+    }
 
     RoverAutoPadHome(RoverAutoUi ui) {
         this(ui, MonoClock::ms);
@@ -129,6 +137,11 @@ final class RoverAutoPadHome {
             ui.osdSay(AutoCheck.ARM_FIRST);
             return;
         }
+        if (menuOpen != null && !menuOpen.getAsBoolean()) { // B (or the menu's own timeout) closed the pad menu: cancelled
+            close();
+            return;
+        }
+        if (aDownAt >= 0 && aHeld != null && !aHeld.getAsBoolean()) aDownAt = -1; // let go before 1 s: nothing
         shown = ui.homePlan();
         if (aDownAt >= 0 && now - aDownAt >= HOLD_MS) {
             aDownAt = -1;

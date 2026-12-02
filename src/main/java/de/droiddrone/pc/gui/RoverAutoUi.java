@@ -45,6 +45,7 @@ final class RoverAutoUi {
 
     /** Tests: a clock of their own (the watching, the pad's A hold, the OSD's 4 s). */
     RoverAutoUi(Window owner, AutoPort port, java.util.function.LongSupplier clock) {
+        current = this; // the window's one; the pad menu's and the OSD's part (RoverAutoUiPart) reach it here
         this.owner = owner;
         this.port = port;
         this.clock = clock;
@@ -55,6 +56,12 @@ final class RoverAutoUi {
     }
 
     private final java.util.function.LongSupplier clock;
+    private static volatile RoverAutoUi current;
+
+    /** The window's self-driving controls (the last made); null: none. */
+    static RoverAutoUi current() {
+        return current;
+    }
 
     /** The rover flown here is armed, by its telemetry and its Pi's own word: self-driving may be offered. */
     boolean armed() {
