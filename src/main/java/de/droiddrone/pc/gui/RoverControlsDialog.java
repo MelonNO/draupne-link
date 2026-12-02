@@ -40,6 +40,13 @@ final class RoverControlsDialog extends JDialog {
     private final JLabel prompt = Theme.label(" ", Theme.headingFont(15f), Theme.TEXT);
     private final JLabel foundText = Theme.label(" ", Theme.font(Font.PLAIN, 12f), Theme.MUTED);
     private final JLabel[] rows = new JLabel[ControlsLearner.STEPS.length];
+    /** What each learnt control reads now (R4-4: a switch learnt the wrong way round shows before SAVE). */
+    private final JLabel[] rowsNow = new JLabel[ControlsLearner.STEPS.length];
+    /** R4-10: the radio's STOP (optional), learnt on its own: STOP whoever drives. */
+    static final ControlsLearner.Step STOP_STEP = new ControlsLearner.Step("stop", "STOP", "Press your STOP control and hold it", true);
+    static final int STOP = 100;
+    private final JButton learnStop = Theme.secondaryButton("LEARN STOP");
+    private final JLabel stopRow = Theme.label("STOP: -", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
     private final JButton learn = Theme.secondaryButton("LEARN"), next = Theme.secondaryButton("NEXT"),
             skip = Theme.secondaryButton("SKIP"), save = Theme.primaryButton("SAVE"), cancel = Theme.secondaryButton("CANCEL");
     private final JSlider triggerCurve = percent(0), steerExpo = percent(0);
@@ -62,12 +69,14 @@ final class RoverControlsDialog extends JDialog {
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
         body.add(heading("RADIO"));
         body.add(left(device));
-        JPanel table = new JPanel(new GridLayout(rows.length, 2, 10, 2));
+        JPanel table = new JPanel(new GridLayout(rows.length, 3, 10, 2));
         table.setOpaque(false);
         for (int i = 0; i < rows.length; i++) {
             table.add(Theme.label(ControlsLearner.STEPS[i].label(), Theme.headingFont(11.5f), Theme.TEXT));
             rows[i] = Theme.label("-", Theme.font(Font.PLAIN, 12f), Theme.TEXT);
             table.add(rows[i]);
+            rowsNow[i] = Theme.label("", Theme.font(Font.PLAIN, 12f), Theme.WARN);
+            table.add(rowsNow[i]);
         }
         body.add(left(table));
         body.add(left(prompt));
@@ -77,6 +86,10 @@ final class RoverControlsDialog extends JDialog {
         radioButtons.add(learn);
         radioButtons.add(next);
         radioButtons.add(skip);
+        radioButtons.add(learnStop);
+        learnStop.setToolTipText("Optional: a switch or button of the radio that STOPs the rover (HOLD), whoever drives");
+        learnStop.addActionListener(e -> startStopLearning());
+        body.add(left(stopRow));
         body.add(left(radioButtons));
         body.add(heading("PAD"));
         body.add(left(row(Theme.label("Throttle curve", Theme.font(Font.PLAIN, 12f), Theme.TEXT), triggerCurve, triggerText)));
@@ -160,6 +173,8 @@ final class RoverControlsDialog extends JDialog {
         for (int i = 0; i < rows.length; i++) {
             RadioControls.Binding b = working.get(ControlsLearner.STEPS[i].name());
             rows[i].setText(ControlsLearner.words(b));
+            String n = now(ControlsLearner.STEPS[i].name(), b);
+            if (!n.equals(rowsNow[i].getText())) rowsNow[i].setText(n);
             rows[i].setForeground(i == step ? Theme.WARN : b == null ? Theme.MUTED : Theme.TEXT);
         }
         Joystick.Info d = driving.radioDevice();
@@ -170,6 +185,11 @@ final class RoverControlsDialog extends JDialog {
 
     /** LEARN: from the first step; no controller's frames meanwhile. */
     void startLearning() {
+        String why = driving.learnRefused(); // R4-5: checked at the press - the dialog is modeless
+        if (why != null) {
+            prompt.setText("LEARN: " + why + ".");
+            return;
+        }
         driving.learning(true);
         working = RadioControls.NONE;
         step = 0;
@@ -179,13 +199,32 @@ final class RoverControlsDialog extends JDialog {
         stepShown();
     }
 
+    /** LEARN STOP: the radio's STOP control alone (R4-10); on a rover known disarmed, as LEARN. */
+    void startStopLearning() {
+        String why = driving.learnRefused();
+        if (why != null) {
+            prompt.setText("LEARN: " + why + ".");
+            return;
+        }
+        driving.learning(true);
+        step = STOP;
+        learner.begin(driving.radioState());
+        found = null;
+        refreshRows();
+        stepShown();
+    }
+
+    private ControlsLearner.Step current() {
+        return step == STOP ? STOP_STEP : ControlsLearner.STEPS[step];
+    }
+
     /** NEXT (take what was found) or SKIP (leave it out; only for the optional ones). */
     void nextStep(boolean take) {
         if (step < 0) return;
-        ControlsLearner.Step st = ControlsLearner.STEPS[step];
-        if (take && found == null || !take && !st.optional()) return;
+        ControlsLearner.Step st = current();
+        if (take && (found == null || !learner.held(driving.radioState())) || !take && !st.optional()) return; // R4-4: held
         working = working.with(st.name(), take ? found : null);
-        step++;
+        step = step == STOP ? ControlsLearner.STEPS.length : step + 1;
         found = null;
         if (step >= ControlsLearner.STEPS.length) {
             step = -1;
@@ -202,20 +241,52 @@ final class RoverControlsDialog extends JDialog {
             prompt.setText(working.complete() ? "Ready. SAVE keeps it on this PC." : "LEARN: move each control as asked.");
             foundText.setText(" ");
         } else {
-            prompt.setText(ControlsLearner.STEPS[step].prompt());
+            prompt.setText(current().prompt());
             foundText.setText(found == null ? "Waiting ..." : "Found: " + ControlsLearner.words(found) + ". NEXT");
         }
         learn.setText(step < 0 && working.complete() ? "LEARN AGAIN" : "LEARN");
-        next.setEnabled(step >= 0 && found != null);
-        skip.setEnabled(step >= 0 && ControlsLearner.STEPS[step].optional());
-        save.setEnabled(step < 0);
+        next.setEnabled(step >= 0 && found != null && learner.held(driving.radioState()));
+        skip.setEnabled(step >= 0 && current().optional());
+        learnStop.setEnabled(step < 0);
+        stopRow.setText("STOP: " + ControlsLearner.words(working.stop()));
+        String unsafe = unsafeToSave();
+        save.setEnabled(step < 0 && unsafe == null);
+        if (step < 0 && unsafe != null) foundText.setText(unsafe);
+    }
+
+    /**
+     * R4-4: what the learnt control reads NOW, so the pilot sees a switch or stick learnt the wrong way round before
+     * SAVE: "ARM: ON / OFF", "THROTTLE: FORWARD / STOP / REVERSE", "SPEED / MANUAL".
+     */
+    private String now(String name, RadioControls.Binding b) {
+        Joystick.State s = driving.radioState();
+        if (b == null || s == null) return "";
+        return switch (name) {
+            case "arm" -> "now " + (b.on(s) ? "ARMED" : "OFF");
+            case "speed" -> "now " + (b.on(s) ? "SPEED" : "MANUAL");
+            case "throttle" -> {
+                float v = b.value(s);
+                yield "now " + (Math.abs(v) <= de.droiddrone.pc.rover.RadioMapper.THROTTLE_CENTRE ? "STOP" : v > 0 ? "FORWARD" : "REVERSE");
+            }
+            default -> "";
+        };
+    }
+
+    /** SAVE only with the radio at rest as learnt (R4-4): ARM reading OFF, the throttle at STOP - else why not. */
+    String unsafeToSave() {
+        Joystick.State s = driving.radioState();
+        if (!working.complete()) return null;
+        if (s == null) return "Plug in the radio to SAVE.";
+        if (working.arm().on(s)) return "ARM reads ARMED: switch it OFF to SAVE (if it is OFF, LEARN it again).";
+        if (Math.abs(working.throttle().value(s)) > de.droiddrone.pc.rover.RadioMapper.THROTTLE_CENTRE) return "Throttle to the centre to SAVE.";
+        return null;
     }
 
     private void tick() {
         if (step >= 0) {
             Joystick.State s = driving.radioState();
             RadioControls.Binding b = learner.look(s, working);
-            if (b != null && found == null) found = b;
+            if (b != null) found = b; // R4-4: as it is held now (its way round), not as first seen
         }
         refreshRows();
         stepShown();
@@ -229,6 +300,11 @@ final class RoverControlsDialog extends JDialog {
         settings.tiltDeg(tilt.getValue());
     }
 
+    /** The connection's driving this dialog works on. */
+    RoverDriving driving() {
+        return driving;
+    }
+
     // ------------------------------------------------------------------ for tests
     String promptText() {
         return prompt.getText();
@@ -236,6 +312,18 @@ final class RoverControlsDialog extends JDialog {
 
     String row(int i) {
         return rows[i].getText();
+    }
+
+    String rowNow(int i) {
+        return rowsNow[i].getText();
+    }
+
+    boolean nextEnabled() {
+        return next.isEnabled();
+    }
+
+    boolean saveEnabled() {
+        return save.isEnabled();
     }
 
     void setCurves(int trigger, int steer) {

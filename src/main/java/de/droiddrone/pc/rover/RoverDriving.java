@@ -108,10 +108,15 @@ public final class RoverDriving {
         lastRadio = radioPresent ? radioState : null;
         lastSelected = radioPresent ? selected : null;
         if (learning) { // CONTROLS learning the radio: its sticks drive nothing (the rover is disarmed for it)
-            drive.tick(null);
+            short[] last = drive.tick(null);
+            // R4-5: the sticks' last word is a centred frame (ARM as it went), never their last throttle held by the Pi
+            short[] first = last != null ? last : hadInput ? drive.centredFrame() : null;
+            hadInput = false;
             drive.service();
             radioMapper.lost();
-            return NO_FRAME;
+            drive.radioReset(); // R4-1: after the learning every control must be seen safe first (a switch left on is no flip)
+            guardArmWas = guardStopWas = -1;
+            return first != null ? new Out(first) : NO_FRAME;
         }
         Pick p = pick.get();
         // AUTO keeps the pad once it drove: its loss is the pad's (no frames), never the radio's turn
@@ -131,6 +136,16 @@ public final class RoverDriving {
             drive.cancelGo(); // a controller change is no time for the ARM's own GO
             using = want;
         }
+        RadioControls controls = st.radio();
+        if (!controls.equals(radioControlsUsed)) { // R4-1: SAVE (another assignment): every control seen safe first
+            radioControlsUsed = controls;
+            radioMapper.lost();
+            drive.radioReset();
+            guardArmWas = guardStopWas = -1;
+        }
+        boolean radioMappedNow = radioPresent && controls.complete() && controls.matches(selected);
+        // R4-10: the radio's STOP, and its ARM switch turned OFF, work whoever drives (the pad, the keys, the radio itself)
+        radioGuard(controls, radioMappedNow ? radioState : null, want == Use.RADIO);
         if (want == Use.KEYS) {
             hadInput = true;
             drive.source("Keys");
@@ -138,7 +153,6 @@ public final class RoverDriving {
             if (centredFirst != null) return new Out(centredFirst);
             return now < gapUntil ? NO_FRAME : new Out(frame);
         }
-        RadioControls controls = st.radio();
         if (want == Use.RADIO && controls.complete() && !selectedIsPad && (radioPresent ? controls.matches(selected) : hadInput && radioMapped)) {
             // the radio by the pilot's assignment (CONTROLS): the rover's own reading, through DriveInput's rules
             boolean radioWas = hadInput;
@@ -152,6 +166,7 @@ public final class RoverDriving {
                 return f != null ? new Out(f) : NO_FRAME; // gone: one centred frame, then none - the rover's link-loss rule stops it
             }
             if (centredFirst != null) return new Out(centredFirst);
+            if (frozenHolds(radioState, now, st.frozenStopMs())) return NO_FRAME; // R4-7: the rover holds by its link-loss rule
             return now < gapUntil ? NO_FRAME : new Out(f);
         }
         if (want == Use.RADIO) {
@@ -190,8 +205,66 @@ public final class RoverDriving {
     private volatile Joystick.State lastRadio;
     private volatile Joystick.Info lastSelected;
     private volatile boolean learning;
+    /** R4-7: the radio's raw state when it last changed by a bit, and whether its frames are held back now. */
+    private float[] frozenAxes;
+    private boolean[] frozenButtons;
+    private long frozenSince;
+    private boolean frozenStopped;
+
+    /**
+     * R4-7: an armed rover whose radio input has not changed by a single bit for the limit (radio.frozenStopS; 0: off)
+     * gets no frames - its link-loss rule holds it - until the input moves again; said once each way. A live radio's
+     * gimbals always jitter; a hung USB repeats the same state forever.
+     */
+    private boolean frozenHolds(Joystick.State s, long now, long limitMs) {
+        boolean changed = frozenAxes == null || !java.util.Arrays.equals(s.axes(), frozenAxes)
+                || !java.util.Arrays.equals(s.buttons(), frozenButtons);
+        if (changed) {
+            frozenAxes = s.axes() == null ? null : s.axes().clone();
+            frozenButtons = s.buttons() == null ? null : s.buttons().clone();
+            frozenSince = now;
+        }
+        de.droiddrone.rover.RoverWire.State rs = drive.freshState(now);
+        boolean armed = rs != null && rs.has(de.droiddrone.rover.RoverWire.FLAG_ARMED);
+        boolean frozen = limitMs > 0 && armed && now - frozenSince > limitMs;
+        if (frozen && !frozenStopped) port.event("RADIO FROZEN " + limitMs / 1000 + " s while armed - sticks stopped, the rover holds until the radio moves.");
+        else if (!frozen && frozenStopped) port.event("Radio moves again - sticks resumed.");
+        frozenStopped = frozen;
+        return frozen;
+    }
+
+    /** R4-7: the radio's frames are held back now (frozen). */
+    public boolean radioFrozen() {
+        return frozenStopped;
+    }
+
+    /** R4-10: the radio's STOP and ARM switch at the last poll (1 on, 0 off, -1 not seen yet: a first look only notes). */
+    private int guardArmWas = -1, guardStopWas = -1;
+
+    /**
+     * R4-10: whoever drives, the radio's STOP control turned on is STOP (HOLD) and its ARM switch turned OFF is DISARM -
+     * ARM OFF from any source always works. Edges only (a radio plugged in with its switch off disarms nothing); while
+     * the radio itself drives its ARM is DriveInput's (radioTick), its STOP still here.
+     */
+    private void radioGuard(RadioControls c, Joystick.State s, boolean radioDrives) {
+        if (s == null || !c.complete()) {
+            guardArmWas = guardStopWas = -1;
+            return;
+        }
+        if (c.stop() != null) {
+            int on = c.stop().on(s) ? 1 : 0;
+            if (guardStopWas == 0 && on == 1) drive.stop("Radio STOP");
+            guardStopWas = on;
+        }
+        int arm = c.arm().on(s) ? 1 : 0;
+        if (guardArmWas == 1 && arm == 0 && !radioDrives) drive.disarm("Radio ARM off");
+        guardArmWas = arm;
+    }
+
     /** The radio drove by the pilot's assignment at the last poll (its loss is then this path's: centred once, then none). */
     private boolean radioMapped;
+    /** The assignment the radio was last read by (R4-1: another one starts over: every control seen safe first). */
+    private RadioControls radioControlsUsed;
     /** A5: the link is being closed: one centred frame, then none (finish). */
     private volatile boolean finishing, finished;
 
@@ -247,6 +320,14 @@ public final class RoverDriving {
 
     public boolean learning() {
         return learning;
+    }
+
+    /** R4-5: LEARN may start only on a rover KNOWN disarmed now (a fresh ROVER_STATE that says so); null: it may, else why not. */
+    public String learnRefused() {
+        de.droiddrone.rover.RoverWire.State s = drive.freshState();
+        if (s == null) return "no word from the rover";
+        if (s.has(de.droiddrone.rover.RoverWire.FLAG_ARMED)) return "disarm the rover first";
+        return null;
     }
 
     /** A radio (a joystick that is not a pad) was there at the last poll. */

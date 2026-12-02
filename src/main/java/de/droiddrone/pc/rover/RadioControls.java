@@ -15,10 +15,16 @@ import java.util.Map;
  * ({@code -}). Steering, throttle and ARM are needed for it to drive; the rest may be left out.
  */
 public record RadioControls(String device, Binding steer, Binding throttle, Binding arm, Binding speed, Binding yaw,
-                            Binding pitch, Binding zoom) {
+                            Binding pitch, Binding zoom, Binding stop) {
     public static final String KEY = "rover.radio";
-    /** The functions in the order the dialog asks for them. */
-    public static final String[] NAMES = {"steer", "throttle", "arm", "speed", "yaw", "pitch", "zoom"};
+    /** The functions in the order the dialog asks for them; STOP (review R4-10, optional) learnt on its own. */
+    public static final String[] NAMES = {"steer", "throttle", "arm", "speed", "yaw", "pitch", "zoom", "stop"};
+
+    /** As before STOP was offered (an assignment without one). */
+    public RadioControls(String device, Binding steer, Binding throttle, Binding arm, Binding speed, Binding yaw,
+                         Binding pitch, Binding zoom) {
+        this(device, steer, throttle, arm, speed, yaw, pitch, zoom, null);
+    }
 
     /** One control: an axis or a button, its index, and its way round. */
     public record Binding(boolean button, int index, boolean inverted) {
@@ -78,6 +84,7 @@ public record RadioControls(String device, Binding steer, Binding throttle, Bind
             case "yaw" -> yaw;
             case "pitch" -> pitch;
             case "zoom" -> zoom;
+            case "stop" -> stop;
             default -> null;
         };
     }
@@ -86,11 +93,11 @@ public record RadioControls(String device, Binding steer, Binding throttle, Bind
     public RadioControls with(String name, Binding b) {
         return new RadioControls(device, name.equals("steer") ? b : steer, name.equals("throttle") ? b : throttle,
                 name.equals("arm") ? b : arm, name.equals("speed") ? b : speed, name.equals("yaw") ? b : yaw,
-                name.equals("pitch") ? b : pitch, name.equals("zoom") ? b : zoom);
+                name.equals("pitch") ? b : pitch, name.equals("zoom") ? b : zoom, name.equals("stop") ? b : stop);
     }
 
     public RadioControls withDevice(String name) {
-        return new RadioControls(name, steer, throttle, arm, speed, yaw, pitch, zoom);
+        return new RadioControls(name, steer, throttle, arm, speed, yaw, pitch, zoom, stop);
     }
 
     /** The settings line. */

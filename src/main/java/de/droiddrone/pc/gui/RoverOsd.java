@@ -117,8 +117,8 @@ final class RoverOsd extends JComponent {
     }
 
     /**
-     * Builder N's health line (RoverHealth.line: Pi, 4G, video) small in the picture's lower left corner, under the rover's
-     * line and away from the centre; its faults (PI UNDER-VOLTAGE, 4G down ...) in the warning colour - warn only. Nothing
+     * Builder N's health line (RoverHealth.line: Pi, mobile network, video) small in the picture's lower left corner, under the rover's
+     * line and away from the centre; its faults (PI UNDER-VOLTAGE, the network down ...) in the warning colour - warn only. Nothing
      * from an older Pi. For VideoView, beside paintRoverLine.
      * @return true if drawn
      */
