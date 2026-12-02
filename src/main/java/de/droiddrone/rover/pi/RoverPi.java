@@ -740,6 +740,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                     linkLoss.pilotDroveOrArmed();
                 }
                 armedSeen = armedNow;
+                unaskedSelfDriving(now);
                 linkLossAsk(linkLoss.step(now, base, fc.armed(), fc.mode(), drive.waitS(), drive.continueWithoutLink(),
                         () -> canDriveBack(FcLink.now()), arrivedBack(now)));
                 // the stick map changed on the Pixhawk: HOLD, asked again every 1.5 s until shown
@@ -766,6 +767,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             case HOLD -> fc.setMode(RoverRules.MODE_HOLD);
             case SMART_RTL, RTL -> {
                 int m = ask == RoverLinkLoss.Ask.SMART_RTL ? RoverRules.MODE_SMART_RTL : RoverRules.MODE_RTL;
+                askedSelf(m);
                 logLine("link lost " + drive.waitS() + " s ago and more: driving back (" + RoverRules.modeName(m) + ")");
                 if (fc.setMode(m)) selfDrivingSpeedNow();
             }
@@ -1456,20 +1458,33 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
 
     /** A tunnel frame that is the pilot's STOP (DO_SET_MODE / SET_MODE to HOLD). */
     static boolean tunnelHold(byte[] f, int off, int len) {
+        return tunnelMode(f, off, len) == RoverRules.MODE_HOLD;
+    }
+
+    /** The mode a tunnel frame asks (DO_SET_MODE, SET_MODE; DO_REPOSITION: GUIDED), -1: none. */
+    static int tunnelMode(byte[] f, int off, int len) {
         int id = MavTunnel.msgId(f, off, len);
-        if (id != 75 && id != 76 && id != 11) return false;
+        if (id != 75 && id != 76 && id != 11) return -1;
         com.MAVLink.Parser parser = new com.MAVLink.Parser();
         com.MAVLink.MAVLinkPacket p = null;
         for (int i = off; i < off + len && p == null; i++) p = parser.mavlink_parse_char(f[i] & 0xff);
-        if (p == null) return false;
+        if (p == null) return -1;
         p = FcLink.padded(p);
-        if (id == 11) return new com.MAVLink.common.msg_set_mode(p).custom_mode == RoverRules.MODE_HOLD;
+        if (id == 11) return (int) new com.MAVLink.common.msg_set_mode(p).custom_mode;
+        int command;
+        float p2;
         if (id == 76) {
             com.MAVLink.common.msg_command_long c = new com.MAVLink.common.msg_command_long(p);
-            return c.command == FcLink.CMD_DO_SET_MODE && c.param2 == RoverRules.MODE_HOLD;
+            command = c.command;
+            p2 = c.param2;
+        } else {
+            com.MAVLink.common.msg_command_int c = new com.MAVLink.common.msg_command_int(p);
+            command = c.command;
+            p2 = c.param2;
         }
-        com.MAVLink.common.msg_command_int c = new com.MAVLink.common.msg_command_int(p);
-        return c.command == FcLink.CMD_DO_SET_MODE && c.param2 == RoverRules.MODE_HOLD;
+        if (command == FcLink.CMD_DO_SET_MODE) return Math.round(p2);
+        if (command == CMD_DO_REPOSITION) return RoverRules.MODE_GUIDED;
+        return -1;
     }
 
     /** The pilot's STOP (HOLD, PAUSE, by the mode bar or the tunnel): for 1 s no other mode is taken (a late GO copy). */
@@ -1484,7 +1499,39 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 FcLink.GCS_COMPID, true).pack());
     }
 
+    /**
+     * The self-driving modes this Pi run has asked for (the pilot's command, the tunnel, its own drive back) since the
+     * heartbeat last showed HOLD or a stick mode. A self-driving mode the heartbeat shows that is not among them (the
+     * Pixhawk's own drive-back script, another ground station) is nobody's here (review 3, 4).
+     */
+    private final Set<Integer> askedSelfModes = ConcurrentHashMap.newKeySet();
+    private long unaskedHoldAt;
+
+    void askedSelf(int mode) {
+        askedSelfModes.add(mode);
+    }
+
+    /**
+     * The stick thread, every round: the heartbeat shows a self-driving mode this Pi run did not ask for, armed - with
+     * the pilot's frames fresh, HOLD at once (asked again every 1.5 s until shown); with no pilot, the link-loss rule
+     * decides (HOLD, then its own drive back only if that is on and its conditions hold).
+     */
+    private void unaskedSelfDriving(long now) {
+        int m = fc.mode();
+        if (!fc.alive()) return;
+        if (!RoverRules.isSelfDriving(m)) {
+            if (m == RoverRules.MODE_HOLD || RoverRules.isStickMode(m)) askedSelfModes.clear();
+            return;
+        }
+        if (!fc.armed() || askedSelfModes.contains(m) || !pilotFresh(now)) return;
+        if (now - unaskedHoldAt < RoverLinkLoss.RETRY_MS) return;
+        unaskedHoldAt = now;
+        logLine(RoverRules.modeName(m) + " shown that this Pi did not ask, the pilot here: HOLD");
+        fc.setMode(RoverRules.MODE_HOLD);
+    }
+
     private boolean mode(int mode, int command) {
+        if (RoverRules.isSelfDriving(mode)) askedSelf(mode);
         if (!fc.alive()) {
             answer(command, FcCommand.NO_FC);
             return false;
@@ -1525,6 +1572,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
                 return;
             }
             if (tunnelHold(f, o, l)) heldByPilot(FcLink.now());
+            int asked = tunnelMode(f, o, l);
+            if (RoverRules.isSelfDriving(asked)) askedSelf(asked);
             int mid = MavTunnel.msgId(f, o, l);
             if (mid == 44 || mid == 45 || mid == 73) missions.routeTouched(); // a route written past the Pi: never started
             com.MAVLink.MAVLinkPacket capped = tunnelCapped(f, o, l);
