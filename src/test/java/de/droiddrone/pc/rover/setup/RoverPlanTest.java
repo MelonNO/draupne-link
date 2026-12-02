@@ -118,11 +118,13 @@ class RoverPlanTest {
         Map<String, Float> b = new LinkedHashMap<>(RoverBoards.fresh());
         b.put("SERVO8_FUNCTION", 26f);
         b.put("SERVO10_FUNCTION", 94f);
-        b.put("SERVO7_FUNCTION", 56f); // a pass-through of RC6: not driving, left as it is
+        b.put("SERVO7_FUNCTION", 56f); // a pass-through of RC6 on output 7: off since round 3 (nothing connected there)
+        b.put("SERVO11_FUNCTION", 56f); // the same on another output: not driving, left as it is
         List<ArduPlan.Change> plan = RoverPlan.plan(REAL, b);
         assertChange(plan, "SERVO8_FUNCTION", 26, 0);
         assertChange(plan, "SERVO10_FUNCTION", 94, 0);
-        assertNull(change(plan, "SERVO7_FUNCTION"));
+        assertChange(plan, "SERVO7_FUNCTION", 56, 0);
+        assertNull(change(plan, "SERVO11_FUNCTION"), "a pass-through on output 11 is not the plan's");
     }
 
     @Test
@@ -166,7 +168,9 @@ class RoverPlanTest {
      * A factory-fresh ArduRover, planned and written (each hidden group shows once its enable is written, the network's
      * addresses after a restart) until nothing is left: it ends as the real rover is - but for the values chosen on
      * purpose: the modes a stray mode channel could pick (HOLD, not MANUAL), the battery warnings (the real rover has
-     * none), the self-driving speed (6 km/h, the pilot's starting value) - and the compass, which is the calibration's.
+     * none), the self-driving speed (6 km/h, the pilot's starting value), and since round 3 (the pilot, 2 Dec) outputs 7-9
+     * off (the real rover passes channel 6 through there) and no camera sticks on channels 7-9 (it has Mission Planner's)
+     * - and the compass, which is the calibration's.
      */
     @Test
     void aFreshArduRoverEndsAsTheRealRover() {
@@ -205,8 +209,13 @@ class RoverPlanTest {
             Float a = board.get(n), b = real.get(n);
             if (a == null || b == null || !ArduPlan.same(a, b)) differ.put(n, b + " -> " + a);
         }
-        assertEquals(Set.of("MODE1", "MODE2", "MODE3", "MODE4", "MODE5", "MODE6", "BATT_LOW_VOLT", "BATT_CRT_VOLT", "WP_SPEED"),
+        // round 3 (the pilot, 2 Dec): nothing on outputs 7-9 (the real rover passes channel 6 through there) and no
+        // Mission Planner camera sticks on channels 7-9 (the real rover still has them) - differences on purpose
+        assertEquals(Set.of("MODE1", "MODE2", "MODE3", "MODE4", "MODE5", "MODE6", "BATT_LOW_VOLT", "BATT_CRT_VOLT", "WP_SPEED",
+                        "SERVO7_FUNCTION", "SERVO8_FUNCTION", "SERVO9_FUNCTION", "RC7_OPTION", "RC8_OPTION", "RC9_OPTION"),
                 differ.keySet(), differ.toString());
+        assertEquals("56.0 -> 0.0", differ.get("SERVO7_FUNCTION"), "the real rover: RCIN6 on output 7");
+        assertEquals("214.0 -> 0.0", differ.get("RC7_OPTION"), "the real rover: Mission Planner pans the camera on 7");
         assertEquals(1f, board.get("COMPASS_USE"), "the compass is the calibration's: left on");
         // the real rover against the plan: those same few
         List<ArduPlan.Change> left = RoverPlan.plan(REAL, real);

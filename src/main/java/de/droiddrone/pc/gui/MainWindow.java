@@ -1697,6 +1697,7 @@ public class MainWindow extends JFrame {
         addMenuItem(menu, "Set up a new drone", "Another drone and phone", () -> DroneSetup.openNewDrone(this));
         // fleet PRD area H: an ArduPilot flight controller on USB (a Betaflight board goes through Drone setup as before)
         addMenuItem(menu, "ArduPilot drone setup", "ArduPilot board on USB", () -> ArduSetupPages.open(this));
+        addMenuItem(menu, "Controller calibration", "Drone or rover: radio, pad, warnings", this::calibrateAsk); // round 3 (M)
         addMenuItem(menu, "Set up a new rover", "Router, Pi, Pixhawk on USB, camera, controls", () -> RoverSetupPages.open(this)); // rover
         de.droiddrone.pc.rover.RoverDriving rd = roverDriving; // round 3: the rover's window things from the menu, not buttons
         if (rd != null && rd.port().isGroundVehicle()) {
@@ -2502,12 +2503,12 @@ public class MainWindow extends JFrame {
                 "Plug the radio in by USB, choose 'USB Joystick (HID)' on it, then CALIBRATE again.");
         calibrateButton.addActionListener(e -> {
             if (hasController()) {
-                calibrate();
+                calibrateAsk(); // round 3 (M): DRONE or ROVER first
                 return;
             }
             logLine("CALIBRATE: plug the radio in by USB, choose 'USB Joystick (HID)'.");
             calibrateLocked.values().forEach(LockedNotice::dismiss);
-            if (!noController.pop()) calibrate(); // no room for the notice: calibrate() says it in a message box
+            if (!noController.pop()) calibrateAsk(); // no room for the notice: the choice, then calibrate() says it
         });
         calibrateButton.addMouseListener(new MouseAdapter() {
             @Override
@@ -2811,6 +2812,15 @@ public class MainWindow extends JFrame {
     private boolean hasController() {
         JoystickService.Snapshot snap = service.getSnapshot();
         return snap.selected() != null && snap.state() != null;
+    }
+
+    /** Round 3 (M): the rover's calibration window and its lifetime (RoverCalibration). */
+    final RoverCalibration roverCalibration = new RoverCalibration();
+
+    /** Round 3 (M): CALIBRATE asks DRONE or ROVER first - DRONE is calibrate() as before, ROVER the rover's own. */
+    void calibrateAsk() {
+        roverCalibration.choose(this, () -> connection != null, roverDriving, service,
+                new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save), () -> calibrate());
     }
 
     boolean calibrate() {
@@ -8145,6 +8155,7 @@ public class MainWindow extends JFrame {
             refreshPhoneApp(null);
             arduModes.update(null, -1, null, MonoClock.ms());
             roverPanel.follow(null);
+            roverCalibration.follow(null, false); // round 3 (M): the rover's calibration ends with its link
             if (sleepButtonsRow != null && !sleepButtonsRow.isVisible()) sleepButtonsRow.setVisible(true); // a rover's link over
             if (checkEveryRow != null && !checkEveryRow.isVisible()) checkEveryRow.setVisible(true);
             mpBridge.follow(null); // fleet AP-11: no link, no bridge
@@ -8164,6 +8175,7 @@ public class MainWindow extends JFrame {
             logLine("Rover: ARM on AUX1, centred sticks to arm.");
         }
         roverPanel.follow(roverDriving); // Rover: none for a spectator or a watcher (no driving made for them)
+        roverCalibration.follow(roverDriving, true); // round 3 (M): never outlives its connection (R4-6)
         String stateText = connection.describe(state);
         if (state != lastState || !Objects.equals(stateText, lastStateText)) {
             // 1.0.64: not "Waiting for the phone... (DRAUPNE Flight open? ...)" while a sleeper is waited for, nor
