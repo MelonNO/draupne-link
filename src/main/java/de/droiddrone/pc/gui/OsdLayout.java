@@ -114,7 +114,7 @@ final class OsdLayout {
         try {
             double x = Double.parseDouble(parts[1].trim()), y = Double.parseDouble(parts[2].trim());
             if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return null;
-            return new Placement(on, x, y, size);
+            return new Placement(on || !i.hideable(), x, y, size); // round 3 (G): a safety element is never read off
         } catch (NumberFormatException ex) {
             return null;
         }
@@ -194,7 +194,7 @@ final class OsdLayout {
     OsdLayout with(OsdItem i, Placement p) {
         if (i instanceof OsdElement e) return with(e, p);
         Map<String, Placement> next = new LinkedHashMap<>(extras);
-        Placement q = new Placement(p.on(), clamp(p.x()), clamp(p.y()),
+        Placement q = new Placement(p.on() || !i.hideable(), clamp(p.x()), clamp(p.y()), // round 3 (G): never switched off
                 i.sized() ? Math.max(SIZE_SMALL, Math.min(SIZE_LARGE, p.size())) : SIZE_NORMAL);
         if (q.equals(defaultPlacement(i))) next.remove(i.key());
         else next.put(i.key(), q);

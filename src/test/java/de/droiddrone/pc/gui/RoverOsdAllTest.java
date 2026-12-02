@@ -52,13 +52,14 @@ class RoverOsdAllTest {
     static Map<String, Consumer<Graphics2D>> elements(Rectangle p) {
         RoverWire.State s = state();
         Map<String, Consumer<Graphics2D>> m = new LinkedHashMap<>();
-        m.put("G lights + LOCKED", g -> RoverDriveOsd.paintLights(g, p, s, false, 0));
+        m.put("G lights", g -> RoverDriveOsd.paintLights(g, p, s, false, 0));
         m.put("G words", g -> RoverDriveOsd.paintText(g, p, List.of(new RoverDriveOsd.Line("PAD", Theme.TEXT),
                 new RoverDriveOsd.Line("THROTTLE BLOCKED", Theme.BAD), new RoverDriveOsd.Line("THROTTLE 40 %", Theme.TEXT), new RoverDriveOsd.Line("HAND 12 km/h", RoverDriveOsd.AMBER),
                 new RoverDriveOsd.Line("SELF 6 km/h", RoverDriveOsd.AMBER), new RoverDriveOsd.Line("DRIVE BACK 30 s", RoverDriveOsd.AMBER),
                 new RoverDriveOsd.Line("BATTERY CRITICAL", Theme.BAD), new RoverDriveOsd.Line("TILT", Theme.BAD),
                 new RoverDriveOsd.Line("NO GPS", Theme.WARN), new RoverDriveOsd.Line("ARM refused: centre steering", Theme.BAD))));
         m.put("G hold ring", g -> RoverDriveOsd.paintHold(g, p, new DriveInput.Hold("UNLOCK", 0.6f)));
+        m.put("G LOCKED", g -> RoverDriveOsd.paintLocked(g, p));
         m.put("G pad menu", g -> RoverOsd.paintMenu(g, p, RoverMenuShots.VIEW));
         m.put("link-loss banner", g -> RoverOsd.paintBanner(g, p, s));
         m.put("VideoView's old rover line (empty now)", g -> VideoView.paintRoverLine(g, p, s));

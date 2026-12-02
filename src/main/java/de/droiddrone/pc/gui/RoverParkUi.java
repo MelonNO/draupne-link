@@ -31,7 +31,7 @@ public final class RoverParkUi implements RoverUiPart {
 
     @Override
     public void paintOsd(Graphics2D g, Rectangle picture, RoverDriving d, RoverWire.State s) {
-        paintLine(g, picture, RoverParkText.osdLine(s));
+        // round 3: the parked line is a movable OSD element now (G's RoverDriveElements.PARKED)
     }
 
     /** The line (nothing when empty): the health line's font and backing, one line above it. @return true if drawn */

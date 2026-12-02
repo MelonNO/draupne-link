@@ -98,7 +98,7 @@ public final class RoverAutoUiPart implements RoverUiPart {
         try {
             r.translate(picture.x, picture.y);
             r.clipRect(0, 0, picture.width, picture.height);
-            ui.paintOsd(r, picture.width, picture.height);
+            RoverAutoOsd.paint(r, picture.width, picture.height, ui.osdLines(), null); // the approval: G's movable element (APPROVAL)
         } finally {
             r.dispose();
         }

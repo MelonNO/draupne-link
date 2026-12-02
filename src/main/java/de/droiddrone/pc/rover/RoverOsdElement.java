@@ -34,7 +34,22 @@ import java.util.function.Function;
  * @param painter     draws it into its box
  */
 public record RoverOsdElement(String key, String title, String help, boolean defaultOn, double x, double y, double heightShare,
-                              double aspect, boolean sized, Function<Rectangle, Rectangle2D> standardBox, Painter painter) {
+                              double aspect, boolean sized, Function<Rectangle, Rectangle2D> standardBox, Painter painter,
+                              boolean hideable) {
+
+    /** A hideable element (the driver may switch it off). */
+    public RoverOsdElement(String key, String title, String help, boolean defaultOn, double x, double y, double heightShare,
+                           double aspect, boolean sized, Function<Rectangle, Rectangle2D> standardBox, Painter painter) {
+        this(key, title, help, defaultOn, x, y, heightShare, aspect, sized, standardBox, painter, true);
+    }
+
+    /**
+     * Round 3 (G): a safety element - LOCKED and the hold ring, THROTTLE BLOCKED, the link-loss banner, refusals and
+     * warnings: it can be MOVED, never switched off (always on whatever the editor or a saved line says).
+     */
+    public RoverOsdElement alwaysOn() {
+        return new RoverOsdElement(key, title, help, true, x, y, heightShare, aspect, sized, standardBox, painter, false);
+    }
 
     /** Draws an element into its box (window thread; quick; never throwing - one that throws is skipped for the frame). */
     public interface Painter {

@@ -47,12 +47,12 @@ public final class RoverDriveOsd implements RoverUiPart {
 
     @Override
     public void paintOsd(Graphics2D g, Rectangle picture, RoverDriving d, RoverWire.State any) {
-        long now = d.drive().now();
-        RoverWire.State s = d.drive().freshState(now);
-        paintLights(g, picture, s, d.drive().sets().pending(RoverWire.FRONT_DIFF) || d.drive().sets().pending(RoverWire.REAR_DIFF),
-                System.currentTimeMillis());
-        paintText(g, picture, lines(d, s, now));
-        paintHold(g, picture, d.drive().hold());
+        // round 3: every element of G's is a movable OSD element now (RoverDriveElements) - drawn where the driver put it
+    }
+
+    @Override
+    public java.util.List<de.droiddrone.pc.rover.RoverOsdElement> osdElements() {
+        return RoverDriveElements.all();
     }
 
     /** The rover's state in a few words: LOCKED, DISARMED, ARMED - HOLD / MANUAL ... (mode -1: just ARMED). */
@@ -126,24 +126,30 @@ public final class RoverDriveOsd implements RoverUiPart {
                 drawLamp(r, x, top + u * 0.1f, u * 0.8f);
                 drawn.add("lights");
             }
-            // LOCKED, large, top middle (until unlocked); the Menu / View ring comes right under it
-            if (s != null && s.has(RoverWire.FLAG_LOCKED)) {
-                r.setFont(Theme.headingFont(u * 0.9f));
-                FontMetrics fm = r.getFontMetrics();
-                String w = "LOCKED";
-                float lw = fm.stringWidth(w) + u * 0.6f, lx = picture.x + picture.width * 0.5f - lw / 2, ly = top;
-                r.setColor(new Color(0, 0, 0, 170));
-                r.fill(new RoundRectangle2D.Float(lx, ly, lw, u * 1.2f, 10, 10));
-                r.setColor(Theme.ACCENT);
-                r.setStroke(new BasicStroke(Math.max(2f, u * 0.06f)));
-                r.draw(new RoundRectangle2D.Float(lx, ly, lw, u * 1.2f, 10, 10));
-                r.drawString(w, lx + u * 0.3f, ly + u * 0.6f + fm.getAscent() / 2f - 2);
-                drawn.add("LOCKED");
-            }
         } finally {
             r.dispose();
         }
         return drawn;
+    }
+
+    /** LOCKED, large, top middle (until unlocked); the Menu / View ring comes right under it. Its own element (round 3). */
+    static void paintLocked(Graphics2D g, Rectangle picture) {
+        Graphics2D r = Theme.smooth((Graphics2D) g.create());
+        try {
+            float u = Math.max(18f, Math.min(56f, picture.height / 13f)), top = picture.y + picture.height * 0.06f;
+            r.setFont(Theme.headingFont(u * 0.9f));
+            FontMetrics fm = r.getFontMetrics();
+            String w = "LOCKED";
+            float lw = fm.stringWidth(w) + u * 0.6f, lx = picture.x + picture.width * 0.5f - lw / 2, ly = top;
+            r.setColor(new Color(0, 0, 0, 170));
+            r.fill(new RoundRectangle2D.Float(lx, ly, lw, u * 1.2f, 10, 10));
+            r.setColor(Theme.ACCENT);
+            r.setStroke(new BasicStroke(Math.max(2f, u * 0.06f)));
+            r.draw(new RoundRectangle2D.Float(lx, ly, lw, u * 1.2f, 10, 10));
+            r.drawString(w, lx + u * 0.3f, ly + u * 0.6f + fm.getAscent() / 2f - 2);
+        } finally {
+            r.dispose();
+        }
     }
 
     /** The drive-line from above in a box of size u: front axle at the top, rear at the bottom, wheels, an X when locked. */

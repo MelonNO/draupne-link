@@ -1,0 +1,211 @@
+package de.droiddrone.pc.gui;
+
+import de.droiddrone.pc.rover.DriveInput;
+import de.droiddrone.pc.rover.PadMenu;
+import de.droiddrone.pc.rover.RoverDriving;
+import de.droiddrone.pc.rover.RoverOsdElement;
+import de.droiddrone.rover.RoverDriveWire;
+import de.droiddrone.rover.RoverParkWire;
+import de.droiddrone.rover.RoverWire;
+
+import java.awt.Graphics2D;
+import java.awt.Rectangle;
+import java.awt.geom.Rectangle2D;
+import java.util.List;
+import java.util.function.Function;
+
+/**
+ * Round 3 (the pilot: "make everything OSD elements so they all can be moved"): the rover's movable OSD elements that
+ * builder G places - its own (the lights, LOCKED with the hold ring, the words on the right, the link-loss banner, the
+ * pad menu) and, by the coordinator's word, builder N's health and parked lines and builder I's self-driving approval.
+ * Each keeps today's place as its default (its standard box, exactly) and is drawn where the driver drags it: the
+ * painter moves today's drawing from its standard box to the element's box, clipped to that box (so never outside the
+ * picture). The safety words - LOCKED and the hold ring, the words (THROTTLE BLOCKED, refusals, warnings), the link-loss
+ * banner, the health line's warnings, the approval box, the menu - can be moved, never switched off ({@link
+ * RoverOsdElement#alwaysOn}); the lights and the parked line may be hidden.
+ */
+final class RoverDriveElements {
+    private RoverDriveElements() {}
+
+    static final String LIGHTS = "roverLights", LOCK = "roverLock", WORDS = "roverWords", LINK_LOSS = "roverLinkLoss",
+            MENU = "roverMenu", HEALTH = "roverHealth", PARKED = "roverParked", APPROVAL = "roverApproval";
+
+    /** One light's size on this picture (RoverDriveOsd's u). */
+    static float u(Rectangle p) {
+        return Math.max(18f, Math.min(56f, p.height / 13f));
+    }
+
+    // ------------------------------------------------------------------ today's places, exactly (the standard boxes)
+
+    static Rectangle2D lightsBox(Rectangle p) {
+        float u = u(p), right = p.x + p.width * 0.97f, top = p.y + p.height * 0.06f;
+        return new Rectangle2D.Double(right - 3.3 * u, top - 0.1 * u, 3.4 * u, 1.3 * u);
+    }
+
+    static Rectangle2D lockBox(Rectangle p) {
+        Rectangle l = RoverDriveOsd.lockedBox(p), h = RoverDriveOsd.holdBox(p);
+        double top = l.y - 2, bottom = h.y + h.height + 4;
+        return new Rectangle2D.Double(l.x - 4, top, l.width + 8, bottom - top);
+    }
+
+    static Rectangle2D wordsBox(Rectangle p) {
+        float u = u(p), right = p.x + p.width * 0.97f, top = p.y + p.height * 0.06f + u * 1.4f;
+        double w = p.width * 0.30;
+        return new Rectangle2D.Double(right - w, top, w + 6, p.y + p.height * 0.69 - top);
+    }
+
+    static Rectangle2D linkLossBox(Rectangle p) {
+        int h = Math.max(24, Math.min(56, p.height / 16));
+        return new Rectangle2D.Double(p.x + p.width / 3.0 + 4, p.y + Math.round(p.height * 0.68f), Math.round(p.width * 0.27f), h);
+    }
+
+    static Rectangle2D menuBox(Rectangle p) {
+        double x = p.x + Math.round(p.width * 0.03f), y = p.y + Math.round(p.height * 0.145f);
+        return new Rectangle2D.Double(x, y, p.width / 3.0 - (x - p.x) - 4, p.y + p.height * 0.54 - y);
+    }
+
+    static Rectangle2D healthBox(Rectangle p) {
+        float size = Math.max(10f, Math.min(14f, p.height / 50f));
+        double lineH = size * 1.5;
+        return new Rectangle2D.Double(p.x + 2, p.y + p.height - lineH - 8, p.width * 0.58, lineH + 6);
+    }
+
+    static Rectangle2D parkedBox(Rectangle p) {
+        Rectangle2D h = healthBox(p);
+        return new Rectangle2D.Double(h.getX(), h.getY() - h.getHeight() - 2, h.getWidth(), h.getHeight());
+    }
+
+    static Rectangle2D approvalBox(Rectangle p) {
+        float size = Math.max(11f, p.height / 38f);
+        double w = Math.min(p.width * 0.36, size * 19), x = p.x + Math.round(p.width * 0.03f), y = p.y + Math.round(p.height * 0.555f);
+        return new Rectangle2D.Double(x - 2, y - 2, w + 4, p.y + p.height * 0.94 - y + 4);
+    }
+
+    // ------------------------------------------------------------------ the elements
+
+    static List<RoverOsdElement> all() {
+        return List.of(
+                element(LIGHTS, "Rover: lights", "Diff lock (front / rear / both), gear L / H, the lamp.", lightsBox(REF), RoverDriveElements::lightsBox,
+                        (g, p, c) -> RoverDriveOsd.paintLights(g, p, c.preview() ? sample() : state(c),
+                                c.driving() != null && (c.driving().drive().sets().pending(RoverWire.FRONT_DIFF)
+                                        || c.driving().drive().sets().pending(RoverWire.REAR_DIFF)), System.currentTimeMillis()), true),
+                element(LOCK, "Rover: LOCKED and the hold ring", "LOCKED until unlocked; the ring of a Menu / View hold. Always on.",
+                        lockBox(REF), RoverDriveElements::lockBox, (g, p, c) -> {
+                            RoverWire.State s = c.preview() ? sample() : state(c);
+                            if (s != null && s.has(RoverWire.FLAG_LOCKED)) RoverDriveOsd.paintLocked(g, p);
+                            DriveInput.Hold h = c.preview() ? new DriveInput.Hold("UNLOCK", 0.6f) : c.driving() == null ? null : c.driving().drive().hold();
+                            RoverDriveOsd.paintHold(g, p, h);
+                        }, false),
+                element(WORDS, "Rover: words", "Who drives, limits, DRIVE BACK, THROTTLE BLOCKED, warnings, refusals. Always on.",
+                        wordsBox(REF), RoverDriveElements::wordsBox, (g, p, c) -> {
+                            List<RoverDriveOsd.Line> l = c.preview() ? List.of(new RoverDriveOsd.Line("PAD", Theme.TEXT),
+                                    new RoverDriveOsd.Line("THROTTLE 40 %", Theme.TEXT), new RoverDriveOsd.Line("NO GPS", Theme.WARN),
+                                    new RoverDriveOsd.Line("ARM refused: centre steering", Theme.BAD))
+                                    : c.driving() == null ? List.of() : WORDS_STATE.lines(c.driving(), state(c), c.driving().drive().now());
+                            RoverDriveOsd.paintText(g, p, l);
+                        }, false),
+                element(LINK_LOSS, "Rover: link lost", "What the rover does without its link, and its countdown. Always on.",
+                        linkLossBox(REF), RoverDriveElements::linkLossBox,
+                        (g, p, c) -> RoverOsd.paintBanner(g, p, c.preview() ? sampleLinkLoss() : c.state()), false),
+                element(MENU, "Rover: pad menu", "The pad menu (D-pad left; keys: M). Always on.", menuBox(REF), RoverDriveElements::menuBox,
+                        (g, p, c) -> {
+                            PadMenu.View v = c.preview() ? SAMPLE_MENU : c.driving() == null ? null : c.driving().menu().view();
+                            RoverOsd.paintMenu(g, p, v);
+                        }, false),
+                element(HEALTH, "Rover: health", "The Pi, the mobile network, the video; faults in the warning colour. Always on.",
+                        healthBox(REF), RoverDriveElements::healthBox,
+                        (g, p, c) -> RoverOsd.paintHealth(g, p, c.preview() ? sampleHealth() : c.state()), false),
+                element(PARKED, "Rover: parked", "Overwatch, sweep, alerts, saved views.", parkedBox(REF), RoverDriveElements::parkedBox,
+                        (g, p, c) -> RoverParkUi.paintLine(g, p, c.preview() ? "watching, sweeping 2 of 4 · 1 alert"
+                                : de.droiddrone.pc.rover.park.RoverParkText.osdLine(c.state())), true),
+                element(APPROVAL, "Rover: self-driving approval", "HOME and the other self-driving starts: hold A 1 s to go. Always on.",
+                        approvalBox(REF), RoverDriveElements::approvalBox, (g, p, c) -> {
+                            if (c.preview()) {
+                                Graphics2D r = (Graphics2D) g.create();
+                                r.translate(p.x, p.y);
+                                RoverAutoOsd.paint(r, p.width, p.height, List.of(), new RoverAutoOsd.Approval("HOME", List.<String[]>of(
+                                        new String[]{"WAY", "its own track back"}, new String[]{"SPEED", "6 km/h"}), null, 0.4));
+                                r.dispose();
+                                return;
+                            }
+                            RoverAutoUi ui = RoverAutoUi.current();
+                            if (ui == null) return;
+                            Graphics2D r = (Graphics2D) g.create();
+                            r.translate(p.x, p.y);
+                            RoverAutoOsd.paint(r, p.width, p.height, List.of(), ui.osdApproval());
+                            r.dispose();
+                        }, false));
+    }
+
+    /** The picture the shares are measured on (as a drone element's). */
+    static final Rectangle REF = new Rectangle(0, 0, 1280, 720);
+    private static final RoverDriveOsd WORDS_STATE = new RoverDriveOsd();
+
+    /** Draws today's element on a picture, as before (the standard place). */
+    interface OldPainter {
+        void paint(Graphics2D g, Rectangle picture, RoverOsdElement.Context c);
+    }
+
+    /**
+     * An element from today's painter: its default place and shares from its standard box on a 1280 x 720 picture; its
+     * painter shifts today's drawing from the standard box to the element's box and clips it there.
+     */
+    static RoverOsdElement element(String key, String title, String help, Rectangle2D ref, Function<Rectangle, Rectangle2D> standard,
+                                   OldPainter old, boolean hideable) {
+        double cx = ref.getCenterX() / REF.width;
+        double x = cx < 1 / 3.0 ? ref.getX() / REF.width : cx > 2 / 3.0 ? ref.getMaxX() / REF.width : cx;
+        if (x > 1 / 3.0 && cx < 1 / 3.0) x = Math.min(x, 1 / 3.0 - 1e-6); // the placement's third must be the box's
+        double heightShare = ref.getHeight() / REF.height, aspect = ref.getWidth() / ref.getHeight();
+        RoverOsdElement e = new RoverOsdElement(key, title, help, true, x, ref.getY() / REF.height, heightShare, aspect, false, standard,
+                (g, box, c) -> {
+                    Rectangle2D std = standard.apply(c.picture());
+                    Graphics2D r = (Graphics2D) g.create();
+                    try {
+                        r.clip(box);
+                        r.translate(box.getX() - std.getX(), box.getY() - std.getY());
+                        old.paint(r, c.picture(), c);
+                    } finally {
+                        r.dispose();
+                    }
+                });
+        return hideable ? e : e.alwaysOn();
+    }
+
+    private static RoverWire.State state(RoverOsdElement.Context c) {
+        RoverDriving d = c.driving();
+        return d == null ? c.state() : d.drive().freshState();
+    }
+
+    // ------------------------------------------------------------------ the editor's samples
+
+    static RoverWire.State sample() {
+        RoverWire.State s = new RoverWire.State();
+        s.flags = RoverWire.FLAG_FC_LINK | RoverWire.FLAG_LOCKED;
+        s.aux[RoverWire.FRONT_DIFF] = RoverWire.POS_ON;
+        s.aux[RoverWire.REAR_DIFF] = RoverWire.POS_ON;
+        s.aux[RoverWire.GEAR] = RoverWire.POS_OFF;
+        s.aux[RoverWire.LIGHTS] = RoverWire.POS_ON;
+        return s;
+    }
+
+    static RoverWire.State sampleLinkLoss() {
+        RoverWire.State s = sample();
+        RoverDriveWire.State d = new RoverDriveWire.State();
+        d.phase = RoverDriveWire.PHASE_WAITING;
+        d.waitS = 30;
+        d.leftS = 21;
+        s.extras.put(RoverDriveWire.EXTRA_ID, d.encode());
+        return s;
+    }
+
+    static RoverWire.State sampleHealth() {
+        RoverWire.State s = sample();
+        s.piTempC = 52;
+        s.extras.put(RoverParkWire.EXTRA_HEALTH, new RoverParkWire.Health(0, 9000, 10, 900, 100).encode());
+        return s;
+    }
+
+    static final PadMenu.View SAMPLE_MENU = new PadMenu.View(true, List.of(
+            new PadMenu.Line("DRIVING", "THROTTLE LIMIT", "40 %", true), new PadMenu.Line("DRIVING", "HAND LIMIT", "10 km/h", true),
+            new PadMenu.Line("SWITCHES", "LIGHTS", "ON", true)), 0);
+}

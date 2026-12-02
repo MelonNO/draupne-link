@@ -56,7 +56,7 @@ final class RoverOsdItems {
 
         @Override
         public boolean hideable() {
-            return true;
+            return e.hideable(); // round 3 (G): the safety words are always on
         }
 
         @Override

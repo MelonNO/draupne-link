@@ -92,8 +92,8 @@ class RoverDriveOsdTest {
         BufferedImage img = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         Rectangle p = new Rectangle(0, 0, 1280, 720);
-        assertEquals(List.of("diff both", "gear H", "lights", "LOCKED"),
-                RoverDriveOsd.paintLights(g, p, state(ON, ON, ON, ON, true), false, 0));
+        assertEquals(List.of("diff both", "gear H", "lights"),
+                RoverDriveOsd.paintLights(g, p, state(ON, ON, ON, ON, true), false, 0), "LOCKED is its own element (round 3)");
         assertEquals(List.of("gear L"), RoverDriveOsd.paintLights(g, p, state(OFF, OFF, OFF, OFF, false), false, 0), "nothing locked: only the gear");
         assertEquals("diff moving", RoverDriveOsd.paintLights(g, p, state(BETWEEN, OFF, OFF, OFF, false), false, 0).get(0));
         assertEquals("diff moving (off)", RoverDriveOsd.paintLights(g, p, state(BETWEEN, OFF, OFF, OFF, false), false,

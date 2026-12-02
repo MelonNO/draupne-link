@@ -182,6 +182,8 @@ final class TourRover implements AutoCloseable {
      * lower right: the yaw ring (the camera), pitch and roll (the tilt).
      */
     static java.awt.Rectangle spot(Osd what, java.awt.Rectangle picture) {
+        java.awt.Rectangle now = spotNow(what, picture); // round 3 (G): the movable elements' places NOW
+        if (now != null) return now;
         double w = picture.width, h = picture.height, x0 = picture.x, y0 = picture.y;
         double u = Math.max(18, Math.min(56, h / 13)); // RoverDriveOsd's light size
         double ring = Math.max(24, Math.min(64, h / 11)); // its hold ring
@@ -232,6 +234,31 @@ final class TourRover implements AutoCloseable {
         double m = 0.15 * u; // a margin: the strokes, the edges' smoothing and the dark halos are the element's too
         java.awt.Rectangle r = new java.awt.Rectangle((int) Math.round(x - m), (int) Math.round(y - m), (int) Math.round(sw + 2 * m),
                 (int) Math.round(sh + 2 * m));
+        return r.intersection(picture);
+    }
+
+    /**
+     * Round 3 (G): where a movable rover element is now (RoverOsdItems.boxNow: the driver may have moved it) - LOCKED the
+     * top of the LOCKED-and-ring element, the hold ring its lower part; null: not one of them, or hidden (the defaults
+     * below then).
+     */
+    static java.awt.Rectangle spotNow(Osd what, java.awt.Rectangle picture) {
+        String key = switch (what) {
+            case LOCKED, HOLD -> RoverDriveElements.LOCK;
+            case LIGHTS -> RoverDriveElements.LIGHTS;
+            case WORDS -> RoverDriveElements.WORDS;
+            case MENU -> RoverDriveElements.MENU;
+            default -> null;
+        };
+        java.awt.geom.Rectangle2D b = key == null ? null : RoverOsdItems.boxNow(picture, key);
+        if (b == null) return null;
+        java.awt.Rectangle r = b.getBounds();
+        if (what == Osd.LOCKED || what == Osd.HOLD) { // the element's two parts, as their standard boxes share it
+            java.awt.geom.Rectangle2D std = RoverDriveElements.lockBox(picture);
+            java.awt.Rectangle locked = RoverDriveOsd.lockedBox(picture);
+            int split = (int) Math.round(locked.y + locked.height + 2 - std.getY());
+            r = what == Osd.LOCKED ? new java.awt.Rectangle(r.x, r.y, r.width, split) : new java.awt.Rectangle(r.x, r.y + split, r.width, r.height - split);
+        }
         return r.intersection(picture);
     }
 
