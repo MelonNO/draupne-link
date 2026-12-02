@@ -56,7 +56,10 @@ class BaselineToolsDroneSetupScenario {
                     Ui ui = rig.ui;
                     rig.usb.plug(BF_PORT, "Made-up Betaflight board", board::connect);
                     MenusScenario.open(ui, "SETUP");
-                    ui.click("SET UP A NEW DRONE");
+                    ui.click("SET UP A NEW VEHICLE");
+                    ui.until("the vehicle choice", 10_000, () -> ui.window("Set up a new vehicle") != null); // round 4: one entry, a choice
+                    ui.click("DRONE");
+                    ui.click("BETAFLIGHT");
                     ui.until("the New drone window", 10_000, () -> ui.window("New drone") != null);
                     Window w = ui.window("New drone");
                     rig.check(ui.sees("STEP 1 OF") && ui.sees("BETAFLIGHT"), "it opens on step 1, BETAFLIGHT");
@@ -155,7 +158,10 @@ class BaselineToolsDroneSetupScenario {
                 });
                 ArduUsb.use(p -> AP_PORT.equals(p.systemName()) ? fake : SitlOnUsb.nothing());
                 MenusScenario.open(ui, "SETUP");
-                ui.click("ARDUPILOT DRONE SETUP");
+                ui.click("SET UP A NEW VEHICLE");
+                ui.until("the vehicle choice", 10_000, () -> ui.window("Set up a new vehicle") != null); // round 4: one entry, a choice
+                ui.click("DRONE");
+                ui.click("ARDUPILOT");
                 ui.until("the ArduPilot drone setup window", 10_000, () -> ui.window("ArduPilot drone setup") != null);
                 Window w = ui.window("ArduPilot drone setup");
                 boolean found = within(30_000, () -> ui.sees("ArduPilot on " + AP_PORT));

@@ -1770,16 +1770,10 @@ public class MainWindow extends JFrame {
         menu.setBackground(Theme.PANEL_2);
         menu.setBorder(BorderFactory.createLineBorder(Theme.ACCENT, 1));
         addMenuItem(menu, "First-time setup", SetupWizard.menuLine(SetupWizard.finishedOnce(config)), () -> SetupWizard.open(this));
-        addMenuItem(menu, "Set up a new drone", "Another drone and its device", () -> DroneSetup.openNewDrone(this));
-        // fleet PRD area H: an ArduPilot flight controller on USB (a Betaflight board goes through Drone setup as before)
-        addMenuItem(menu, "ArduPilot drone setup", "ArduPilot board on USB", () -> ArduSetupPages.open(this));
-        addMenuItem(menu, "Controller calibration", "Drone or rover: radio, pad, warnings", this::calibrateAsk); // round 3 (M)
-        addMenuItem(menu, "Set up a new rover", "Router, Pi, Pixhawk on USB, camera, controls", () -> RoverSetupPages.open(this)); // rover
-        de.droiddrone.pc.rover.RoverDriving rd = roverDriving; // round 3: the rover's window things from the menu, not buttons
-        if (rd != null && rd.port().isGroundVehicle()) {
-            addMenuItem(menu, "Rover keys: " + (rd.keys().on() ? "ON" : "OFF"), "Drive with the keyboard (W/S, A/D, M the menu)",
-                    () -> rd.keys().on(!rd.keys().on(), rd.drive().now()));
-        }
+        // round 4 (I, the pilot): one entry - ROVER or DRONE, a drone then ARDUPILOT or BETAFLIGHT, each into its own guide;
+        // controller calibration is CALIBRATE under the video, the rover's keys are in TOOLS > Rover settings
+        addMenuItem(menu, "Set up a new vehicle", "Rover or drone (ArduPilot or Betaflight), step by step", () -> VehicleSetupChooser.open(this,
+                () -> RoverSetupPages.open(this), () -> ArduSetupPages.open(this), () -> DroneSetup.openNewDrone(this)));
         addMenuItem(menu, "ArduPilot flight logs", "After landing: the drone's own log", () -> ArduLogsDialog.open(this)); // fleet AP-10
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));
