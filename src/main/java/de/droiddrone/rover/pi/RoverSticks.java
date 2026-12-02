@@ -374,21 +374,22 @@ public final class RoverSticks {
         return (int) Math.round(Math.max(min, Math.min(max, v)));
     }
 
-    /** The throttle channel's {min, max, trim, dz} as first read after the Pixhawk was heard (null: not yet). Under this. */
+    /** The throttle channel's {min, max, trim, dz} as first read after the Pixhawk was heard, all four (null: not yet). Under this. */
     private int[] throttleRange() {
         if (map == null) return null;
         if (thrRange != null && thrRangeBoot == mapBoot) return thrRange;
         int tc = map[1];
-        String[] n = {"RC" + tc + "_MIN", "RC" + tc + "_MAX", "RC" + tc + "_TRIM"};
-        Float[] v = new Float[3];
-        for (int i = 0; i < 3; i++) {
+        // its dead zone too: never a share computed on a guessed 0 (it asked 5 % less until RC2_DZ came)
+        String[] n = {"RC" + tc + "_MIN", "RC" + tc + "_MAX", "RC" + tc + "_TRIM", "RC" + tc + "_DZ"};
+        Float[] v = new Float[4];
+        for (int i = 0; i < 4; i++) {
             fc.requestParam(n[i]);
             v[i] = fc.param(n[i]);
             if (v[i] == null || v[i].isNaN()) return null;
         }
         int min = Math.round(v[0]), max = Math.round(v[1]), trim = Math.round(v[2]);
         if (!(min < trim && trim < max)) return null;
-        thrRange = new int[]{min, max, trim, map[5]};
+        thrRange = new int[]{min, max, trim, Math.max(0, Math.min(200, Math.round(v[3])))};
         thrRangeBoot = mapBoot;
         return thrRange;
     }
