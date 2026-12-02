@@ -935,7 +935,7 @@ public class MainWindow extends JFrame {
                 de.droiddrone.pc.PcConfig.THROTTLE_INDEX, ROVER_ARM_INDEX, -1);
         de.droiddrone.pc.rover.RoverDriving.Pick pick = de.droiddrone.pc.rover.RoverDriving.Pick.parse(
                 config.getString(de.droiddrone.pc.rover.RoverDriving.PICK_KEY));
-        return new de.droiddrone.pc.rover.RoverDriving(port, new de.droiddrone.pc.rover.DriveInput(port, layout, MonoClock::ms),
+        return new de.droiddrone.pc.rover.RoverDriving(port, new de.droiddrone.pc.rover.DriveInput(port, layout, MonoClock::ms, link::nextRoverSeq),
                 de.droiddrone.pc.rover.GamepadInput.glfw(), () -> pick, MonoClock::ms);
     }
 
