@@ -21,16 +21,17 @@ import java.util.Map;
  */
 @Tag("ui")
 class MenusScenario {
-    static final List<String> MENUS = List.of("SETUP", "VIDEO", "LINK", "TOOLS");
+    static final List<String> MENUS = List.of("SETUP", "VIDEO", "LINK", "TOOLS", "DEVELOPER");
     /** Rows that are a switch: a press changes a setting, a second press puts it back. */
     static final Map<String, List<String>> SWITCHES = Map.of(
-            "VIDEO", List.of("CAMERA UPSIDE DOWN", "CAMERA VIEW ON THE MAP", "RECORD VIDEO", "HARDWARE VIDEO DECODING", "OSD"),
+            "VIDEO", List.of("CAMERA UPSIDE DOWN", "CAMERA VIEW ON THE MAP", "RECORD VIDEO", "OSD"),
+            "DEVELOPER", List.of("HARDWARE VIDEO DECODING"),
             "LINK", List.of("WARNING SOUNDS", "OVERWATCH RING", "ALLOW SPECTATORS", "STANAG 4609 STREAMS"));
     /** Rows that open a window of their own. */
     static final Map<String, List<String>> WINDOWS = Map.of(
             "VIDEO", List.of("OSD LAYOUT"),
             "LINK", List.of("NAME MAP", "STANAG 4609 SETTINGS"),
-            "TOOLS", List.of("RC CHECK"));
+            "DEVELOPER", List.of("RC CHECK"));
 
     /** The menu open and its rows showing. */
     static void open(Ui ui, String menu) {
@@ -93,6 +94,10 @@ class MenusScenario {
             open(ui, "TOOLS");
             List<String> adv = pressAndSeeWhatChanges(rig, "ADVANCED");
             rig.check(adv.stream().anyMatch(s -> s.startsWith("advanced=")), "ADVANCED is kept in the settings: " + adv);
+            // round 4: then DEVELOPER MENU (only offered with ADVANCED on), which shows the DEVELOPER menu
+            open(ui, "TOOLS");
+            List<String> dev = pressAndSeeWhatChanges(rig, "DEVELOPER MENU");
+            rig.check(dev.stream().anyMatch(s -> s.startsWith("developerMenu=")), "DEVELOPER MENU is kept in the settings: " + dev);
             for (String menu : MENUS) {
                 open(ui, menu);
                 ui.shot("the " + menu + " menu");
@@ -123,9 +128,9 @@ class MenusScenario {
 
     @Test
     void everyRowThatOpensAWindowOpensItAndItCloses() throws Exception {
-        AppRig.scenario("menus-windows").drones(1).setting("advanced", "true").run(rig -> {
+        AppRig.scenario("menus-windows").drones(1).setting("advanced", "true").setting("developerMenu", "true").run(rig -> {
             Ui ui = rig.ui;
-            for (String menu : List.of("VIDEO", "LINK", "TOOLS")) {
+            for (String menu : List.of("VIDEO", "LINK", "TOOLS", "DEVELOPER")) {
                 for (String row : WINDOWS.getOrDefault(menu, List.of())) {
                     List<Window> before = ui.windows();
                     open(ui, menu);

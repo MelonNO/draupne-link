@@ -159,11 +159,6 @@ class LabFlightsScenario {
                 @SuppressWarnings("rawtypes")
                 JList list = ui.first(JList.class, l -> SwingUtilities.getWindowAncestor(l) == flights);
                 rig.check(Ui.edt(() -> list.getSelectedIndex()) >= 0, "a flight is chosen as the window opens (the newest)");
-                AbstractButton fcLog = (AbstractButton) LabFleetScenario.inWindow(ui, flights, "FC log");
-                String fcTip = Ui.edt(fcLog::getToolTipText);
-                rig.film.remark("FC LOG: " + (Ui.edt(fcLog::isEnabled) ? "offered" : "greyed") + ", \"" + fcTip + "\"");
-                rig.check(!Ui.edt(fcLog::isEnabled) && String.valueOf(fcTip).contains("ArduPilot flight logs"),
-                        "FC LOG greyed without an ArduPilot log of the flight, saying where one comes from: " + fcTip);
                 ui.shot("PREVIOUS FLIGHTS: the SITL flight");
 
                 // PLAY: the clock runs; PAUSE

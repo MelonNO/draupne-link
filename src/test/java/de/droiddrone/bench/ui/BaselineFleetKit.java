@@ -82,7 +82,7 @@ final class BaselineFleetKit {
         Ui ui = rig.ui;
         rig.radio.plugged(false);
         Ui.pause(1000);
-        ui.click(LabSceneKit.openRow(rig, "SETUP", "DEMO MODE"));
+        ui.click(LabSceneKit.openRow(rig, "DEVELOPER", "DEMO MODE")); // round 4: DEVELOPER (its scenario has the setting)
         ui.until("DEMO's wedge up and marked (READY)", 120_000, () -> {
             DemoBenchAccess.Wedge w = DemoBenchAccess.wedge(rig.main());
             return w != null && "READY".equals(w.stage());
