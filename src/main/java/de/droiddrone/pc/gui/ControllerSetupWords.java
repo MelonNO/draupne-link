@@ -120,6 +120,73 @@ final class ControllerSetupWords {
         return calibrated ? "ROVER: CALIBRATED" : "ROVER: NOT CALIBRATED";
     }
 
+    // ------------------------------------------------------------------ the LINK card's line (the card's warnings)
+
+    /** A line and its colour. */
+    record Line(String text, java.awt.Color colour) {
+    }
+
+    /**
+     * What the LINK card's controller line is made of.
+     * @param rover           the vehicle chosen or connected is a rover
+     * @param controller      a controller is plugged in and read
+     * @param otherDrives     the keys drive instead (a rover's KEYS, DEMO's keys)
+     * @param connected       connected from here
+     * @param osdShown        the OSD is on (F2 off: its warnings are not seen)
+     * @param rcWaiting       what the sticks wait for while connected and not live (null: live, or not connected)
+     * @param blockers        what blocks the drone's arming, the OSD's names (null: nothing)
+     * @param armSwitchUnread the drone's arm switch was not read by Drone setup
+     * @param armed           the vehicle reports armed
+     */
+    record LinkState(boolean rover, boolean controller, boolean otherDrives, boolean mappingValid, boolean calibrated,
+                     boolean connected, boolean osdShown, String rcWaiting, String blockers, boolean armSwitchUnread, boolean armed) {
+        LinkState rover(boolean r) {
+            return new LinkState(r, controller, otherDrives, mappingValid, calibrated, connected, osdShown, rcWaiting, blockers, armSwitchUnread, armed);
+        }
+
+        LinkState controller(boolean c) {
+            return new LinkState(rover, c, otherDrives, mappingValid, calibrated, connected, osdShown, rcWaiting, blockers, armSwitchUnread, armed);
+        }
+
+        LinkState otherDrives(boolean o) {
+            return new LinkState(rover, controller, o, mappingValid, calibrated, connected, osdShown, rcWaiting, blockers, armSwitchUnread, armed);
+        }
+
+        LinkState mapping(boolean valid, boolean cal) {
+            return new LinkState(rover, controller, otherDrives, valid, cal, connected, osdShown, rcWaiting, blockers, armSwitchUnread, armed);
+        }
+
+        LinkState osd(boolean shown) {
+            return new LinkState(rover, controller, otherDrives, mappingValid, calibrated, connected, shown, rcWaiting, blockers, armSwitchUnread, armed);
+        }
+
+        LinkState connected(boolean c, String waiting, String block, boolean unread, boolean isArmed) {
+            return new LinkState(rover, controller, otherDrives, mappingValid, calibrated, c, osdShown, waiting, block, unread, isArmed);
+        }
+    }
+
+    /** No controller at all: a drone's radio, or a rover's pad or radio (the old card's words). */
+    static String noController(boolean rover) {
+        return rover ? "NO CONTROLLER - PLUG IN THE PAD OR RADIO" : "NO CONTROLLER - PLUG IN THE RADIO (USB)";
+    }
+
+    /**
+     * The LINK card's one controller line, or null when nothing is wrong: no controller; a drone's mapping invalid or not
+     * calibrated; and with the OSD off while connected, the drone's warnings the OSD would show (sticks off, arming
+     * blocked, arm switch not read - by the OSD's own rules), a rover's sticks off.
+     */
+    static Line linkLine(LinkState s) {
+        if (!s.controller() && !s.otherDrives()) return new Line(noController(s.rover()), Theme.BAD);
+        if (!s.rover() && !s.mappingValid()) return new Line("MAPPING INVALID - SET UP THE CONTROLLER", Theme.BAD);
+        if (!s.rover() && !s.calibrated()) return new Line("NOT CALIBRATED - SET UP THE CONTROLLER", Theme.WARN);
+        if (!s.connected() || s.osdShown()) return null;
+        if (s.rcWaiting() != null) return new Line(OsdRenderer.rcOffText(s.rcWaiting()), Theme.WARN);
+        if (s.rover() || s.armed()) return null;
+        if (s.blockers() != null && !s.blockers().isBlank()) return new Line("ARMING BLOCKED: " + s.blockers(), Theme.WARN);
+        if (s.armSwitchUnread()) return new Line("ARM SWITCH NOT READ - RUN DRONE SETUP", Theme.WARN);
+        return null;
+    }
+
     /** Calibrated for a rover: a pad's learnt calibration, a radio's complete controls made on it. */
     static boolean roverCalibrated(Joystick.Info d, Function<String, String> settings) {
         if (d == null) return false;

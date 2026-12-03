@@ -1447,6 +1447,8 @@ public class MainWindow extends JFrame {
     static final String REMOTE_UPDATE_MIN_PHONE = "2.3.0-pc.32";
     private boolean phoneAppWarned;
     private final WrappingText phoneWarning = new WrappingText("", Theme.font(Font.BOLD, 12.5f), Theme.BAD);
+    /** Round 10: the LINK card's controller line - what only the old controller card said (ControllerSetupWords.linkLine). */
+    private final WrappingText controllerLine = new WrappingText("", Theme.font(Font.BOLD, 12.5f), Theme.BAD);
     /** Tailscale's view of the phone, checked every few seconds; null when not using Tailscale or no address yet. */
     private volatile Tailscale.PhoneState phoneState;
     /** Tailscale's way to the phone ("direct" / "relay fra"), for the link log; "" when unknown. */
@@ -2244,6 +2246,7 @@ public class MainWindow extends JFrame {
         connectButton.setFocusable(false); // SPACE on a focused DISCONNECT must never end a flight
         rows.add(connectButton, c);
         c.insets = new Insets(0, 0, 0, 0); // the gaps go in the folds: a folded one leaves none (up to 1.0.51 each kept 14 px)
+        rows.add(folded(controllerLine, 0), c); // round 10: NO CONTROLLER, NOT CALIBRATED ... (the controller card is gone)
         rows.add(folded(powerPanel(), 0), c);
         // the link dropped while the drone was armed: one click opens FIND DRONE and copies the MGRS to send on
         lostDroneButton.setBackground(Theme.BAD);
@@ -3058,6 +3061,37 @@ public class MainWindow extends JFrame {
         if (pd != null && pd.using() == de.droiddrone.pc.rover.RoverDriving.Use.PAD && pd.padPresent() && pd.padName() != null) return pd.padName() + " (pad)";
         if (snap.selected() == null && session != null && session.isRcEnabled() && demoKeySticks() != null) return "DEMO KEYS";
         return snap.selected() == null ? null : snap.selected().name();
+    }
+
+    /** Round 10: the LINK card's controller line, shown only while it has something to say. */
+    private void refreshControllerLine(JoystickService.Snapshot snap) {
+        ControllerSetupWords.Line l = ControllerSetupWords.linkLine(controllerLinkState(snap));
+        if (l != null) {
+            controllerLine.setHtml(l.text());
+            if (!l.colour().equals(controllerLine.getForeground())) controllerLine.setForeground(l.colour());
+        }
+        if (shown(controllerLine) != (l != null)) {
+            show(controllerLine, l != null);
+            controllerLine.getParent().revalidate();
+        }
+    }
+
+    /** The facts of that line, as the old card read them (refreshController up to round 10). */
+    private ControllerSetupWords.LinkState controllerLinkState(JoystickService.Snapshot snap) {
+        de.droiddrone.pc.rover.RoverDriving pd = roverDriving;
+        RcSession s = session;
+        boolean controller = snap.selected() != null && snap.state() != null || pd != null && pd.padPresent();
+        boolean keys = pd != null && s != null && pd.using() == de.droiddrone.pc.rover.RoverDriving.Use.KEYS
+                || snap.selected() == null && s != null && s.isRcEnabled() && demoKeySticks() != null;
+        Connection c = connection;
+        ControlLink l = c == null ? null : c.getLink();
+        FcTelemetry.Status fc = l == null ? null : l.getTelemetry().getStatus();
+        boolean fresh = fc != null && !l.isFcLost() && MonoClock.ms() - fc.receivedAt() <= 3000 && fc.armedKnown();
+        String waiting = s == null || s.isRcEnabled() ? null : s.waitingFor() == null ? "THROTTLE DOWN" : s.waitingFor();
+        String blockers = fresh && !fc.blockers().isEmpty()
+                ? String.join(" ", fc.blockers().stream().map(FcTelemetry.Blocker::osdName).toList()) : null;
+        return new ControllerSetupWords.LinkState(roverChosen(), controller, keys, mapper != null, calibrated, c != null,
+                videoView.isOsdEnabled(), waiting, blockers, fresh && s != null && s.isArmSwitchUnknown(), fresh && fc.armed());
     }
 
     /** The sticks' channels as the old card drew them: what goes out while connected, else the radio through the mapping. */
@@ -5330,6 +5364,7 @@ public class MainWindow extends JFrame {
             refreshController(snap); // the sticks: every time
         }
         refreshLink(slow); // the link's state, its pill, the power modes, LOST DRONE: every time; its texts slow
+        if (slow) refreshControllerLine(snap); // round 10
         if (slow) refreshPowerMarks();
         if (slow) { // fleet GU-5 / GU-9: the OSD's fleet figures, here at 4 a second - never in the picture's paint
             de.droiddrone.pc.ControlLink flown = flownLink();
