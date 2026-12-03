@@ -1801,6 +1801,7 @@ public class MainWindow extends JFrame {
         // controller calibration is CALIBRATE under the video, the rover's keys are in ROVER > DRIVING (round 6)
         addMenuItem(menu, "Set up a new vehicle", "Rover or drone (ArduPilot or Betaflight), step by step", () -> VehicleSetupChooser.open(this,
                 () -> RoverSetupPages.open(this), () -> ArduSetupPages.open(this), () -> DroneSetup.openNewDrone(this)));
+        addMenuItem(menu, "Set up the controller", "Choose it, see it, calibrate it for a rover or a drone", this::openControllerSetup); // round 10
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
             addMenuItem(menu, "PC setup", "Tailscale, firewall, radio, Windows", () -> PcSetupWizard.open(this));
         }
@@ -2140,8 +2141,7 @@ public class MainWindow extends JFrame {
         dropdown(developerButton, this::developerMenu);
         developerButton.setVisible(developerShown(developer, demo != null, false));
         roverMenu = new RoverMenu(() -> roverDriving, roverAuto, config::getString, this::save, () -> config.getString(Names.PHONE_NAME_KEY), // round 6 (I)
-                () -> RoverMenu.calibrate(this, roverCalibration, () -> connection != null, roverDriving, service,
-                        new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)), () -> { headerMenu.revalidate(); headerMenu.repaint(); });
+                this::openControllerSetup, () -> { headerMenu.revalidate(); headerMenu.repaint(); }); // round 10: CALIBRATION... opens SETUP > Set up the controller
         dropdown(roverMenu.button(), roverMenu::menu);
         updateButton.setVisible(false);
         updateButton.addActionListener(e -> startUpdate());
@@ -2968,6 +2968,103 @@ public class MainWindow extends JFrame {
     void calibrateAsk() {
         roverCalibration.choose(this, () -> connection != null, roverDriving, service,
                 new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save), () -> calibrate());
+    }
+
+    /** Round 10: SETUP > Set up the controller (and ROVER > CALIBRATION...): the controller chosen, seen and calibrated. */
+    void openControllerSetup() {
+        RoverCalibration.warmAhead(); // its calibrations' 3D models, off the window's thread meanwhile
+        ControllerSetupScreen.show(this, controllerSetupHost());
+    }
+
+    ControllerSetupScreen.Host controllerSetupHost() {
+        return new ControllerSetupScreen.Host() {
+            public JoystickService.Snapshot snapshot() {
+                return service.getSnapshot();
+            }
+
+            public String saved(String key) {
+                return config.getString(key);
+            }
+
+            public void choose(Map<String, String> store, Joystick.Info select) {
+                if (connection != null) return; // locked while connected, as the card's list was
+                if (!save(store)) return;
+                if (select != null) service.select(select.id());
+                logLine("Controller: " + (select == null ? "AUTO" : select.name()) + ("AUTO".equals(store.get(
+                        de.droiddrone.pc.rover.RoverDriving.PICK_KEY)) ? " (AUTO: a rover drives with the pad when one is plugged in)" : "") + ".");
+            }
+
+            public boolean connected() {
+                return connection != null;
+            }
+
+            public String endButton() {
+                return endLinkButton();
+            }
+
+            public boolean roverLinked() {
+                return roverConnected();
+            }
+
+            public boolean roverDisarmed() {
+                return roverCalibrationOffered();
+            }
+
+            public String inUseNow() {
+                return controllerInUse(service.getSnapshot());
+            }
+
+            public boolean mappingValid() {
+                return mapper != null;
+            }
+
+            public boolean droneCalibrated() {
+                return calibrated;
+            }
+
+            public short[] channels() {
+                return stickChannels(service.getSnapshot());
+            }
+
+            public int channelRows() {
+                return mapper == null ? 8 : Math.max(4, mapper.getChannelCount());
+            }
+
+            public de.droiddrone.pc.setup.ModeSwitch.Purpose[] purposes() {
+                return ModeSwitch.purposes(config);
+            }
+
+            public void calibrateDrone(Window over) {
+                calibrate();
+            }
+
+            public void calibrateRover(Window over) {
+                if (connection != null && !roverConnected()) return; // a drone's link: locked on the screen
+                RoverControlsDialog d = roverCalibration.dialogFor(over, roverConnected() ? roverDriving : null,
+                        () -> RoverCalibration.standalone(new de.droiddrone.pc.rover.RoverSettings(config::getString, MainWindow.this::save),
+                                service::getSnapshot, () -> connection != null));
+                if (d != null) {
+                    d.setVisible(true);
+                    d.toFront();
+                }
+            }
+        };
+    }
+
+    /** Round 10: what drives or flies now, as the old card's name field said it; null: no controller. */
+    String controllerInUse(JoystickService.Snapshot snap) {
+        de.droiddrone.pc.rover.RoverDriving pd = roverDriving;
+        if (pd != null && pd.using() == de.droiddrone.pc.rover.RoverDriving.Use.KEYS) return "Keyboard (KEYS)";
+        if (pd != null && pd.using() == de.droiddrone.pc.rover.RoverDriving.Use.PAD && pd.padPresent() && pd.padName() != null) return pd.padName() + " (pad)";
+        if (snap.selected() == null && session != null && session.isRcEnabled() && demoKeySticks() != null) return "DEMO KEYS";
+        return snap.selected() == null ? null : snap.selected().name();
+    }
+
+    /** The sticks' channels as the old card drew them: what goes out while connected, else the radio through the mapping. */
+    short[] stickChannels(JoystickService.Snapshot snap) {
+        if (session != null) return session.getLastChannels();
+        if (mapper != null && snap.state() != null) return mapper.map(snap.state().axes(), snap.state().buttons());
+        return null;
     }
 
     boolean calibrate() {
