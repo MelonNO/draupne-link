@@ -69,6 +69,8 @@ final class RoverChainRig implements AutoCloseable {
     final List<String> texts = new CopyOnWriteArrayList<>();
     /** SERVO_OUTPUT_RAW: output 1, output 2. RC_CHANNELS: channel 1, channel 2. */
     final List<Sample> outs = new CopyOnWriteArrayList<>(), rcs = new CopyOnWriteArrayList<>();
+    /** The speed along the nose (mm/s, + forwards) as it came in; b unused. */
+    final List<Sample> speeds = new CopyOnWriteArrayList<>();
     volatile int mode = -1, out1, out2, rc1, rc2;
     volatile boolean armed;
     /** ATTITUDE yaw, degrees 0..360; the speed along the nose, m/s (+ forwards). */
@@ -191,7 +193,9 @@ final class RoverChainRig implements AutoCloseable {
                 double y = yawDeg;
                 if (!Double.isNaN(y)) {
                     double r = Math.toRadians(y);
-                    fwdMs = (g.vx * Math.cos(r) + g.vy * Math.sin(r)) / 100.0; // vx north, vy east, cm/s
+                    double v = (g.vx * Math.cos(r) + g.vy * Math.sin(r)) / 100.0; // vx north, vy east, cm/s
+                    fwdMs = v;
+                    speeds.add(new Sample(t, (int) Math.round(v * 1000), 0));
                 }
             }
             default -> {
