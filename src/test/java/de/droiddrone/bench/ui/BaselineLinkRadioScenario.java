@@ -20,9 +20,10 @@ import static de.droiddrone.bench.ui.BaselineWindowKit.*;
 
 /**
  * 2026-11-30 baseline (area A): the radio and the link's video tier, as the window shows them. The throttle left up at
- * PILOT UAV holds the sticks - the controller card and the OSD say so, blinking - and the ARM switch does nothing until
- * the throttle is down. The radio pulled out of the USB: NO CONTROLLER in a pulsing red on the card, RC OFF - NO RADIO
- * on the OSD, both gone when it is plugged in again, nothing pressed. A radio that hangs while armed: RADIO FROZEN?
+ * PILOT UAV holds the sticks - the OSD says so, blinking - and the ARM switch does nothing until the throttle is down.
+ * The radio pulled out of the USB: NO CONTROLLER - PLUG IN THE RADIO (USB) in the LINK card's line (round 10: the
+ * controller card that said it in a pulsing red is gone), RC OFF - NO RADIO on the OSD, both gone when it is plugged in
+ * again, nothing pressed. A radio that hangs while armed: RADIO FROZEN?
  * on the OSD after about five seconds, with a beep, gone when it moves. And AUTO's video tiers: three stalls of the
  * link in half a minute take the picture to ROBUST - said in the log and tagged on the OSD's video line - and a calm
  * link brings it back to NORMAL, the tag gone.
@@ -39,12 +40,10 @@ class BaselineLinkRadioScenario {
             ui.click("PILOT UAV");
             pilot.connecting(20_000);
             ui.until("LINK READY in the header", 20_000, pilot::linkUp);
-            List<String> rcLines = timeline(6000, 100, () -> lineText(ui, "RC OUTPUT"));
-            rig.film.remark("The controller card's RC line after PILOT UAV with the throttle up: " + rcLines);
-            ui.until("the card to say the sticks wait for the throttle", 10_000, () -> "RC OUTPUT: OFF - LOWER THROTTLE TO ENABLE".equals(lineText(ui, "RC OUTPUT")));
-            String card = lineText(ui, "RC OUTPUT");
-            rig.check("RC OUTPUT: OFF - LOWER THROTTLE TO ENABLE".equals(card) && same(Ui.edt(line(ui, "RC OUTPUT")::getForeground), BaselineWindowAccess.theme("WARN")),
-                    "the controller card says RC OUTPUT: OFF - LOWER THROTTLE TO ENABLE in yellow: " + card);
+            // round 10: the controller card (RC OUTPUT: OFF - LOWER THROTTLE TO ENABLE in yellow) is gone - the OSD says it
+            List<String> rcLines = timeline(6000, 100, () -> de.droiddrone.pc.gui.StickState.waiting(rig.main()));
+            rig.film.remark("What the sticks wait for after PILOT UAV with the throttle up: " + rcLines);
+            ui.until("the sticks to wait for the throttle", 10_000, () -> "THROTTLE DOWN".equals(de.droiddrone.pc.gui.StickState.waiting(rig.main())));
             ui.front(rig.main());
             java.util.Map<String, Integer> count = new java.util.LinkedHashMap<>();
             List<String> words = osdOver(ui, 2000, 60, count);
@@ -64,7 +63,7 @@ class BaselineLinkRadioScenario {
             rig.radio.aux(1, -1);
             Ui.pause(800);
             rig.radio.sticks(0, 0, 0, -1);
-            long live = firstTrue(5000, 50, () -> "RC OUTPUT: LIVE".equals(lineText(ui, "RC OUTPUT")));
+            long live = firstTrue(5000, 50, () -> de.droiddrone.pc.gui.StickState.live(rig.main()));
             rig.check(live >= 0, "the throttle down: RC OUTPUT: LIVE " + live + " ms after");
             long gone = osdGone(ui, "RC OFF", 4000);
             rig.check(gone >= 0, "and the OSD's RC OFF is gone (a whole second without it) " + gone + " ms after");
@@ -85,20 +84,10 @@ class BaselineLinkRadioScenario {
             VirtualDrone drone = connected(rig, pilot);
             // ---- the radio's USB pulled out, on the ground
             rig.radio.plugged(false);
-            ui.until("the controller card to say NO CONTROLLER", 8000, () -> lineText(ui, "NO CONTROLLER") != null);
-            JTextComponent none = BaselineLinkStatusScenario.line(ui, "NO CONTROLLER");
-            rig.check("NO CONTROLLER - PLUG IN THE RADIO (USB)".equals(lineText(ui, "NO CONTROLLER")), "the controller card says NO CONTROLLER - PLUG IN THE RADIO (USB)");
-            int lo = 255, hi = 0;
-            boolean allRed = true;
-            for (int i = 0; i < 25; i++) {
-                Color f = Ui.edt(none::getForeground);
-                lo = Math.min(lo, f.getAlpha());
-                hi = Math.max(hi, f.getAlpha());
-                if (!same(f, c("BAD"))) allRed = false;
-                Ui.pause(80);
-            }
-            rig.film.remark("NO CONTROLLER's red pulses: alpha " + lo + " .. " + hi + " over 2 s");
-            rig.check(allRed && hi - lo >= 60, "in red, pulsing (alpha " + lo + " .. " + hi + ")");
+            // round 10: the controller card's pulsing NO CONTROLLER is gone - the LINK card's controller line says it
+            ui.until("the LINK card to say NO CONTROLLER", 8000, () -> de.droiddrone.pc.gui.StickState.linkLine(rig.main()) != null);
+            rig.check("NO CONTROLLER - PLUG IN THE RADIO (USB)".equals(de.droiddrone.pc.gui.StickState.linkLine(rig.main())),
+                    "the LINK card says NO CONTROLLER - PLUG IN THE RADIO (USB): " + de.droiddrone.pc.gui.StickState.linkLine(rig.main()));
             PaintedWords.Word noRadio = null;
             for (int i = 0; i < 30 && noRadio == null; i++) {
                 noRadio = osd(ui).find("RC OFF - NO RADIO");
@@ -107,7 +96,8 @@ class BaselineLinkRadioScenario {
             rig.check(noRadio != null && noRadio.is(c("WARN")), "the OSD says RC OFF - NO RADIO in yellow: " + noRadio);
             ui.shot("the radio pulled out");
             rig.radio.plugged(true);
-            long live = firstTrue(10_000, 80, () -> "RC OUTPUT: LIVE".equals(lineText(ui, "RC OUTPUT")));
+            long live = firstTrue(10_000, 80, () -> de.droiddrone.pc.gui.StickState.live(rig.main()));
+            rig.check(firstTrue(5000, 80, () -> de.droiddrone.pc.gui.StickState.linkLine(rig.main()) == null) >= 0, "and the LINK card's NO CONTROLLER is gone");
             rig.check(live >= 0, "the radio plugged in again: RC OUTPUT: LIVE " + live + " ms after, nothing pressed");
             long clear = osdGone(ui, "RC OFF", 4000);
             rig.check(clear >= 0, "and the OSD's RC OFF is gone (a whole second without it)");
