@@ -94,8 +94,9 @@ class BaselineLinkStatusScenario {
             JComboBox phones = phoneCombo(ui), role = ui.all(JComboBox.class).get(1);
             rig.check(String.valueOf(Ui.edt(role::getSelectedItem)).startsWith("Pilot"), "CONNECT AS says Pilot: " + Ui.edt(role::getSelectedItem));
             rig.check(pressable(ui, main, "PILOT UAV"), "PILOT UAV can be pressed");
-            rig.check(pressable(ui, main, "CALIBRATE"), "CALIBRATE can be pressed while nothing is connected");
-            rig.check("RC OUTPUT: NOT CONNECTED".equals(lineText(ui, "RC OUTPUT")), "the controller card says RC OUTPUT: NOT CONNECTED: " + lineText(ui, "RC OUTPUT"));
+            // round 10: the controller card (CALIBRATE, RC OUTPUT: NOT CONNECTED) is gone - SETUP > Set up the controller
+            rig.check(in(ui, main, "CALIBRATE") == null, "no CALIBRATE on the main window (it is in SETUP > Set up the controller)");
+            rig.check(!de.droiddrone.pc.gui.StickState.connected(main), "nothing connected");
             rig.check(idleFigure(figureText(ui, main, "DEVICE BATTERY")) && idleFigure(figureText(ui, main, "FLIGHT CONTROLLER")),
                     "PHONE BATTERY and FLIGHT CONTROLLER say - (or are folded away): " + figureText(ui, main, "DEVICE BATTERY") + ", " + figureText(ui, main, "FLIGHT CONTROLLER"));
             PaintedWords.Painted idleVideo = osd(ui);
@@ -173,21 +174,17 @@ class BaselineLinkStatusScenario {
             Color batteryShould = BaselineWindowAccess.theme(phonePercent < 20 ? "BAD" : phonePercent < 40 ? "WARN" : "OK");
             rig.check(Math.abs(number(battery) - phonePercent) <= 1 && same(figureColour(ui, main, "DEVICE BATTERY"), batteryShould),
                     "PHONE BATTERY says the phone's " + phonePercent + " % in its level's colour: " + battery + " " + hex(figureColour(ui, main, "DEVICE BATTERY")));
-            Component calibrate = in(ui, main, "CALIBRATE");
-            rig.check(calibrate != null && "it is greyed".equals(ui.whyNotPressable(calibrate, null)) && tip(calibrate).contains("Locked while connected"),
-                    "CALIBRATE is greyed while connected, its tip says why: " + (calibrate == null ? "none" : tip(calibrate)));
+            // round 10: CALIBRATE's lock while connected is SETUP > Set up the controller's (BaselineToolsCalibrationScenario)
             for (String b : List.of("STANDBY MODE", "DEEP SLEEP", "OVERWATCH")) rig.check(pressable(ui, main, b), b + " can be pressed while connected");
             rig.check(!pressable(ui, main, "LOST DRONE") && !pressable(ui, main, "IT'S DOWN - RESUME"), "LOST DRONE and IT'S DOWN - RESUME are not offered on a good link");
             // 2026-12-01 (fin-ui): in the link's first second Betaflight still blocks arming for RXLOSS (no sticks yet), and
-            // the card says so (FC: ARMING BLOCKED BY RXLOSS) - read once the sticks have reached it
-            List<String> fcLines = timeline(1500, 100, () -> lineText(ui, "FC:"));
-            ui.until("the FC line to say the drone is ready", 8000, () -> {
-                String l = lineText(ui, "FC:");
-                return l != null && (l.startsWith("FC: DISARMED") || l.startsWith("FC: READY TO ARM"));
-            });
-            String fcLine = lineText(ui, "FC:");
-            rig.film.remark("The controller card's FC line after the connect: " + fcLines + " ... " + fcLine);
-            rig.check(fcLine.startsWith("FC: DISARMED") || fcLine.startsWith("FC: READY TO ARM"), "the controller card says the FC is disarmed: " + fcLine);
+            // the OSD says so (ARMING BLOCKED: RXLOSS; round 10: the controller card that said it too is gone) - read once
+            // the sticks have reached it
+            List<String> fcLines = timeline(1500, 100, () -> de.droiddrone.pc.gui.StickState.fc(main) + " " + de.droiddrone.pc.gui.StickState.blockers(main));
+            ui.until("the FC to be disarmed", 8000, () -> "DISARMED".equals(de.droiddrone.pc.gui.StickState.fc(main)));
+            String fcLine = de.droiddrone.pc.gui.StickState.fc(main);
+            rig.film.remark("The FC after the connect: " + fcLines + " ... " + fcLine);
+            rig.check("DISARMED".equals(fcLine), "the FC is disarmed: " + fcLine);
 
             // ---- 5 the OSD on the ground, against the drone
             ui.front(main);
@@ -227,8 +224,7 @@ class BaselineLinkStatusScenario {
                 return w != null && w.is(green);
             });
             rig.check(armedOsd >= 0, "the OSD says ARMED in green " + armedOsd + " ms after the drone armed");
-            ui.until("FC: ARMED on the controller card", 5000, () -> String.valueOf(lineText(ui, "FC:")).startsWith("FC: ARMED"));
-            rig.check(same(Ui.edt(line(ui, "FC:")::getForeground), red), "the card's FC: ARMED is red");
+            ui.until("FC: ARMED", 5000, () -> "ARMED".equals(de.droiddrone.pc.gui.StickState.fc(main))); // round 10: the card's red FC: ARMED is gone
             long muted = firstTrue(6000, 100, () -> "MUTED".equals(Ui.edt(() -> BaselineWindowAccess.glyph(mute))));
             rig.check(muted >= 0 && tip(mute).startsWith("SOUND MUTED"), "arming mutes the sound by itself (MUTE's glyph and tip) " + muted + " ms after: " + tip(mute));
             rig.check(!logSince(rig, logAt, "Armed: sound muted").isEmpty(), "the log says the arming muted the sound");
@@ -279,10 +275,10 @@ class BaselineLinkStatusScenario {
             ui.until("the PHONE list back", 5000, () -> Ui.edt(phones::isShowing));
             long unnamed = firstTrue(3000, 60, () -> label(ui, main, named) == null); // its line folds away (animated)
             rig.check(unnamed >= 0, "the LINK card no longer names the drone (its line folded away " + unnamed + " ms after)");
-            rig.check(pressable(ui, main, "CALIBRATE") && pressable(ui, main, "PILOT UAV"), "CALIBRATE and PILOT UAV can be pressed again");
+            rig.check(pressable(ui, main, "PILOT UAV"), "PILOT UAV can be pressed again");
             rig.check(idleFigure(figureText(ui, main, "FLIGHT CONTROLLER")) && idleFigure(figureText(ui, main, "DEVICE BATTERY")),
                     "FLIGHT CONTROLLER and PHONE BATTERY say - again (or are folded away)");
-            rig.check("RC OUTPUT: NOT CONNECTED".equals(lineText(ui, "RC OUTPUT")), "the controller card says RC OUTPUT: NOT CONNECTED again");
+            rig.check(!de.droiddrone.pc.gui.StickState.connected(main), "nothing connected again (round 10: the card's RC OUTPUT: NOT CONNECTED is gone)");
             rig.check(chosen(ui).equalsIgnoreCase(drone.name()), "the PHONE list still has the drone flown chosen: " + chosen(ui));
             ui.shot("9 STANDBY MODE: nothing connected");
         });
