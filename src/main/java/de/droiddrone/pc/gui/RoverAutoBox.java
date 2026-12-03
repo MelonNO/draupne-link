@@ -165,6 +165,7 @@ final class RoverAutoBox extends JDialog {
         } else {
             int r = 0;
             row(r++, "ROVER", p.rover() == null ? "?" : p.rover(), Theme.TEXT);
+            if (p.arms()) row(r++, "NOT ARMED", AutoCheck.ARMS_AND_DRIVES, Theme.WARN); // round 11 (G1): GO arms it first
             boolean route = p.kind() == RoverAuto.Kind.ROUTE; // round 3 (offscreen look): a route's words
             row(r++, route ? "FIRST POINT" : "TO", Double.isNaN(p.lat()) ? "not known here" : place(p.lat(), p.lon()), Theme.TEXT);
             row(r++, "DISTANCE", Double.isNaN(p.distanceM()) ? "?" : AutoCheck.distance(p.distanceM()) + (route ? " along the route" : " straight"), Theme.TEXT);

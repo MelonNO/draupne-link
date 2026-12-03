@@ -2494,6 +2494,11 @@ public class ControlLink {
     /** The next stick frame's sequence number; the input thread alone touches it. */
     private int rcSeq;
 
+    /** Rover round 11 (G1): the next stick frame's number - GO HERE's approval stamp (read from any thread, may lag a frame). */
+    public int rcSeqNext() {
+        return rcSeq;
+    }
+
     /**
      * Stick frames are wanted: the link is up, or has been and may come back - never while watching, asleep on
      * purpose, or refused for the version. What RcSession's gate waits for; see {@link #sendRc}.

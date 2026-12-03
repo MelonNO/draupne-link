@@ -52,4 +52,12 @@ public interface RoverLinkPort {
     /** A line for the window's log (optional). */
     default void event(String line) {
     }
+
+    /**
+     * Round 11 (G1): a self-driving start of this window's is under way and not shown yet (GO HERE arming the rover, its
+     * place asked): View's tap cancels it as it cancels a self-driving mode. A port without it: none.
+     */
+    default boolean selfDrivingStarting() {
+        return false;
+    }
 }
