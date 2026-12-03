@@ -133,6 +133,19 @@ public final class BenchAccess {
         return new java.awt.Point(left + index * segW + segW / 2, row.getHeight() / 2);
     }
 
+    /**
+     * Rover round 9: the middle of a - / + segment (step -1 or 1) of a MENU row of steps (ROVER > WARNINGS > Battery
+     * cells ...: MenuRows.StepRow), in the row's own coordinates; null for any other row.
+     */
+    public static java.awt.Point step(java.awt.Component row, int step) {
+        return row instanceof MenuRows.StepRow s ? s.where(step) : null;
+    }
+
+    /** Rover round 9: the value a MENU row of steps shows now ("4S", "30 s"); null for any other row. */
+    public static String stepValue(java.awt.Component row) {
+        return row instanceof MenuRows.StepRow s ? s.value() : null;
+    }
+
     public static boolean isMainWindow(java.awt.Window w) {
         return w instanceof MainWindow;
     }

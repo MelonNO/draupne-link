@@ -3,9 +3,12 @@ package de.droiddrone.pc.gui;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
+import de.droiddrone.rover.RoverWire;
+
 import javax.imageio.ImageIO;
+import javax.swing.BorderFactory;
 import javax.swing.JComponent;
-import javax.swing.JMenu;
+import javax.swing.JLabel;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
 import java.awt.Color;
@@ -21,10 +24,12 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Rover round 6, section 5: the ROVER menu as the pilot sees it, drawn offscreen (never shown) with each section's
- * submenu open, to round6\shots\i-rover-menu-*.png. A disarmed rover reporting its parked part, RoverAlpha chosen.
+ * Rover round 9, section A: the ROVER tab as the pilot sees it, drawn offscreen (never shown), each page beside TOOLS's
+ * menu (its rows as MainWindow.toolsMenu makes them without Advanced, in MainWindow.styledMenu), to
+ * %LOCALAPPDATA%\DraupneRover\round9\r1-rover-*.png. A disarmed rover reporting its driving, camera and parked part (two
+ * views), RoverAlpha chosen. (Round 6's pictures of the old submenus went with them.)
  */
-@EnabledIfEnvironmentVariable(named = "DRAUPNE_ROUND6_SHOTS", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "DRAUPNE_ROUND9_SHOTS", matches = ".+")
 class RoverMenuShotsTest extends RoverMenuTest {
 
     private static void size(JComponent c) {
@@ -37,73 +42,94 @@ class RoverMenuShotsTest extends RoverMenuTest {
         for (Component k : c.getComponents()) if (k instanceof Container kc) lay(kc);
     }
 
-    /** The menu, the open section beside its row, and one more level beside that one's row. */
-    private static BufferedImage draw(JPopupMenu main, JMenu section, JMenu nested) {
-        List<JComponent> parts = new ArrayList<>();
-        List<int[]> at = new ArrayList<>();
-        size(main);
-        parts.add(main);
-        at.add(new int[]{0, 0});
-        int x = main.getWidth(), y = section.getY();
-        section.getModel().setArmed(true);
-        JPopupMenu sp = section.getPopupMenu();
-        size(sp);
-        parts.add(sp);
-        at.add(new int[]{x, y});
-        if (nested != null) {
-            nested.getModel().setArmed(true);
-            JPopupMenu np = nested.getPopupMenu();
-            size(np);
-            parts.add(np);
-            at.add(new int[]{x + sp.getWidth(), y + nested.getY()});
+    /** TOOLS's menu as MainWindow.toolsMenu builds it with Advanced off (its rows copied: the window is not made here). */
+    static JPopupMenu tools() throws ReflectiveOperationException {
+        java.lang.reflect.Method styled = MainWindow.class.getDeclaredMethod("styledMenu");
+        styled.setAccessible(true);
+        JPopupMenu menu = (JPopupMenu) styled.invoke(null);
+        menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or its device's", new String[]{"DRONE", "DEVICE"}, 0, i -> { }));
+        menu.addSeparator();
+        menu.add(new MenuRows.SwitchRow("Latency test", "Measures the real video delay", false, on -> { }));
+        menu.addSeparator();
+        menu.add(new MenuRows.SwitchRow("Advanced", "Shows the settings few pilots need", false, on -> { }));
+        menu.addSeparator();
+        JLabel about = Theme.label("PC 1.0.0   /   DRONE APP 2.3.0", Theme.headingFont(11f), Theme.MUTED);
+        about.setBorder(BorderFactory.createEmptyBorder(6, 14, 8, 14));
+        menu.add(about);
+        return menu;
+    }
+
+    /** The menus side by side, a caption over each. */
+    private static BufferedImage draw(List<JPopupMenu> menus, List<String> captions) {
+        int gap = 24, top = 26, w = gap, h = 0;
+        for (JPopupMenu m : menus) {
+            size(m);
+            w += m.getWidth() + gap;
+            h = Math.max(h, m.getHeight());
         }
-        int w = 0, h = 0;
-        for (int i = 0; i < parts.size(); i++) {
-            w = Math.max(w, at.get(i)[0] + parts.get(i).getWidth());
-            h = Math.max(h, at.get(i)[1] + parts.get(i).getHeight());
-        }
-        BufferedImage img = new BufferedImage(w + 8, h + 8, BufferedImage.TYPE_INT_RGB);
+        BufferedImage img = new BufferedImage(w, h + top + gap, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         g.setColor(new Color(0x101010));
         g.fillRect(0, 0, img.getWidth(), img.getHeight());
-        for (int i = 0; i < parts.size(); i++) {
-            Graphics2D gi = (Graphics2D) g.create(at.get(i)[0], at.get(i)[1], parts.get(i).getWidth(), parts.get(i).getHeight());
-            parts.get(i).printAll(gi);
+        int x = gap;
+        for (int i = 0; i < menus.size(); i++) {
+            JPopupMenu m = menus.get(i);
+            g.setColor(Theme.MUTED);
+            g.setFont(Theme.headingFont(11f));
+            g.drawString(captions.get(i), x, 18);
+            Graphics2D gi = (Graphics2D) g.create(x, top, m.getWidth(), m.getHeight());
+            m.printAll(gi);
             gi.dispose();
+            x += m.getWidth() + gap;
         }
         g.dispose();
         return img;
     }
 
-    private static JMenu sub(JMenu m, String start) {
-        for (Component c : m.getMenuComponents()) if (c instanceof JMenu j && j.getText().startsWith(start)) return j;
-        return null;
-    }
-
     @Test
-    void theRoverMenuWithEachSubmenu() throws Exception {
+    void theRoverTabBesideTools() throws Exception {
         SwingUtilities.invokeAndWait(Theme::install); // the app's look before anything is made
         d = rover();
-        d.drive().onRoverState(parked(false, 2));
+        RoverWire.State s = parked(false, 2);
+        s.extras.put(de.droiddrone.rover.RoverBootWire.EXTRA_ID, RoverTabTest.NEVER.encode()); // BOOT: never levelled, the compass off
+        d.drive().onRoverState(s);
         chosen = "RoverAlpha";
         menu(null);
-        Path out = Path.of(System.getenv("LOCALAPPDATA"), "DraupneRover", "round6", "shots");
+        Path out = Path.of(System.getenv("LOCALAPPDATA"), "DraupneRover", "round9");
         Files.createDirectories(out);
-        String[][] shots = {{"DRIVING", "Keyboard control: the keys"}, {"DRIVING", "Self-driving speed limit"}, {"CAMERA", "Mast height"},
-                {"HOME", null}, {"PARKED", null}, {"WARNINGS", "Yaw red zone from +"}};
-        for (String[] s : shots) {
+        String[] pages = {null, RoverMenu.DRIVING, RoverMenu.KEYS_PAGE, RoverMenu.CAMERA, RoverMenu.HOME, RoverMenu.PARKED, RoverMenu.WARNINGS,
+                RoverMenu.BOOT};
+        List<BufferedImage> all = new ArrayList<>();
+        for (String p : pages) {
             BufferedImage[] img = {null};
             SwingUtilities.invokeAndWait(() -> {
-                JPopupMenu m = menu.menu();
-                JMenu section = null;
-                for (Component c : m.getComponents()) if (c instanceof JMenu j && j.getText().startsWith(s[0])) section = j;
-                assertNotNull(section, s[0]);
-                JMenu nested = s[1] == null ? null : sub(section, s[1]);
-                if (s[1] != null) assertNotNull(nested, s[1]);
-                img[0] = draw(m, section, nested);
+                try {
+                    JPopupMenu rover = menu.menu();
+                    menu.open(p);
+                    assertEquals(p, menu.page());
+                    img[0] = draw(List.of(tools(), rover), List.of("TOOLS", "ROVER" + (p == null ? "" : " > " + p)));
+                } catch (ReflectiveOperationException e) {
+                    throw new AssertionError(e);
+                }
             });
-            String name = "i-rover-menu-" + s[0].toLowerCase() + (s[1] == null ? "" : "-" + s[1].toLowerCase().replaceAll("[^a-z]+", "-").replaceAll("-$", "")) + ".png";
-            ImageIO.write(img[0], "png", out.resolve(name).toFile());
+            all.add(img[0]);
+            ImageIO.write(img[0], "png", out.resolve("r1-rover-" + (p == null ? "sections" : p.toLowerCase()) + ".png").toFile());
         }
+        int w = 0, h = 0;
+        for (BufferedImage i : all) {
+            w = Math.max(w, i.getWidth());
+            h += i.getHeight();
+        }
+        BufferedImage sheet = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = sheet.createGraphics();
+        g.setColor(new Color(0x101010));
+        g.fillRect(0, 0, w, h);
+        int y = 0;
+        for (BufferedImage i : all) {
+            g.drawImage(i, 0, y, null);
+            y += i.getHeight();
+        }
+        g.dispose();
+        ImageIO.write(sheet, "png", out.resolve("r1-rover-all.png").toFile());
     }
 }

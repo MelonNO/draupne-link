@@ -88,7 +88,13 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
     /** An output this far from where it stood moved; this near it, it is back (us). */
     static final int MOVED_US = 15, BACK_US = 25;
     /** The throttle back within BACK_US of where it stood, waited for this long after the sticks are centred. */
-    static final long NEUTRAL_WAIT_MS = 1500;
+    static final long NEUTRAL_WAIT_MS = 5000;
+    /**
+     * "Back" means read there without a break for this long - longer than the slowest output report (a Pixhawk that keeps
+     * its own once a second). 3 Dec: one reading 16 - 25 us off counted as "moved" AND as "back", so the reading from before
+     * the sticks were centred answered both, and the step said "back at neutral" with the throttle still in reverse.
+     */
+    static final long BACK_STEADY_MS = 1200;
 
     /** A pad with the right trigger (forward, sign 1) or the left (reverse, -1) pressed by press (0..1). */
     static PadState trigger(int sign, float press) {
@@ -139,17 +145,17 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
         int left = right == 0 ? 0 : untilMoved(PadState.rest().with(PadState.LEFT_X, -STEER), st, st0, -right, steer);
         pad(PadState.rest());
         if (left == 0) return safe("STEERING: output " + st + " did not move both ways (" + range(steer) + "): disarmed.");
-        if (!until(() -> Math.abs(output(st) - st0) <= BACK_US, MOVE_MAX_MS)) return safe("STEERING did not come back to the centre: disarmed.");
+        if (!steadyBack(st, st0, NEUTRAL_WAIT_MS)) return safe("STEERING did not come back to the centre: disarmed.");
         say.accept("Forward, reverse, a little ...");
         int[] drive = {Integer.MAX_VALUE, 0};
         int fwd = untilMoved(trigger(1, TRIGGER), th, th0, 0, drive);
         pad(PadState.rest());
         if (fwd == 0) return safe("THROTTLE: output " + th + " did not move forward (" + range(drive) + "): disarmed.");
-        if (!until(() -> Math.abs(output(th) - th0) <= BACK_US, NEUTRAL_WAIT_MS)) return safe(notNeutral(th));
+        if (!steadyBack(th, th0, NEUTRAL_WAIT_MS)) return safe(notNeutral(th));
         int rev = untilMoved(trigger(-1, TRIGGER), th, th0, -fwd, drive);
         pad(PadState.rest());
         if (rev == 0) return safe("THROTTLE: output " + th + " did not move in reverse (" + range(drive) + "): disarmed.");
-        if (!until(() -> Math.abs(output(th) - th0) <= BACK_US, NEUTRAL_WAIT_MS)) return safe(notNeutral(th));
+        if (!steadyBack(th, th0, NEUTRAL_WAIT_MS)) return safe(notNeutral(th));
         return RoverSetupSteps.Outcome.ok("Steered both ways (output " + st + " " + range(steer) + "), drove both ways (output " + th + " "
                 + range(drive) + "), back at neutral.");
     }
@@ -251,6 +257,21 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
 
     private String notNeutral(int th) {
         return "STOP: the throttle did not come back to neutral (output " + th + " " + output(th) + " us): disarmed.";
+    }
+
+    /** Output n read within BACK_US of at without a break for BACK_STEADY_MS, inside ms: true; else false. */
+    private boolean steadyBack(int n, int at, long ms) throws InterruptedException {
+        long end = System.nanoTime() + ms * 1_000_000L, since = 0;
+        while (System.nanoTime() < end) {
+            int us = output(n);
+            long now = System.nanoTime();
+            if (us > 0 && Math.abs(us - at) <= BACK_US) {
+                if (since == 0) since = now;
+                if (now - since >= BACK_STEADY_MS * 1_000_000L) return true;
+            } else since = 0;
+            Thread.sleep(20);
+        }
+        return false;
     }
 
     /**

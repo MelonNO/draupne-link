@@ -293,6 +293,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             if (mountThere()) gimbal.fill(st);
         });
         add(new de.droiddrone.rover.pi.cam.CamPart(gimbal)); // the camera's part (L): look back, photo, recording
+        add(new de.droiddrone.rover.pi.boot.BootPart()); // ROVER > BOOT (round 9, R1): LEVEL and COMPASS, run here on the Pixhawk
         // the video (agent D): from the camera's RTSP stream to every session, a watcher's too
         if (o.camera != null) {
             de.droiddrone.rover.pi.video.RtspSource.Options v = new de.droiddrone.rover.pi.video.RtspSource.Options();

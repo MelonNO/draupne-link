@@ -17,7 +17,6 @@ import de.droiddrone.testing.Wire;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import javax.swing.JMenu;
 import javax.swing.JPopupMenu;
 import java.awt.Component;
 import java.awt.Dialog;
@@ -419,24 +418,46 @@ class RoverWalkScenario {
 
     // ------------------------------------------------------------------ the ROVER menu
 
-    /** Its sections, as the menu names them (WARNINGS with the rover's name). */
-    static final List<String> SECTIONS = List.of("DRIVING", "CAMERA", "HOME", "PARKED", "WARNINGS: " + ROVER);
+    /** Its sections, as the menu names them (round 9: rows that turn the menu to the section's page). */
+    static final List<String> SECTIONS = List.of("DRIVING", "CAMERA", "HOME", "PARKED", "WARNINGS", "BOOT");
+
+    /** The rows of the open ROVER menu's page (the one with a row beginning so), as the pilot reads them. */
+    private static List<String> roverRows(Ui ui, String start) {
+        javax.swing.JMenuItem any = LabSceneKit.menuRow(ui, start);
+        return Ui.edt(() -> {
+            List<String> out = new ArrayList<>();
+            java.awt.Container menu = any == null ? null : any.getParent();
+            if (menu != null) for (Component c : menu.getComponents()) {
+                String t = Ui.textOf(c);
+                if (t != null && !t.isBlank()) out.add(t);
+            }
+            return out;
+        });
+    }
+
+    /** A click on the - (-1) or + (1) of the open page's row of steps that begins with these words. */
+    private static void stepRow(Ui ui, String start, int step) {
+        javax.swing.JMenuItem row = LabSceneKit.menuRow(ui, start);
+        java.awt.Point at = Ui.edt(() -> de.droiddrone.pc.gui.BenchAccess.step(row, step));
+        ui.clickAt(row, at.x, at.y);
+    }
+
+    /** The value the open page's row of steps that begins with these words shows. */
+    private static String stepValue(Ui ui, String start) {
+        javax.swing.JMenuItem row = LabSceneKit.menuRow(ui, start);
+        return row == null ? null : Ui.edt(() -> de.droiddrone.pc.gui.BenchAccess.stepValue(row));
+    }
 
     private void roverMenu(AppRig rig, Window main, VirtualRover r, BenchPad pad) {
         Ui ui = rig.ui;
         for (String section : SECTIONS) {
             openRoverMenu(ui);
-            ui.until("the ROVER menu's " + section, 5000, () -> ui.has(section));
-            ui.click(section);
-            JMenu m = (JMenu) ui.first(JMenu.class, x -> section.equals(Ui.textOf(x)));
-            ui.until(section + "'s rows", 5000, () -> Ui.edt(m::isPopupMenuVisible));
-            List<String> rows = Ui.edt(() -> {
-                List<String> out = new ArrayList<>();
-                for (Component c : m.getPopupMenu().getComponents()) if (c instanceof javax.swing.AbstractButton b) out.add(b.getText());
-                return out;
-            });
+            ui.until("the ROVER menu's " + section, 5000, () -> LabSceneKit.menuRow(ui, section) != null);
+            ui.click(LabSceneKit.menuRow(ui, section));
+            ui.until(section + "'s page", 5000, () -> LabSceneKit.menuRow(ui, section + " Back to") != null);
+            List<String> rows = roverRows(ui, section + " Back to");
             ui.shot("ROVER > " + section);
-            rig.check(!rows.isEmpty(), "ROVER > " + section + " shows its rows: " + rows);
+            rig.check(rows.size() > 1, "ROVER > " + section + " shows its rows: " + rows);
             closeMenus(ui);
             String left = leftOver(ui, main);
             rig.check(left == null, "ROVER > " + section + " closed, nothing of it left on the window: " + left);
@@ -447,12 +468,12 @@ class RoverWalkScenario {
         String cells4 = first(painted(main), CELL);
         double packV = r.fc().snapshot().batteryV();
         openRoverMenu(ui);
-        ui.click("WARNINGS: " + ROVER);
-        ui.until("Battery cells in WARNINGS", 4000, () -> ui.has("Battery cells: 4S"));
-        ui.click("Battery cells: 4S");
-        ui.until("the cell counts", 4000, () -> ui.has("6S"));
+        ui.click(LabSceneKit.menuRow(ui, "WARNINGS"));
+        ui.until("Battery cells in WARNINGS", 4000, () -> "4S".equals(stepValue(ui, "BATTERY CELLS")));
+        stepRow(ui, "BATTERY CELLS", 1);
+        stepRow(ui, "BATTERY CELLS", 1);
+        ui.until("6S", 4000, () -> "6S".equals(stepValue(ui, "BATTERY CELLS")));
         ui.shot("ROVER > WARNINGS > Battery cells");
-        ui.click("6S");
         closeMenus(ui);
         PaintedWords.Painted p = untilPainted(rig, main, "volts per cell for 6 cells", 5000, w -> {
             String c = first(w, CELL);
@@ -463,11 +484,11 @@ class RoverWalkScenario {
         String setting = settingFor(rig, "6");
         rig.check(setting != null, "the cell count kept per rover in the settings: " + setting);
         openRoverMenu(ui);
-        ui.click("WARNINGS: " + ROVER);
-        ui.until("Battery cells: 6S in WARNINGS", 4000, () -> ui.has("Battery cells: 6S"));
-        ui.click("Battery cells: 6S");
-        ui.until("the cell counts", 4000, () -> ui.has("4S (default)"));
-        ui.click("4S (default)");
+        ui.click(LabSceneKit.menuRow(ui, "WARNINGS"));
+        ui.until("Battery cells: 6S in WARNINGS", 4000, () -> "6S".equals(stepValue(ui, "BATTERY CELLS")));
+        stepRow(ui, "BATTERY CELLS", -1);
+        stepRow(ui, "BATTERY CELLS", -1);
+        ui.until("4S again", 4000, () -> "4S".equals(stepValue(ui, "BATTERY CELLS")));
         closeMenus(ui);
         untilPainted(rig, main, "volts per cell for 4 cells again", 5000, w -> {
             String c = first(w, CELL);
@@ -475,7 +496,7 @@ class RoverWalkScenario {
         });
         step(rig, "ROVER > WARNINGS > Battery cells: 6S -> " + cells6 + "/CELL (was " + cells4 + ", pack " + fmt(packV) + " V; kept as " + setting + "); 4S again");
 
-        // CALIBRATION...: "Rover calibration" opens, its 3D pad drawn, and follows the left stick swept end to end. Until 3 Dec
+        // CALIBRATION: "Rover calibration" opens, its 3D pad drawn, and follows the left stick swept end to end. Until 3 Dec
         // its first paint held the window's thread 0.6 - 0.7 s (the pad rendered on it: runs W-r1 / W-r2 / W-defects); the
         // window's slowest answer from the click to the close is measured here (the bench calls 500 ms a freeze)
         long[] slowest = {0};
@@ -499,8 +520,8 @@ class RoverWalkScenario {
         long clicked, padAfter;
         try {
             clicked = System.nanoTime();
-            ui.click("CALIBRATION...");
-            // round 10: CALIBRATION... opens SETUP > Set up the controller, CALIBRATE FOR A ROVER the rover's calibration
+            ui.click(LabSceneKit.menuRow(ui, "CALIBRATION"));
+            // round 10: CALIBRATION opens SETUP > Set up the controller, CALIBRATE FOR A ROVER the rover's calibration
             ui.until("SETUP > Set up the controller", 6000, () -> ui.window("Set up the controller") != null);
             Window setupScreen = ui.window("Set up the controller");
             ui.click(BaselineToolsKit.in(ui, setupScreen, "CALIBRATE FOR A ROVER"));
@@ -513,7 +534,7 @@ class RoverWalkScenario {
                 Ui.pause(40);
             }
             pad.rest();
-            ui.shot("ROVER > CALIBRATION...");
+            ui.shot("ROVER > CALIBRATION");
             ui.closeWindow(cal);
             ui.until("the calibration's window closed", 6000, () -> ui.window("Rover calibration") == null);
             ui.closeWindow(setupScreen);
@@ -528,8 +549,8 @@ class RoverWalkScenario {
         }
         rig.check(slowest[0] < Watch.FREEZE_MS, "the window answered within " + Watch.FREEZE_MS + " ms while the rover calibration opened and its pad moved: " + slowest[0] + " ms");
         String left = leftOver(ui, main);
-        rig.check(left == null, "ROVER > CALIBRATION... closed, nothing of the menu left: " + left);
-        step(rig, "ROVER > CALIBRATION...: \"Rover calibration\" opened, its 3D pad drawn " + padAfter + " ms after the click, the left stick swept 1.6 s, closed; "
+        rig.check(left == null, "ROVER > CALIBRATION closed, nothing of the menu left: " + left);
+        step(rig, "ROVER > CALIBRATION: \"Rover calibration\" opened, its 3D pad drawn " + padAfter + " ms after the click, the left stick swept 1.6 s, closed; "
                 + "the window's slowest answer meanwhile " + slowest[0] + " ms");
     }
 
@@ -537,7 +558,7 @@ class RoverWalkScenario {
     private static void openRoverMenu(Ui ui) {
         closeMenus(ui);
         MenusScenario.open(ui, "ROVER");
-        ui.until("the ROVER menu", 5000, () -> ui.has("DRIVING"));
+        ui.until("the ROVER menu", 5000, () -> LabSceneKit.menuRow(ui, "DRIVING") != null);
     }
 
     /** Esc until no menu is open. */

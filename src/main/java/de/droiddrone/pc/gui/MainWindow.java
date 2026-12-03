@@ -2118,6 +2118,7 @@ public class MainWindow extends JFrame {
         roverMenu = new RoverMenu(() -> roverDriving, roverAuto, config::getString, this::save, () -> config.getString(Names.PHONE_NAME_KEY), // round 6 (I)
                 this::openControllerSetup, () -> { headerMenu.revalidate(); headerMenu.repaint(); }); // round 10: CALIBRATION... opens SETUP > Set up the controller
         dropdown(roverMenu.button(), roverMenu::menu);
+        roverMenu.overwatch(() -> askPower(ControlLink.POWER_OVERWATCH, roverMenu.button()), this::wakePhone); // round 9 (R1): PARKED's one way to overwatch
         updateButton.setVisible(false);
         updateButton.addActionListener(e -> startUpdate());
         popOutButton.addActionListener(e -> togglePopOut());

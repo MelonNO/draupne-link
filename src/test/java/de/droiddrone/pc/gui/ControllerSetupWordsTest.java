@@ -119,5 +119,9 @@ class ControllerSetupWordsTest {
         assertTrue(ControllerSetupWords.roverCalibrated(PAD, s::get), "a pad: its calibration saved");
         assertFalse(ControllerSetupWords.roverCalibrated(TX16S, s::get), "a radio: its own controls, not the pad's");
         assertFalse(ControllerSetupWords.roverCalibrated(null, s::get));
+        s.clear();
+        s.put(de.droiddrone.pc.rover.PadLayout.key(PAD), "some layout");
+        assertTrue(ControllerSetupWords.roverCalibrated(PAD, s::get), "a pad: its own layout kept (round 10's remap)");
+        assertFalse(ControllerSetupWords.roverCalibrated(new Joystick.Info(2, "Xbox Controller", "another-pad"), s::get), "another pad: not this one's layout");
     }
 }

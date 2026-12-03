@@ -187,12 +187,13 @@ final class ControllerSetupWords {
         return null;
     }
 
-    /** Calibrated for a rover: a pad's learnt calibration, a radio's complete controls made on it. */
+    /** Calibrated for a rover: a pad's learnt calibration or its own layout, a radio's complete controls made on it. */
     static boolean roverCalibrated(Joystick.Info d, Function<String, String> settings) {
         if (d == null) return false;
         if (kindOf(d) == Kind.PAD) {
             String learnt = settings.apply(de.droiddrone.pc.rover.PadCalibrationWizard.KEY);
-            return learnt != null && !learnt.isBlank();
+            String layout = settings.apply(de.droiddrone.pc.rover.PadLayout.key(d)); // round 10: this pad's own layout (builder C1)
+            return learnt != null && !learnt.isBlank() || layout != null && !layout.isBlank();
         }
         RadioControls r = RadioControls.parse(settings.apply(RadioControls.KEY));
         return r.complete() && r.matches(d);
