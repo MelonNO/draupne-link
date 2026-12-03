@@ -19,6 +19,18 @@ Needs: key login to the Pi without a password. Two ways to install, chosen by `d
   volatile journal, the system journal's `_SYSTEMD_USER_UNIT=draupne-rover.service`).
 - `pi-service.ps1`, `pi-logs.ps1` and `pi-linkkey.ps1` find the mode on the Pi by its service file (user first).
 
+## From the app, with the Pi's password (round 8)
+
+SETUP > Set up a new vehicle > ROVER, page "Pi install", for a Pi with a fresh Raspberry Pi OS (64-bit), SSH with a
+user and a password, and Tailscale logged in. PI (this tailnet's Linux devices, or typed), USER (admin), PASSWORD (never
+saved, logged or put on a command line: JSch's login and `sudo -S` on the channel's input only; wiped after each step),
+ROVER NAME (the next free one), CAMERA. CHECK reads and changes nothing. INSTALL: this PC's SSH key onto the Pi (made with
+ssh-keygen when there is none), the program sent (SHA-256 checked) and installed by its own install.sh with
+`--no-start --name --port --camera --fc` (system mode when sudo works, else user mode), the link key written as the
+login user, then `install.sh --start` (refused without a key), and it waits until the rover answers by its name.
+The program comes from `build\rover` of a source build (`gradlew roverBundle`; `roverJre` too for a Pi without
+internet); an installed app does not carry it yet and says so. A changed host key is refused (`ssh-keygen -R <pi>`).
+
 ## Commands (on the PC, in the repo)
 
 | What | Command |
