@@ -129,8 +129,9 @@ class BaselineToolsObserveScenario {
                 Component t0 = tiles.get(0), t1 = tiles.get(1);
                 int w0 = Ui.edt(t0::getWidth), h0 = Ui.edt(t0::getHeight);
                 ui.clickAt(t0, w0 / 2, h0 / 2);
-                rig.check(within(5000, () -> ui.texts().stream().anyMatch(t -> t.contains("FPS") && t.contains("SHARP"))), "a click on a tile: its line says SHARP");
-                ui.shot("a tile chosen: SHARP");
+                String medium = de.droiddrone.pc.VideoNames.of(de.droiddrone.pc.ControlLink.Tier.NORMAL); // round 11: MEDIUM (was SHARP)
+                rig.check(within(5000, () -> ui.texts().stream().anyMatch(t -> t.contains("FPS") && t.contains(medium))), "a click on a tile: its line says " + medium);
+                ui.shot("a tile chosen: " + medium);
                 ui.doubleClickAt(t0, w0 / 2, h0 / 2);
                 rig.check(within(3000, () -> !t1.isShowing() && t0.getWidth() > w0 + 50), "a double-click enlarges it; the other tile hides");
                 ui.shot("a tile enlarged");

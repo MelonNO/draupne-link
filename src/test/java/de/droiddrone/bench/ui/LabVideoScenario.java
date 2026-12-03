@@ -56,7 +56,7 @@ class LabVideoScenario {
             "tools.osd-layout", "tools.warning-sounds", "tools.latency-test", "video.detection-areas", "tools.record-video",
             "video.still @air", "video.mark @air", "video.pop-out @air", "radio.prearm", "radio.arm", "radio.gps-rescue");
 
-    static final String[] VIDEO = {"AUTO", "SHARP", "NORMAL", "ROBUST", "SURVIVAL"};
+    static final String[] VIDEO = de.droiddrone.pc.VideoNames.choices(); // round 11: AUTO, HIGH, MEDIUM, LOW, SURVIVAL
     static final String[] MOTION = {"OFF", "LOW", "NORMAL", "HIGH"};
 
     private static int fps(AppRig rig) {
@@ -115,7 +115,7 @@ class LabVideoScenario {
      * the sticks reach it. On the ground, disarmed: RC CHECK (read once its rows have ArduPilot's status) - its "sticks reach"
      * held against ArduPilot's own RC_CHANNELS (throttle down, then in the middle), its modes row against ArduPilot's mode,
      * ARM flipped with PREARM off (ArduPilot stays disarmed: the PC's gate), its words in the film, none of them
-     * Betaflight; BEEPER greyed, its tooltip saying why (ArduPilot stays disarmed, motors 1-4 as they were); MUTE on and off (the log says each); VIDEO to ROBUST and back to AUTO (the video
+     * Betaflight; BEEPER greyed, its tooltip saying why (ArduPilot stays disarmed, motors 1-4 as they were); MUTE on and off (the log says each); VIDEO to LOW and back to AUTO (the video
      * goes on); CAMERA UPSIDE DOWN, OSD, WARNING SOUNDS each on and off again (the settings file follows), F2 (OSD back);
      * OSD LAYOUT opened and closed; MOTION DETECTION LOW, then OFF; LATENCY TEST on and off; DETECTION AREAS on and off;
      * RECORD VIDEO off and on (recording to the sandbox's Videos). ArduPilot all along: never armed, its POS HOLD kept, not moved. Then armed
@@ -236,9 +236,9 @@ class LabVideoScenario {
                 // 3. MENU > VIDEO
                 int videoFrom = rig.log().size();
                 choose(rig, "VIDEO", "VIDEO AUTO", VIDEO, 3);
-                rig.waitForLog("Video: always ROBUST", 5000);
+                rig.waitForLog("Video: always LOW", 5000); // round 11: LOW (was ROBUST)
                 Ui.pause(4000);
-                rig.check(fps(rig) > 0, "VIDEO ROBUST: the video goes on (" + fps(rig) + " fps)");
+                rig.check(fps(rig) > 0, "VIDEO LOW: the video goes on (" + fps(rig) + " fps)");
                 choose(rig, "VIDEO", "VIDEO AUTO", VIDEO, 0);
                 pilot.until("VIDEO AUTO said", 5000, () -> !LabSceneKit.linesSince(rig, videoFrom, "Video: AUTO").isEmpty());
                 Ui.pause(3000);

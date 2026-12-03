@@ -25,8 +25,8 @@ import static de.droiddrone.bench.ui.BaselineWindowKit.*;
  * controller card that said it in a pulsing red is gone), RC OFF - NO RADIO on the OSD, both gone when it is plugged in
  * again, nothing pressed. A radio that hangs while armed: RADIO FROZEN?
  * on the OSD after about five seconds, with a beep, gone when it moves. And AUTO's video tiers: three stalls of the
- * link in half a minute take the picture to ROBUST - said in the log and tagged on the OSD's video line - and a calm
- * link brings it back to NORMAL, the tag gone.
+ * link in half a minute take the picture to LOW (round 11; was ROBUST) - said in the log and tagged on the OSD's video
+ * line - and a calm link brings it back to MEDIUM (was NORMAL), the tag gone.
  */
 @Tag("ui")
 class BaselineLinkRadioScenario {
@@ -136,9 +136,15 @@ class BaselineLinkRadioScenario {
         });
     }
 
+    /** Round 11: the tiers by the names the user reads (VIDEO's menu, the log, the OSD's tag). */
+    static final String LOW = de.droiddrone.pc.VideoNames.of(de.droiddrone.pc.ControlLink.Tier.ROBUST),
+            MEDIUM = de.droiddrone.pc.VideoNames.of(de.droiddrone.pc.ControlLink.Tier.NORMAL),
+            HIGH = de.droiddrone.pc.VideoNames.of(de.droiddrone.pc.ControlLink.Tier.SHARP),
+            SURVIVAL = de.droiddrone.pc.VideoNames.of(de.droiddrone.pc.ControlLink.Tier.SURVIVAL);
+
     /** The OSD's video line and the word painted after it (the tier tag), "": none. */
     static String tierTag(PaintedWords.Painted p) {
-        for (PaintedWords.Word w : p.words()) if (w.text().equals("ROBUST") || w.text().equals("SURVIVAL")) return w.text();
+        for (PaintedWords.Word w : p.words()) if (w.text().equals(LOW) || w.text().equals(SURVIVAL)) return w.text();
         return "";
     }
 
@@ -156,23 +162,23 @@ class BaselineLinkRadioScenario {
                 drone.link().silence(System.currentTimeMillis(), 1100);
                 Ui.pause(3500);
             }
-            long robust = firstTrue(20_000, 200, () -> !logSince(rig, at, "Video: ROBUST").isEmpty());
+            long robust = firstTrue(20_000, 200, () -> !logSince(rig, at, "Video: " + LOW).isEmpty());
             rig.film.remark("After three stalls: " + logSince(rig, at, "Video:"));
-            rig.check(robust >= 0, "three stalls in half a minute: AUTO takes the picture to ROBUST, the log says so");
-            long tagged = firstTrue(5000, 100, () -> "ROBUST".equals(tierTag(osd(ui))));
-            PaintedWords.Word tag = osd(ui).words().stream().filter(w -> w.text().equals("ROBUST")).findFirst().orElse(null);
-            rig.check(tagged >= 0 && tag != null && tag.is(BaselineWindowAccess.theme("MUTED")), "the OSD's video line is tagged ROBUST, muted: " + tag);
+            rig.check(robust >= 0, "three stalls in half a minute: AUTO takes the picture to " + LOW + ", the log says so");
+            long tagged = firstTrue(5000, 100, () -> LOW.equals(tierTag(osd(ui))));
+            PaintedWords.Word tag = osd(ui).words().stream().filter(w -> w.text().equals(LOW)).findFirst().orElse(null);
+            rig.check(tagged >= 0 && tag != null && tag.is(BaselineWindowAccess.theme("MUTED")), "the OSD's video line is tagged " + LOW + ", muted: " + tag);
             Ui.pause(2000);
             rig.check(Ui.edt(() -> BaselineWindowAccess.hasPicture(video(ui))) && Ui.edt(() -> de.droiddrone.pc.gui.BenchAccess.shownFps(rig.main())) > 0,
-                    "the picture goes on in ROBUST: " + Ui.edt(() -> de.droiddrone.pc.gui.BenchAccess.shownFps(rig.main())) + " fps");
-            ui.shot("ROBUST after three stalls");
+                    "the picture goes on in " + LOW + ": " + Ui.edt(() -> de.droiddrone.pc.gui.BenchAccess.shownFps(rig.main())) + " fps");
+            ui.shot(LOW + " after three stalls");
             int calmFrom = rig.log().size();
-            long normal = firstTrue(60_000, 500, () -> !logSince(rig, calmFrom, "Video: NORMAL").isEmpty() || !logSince(rig, calmFrom, "Video: SHARP").isEmpty());
+            long normal = firstTrue(60_000, 500, () -> !logSince(rig, calmFrom, "Video: " + MEDIUM).isEmpty() || !logSince(rig, calmFrom, "Video: " + HIGH).isEmpty());
             rig.film.remark("The calm link: " + logSince(rig, calmFrom, "Video:") + " after " + normal + " ms");
-            rig.check(normal >= 0, "a calm link brings the picture back to NORMAL by itself: " + normal + " ms");
+            rig.check(normal >= 0, "a calm link brings the picture back to " + MEDIUM + " by itself: " + normal + " ms");
             long untagged = firstTrue(5000, 100, () -> tierTag(osd(ui)).isEmpty());
             rig.check(untagged >= 0, "and the tag goes from the OSD");
-            ui.shot("NORMAL again");
+            ui.shot(MEDIUM + " again");
             pilot.standby();
         });
     }
