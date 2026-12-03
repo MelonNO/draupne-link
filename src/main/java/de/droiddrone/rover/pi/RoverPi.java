@@ -961,6 +961,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             long now = FcLink.now();
             try {
                 ownDisarms(now);
+                armToDriveAnswer(now);
                 if (now - partsAt >= 100) {
                     partsAt = now;
                     boolean alive = fc.alive();
@@ -1210,24 +1211,36 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         log("ARM TO DRIVE: GO HERE approved, sticks at rest - ARM");
         long sentAt = FcLink.now();
         if (!fc.armDisarm(true)) return RoverWire.RESULT_NO_FC;
-        slow.execute(() -> {
-            try {
-                while (!fc.armed() && FcLink.now() - sentAt < ARM_SHOWS_MS) Thread.sleep(50);
-            } catch (InterruptedException e) {
-                return;
-            }
-            int r = fc.armed() ? RoverWire.RESULT_DONE : fc.alive() ? RoverWire.RESULT_DID_NOT_MOVE : RoverWire.RESULT_NO_FC;
-            if (r != RoverWire.RESULT_DONE) log("ARM TO DRIVE: the Pixhawk did not arm in " + ARM_SHOWS_MS / 1000 + " s (its reason went to the PC)");
-            synchronized (RoverPi.this) {
-                if (lastSetSeq == seq) lastSetResult = r;
-            }
-            sendState();
-        });
+        synchronized (this) {
+            armSeq = seq;
+            armSentAt = sentAt;
+        }
         return RoverWire.RESULT_WORKING;
     }
 
     /** The arm to drive shows ARMED in the heartbeat within this, or the Pixhawk said no. */
     static final long ARM_SHOWS_MS = 3000;
+    /** The arm to drive waiting for its answer: its SET's seq (-1: none) and when it went. Under this. */
+    private int armSeq = -1;
+    private long armSentAt;
+
+    /**
+     * The tick thread: the arm to drive's answer - DONE once the heartbeat says ARMED, DID_NOT_MOVE (or NO_FC) when it
+     * has not in ARM_SHOWS_MS. Never on the slow thread: its other work (the router, the health) may block for seconds.
+     */
+    private void armToDriveAnswer(long now) {
+        int r;
+        synchronized (this) {
+            if (armSeq < 0) return;
+            if (fc.armed()) r = RoverWire.RESULT_DONE;
+            else if (now - armSentAt >= ARM_SHOWS_MS) r = fc.alive() ? RoverWire.RESULT_DID_NOT_MOVE : RoverWire.RESULT_NO_FC;
+            else return;
+            if (lastSetSeq == armSeq) lastSetResult = r;
+            armSeq = -1;
+        }
+        if (r != RoverWire.RESULT_DONE) log("ARM TO DRIVE: the Pixhawk did not arm in " + ARM_SHOWS_MS / 1000 + " s (its reason went to the PC)");
+        sendState();
+    }
 
     /** The approval's stamp too old (or from no frame yet): why; null: fresh. */
     private String approvalOld(int stamp) {
