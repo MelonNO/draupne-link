@@ -1,0 +1,294 @@
+package de.droiddrone.rover.pi.boot;
+
+import com.MAVLink.MAVLinkPacket;
+import com.MAVLink.common.msg_gps_raw_int;
+import com.MAVLink.common.msg_param_request_read;
+import com.MAVLink.common.msg_param_set;
+import com.MAVLink.common.msg_param_value;
+import com.MAVLink.common.msg_statustext;
+import com.MAVLink.common.msg_sys_status;
+import de.droiddrone.rover.RoverBootWire;
+import de.droiddrone.rover.RoverWire;
+import de.droiddrone.rover.pi.FcLink;
+import de.droiddrone.rover.pi.FcPort;
+import de.droiddrone.rover.pi.PiPart;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
+
+/**
+ * Round 9, section B (the pilot: "In the Rover menu include a boot section where the user can autolevel the rover and
+ * calibrate the compass"): ROVER > BOOT's two requests, run by the Pi itself on the Pixhawk (the PC's MAVLink tunnel
+ * refuses calibrations by design). For a rover standing still, DISARMED, asked from the pilot's session only (RoverPi
+ * gives a part no watcher's SET). One at a time, each with a timeout; the end and what the Pixhawk says now go to
+ * ROVER_STATE's extra {@link RoverBootWire#EXTRA_ID}.
+ * <ul>
+ *   <li>LEVEL ({@link RoverBootWire#SET_LEVEL}): MAV_CMD_PREFLIGHT_CALIBRATION - param5 = 4, the simple accelerometer
+ *   calibration (a vehicle too heavy to turn over), when the accelerometers were never calibrated (INS_ACCOFFS all 0:
+ *   ArduRover's "3D Accel calibration needed"); param5 = 2, ArduPilot's level, when they were.</li>
+ *   <li>COMPASS ({@link RoverBootWire#SET_COMPASS}, the nose's true heading): COMPASS_USE 1 first (with the compass off
+ *   ArduRover takes the calibration and changes nothing - SITL-FINDINGS, compass 5.), then MAV_CMD_FIXED_MAG_CAL_YAW with
+ *   the heading and the place from the Pixhawk's own GPS (no 3D fix: refused, said), then the offsets read back.</li>
+ * </ul>
+ * After either the pre-arm checks run once (MAV_CMD_RUN_PREARM_CHECKS) and their complaints are read. Nothing here arms,
+ * changes a mode or moves anything; the choke point (FcLink.out) sees every message as it sees the core's.
+ */
+public final class BootPart implements PiPart {
+    static final int CMD_PREFLIGHT_CALIBRATION = 241, CMD_RUN_PREARM_CHECKS = 401, CMD_FIXED_MAG_CAL_YAW = 42006;
+    /** PREFLIGHT_CALIBRATION's param5: ArduPilot's level (the trim) / the simple accelerometer calibration. */
+    static final int LEVEL_TRIM = 2, SIMPLE_ACCEL = 4;
+    /** The simple accelerometer calibration took 2.6 s in the simulator; a real board's IMUs may take longer. */
+    static final long LEVEL_TIMEOUT_MS = 20_000, COMPASS_TIMEOUT_MS = 10_000, CHECKS_TIMEOUT_MS = 3000, PARAM_TIMEOUT_MS = 3000;
+    static final String[] ACCEL_OFFSETS = {"INS_ACCOFFS_X", "INS_ACCOFFS_Y", "INS_ACCOFFS_Z"};
+    static final String[] COMPASS_OFFSETS = {"COMPASS_OFS_X", "COMPASS_OFS_Y", "COMPASS_OFS_Z"};
+    static final String COMPASS_USE = "COMPASS_USE";
+
+    /** How long the pre-arm checks' words are gathered after RUN_PREARM_CHECKS. */
+    private final long checkMs;
+    private Host host;
+    private FcPort fc;
+    private volatile int count, running = RoverBootWire.JOB_NONE, levelResult, compassResult, headingX10, checkFlags;
+    private volatile boolean levelWasAccelCal;
+    private volatile String said = "";
+    private volatile int gpsFix = -1;
+    private volatile long gpsAt = -1, sysStatusAt = -1;
+    private volatile boolean preArmOk;
+    /** The Pixhawk's words while a request runs (STATUSTEXT). */
+    private final List<String> heard = new CopyOnWriteArrayList<>();
+    private volatile boolean listening;
+    /** Parameters read back by this part (PARAM_VALUE), with when. */
+    private final Map<String, float[]> read = new ConcurrentHashMap<>();
+    private final Consumer<MAVLinkPacket> text = p -> {
+        if (listening) heard.add(new msg_statustext(p).getText().trim());
+    };
+    private final Consumer<MAVLinkPacket> gps = p -> {
+        gpsFix = new msg_gps_raw_int(p).fix_type;
+        gpsAt = now();
+    };
+    private final Consumer<MAVLinkPacket> status = p -> {
+        preArmOk = (new msg_sys_status(p).onboard_control_sensors_health & 0x10000000L) != 0; // MAV_SYS_STATUS_PREARM_CHECK
+        sysStatusAt = now();
+    };
+    private final Consumer<MAVLinkPacket> param = p -> {
+        msg_param_value v = new msg_param_value(p);
+        String id = v.getParam_Id();
+        if (id != null) read.put(id.trim(), new float[]{v.param_value, now()});
+    };
+
+    public BootPart() {
+        this(2500);
+    }
+
+    /** Monotonic ms. */
+    static long now() {
+        return System.nanoTime() / 1_000_000;
+    }
+
+    /** @param checkMs how long the pre-arm checks' words are gathered (tests: shorter) */
+    BootPart(long checkMs) {
+        this.checkMs = checkMs;
+    }
+
+    @Override
+    public void start(Host host) {
+        this.host = host;
+        this.fc = host.fc();
+        fc.onMessage(msg_statustext.MAVLINK_MSG_ID_STATUSTEXT, text);
+        fc.onMessage(msg_gps_raw_int.MAVLINK_MSG_ID_GPS_RAW_INT, gps);
+        fc.onMessage(msg_sys_status.MAVLINK_MSG_ID_SYS_STATUS, status);
+        fc.onMessage(msg_param_value.MAVLINK_MSG_ID_PARAM_VALUE, param);
+        for (String n : ACCEL_OFFSETS) fc.requestParam(n);
+        for (String n : COMPASS_OFFSETS) fc.requestParam(n);
+        fc.requestParam(COMPASS_USE);
+    }
+
+    @Override
+    public void close() {
+        if (fc == null) return;
+        fc.removeListener(msg_statustext.MAVLINK_MSG_ID_STATUSTEXT, text);
+        fc.removeListener(msg_gps_raw_int.MAVLINK_MSG_ID_GPS_RAW_INT, gps);
+        fc.removeListener(msg_sys_status.MAVLINK_MSG_ID_SYS_STATUS, status);
+        fc.removeListener(msg_param_value.MAVLINK_MSG_ID_PARAM_VALUE, param);
+    }
+
+    // ------------------------------------------------------------------ the requests
+
+    @Override
+    public int set(int item, int value, long nowMs) {
+        if (item < RoverBootWire.SET_LEVEL || item > RoverBootWire.SET_LEVEL + 15) return NOT_MINE;
+        if (item != RoverBootWire.SET_LEVEL && item != RoverBootWire.SET_COMPASS) return RoverWire.RESULT_UNKNOWN_ITEM;
+        boolean level = item == RoverBootWire.SET_LEVEL;
+        if (!level && (value < 0 || value > 3599)) return RoverWire.RESULT_BAD_VALUE;
+        synchronized (this) {
+            if (running != RoverBootWire.JOB_NONE) return RoverWire.RESULT_REFUSED_MODE; // one at a time
+            int refused = !fc.alive() ? RoverBootWire.RESULT_NO_FC : !fc.disarmedKnown() ? RoverBootWire.RESULT_REFUSED_ARMED : 0;
+            count++;
+            if (level) levelResult = refused;
+            else {
+                compassResult = refused;
+                headingX10 = value;
+            }
+            if (refused != 0) {
+                said = "";
+                host.log((level ? "LEVEL" : "COMPASS") + " refused: " + (refused == RoverBootWire.RESULT_NO_FC ? "no Pixhawk" : "armed"));
+                return refused == RoverBootWire.RESULT_NO_FC ? RoverWire.RESULT_NO_FC : RoverWire.RESULT_REFUSED_ARMED;
+            }
+            running = level ? RoverBootWire.JOB_LEVEL : RoverBootWire.JOB_COMPASS;
+            said = "";
+            checkFlags = 0;
+        }
+        host.slow(() -> {
+            int r;
+            try {
+                r = level ? level() : compass(value / 10f);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                r = RoverBootWire.RESULT_TIMEOUT;
+            } catch (RuntimeException e) {
+                said = String.valueOf(e.getMessage());
+                r = RoverBootWire.RESULT_FAILED;
+            } finally {
+                listening = false;
+            }
+            synchronized (this) {
+                if (level) levelResult = r;
+                else compassResult = r;
+                running = RoverBootWire.JOB_NONE;
+            }
+            host.log((level ? "LEVEL" : "COMPASS " + value / 10f + " deg") + ": " + r + (said.isEmpty() ? "" : " (" + said + ")"));
+        });
+        return RoverWire.RESULT_WORKING;
+    }
+
+    /** LEVEL on the slow thread: its RoverBootWire.RESULT_*. */
+    private int level() throws InterruptedException {
+        boolean never = allZero(ACCEL_OFFSETS);
+        levelWasAccelCal = never;
+        if (!fc.disarmedKnown()) return RoverBootWire.RESULT_REFUSED_ARMED; // armed meanwhile
+        heard.clear();
+        listening = true;
+        int ack = fc.command(CMD_PREFLIGHT_CALIBRATION, 0, 0, 0, 0, never ? SIMPLE_ACCEL : LEVEL_TRIM, 0, 0, LEVEL_TIMEOUT_MS);
+        listening = false;
+        int r = answer(ack);
+        if (r != RoverBootWire.RESULT_DONE) return r;
+        for (String n : ACCEL_OFFSETS) reread(n);
+        checks();
+        return RoverBootWire.RESULT_DONE;
+    }
+
+    /** COMPASS on the slow thread (being built). */
+    private int compass(float headingDeg) throws InterruptedException {
+        return RoverBootWire.RESULT_FAILED;
+    }
+
+    /** An ack as this part's result; FAILED keeps the Pixhawk's last words. */
+    private int answer(int ack) {
+        if (ack == FcPort.RESULT_ACCEPTED) return RoverBootWire.RESULT_DONE;
+        if (ack == FcPort.RESULT_TIMEOUT) return RoverBootWire.RESULT_TIMEOUT;
+        if (ack == FcPort.RESULT_NO_FC) return RoverBootWire.RESULT_NO_FC;
+        said = lastWords("the Pixhawk said " + ackName(ack));
+        return RoverBootWire.RESULT_FAILED;
+    }
+
+    static String ackName(int ack) {
+        return switch (ack) {
+            case FcPort.RESULT_TEMPORARILY_REJECTED -> "not now";
+            case FcPort.RESULT_DENIED -> "denied";
+            case FcPort.RESULT_UNSUPPORTED -> "unsupported";
+            case FcPort.RESULT_FAILED -> "failed";
+            default -> "result " + ack;
+        };
+    }
+
+    /** The Pixhawk's last words while the request ran, or this. */
+    private String lastWords(String otherwise) {
+        for (int i = heard.size() - 1; i >= 0; i--) {
+            String t = heard.get(i);
+            if (!t.isBlank()) return t;
+        }
+        return otherwise;
+    }
+
+    /** The pre-arm checks run once; their complaints read for the accelerometers and the compass. */
+    private void checks() throws InterruptedException {
+        heard.clear();
+        listening = true;
+        int ack = fc.command(CMD_RUN_PREARM_CHECKS, 0, 0, 0, 0, 0, 0, 0, CHECKS_TIMEOUT_MS);
+        if (ack == FcPort.RESULT_ACCEPTED) Thread.sleep(checkMs); // its words come after its answer
+        listening = false;
+        if (ack != FcPort.RESULT_ACCEPTED) return;
+        boolean accel = true, compass = true;
+        String first = null;
+        for (String t : heard) {
+            String l = t.toLowerCase(Locale.ROOT);
+            if (!l.startsWith("prearm:")) continue;
+            if (first == null) first = t;
+            if (l.contains("accel")) accel = false;
+            if (l.contains("compass") || l.contains("mag")) compass = false;
+        }
+        if (first != null && said.isEmpty()) said = first;
+        checkFlags = RoverBootWire.CHECKED | (accel ? RoverBootWire.ACCEL_OK : 0) | (compass ? RoverBootWire.COMPASS_OK : 0);
+    }
+
+    /** A parameter asked of the Pixhawk again and waited for (its new value in the FcPort's and this part's cache). */
+    private Float reread(String name) throws InterruptedException {
+        long asked = now();
+        byte[] id = new byte[16];
+        byte[] b = name.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(b, 0, id, 0, b.length);
+        fc.send(new msg_param_request_read((short) -1, (short) Math.max(1, fc.fcSysId()), (short) 1, id, FcLink.GCS_SYSID, FcLink.GCS_COMPID, true).pack());
+        long end = asked + PARAM_TIMEOUT_MS;
+        while (now() < end) {
+            float[] v = read.get(name);
+            if (v != null && v[1] >= asked) return v[0];
+            Thread.sleep(20);
+        }
+        return null;
+    }
+
+    /** A parameter as last heard (by this part or by the FcPort); null: not known. */
+    private Float value(String name) {
+        float[] v = read.get(name);
+        Float f = fc.param(name);
+        return v != null ? Float.valueOf(v[0]) : f;
+    }
+
+    /** All known and all 0 (ArduPilot's "never calibrated"); unknown counts as not 0. */
+    private boolean allZero(String[] names) {
+        for (String n : names) {
+            Float v = value(n);
+            if (v == null || v != 0f) return false;
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ the state
+
+    @Override
+    public void fill(RoverWire.State state, long nowMs) {
+        state.extras.put(RoverBootWire.EXTRA_ID, boot().encode());
+    }
+
+    RoverBootWire.Boot boot() {
+        long now = now();
+        int f = checkFlags;
+        Float use = value(COMPASS_USE);
+        if (use != null && use == 1f) f |= RoverBootWire.COMPASS_ON;
+        if (known(COMPASS_OFFSETS) && !allZero(COMPASS_OFFSETS)) f |= RoverBootWire.COMPASS_CALIBRATED;
+        if (known(ACCEL_OFFSETS) && !allZero(ACCEL_OFFSETS)) f |= RoverBootWire.ACCEL_CALIBRATED;
+        if (gpsAt >= 0 && now - gpsAt < 3000 && gpsFix >= 3) f |= RoverBootWire.GPS_FIX;
+        if (sysStatusAt >= 0 && now - sysStatusAt < 3000) f |= RoverBootWire.PREARM_KNOWN | (preArmOk ? RoverBootWire.PREARM_OK : 0);
+        if (levelWasAccelCal) f |= RoverBootWire.LEVEL_WAS_ACCEL_CAL;
+        return new RoverBootWire.Boot(count & 0xFFFF, running, levelResult, compassResult, f, headingX10, said);
+    }
+
+    private boolean known(String[] names) {
+        for (String n : names) if (value(n) == null) return false;
+        return true;
+    }
+}
