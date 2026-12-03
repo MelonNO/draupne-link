@@ -464,6 +464,21 @@ public final class RoverSticks {
         return Math.max(1000, Math.min(2000, v));
     }
 
+    /**
+     * Round 11 (G1, GO HERE arms and drives): why the pilot's sticks may not have the rover armed for a drive now; null:
+     * they may - the frames fresh (no link loss), the newest at rest by the ARM rule's own test (steering centred, the
+     * throttle inside the Pixhawk's dead zone), the ARM switch in it not on (a Menu ARM on its way is the switch's own, and
+     * its later drop would be a 1->0 edge that disarms), the stick map unchanged.
+     */
+    public synchronized String armToDriveWhy(long now) {
+        if (frameAt == 0 || now - frameAt >= RoverRules.LINK_LOST_MS || linkLoss.active()) return "no fresh frame from the pilot";
+        if (mapChanged) return "the stick map changed on the Pixhawk";
+        if (armWas == 1) return "the ARM switch is on";
+        if (!RoverRules.centred(steerUs)) return "the steering is not centred (" + steerUs + ")";
+        if (!throttleAtRest(throttleUs)) return "the throttle is not at rest (" + throttleUs + ")";
+        return null;
+    }
+
     /** The newest frame's throttle at rest ({@link #throttleAtRest}): round 6, a press while the rover drives itself ends it. */
     public synchronized boolean throttleAtRestNow() {
         return throttleAtRest(throttleUs);

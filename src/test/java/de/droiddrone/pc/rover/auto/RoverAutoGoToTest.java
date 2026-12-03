@@ -52,7 +52,9 @@ class RoverAutoGoToTest {
         rover.state = FakeAutoPort.ready();
         rover.state.flags &= ~RoverWire.FLAG_ARMED;
         rover.armed = false;
-        assertEquals("Not armed: ARM first", auto.planGoTo(LAT, LON).refusal());
+        // round 11 (G1, the pilot: "GO arms and drives"): a rover both words say is disarmed is offered GO HERE - it arms first
+        assertNull(auto.planGoTo(LAT, LON).refusal());
+        assertTrue(auto.planGoTo(LAT, LON).arms());
         rover.armed = true;
         rover.state = FakeAutoPort.ready();
         rover.fix = new AutoPort.Fix(59.9, 10.7, false, 0, 0, 0);

@@ -86,13 +86,47 @@ public final class AutoCheck {
      * @param needPosition a start that needs the rover's place (all of them: GUIDED, AUTO, RTL, SMART_RTL)
      */
     public static String refusal(Facts f, boolean needPosition) {
+        String why = linkRefusal(f);
+        if (why != null) return why;
+        RoverWire.State s = f.state();
+        // armed by both words (telemetry and the Pi's own): ArduRover 4.7.3 asked for RTL while disarmed raises an internal
+        // error and then refuses to arm until restarted - nothing self-driving is ever asked of a disarmed rover
+        if (!f.armed() || !s.has(RoverWire.FLAG_ARMED)) return ARM_FIRST;
+        return readyRefusal(f, s, needPosition);
+    }
+
+    /** Round 11 (G1): what the approval box says of a GO HERE that arms the rover first. */
+    public static final String ARMS_AND_DRIVES = "ARMS AND DRIVES";
+
+    /** Round 11 (G1): both words (telemetry and the Pi's own) say DISARMED, fresh: GO HERE arms it first. */
+    public static boolean disarmedByBoth(Facts f) {
+        return f != null && f.pilotOfRover() && f.state() != null && f.stateFresh() && !f.armed() && !f.state().has(RoverWire.FLAG_ARMED);
+    }
+
+    /**
+     * Round 11 (G1, "GO arms and drives"): why a GO HERE that arms the rover may not start now; null: it may (its Pi judges
+     * again). Everything {@link #refusal} asks but ARMED, and what the Pi's arming rule asks that the PC can see: the
+     * mode (it arms in HOLD or MANUAL only). The sticks and this PC's own ARM are the caller's (AutoPort).
+     */
+    public static String armRefusal(Facts f) {
+        String why = linkRefusal(f);
+        if (why != null) return why;
+        if (!disarmedByBoth(f)) return ARM_FIRST; // the two words disagree: neither way
+        int m = f.mode();
+        if (m < 0) return "No word of its mode";
+        if (m != RoverRules.MODE_HOLD && m != RoverRules.MODE_MANUAL) return "Arms only in HOLD or MANUAL (now " + modeWord(m) + ")";
+        return readyRefusal(f, f.state(), true);
+    }
+
+    private static String linkRefusal(Facts f) {
         if (f == null || !f.pilotOfRover()) return "No rover flown from here";
         RoverWire.State s = f.state();
         if (s == null || !f.stateFresh()) return "No word from the rover";
         if (!s.has(RoverWire.FLAG_FC_LINK)) return "The Pi has no link to the Pixhawk";
-        // armed by both words (telemetry and the Pi's own): ArduRover 4.7.3 asked for RTL while disarmed raises an internal
-        // error and then refuses to arm until restarted - nothing self-driving is ever asked of a disarmed rover
-        if (!f.armed() || !s.has(RoverWire.FLAG_ARMED)) return ARM_FIRST;
+        return null;
+    }
+
+    private static String readyRefusal(Facts f, RoverWire.State s, boolean needPosition) {
         String out = outputRefusal(s);
         if (out != null) return out;
         if (needPosition) {

@@ -82,4 +82,38 @@ public interface AutoPort {
     /** A line for the window's log. */
     default void log(String line) {
     }
+
+    // ------------------------------------------------------------------ round 11 (G1): GO HERE arms and drives
+
+    /**
+     * GO HERE approved on a disarmed rover: its Pi asked to arm it - ROVER_SET SET_ARM_TO_DRIVE with this approval's stamp,
+     * ahead of everything, sent for 2 s at most and never again (RoverSets). The Pi arms only by its own rules. False: not
+     * sent (no link, no controller).
+     */
+    default boolean armToDrive() {
+        return false;
+    }
+
+    /** The rover's final answer to a ROVER_SET (RoverWire.RESULT_*, RoverSets.RESULT_NO_ANSWER) and when it came (clock ms). */
+    record SetAnswer(int result, long at) {}
+
+    /** The rover's newest final answer to a ROVER_SET of this item; null: none. */
+    default SetAnswer setAnswer(int item) {
+        return null;
+    }
+
+    /** Why the sticks in use are not at rest for an arming, in the driver's words ("release the trigger"); null: at rest. */
+    default String sticksWhy() {
+        return null;
+    }
+
+    /** This PC's own ARM (Menu held, the radio's switch) is on and the rover not armed yet: that ARM is on its way. */
+    default boolean armOnItsWay() {
+        return false;
+    }
+
+    /** The Pixhawk's newest reason not to arm since this time (clock ms), "PreArm: " / "Arm: " taken off; null: none. */
+    default String armReason(long since) {
+        return null;
+    }
 }

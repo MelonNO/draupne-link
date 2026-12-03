@@ -73,9 +73,23 @@ final class RoverAutoUi {
         return port.pilotOfRover() && port.armed() && s != null && s.has(RoverWire.FLAG_ARMED);
     }
 
-    /** Why the map's GO HERE is greyed for the rover flown here; null: it is offered (or no rover). */
+    /**
+     * Why the map's GO HERE is greyed for the rover flown here; null: it is offered (or no rover). Round 11 (G1, "GO arms
+     * and drives"): offered armed, and disarmed by both its words (it arms first); greyed only while they disagree.
+     */
     String goHereWhyNot() {
-        return port.pilotOfRover() && !armed() ? "arm first" : null;
+        return port.pilotOfRover() && !armed() && !AutoCheck.disarmedByBoth(auto.facts()) ? "arm first" : null;
+    }
+
+    /** Round 11 (G1): the word for a rover chosen here that this PC does not fly now - GO HERE never connects by itself. */
+    static final String CONNECT_FIRST = "CONNECT first";
+
+    /**
+     * Round 11 (G1, "without disconnected"): nothing is flown from here and the vehicle chosen (on the map, in the list) is a
+     * rover - its GO HERE is greyed "CONNECT first"; null: not that case.
+     */
+    static String connectFirst(String picked, boolean flownHere) {
+        return !flownHere && GuidedPoint.isRover(picked) ? CONNECT_FIRST : null;
     }
 
     /** The approval box open now; null: none (one at a time). */
@@ -131,8 +145,13 @@ final class RoverAutoUi {
      * GUIDED POINT goes on as before).
      */
     boolean goHere(String labelled, double lat, double lon) {
-        if (!port.pilotOfRover()) return false;
-        if (!armed()) { // never offered disarmed; a menu left open while it disarmed: said, nothing opened
+        if (!port.pilotOfRover()) {
+            // round 11 (G1): a rover not flown from here never goes the drone's way (an AUTOLAUNCH first ends the link)
+            if (!GuidedPoint.isRover(labelled)) return false;
+            port.log("GO HERE not opened: " + labelled + " is not connected here - " + CONNECT_FIRST + ".");
+            return true;
+        }
+        if (goHereWhyNot() != null) { // its two words disagree; a menu left open meanwhile: said, nothing opened
             port.log("GO HERE not opened: " + AutoCheck.ARM_FIRST + ".");
             return true;
         }

@@ -277,7 +277,8 @@ public final class DriveInput {
      * centred. Anything else: nothing. @return true if asked
      */
     public boolean cancelSelfDriving(String who) {
-        if (!RoverRules.isSelfDriving(port.mode())) return false;
+        // round 11 (G1): also a start still on its way (GO HERE arming the rover, its place asked, GUIDED not shown yet)
+        if (!RoverRules.isSelfDriving(port.mode()) && !port.selfDrivingStarting()) return false;
         return hold(who, "CANCELLED", who + ": self-driving cancelled (HOLD).", who + ": cancel not sent yet - sent when the link takes it.");
     }
 
@@ -410,6 +411,16 @@ public final class DriveInput {
         short[] f = radioFrame;
         int st = layout.steeringIndex(), th = layout.throttleIndex();
         return f != null && f.length > Math.max(st, th) && RoverRules.centred(f[st]) && RoverRules.throttleAtRest(f[th], -1);
+    }
+
+    /**
+     * Round 11 (G1): why the sticks in use may not have the rover armed for GO HERE, in the driver's words ("release the
+     * trigger", "centre steering", "no controller in use"); null: at rest.
+     */
+    public String restWhy() {
+        if (!padActive && radioFrame == null) return "no controller in use";
+        if (radioUntrusted()) return firstWords();
+        return sticksCentred() ? null : sticksWhy();
     }
 
     /** Why the sticks in use are not at rest, in the driver's words: the throttle's first, then the steering. */
@@ -1050,6 +1061,7 @@ public final class DriveInput {
     public String refusal(long now) {
         RoverSets.Outcome o = sets.outcome();
         if (o == null || o.ok() || o.result() == RoverWire.RESULT_WORKING || now - o.at() > NOTE_MS) return null;
+        if (o.item() == RoverWire.SET_ARM_TO_DRIVE) return null; // round 11: GO HERE says why itself (RoverAuto)
         return RoverSets.itemName(o.item()) + ": " + RoverSets.text(o.result());
     }
 
