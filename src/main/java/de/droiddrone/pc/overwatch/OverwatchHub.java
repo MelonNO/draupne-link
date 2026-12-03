@@ -908,7 +908,7 @@ public final class OverwatchHub implements AutoCloseable {
                     m.setProperty(CHECKED_SHA + sfx, hex(t.info.sha256)); // the phone may announce it again: no second hashing
                 });
                 log(s.drone() + ": full-quality clip" + (t.info.part > 1 ? " (part " + t.info.part + ")" : "") + " is here ("
-                        + ClipIndex.sizeText(t.info.size) + ", checked); the drone deletes its copy.");
+                        + ClipIndex.sizeText(t.info.size) + ", checked); the " + (de.droiddrone.pc.Names.kindOf(s.drone()) == de.droiddrone.pc.Names.Kind.ROVER ? "rover" : "drone") + " deletes its copy."); // round 11: a rover's word
                 Listener l = listener;
                 if (l != null) l.onClips(s.drone());
             }

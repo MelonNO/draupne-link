@@ -40,8 +40,9 @@ import java.util.function.Consumer;
  * {@link RoverParkWire#DEFAULT_SWEEP_S} s each), the detection paused while it moves and settles. The views are kept
  * in the state folder.
  *
- * <p>Not built (the phone has them): the live preview (CMD_PREVIEW) and the pre-roll JPEGs (CMD_PREROLL) - the card
- * shows the alert and gets the clip. No battery floor here (the rover's battery is the pilot's to watch).
+ * <p>Not built (the phone has them): the live preview (CMD_PREVIEW) and the pictures before the alert - round 11: one
+ * picture instead, the moment of the alert (sent as the phone's pre-roll unit), so the card shows what moved before the
+ * clip comes. No battery floor here (the rover's battery is the pilot's to watch).
  *
  * <p>No socket of its own: its packets leave from the Pi's link port (PiLink.sendTo) and the PC's answers come back
  * there - PiLink hands them to {@link #onPacket}, past its Tailscale-only filter, and only the PC that asked for the
@@ -124,6 +125,18 @@ public final class Overwatch implements AutoCloseable {
     /** Round 11 (O1): where this event's motion has been, per view (an "again" only for somewhere new), and the PC's DISMISS (-1 none). */
     private final MotionPlaces places = new MotionPlaces();
     private long dismissedAt = -1;
+    /**
+     * Round 11 (O1: the alert card stayed empty until a clip came - the rover sent no picture): the newest analysis
+     * picture (the motion feed's), and the alert's picture made of it - a small JPEG (ffmpeg, off every busy thread),
+     * sent as the event's one picture before the alert (the phone's pre-roll unit) once the PC has the alert, again on
+     * its CMD_PREROLL. Under lock but lastY (the feed's thread hands it over).
+     */
+    private volatile byte[] lastY;
+    private volatile int lastW, lastH;
+    private byte[] alertJpeg;
+    private long alertJpegAt;
+    private int alertJpegEvent = -1, unit;
+    private boolean alertJpegSent;
     private OverwatchProtocol.Alert alert;
     private boolean alertAcked;
     private long alertSentAt;
@@ -490,6 +503,9 @@ public final class Overwatch implements AutoCloseable {
         MotionDetector d;
         synchronized (lock) {
             if (!running || detector == null) return;
+            lastY = y;
+            lastW = w;
+            lastH = h;
             picturesSeen++;
             lastPictureAt = t;
             if (t < settleUntil) {
@@ -516,6 +532,12 @@ public final class Overwatch implements AutoCloseable {
                 alerts++;
                 sendAlert(now);
                 startRecording();
+                byte[] y = lastY;
+                int ev = event.event(), pw = lastW, ph = lastH;
+                long at = System.currentTimeMillis();
+                alertJpeg = null;
+                alertJpegEvent = -1;
+                if (y != null) work(() -> makePicture(ev, y, pw, ph, at));
                 log("OVERWATCH: MOTION - event " + event.event() + (pc == null ? "" : ", calling the PC"));
             } else if (a == OverwatchEvent.Action.ALERT_AGAIN) {
                 // round 11 (O1): the same movement where it was (a cart turning, the detector's pause) rings no more; motion
@@ -775,7 +797,15 @@ public final class Overwatch implements AutoCloseable {
         switch (c.cmd) {
             case OverwatchProtocol.CMD_ACK -> {
                 synchronized (lock) {
-                    if (c.event == event.event()) alertAcked = true;
+                    if (c.event == event.event()) {
+                        alertAcked = true;
+                        if (!alertJpegSent) sendPicture(); // round 11: the PC has the alert - now its picture
+                    }
+                }
+            }
+            case OverwatchProtocol.CMD_PREROLL -> {
+                synchronized (lock) {
+                    if (c.event == alertJpegEvent) sendPicture();
                 }
             }
             case OverwatchProtocol.CMD_DISMISS -> {
@@ -820,9 +850,56 @@ public final class Overwatch implements AutoCloseable {
                 }
             }
             default -> {
-                // CMD_PREVIEW, CMD_PREROLL: not built here (no live preview, no pre-roll pictures); CMD_STATUS_ACK: no STATUS sent
+                // CMD_PREVIEW: not built here (no live preview; round 11: the alert's one picture instead); CMD_STATUS_ACK: no STATUS sent
             }
         }
+    }
+
+    /** The alert's picture: the analysis picture to a small JPEG (ffmpeg), kept for its event (the worker's thread). */
+    private void makePicture(int ev, byte[] y, int w, int h, long atWall) {
+        Path raw = null, jpg = null;
+        try {
+            Path dir = clipDir();
+            Files.createDirectories(dir);
+            raw = Files.createTempFile(dir, "alert-", ".gray");
+            jpg = dir.resolve("alert-" + ev + "-" + atWall + ".jpg");
+            Files.write(raw, y);
+            CommandRunner.Result res = runner.run(List.of(env.ffmpeg(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+                    "-f", "rawvideo", "-pix_fmt", "gray", "-s", w + "x" + h, "-i", raw.toString(), "-frames:v", "1", "-q:v", "5",
+                    jpg.toString()), 10_000);
+            if (!res.ok() || !Files.exists(jpg)) throw new IOException("ffmpeg: " + res.out().trim());
+            byte[] jpeg = Files.readAllBytes(jpg);
+            synchronized (lock) {
+                if (!event.isActive() || event.event() != ev) return; // over already: the clip is its picture
+                alertJpeg = jpeg;
+                alertJpegAt = atWall;
+                alertJpegEvent = ev;
+                alertJpegSent = false;
+                if (alertAcked) sendPicture();
+            }
+        } catch (Exception e) {
+            log("OVERWATCH: no picture of event " + ev + ": " + e.getMessage());
+        } finally {
+            for (Path f : new Path[]{raw, jpg}) {
+                try {
+                    if (f != null) Files.deleteIfExists(f);
+                } catch (IOException ignored) {
+                    // left
+                }
+            }
+        }
+    }
+
+    /** Under lock: the alert's picture as the event's picture before the alert ([capturedAt i64][jpeg], the phone's unit). */
+    private void sendPicture() {
+        byte[] j = alertJpeg;
+        if (j == null || alertJpegEvent != event.event()) return;
+        byte[] data = new byte[8 + j.length];
+        for (int i = 0; i < 8; i++) data[i] = (byte) (alertJpegAt >>> (56 - 8 * i));
+        System.arraycopy(j, 0, data, 8, j.length);
+        unit = (unit + 1) & 0xffff;
+        for (byte[] p : OverwatchProtocol.fragments(token, alertJpegEvent, unit, OverwatchProtocol.UNIT_PREROLL, data)) send(p);
+        alertJpegSent = true;
     }
 
     private void sendChunks(OverwatchProtocol.Command c) {

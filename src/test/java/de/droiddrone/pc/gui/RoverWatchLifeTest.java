@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * Round 11 (O1, "Overwatch does not work yet"): the whole life of a rover's watch, on DEMO's own rover (its camera looks
  * at its cart going to and fro) with the window's power steps (RoverWindowPower) and the map window's real hub: STATIC
  * -> this PC's link ends -> the rover listed as overwatching, the hub knowing it -> the cart moves -> ONE alert at the
- * hub with the link down (the link's port heard as the name service does) -> CONNECT on the alert -> the watch ends and
+ * hub with the link down, its card with the picture of the moment (the link's port heard as the name service does) -> CONNECT on the alert -> the watch ends and
  * the pilot has the rover, connected. And SWEEP: the zones chosen with A on the link, the last one starts the watch and
  * the link ends the same way.
  */
@@ -132,6 +132,7 @@ class RoverWatchLifeTest {
         OverwatchHub.View v = view(hub, name);
         int event = v.alert().event;
         assertEquals(0, v.alert().alertNo, "its first alert");
+        Waits.waitFor(() -> view(hub, name).picture() != null, 10_000, "the alert card's picture (the moment of the alert)", log);
         Thread.sleep(20_000); // the cart goes on to and fro: no new event, no "again"
         v = view(hub, name);
         assertEquals(event, v.alert().event, "the same event");
