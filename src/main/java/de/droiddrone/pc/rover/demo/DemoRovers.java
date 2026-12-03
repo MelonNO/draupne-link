@@ -99,7 +99,8 @@ public final class DemoRovers implements AutoCloseable {
     /**
      * The lane DEMO's rovers are made and dropped in (the real-window suite of 3 Dec: made on the window's thread, each
      * one's Pi program loading ffmpeg's natives for its camera froze the window 1.2 - 1.3 s). One thread: a start after a
-     * stop waits for the stop's close - never two sets on the same loopback addresses and names.
+     * stop waits for the stop's close - never two sets on the same loopback addresses (their names: claimed apart, at
+     * once - see startLater).
      */
     private static final java.util.concurrent.ExecutorService LANE = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "demoRovers");
