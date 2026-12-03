@@ -1773,7 +1773,7 @@ public class MainWindow extends JFrame {
         menu.setBorder(BorderFactory.createLineBorder(Theme.ACCENT, 1));
         addMenuItem(menu, "First-time setup", SetupWizard.menuLine(SetupWizard.finishedOnce(config)), () -> SetupWizard.choose(this)); // round 6 (I)
         // round 4 (I, the pilot): one entry - ROVER or DRONE, a drone then ARDUPILOT or BETAFLIGHT, each into its own guide;
-        // controller calibration is CALIBRATE under the video, the rover's keys are in ROVER > DRIVING (round 6)
+        // controller calibration is "Set up the controller" (round 10), the rover's keys are in ROVER > DRIVING (round 6)
         addMenuItem(menu, "Set up a new vehicle", "Rover or drone (ArduPilot or Betaflight), step by step", () -> VehicleSetupChooser.open(this,
                 () -> RoverSetupPages.open(this), () -> ArduSetupPages.open(this), () -> DroneSetup.openNewDrone(this)));
         addMenuItem(menu, "Set up the controller", "Choose it, see it, calibrate it for a rover or a drone", this::openControllerSetup); // round 10
@@ -2943,7 +2943,7 @@ public class MainWindow extends JFrame {
     private void connect() {
         if (observation != null) return; // CONNECT on a tile stops the observation first
         if (mapper == null) {
-            Dialogs.message(this, "Controller mapping is not usable: " + mapperError + "\nRun Calibrate first.",
+            Dialogs.message(this, "Controller mapping is not usable: " + mapperError + "\nSETUP > Set up the controller: CALIBRATE FOR A DRONE first.",
                     "Cannot connect", JOptionPane.WARNING_MESSAGE);
             return;
         }
@@ -4986,7 +4986,7 @@ public class MainWindow extends JFrame {
         ObservationSession o = observation;
         if (o == null) return;
         if (mapper == null) { // the streams stay: nothing could fly yet
-            Dialogs.message(this, "Controller mapping is not usable: " + mapperError + "\nRun Calibrate first.",
+            Dialogs.message(this, "Controller mapping is not usable: " + mapperError + "\nSETUP > Set up the controller: CALIBRATE FOR A DRONE first.",
                     "Cannot connect", JOptionPane.WARNING_MESSAGE);
             return;
         }
