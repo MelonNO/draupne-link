@@ -69,6 +69,7 @@ public final class AppBench implements RoverBench {
         DriveInput d = new DriveInput(port(l), new DriveInput.Layout(0, PcConfig.THROTTLE_INDEX, ARM_INDEX, -1), MonoClock::ms, l::nextRoverSeq);
         d.source("Setup");
         l.setRoverStateSink(d::onRoverState);
+        l.setVideoListener(video, false); // the rover's picture, counted (PICTURE); the Pi sends its camera's H.264 as it is
         RcSession s = new RcSession(l, null, events, null);
         s.setArduArmGate(ARM_INDEX, -1, () -> true); // as MainWindow gives a rover's link: ARM only from centred sticks
         try {
@@ -117,6 +118,30 @@ public final class AppBench implements RoverBench {
                 return;
             }
         }
+    }
+
+    /** The rover's video on this link: whole frames counted (a frame's first fragment), the stream's size. */
+    private final java.util.concurrent.atomic.AtomicInteger frameCount = new java.util.concurrent.atomic.AtomicInteger();
+    private volatile int videoWidth, videoHeight;
+    private final ControlLink.VideoListener video = new ControlLink.VideoListener() {
+        @Override
+        public void onVideoConfig(int width, int height, boolean hevc, boolean frontCamera, byte[] codecConfig) {
+            videoWidth = width;
+            videoHeight = height;
+        }
+
+        @Override
+        public void onVideoFragment(boolean keyFrame, short frameNum, int offset, int frameSize, byte[] buf, int dataOffset, int length) {
+            if (offset == 0) frameCount.incrementAndGet();
+        }
+    };
+
+    @Override
+    public Picture picture(long ms) throws InterruptedException {
+        if (link == null) return null;
+        int before = frameCount.get();
+        Thread.sleep(ms);
+        return new Picture(frameCount.get() - before, videoWidth, videoHeight, ms);
     }
 
     @Override

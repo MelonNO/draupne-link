@@ -49,7 +49,7 @@ public final class RoverSetupSteps {
     }
 
     /** Step 9's checks. */
-    public enum CameraCheck { PICTURE, AIM, ZOOM, RECORD }
+    public enum CameraCheck { PICTURE, AIM, ZOOM } // round 6: a rover records as a drone does, on this PC - no RECORD step
 
     public interface Camera {
         Outcome check(CameraCheck what, Consumer<String> log);
