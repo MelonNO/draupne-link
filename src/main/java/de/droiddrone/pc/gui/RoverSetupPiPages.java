@@ -180,7 +180,8 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "In Raspberry Pi Imager on this PC, as below. COPY KEY puts this PC's SSH key on the clipboard for it.";
+            return "Only for a new SD card: the Pi already runs, with SSH and Tailscale? NEXT. Else in Raspberry Pi Imager on this PC, "
+                    + "as below; COPY KEY puts this PC's SSH key on the clipboard for it.";
         }
 
         @Override
@@ -233,14 +234,24 @@ final class RoverSetupPiPages {
 
         @Override
         String status() {
-            return key == null ? "No SSH key on this PC yet." : done ? null : "COPY KEY, paste it in Imager.";
+            return done ? null : "Optional: NEXT when the Pi already runs."; // round 8: the Pi install takes a running Pi
         }
     }
 
     // ------------------------------------------------------------------ 4. PI INSTALL
 
+    /**
+     * Round 8: a Pi with a fresh Raspberry Pi OS, SSH with a user and a password, Tailscale logged in. PI (this tailnet's
+     * devices, or typed), USER, PASSWORD (never saved or logged; each click's copy wiped when its step ends, the field
+     * emptied after a good install and when the guide closes), ROVER NAME (the next free one), CAMERA. CHECK changes
+     * nothing; INSTALL ends when the rover answers by its name. The steps run on the wizard's worker (run).
+     */
     static final class PiInstallPage extends StepPage {
         private final JTextField name = new JTextField("RoverAlpha");
+        private final javax.swing.JComboBox<Object> pi = new javax.swing.JComboBox<>();
+        private final JTextField user = new JTextField("admin");
+        private final JPasswordField password = new JPasswordField();
+        private final JTextField camera = new JTextField(de.droiddrone.pc.rover.setup.PiSettings.CAMERA);
 
         PiInstallPage(RoverSetupPages.State state) {
             super(state);
@@ -253,24 +264,73 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "Finds the Pi on the router, then installs Tailscale (its login link shows here), the rover software, the "
-                    + "power-cut-proof system and the clock wake-up. The Pi then answers by its name.";
+            return "The Pi: Raspberry Pi OS (64-bit), SSH on, Tailscale logged in. CHECK changes nothing. INSTALL puts the rover "
+                    + "program on it and waits until the rover answers by its name. The password is never saved.";
         }
 
         @Override
         JComponent build() {
             JPanel p = new JPanel(new BorderLayout(0, 10));
             Theme.transparent(p);
-            p.add(RoverSetupPages.row(Theme.label("ROVER NAME", Theme.headingFont(13f), Theme.MUTED), name), BorderLayout.NORTH);
+            JPanel form = new JPanel(new GridLayout(0, 2, 10, 6));
+            Theme.transparent(form);
+            pi.setEditable(true);
+            for (String[] row : new String[][]{{"PI"}, {"USER"}, {"PASSWORD"}, {"ROVER NAME"}, {"CAMERA"}}) {
+                form.add(Theme.label(row[0], Theme.headingFont(13f), Theme.MUTED));
+                form.add(switch (row[0]) {
+                    case "PI" -> pi;
+                    case "USER" -> user;
+                    case "PASSWORD" -> password;
+                    case "ROVER NAME" -> name;
+                    default -> camera;
+                });
+            }
+            p.add(form, BorderLayout.NORTH);
             p.add(new JScrollPane(out), BorderLayout.CENTER);
-            JButton find = Theme.secondaryButton("FIND PI"), install = Theme.primaryButton("INSTALL");
-            find.addActionListener(e -> run("Pi", () -> state.steps.pi.find(), o -> { }));
-            install.addActionListener(e -> {
-                String n = name.getText().trim();
-                run("Install on " + n, () -> state.steps.pi.install(n, l -> RoverSetupPages.append(out, l)), o -> done = o.done());
+            JButton check = Theme.secondaryButton("CHECK"), install = Theme.primaryButton("INSTALL");
+            check.addActionListener(e -> {
+                if (busy) return; // (a login made here is wiped by its step)
+                de.droiddrone.pc.rover.setup.PiLogin login = login();
+                run("Check " + login.host, () -> state.steps.pi.check(login, l -> RoverSetupPages.append(out, l)), o -> login.wipe());
             });
-            p.add(RoverSetupPages.row(find, install), BorderLayout.SOUTH);
+            install.addActionListener(e -> {
+                if (busy) return;
+                de.droiddrone.pc.rover.setup.PiLogin login = login();
+                de.droiddrone.pc.rover.setup.PiSettings s = new de.droiddrone.pc.rover.setup.PiSettings(name.getText().trim(),
+                        "", camera.getText().trim(), null);
+                run("Install on " + (login.host.isEmpty() ? "the Pi" : login.host) + " as " + s.name(),
+                        () -> state.steps.pi.install(login, s, l -> RoverSetupPages.append(out, l)), o -> {
+                            login.wipe();
+                            done = o.done();
+                            if (done) password.setText("");
+                        });
+            });
+            p.add(RoverSetupPages.row(check, install), BorderLayout.SOUTH);
+            background(() -> new Object[]{state.steps.pi.devices(), state.steps.pi.nextName()}, r -> {
+                if (r == null) return;
+                @SuppressWarnings("unchecked") List<RoverSetupSteps.PiDevice> devices = (List<RoverSetupSteps.PiDevice>) r[0];
+                Object typed = pi.getEditor().getItem();
+                for (RoverSetupSteps.PiDevice d : devices) pi.addItem(d);
+                if (typed != null && !typed.toString().isBlank()) pi.getEditor().setItem(typed);
+                else if (!devices.isEmpty() && devices.get(0).online()) pi.setSelectedIndex(0);
+                if ("RoverAlpha".equals(name.getText().trim()) && r[1] != null) name.setText(r[1].toString()); // never over a typed one
+            });
             return p;
+        }
+
+        /** The fields as a login: the PI's address (a device from the list) or the typed text; the password's own copy. */
+        private de.droiddrone.pc.rover.setup.PiLogin login() {
+            Object item = pi.isEditable() ? pi.getEditor().getItem() : pi.getSelectedItem();
+            String host = item instanceof RoverSetupSteps.PiDevice d ? d.address() : item == null ? "" : item.toString().trim();
+            for (int i = 0; i < pi.getItemCount(); i++) { // a device's text typed or picked: its address
+                if (pi.getItemAt(i) instanceof RoverSetupSteps.PiDevice d && d.toString().trim().equals(host)) host = d.address();
+            }
+            return new de.droiddrone.pc.rover.setup.PiLogin(host, 22, user.getText().trim(), password.getPassword());
+        }
+
+        @Override
+        void closed() {
+            password.setText("");
         }
     }
 
