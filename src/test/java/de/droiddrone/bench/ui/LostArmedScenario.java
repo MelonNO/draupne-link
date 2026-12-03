@@ -32,7 +32,7 @@ class LostArmedScenario {
             VirtualDrone drone = rig.drone(name);
             pilot.connect();
             pilot.waitForVideo();
-            ui.until("RC OUTPUT: LIVE", 10_000, () -> ui.sees("RC OUTPUT: LIVE"));
+            ui.until("RC OUTPUT: LIVE", 10_000, () -> de.droiddrone.pc.gui.StickState.live(rig.main())); // round 10: the card that said it is gone
             pilot.arm(drone);
             pilot.throttle(0.15);
             pilot.until("the drone to climb", 15_000, () -> drone.readout().altM() > 2);

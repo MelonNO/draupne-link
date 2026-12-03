@@ -53,7 +53,7 @@ class LongFlightScenario {
             rig.radio.aux(2, 1); // ANGLE: it levels itself, as a drone flown for hours would be flown
             pilot.connect();
             pilot.waitForVideo();
-            ui.until("RC OUTPUT: LIVE", 20_000, () -> ui.sees("RC OUTPUT: LIVE"));
+            ui.until("RC OUTPUT: LIVE", 20_000, () -> de.droiddrone.pc.gui.StickState.live(rig.main())); // round 10: the card that said it is gone
             pilot.arm(drone);
             long armedAt = System.currentTimeMillis();
             ui.shot("armed: the long flight begins (" + flyMs / 60_000 + " min)");

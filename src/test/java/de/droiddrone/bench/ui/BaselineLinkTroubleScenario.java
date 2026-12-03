@@ -41,7 +41,7 @@ class BaselineLinkTroubleScenario {
         VirtualDrone drone = rig.drone(chosen(ui));
         pilot.connect();
         pilot.waitForVideo();
-        ui.until("RC OUTPUT: LIVE", 10_000, () -> "RC OUTPUT: LIVE".equals(lineText(ui, "RC OUTPUT")));
+        ui.until("RC OUTPUT: LIVE", 10_000, () -> de.droiddrone.pc.gui.StickState.live(rig.main())); // round 10: the card that said it is gone
         ui.front(rig.main());
         pilot.until("the picture shown", 20_000, () -> Ui.edt(() -> BaselineWindowAccess.hasPicture(video(ui))));
         return drone;

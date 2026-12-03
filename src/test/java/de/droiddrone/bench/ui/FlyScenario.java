@@ -35,7 +35,7 @@ class FlyScenario {
             ui.until("the flight controller's firmware on the card", 8000, () -> ui.sees("Betaflight")); // it is asked for a second after the link is up
             rig.check(ui.sees("Betaflight"), "the flight controller's firmware is shown");
             pilot.waitForVideo();
-            ui.until("RC OUTPUT: LIVE", 10_000, () -> ui.sees("RC OUTPUT: LIVE"));
+            ui.until("RC OUTPUT: LIVE", 10_000, () -> de.droiddrone.pc.gui.StickState.live(rig.main())); // round 10: the card that said it is gone
             ui.shot("connected: picture and telemetry");
             rig.check(!drone.readout().armed(), "connecting did not arm the drone");
 

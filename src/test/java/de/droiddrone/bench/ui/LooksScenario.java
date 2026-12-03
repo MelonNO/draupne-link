@@ -42,7 +42,7 @@ class LooksScenario {
         VirtualDrone drone = rig.drone(name);
         pilot.connect();
         pilot.waitForVideo();
-        ui.until("RC OUTPUT: LIVE", 10_000, () -> ui.sees("RC OUTPUT: LIVE"));
+        ui.until("RC OUTPUT: LIVE", 10_000, () -> de.droiddrone.pc.gui.StickState.live(rig.main())); // round 10: the card that said it is gone
         ui.shot(at + ": connected, disarmed");
         pilot.arm(drone);
         pilot.throttle(0.15);

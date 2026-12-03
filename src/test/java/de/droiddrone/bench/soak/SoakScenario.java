@@ -83,7 +83,7 @@ class SoakScenario {
                 drone.link().set(loss, jitter, random.nextInt(60), random.nextInt(3) == 0 ? 40 : 0);
                 pilot.connect();
                 pilot.waitForVideo();
-                ui.until("RC OUTPUT: LIVE", 20_000, () -> ui.sees("RC OUTPUT: LIVE"));
+                ui.until("RC OUTPUT: LIVE", 20_000, () -> de.droiddrone.pc.gui.StickState.live(rig.main())); // round 10: the card that said it is gone
                 pilot.arm(drone);
                 pilot.throttle(0.15);
                 pilot.until("the drone to climb", 20_000, () -> drone.readout().altM() > 2);

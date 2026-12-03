@@ -141,7 +141,7 @@ class BaselineLinkStatusScenario {
             pilot.connect();
             long ready = System.currentTimeMillis() - t0;
             pilot.waitForVideo();
-            ui.until("RC OUTPUT: LIVE", 10_000, () -> "RC OUTPUT: LIVE".equals(lineText(ui, "RC OUTPUT")));
+            ui.until("RC OUTPUT: LIVE", 10_000, () -> de.droiddrone.pc.gui.StickState.live(rig.main())); // round 10: the card that said it is gone
             watching[0] = false;
             watch.join(2000);
             rig.film.remark("PILOT UAV to LINK READY in " + ready + " ms. The pill / the card's top button as it connected: " + seen);
