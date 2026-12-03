@@ -322,6 +322,13 @@ class RoverPixhawkBoardsTest {
         waitForOnSwing(() -> text(settings).contains("Compass and level: on CALIBRATE."), 10_000, text(settings));
         assertTrue(text(settings).contains("Nothing to change."), "a rover set up by this guide, its Pi run: " + text(settings));
         waitForOnSwing(this::nextOnQuietly, 5000, "NEXT on: " + settings.status());
+        // RESTART PIXHAWK: found again on its two ports as the same one board
+        int restarts = b.restarts;
+        SwingUtilities.invokeAndWait(button(settings.view(), "RESTART PIXHAWK")::doClick);
+        waitForOnSwing(() -> b.restarts == restarts + 1 && state.params != null && !settings.restarting, 20_000, "restarted: " + text(settings));
+        assertFalse(text(settings).contains("Several"), text(settings));
+        assertFalse(text(settings).contains("Not the same Pixhawk"), text(settings));
+        assertEquals("COMFAKE1", state.found.port().systemName());
     }
 
     private boolean nextOnQuietly() {
