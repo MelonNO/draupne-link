@@ -248,9 +248,20 @@ class BaselineLinkTroubleScenario {
             drone.link().silence(t0, 4000);
             pilot.until("the drone's failsafe", 10_000, () -> drone.readout().failsafe().contains("RESCUE") || !"NONE".equals(drone.readout().failsafe()));
             rig.film.remark("In the cut: " + drone.readout());
+            // 2026-12-03 (S2, run 1203-0414-ui; the 1.0.74 base the same, run 1203-0614-ui): the sticks go on through a cut
+            // since 23 Nov (ControlLink.sticksWanted: once READY - "Link lost, reconnecting... Sticks still sent."), so RC
+            // never stops and a cut alone never brings LINK BACK - ARMED - STICKS LIVE: RcSession says it when the sticks
+            // start again on a drone armed, the link lost and back (RcSessionTest.linkBackIsSaidOnlyWhenTheLinkCameBack).
+            // The radio out during the cut stops them; plugged in again once the link is back, they go live with the line
+            rig.radio.plugged(false);
+            long linkBack = firstTrue(15_000, 60, () -> rig.logged("Link back after"));
+            rig.check(linkBack >= 0, "the link back by itself after the cut");
+            Ui.pause(de.droiddrone.pc.RcSession.RESUME_WINDOW_MS + 500); // out longer than a blip; the FC's ARMED heard again
+            long plugAt = System.currentTimeMillis();
+            rig.radio.plugged(true);
             long bannerWall = whenTrue(15_000, 40, () -> osd(ui).has(de.droiddrone.pc.RcSession.ARMED_RESUME_BANNER));
-            rig.check(bannerWall > 0, "the link back with the drone armed: the OSD says " + de.droiddrone.pc.RcSession.ARMED_RESUME_BANNER
-                    + " " + (bannerWall - t0) + " ms after the cut began");
+            rig.check(bannerWall > 0, "the link back with the drone armed, the radio in again: the OSD says " + de.droiddrone.pc.RcSession.ARMED_RESUME_BANNER
+                    + " " + (bannerWall - plugAt) + " ms after the radio was back");
             java.util.Map<String, Integer> seen = new java.util.LinkedHashMap<>();
             List<String> words = osdOver(ui, 1000, 50, seen); // a second of paints: the blinking words in some of them
             rig.film.remark("The OSD as the link came back (word: paints of " + seen.get("#samples") + "): " + seen);
