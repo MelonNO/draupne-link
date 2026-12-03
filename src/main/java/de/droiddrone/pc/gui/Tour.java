@@ -37,7 +37,7 @@ import java.util.function.Supplier;
  * until the lit control was pressed; a press anywhere else rings the lit control.
  * <p>
  * The order (1.0.52, the pilot): a welcome, the main window top down (MENU, its four lists in one step, PREVIOUS
- * FLIGHTS, the controller card, the video's buttons, the LINK card: phone, PILOT UAV, sleep, CONNECT AS), POP OUT MAP,
+ * FLIGHTS, the video's buttons, the LINK card: phone, PILOT UAV, sleep, CONNECT AS), POP OUT MAP,
  * the map window (the map itself first, then MAP TOOLS: DRAW, TOOLS, DATA - each list folding slowly into the next
  * before its step), FLEET MANAGEMENT with three drones of its own ({@link TourFinale}), and the finale: an OVERWATCH
  * alert of a BTR, CONNECT, fly into it - the crash ends the tour.
@@ -342,17 +342,15 @@ final class Tour {
 
         // ---- the main window, top down
         steps.add(new Step("MENU", "Everything lives here. Press it.", main::tourMenuButton).before(openMenu).press().live(header));
-        steps.add(new Step("THE MENUS", "SETUP: first-time setup, Set up a new drone, this tour. VIDEO: picture, OSD, "
+        steps.add(new Step("THE MENUS", "SETUP: first-time setup, a new vehicle, the controller, this tour. VIDEO: picture, OSD, "
                 + "recording. LINK: sounds, spectators. TOOLS: find drone, tests, Reset setup. Press one.",
                 main::tourSetupButton).extra(main::tourToolsButton).before(openMenu).live(header)
                 .targets(() -> List.of(main.tourSetupButton(), main.tourVideoButton(), main.tourLinkButton(), main.tourToolsButton())));
         steps.add(new Step("UPDATE", "A newer version is ready: one press installs it. After the tour.",
                 main::tourUpdateButton).before(openMenu).live(header));
-        steps.add(new Step("MINIMIZE", "Folds the controller card for more video. Sticks and switches keep working. Press it.",
-                main::tourMinimizeButton).before(this::closeMenus).press());
         // the video's buttons are explained, not pressed: pop-out and full screen would cover the tour
         steps.add(new Step("POP OUT VIDEO", "Video in its own window, for a second screen. Double-click the video to show it alone.",
-                main::tourPopOutButton));
+                main::tourPopOutButton).before(this::closeMenus)); // round 10: the menu closed here (MINIMIZE, gone with the card, did it)
         steps.add(new Step("FULL SCREEN", "Video fills the screen (F11). Esc to exit.", main::tourFullScreenButton));
         steps.add(new Step("BEEPER", "Hold it: the drone beeps, to find it in the grass.", main::tourBeeperButton));
         steps.add(new Step("MUTE", "The drone's microphone. M mutes. Arming mutes it.", main::tourMuteButton));
@@ -910,7 +908,6 @@ final class Tour {
         if (current != null) current.end(); // never two at once: each would dim and tick over the other
         current = t;
         t.roleBefore = t.main.tourRole(); // the mode the pilot had, back at the end
-        if (from == 0) t.main.tourExpandController(); // open, so the pilot folds it when asked
         t.main.tourHideSleep(true); // the sleep row shows at its own step (the pilot)
         t.index = from - 1;
         t.next();

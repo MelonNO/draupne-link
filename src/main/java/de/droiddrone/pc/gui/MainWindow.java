@@ -970,7 +970,6 @@ public class MainWindow extends JFrame {
     private final JLabel poppedOutNote = Theme.label("VIDEO IS IN ITS OWN WINDOW", Theme.headingFont(16f), Theme.MUTED);
     private LatencyMeter latencyMeter;
     private JPanel linkColumn;
-    private JComponent controllerCard;
     /** The LINK card: the connection fields, in flight the minimap; the tour points at it. */
     private JComponent linkCard;
     /** The minimap and POP OUT MAP in a card of their own, gone while the map window is open. */
@@ -1320,21 +1319,9 @@ public class MainWindow extends JFrame {
     }
     /** The LOG card: the boot animation grows a piece of the mark into it. */
     private JComponent logCard;
-    /** The controller card's height while it folds or unfolds (MINIMIZE / EXPAND); -1 = its own. */
-    private int controllerAnimHeight = -1;
-    /** What the pilot chose; the sticks stay visible while the card folds, so their visibility doesn't say. */
-    private boolean controllerMinimized;
-    private Timer controllerAnim;
-    private static final long CONTROLLER_ANIM_MS = 240;
     private ControlLink.State lastState;
     private String lastStateText;
     private int lastSpectators;
-    private boolean updatingCombo;
-    /** The controller as a plain field when there is only one (or none); the dropdown appears with two or more. */
-    private final JLabel joystickField = Theme.label("", Theme.font(Font.BOLD, 13.5f), Theme.TEXT);
-    private final CardLayout joystickCards = new CardLayout();
-    private final JPanel joystickSlot = new JPanel(joystickCards);
-    private Color joystickFrame;
 
     /** DRAUPNE names (1.0.35): the devices seen on the Tailscale network, and the service that keeps asking them. */
     private final Names names;
@@ -1464,22 +1451,8 @@ public class MainWindow extends JFrame {
     private final PhoneSilence phoneSilence = new PhoneSilence(Tailscale::pingOnce, phoneWatch, MonoClock::ms);
     private final JTextArea log = new JTextArea();
 
-    private final JComboBox<Joystick.Info> joystickCombo = new JComboBox<>();
-    private final JButton calibrateButton = Theme.secondaryButton("Calibrate");
-    // the controller's status lines, beside its name in the card's top row (1.0.39, the pilot): folded, the card is that one row
-    // the controller card's status lines: selectable and copyable (1.0.51, the pilot)
-    private final CopyableText calibrationLabel = new CopyableText(" ", Theme.font(Font.BOLD, 11f), Theme.MUTED, Theme.PANEL);
-    private final CopyableText rcStateLabel = new CopyableText(" ", Theme.headingFont(11f), Theme.MUTED, Theme.PANEL);
-    private final CopyableText fcStateLabel = new CopyableText(" ", Theme.headingFont(11f), Theme.MUTED, Theme.PANEL);
-    private final GimbalView leftGimbal = new GimbalView("Throttle / Yaw", "YAW", "THR");
-    private final GimbalView rightGimbal = new GimbalView("Pitch / Roll", "ROLL", "PIT");
-    private final ChannelBars channelBars = new ChannelBars();
-    /** The sticks and channel bars; hidden when the controller panel is minimized, so the video gets the room. */
-    private JComponent gimbalPanel;
-    /** The channel bars as they scroll (F-090): away while the card folds. */
-    private JComponent channelList;
-    private final JButton minimizeButton = textButton("MINIMIZE", "Hide sticks and channels");
-    private static final String MINIMIZED_KEY = "controllerMinimized";
+    // round 10: the controller card (its name and list, CALIBRATE, its status lines, the sticks, MINIMIZE) is gone -
+    // SETUP > Set up the controller (ControllerSetupScreen) and one line in the LINK card (controllerLine)
     static final String UPSIDE_DOWN_KEY = CameraTurn.KEY;
 
     /**
@@ -1557,10 +1530,10 @@ public class MainWindow extends JFrame {
         BootReveal.onOpen(window, () -> window.videoView.getParent() == null ? null
                 : SwingUtilities.convertRectangle(window.videoView.getParent(), window.videoView.getBounds(), window.getRootPane().getGlassPane()),
                 () -> window.boundsInPane(window.linkCard, window.logCard),       // the D's bars grow into the LINK and LOG cards
-                // its diagonals: one into the controller card, the other into the MAP card (1.0.52), or both into the
-                // controller card while the map is popped out
+                // its diagonals into the MAP card (1.0.52), or the LOG card while the map is popped out (round 10: the
+                // controller card they also went into is gone)
                 () -> window.mapCard != null && window.mapCard.isVisible() && window.boundsInPane(window.mapCard) != null
-                        ? window.boundsInPane(window.controllerCard, window.mapCard) : window.boundsInPane(window.controllerCard));
+                        ? window.boundsInPane(window.mapCard) : window.boundsInPane(window.logCard));
         window.setVisible(true);
         SwingUtilities.invokeLater(window::reportLastUpdate);
         if (firstStart) {
@@ -2590,158 +2563,8 @@ public class MainWindow extends JFrame {
         });
         column.add(video, BorderLayout.CENTER);
 
-        JPanel controller = new JPanel(new BorderLayout(18, 12)) {
-            @Override
-            public Dimension getPreferredSize() {
-                Dimension d = super.getPreferredSize();
-                if (controllerAnimHeight >= 0) return new Dimension(d.width, controllerAnimHeight);
-                // 1.0.71 (the test bench's F-010): in a small window (1366 x 768 at 125 %) the open card took the
-                // video's room - the picture a stamp, five of its seven buttons cut off. The video keeps the height
-                // of its button column; the sticks get what is left, down to a small pair.
-                java.awt.Container column = getParent();
-                if (controllerMinimized || column == null || column.getHeight() <= 0) return d;
-                int most = column.getHeight() - videoBar.getPreferredSize().height - VIDEO_CARD_EXTRA;
-                return d.height <= most ? d : new Dimension(d.width, Math.max(most, d.height - (GIMBALS_HEIGHT - GIMBALS_MIN_HEIGHT)));
-            }
-        };
-        JPanel card = Theme.card(null); // the card look, on a panel that can fold
-        controller.setBackground(card.getBackground());
-        controller.setBorder(card.getBorder());
-        controllerCard = controller;
-        JPanel top = new JPanel();
-        top.setOpaque(false);
-        JPanel topLeft = new JPanel();
-        topLeft.setOpaque(false);
-        topLeft.setLayout(new BoxLayout(topLeft, BoxLayout.X_AXIS));
-        topLeft.add(Theme.sectionTitle("Controller"));
-        topLeft.add(Box.createHorizontalStrut(14));
-        joystickCombo.setRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
-                super.getListCellRendererComponent(list, value, index, selected, focus);
-                setText(value instanceof Joystick.Info info ? info.name() : "No controller");
-                return this;
-            }
-        });
-        TacticalCombo.install(joystickCombo);
-        joystickCombo.addActionListener(e -> onJoystickChosen());
-        joystickField.setOpaque(true);
-        joystickField.setBackground(Theme.PANEL_2);
-        joystickField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.LINE, 1),
-                BorderFactory.createEmptyBorder(0, 10, 0, 10)));
-        joystickSlot.setOpaque(false);
-        joystickSlot.add(joystickField, "field");
-        joystickSlot.add(joystickCombo, "combo");
-        joystickSlot.setPreferredSize(new Dimension(320, 32));
-        joystickSlot.setMaximumSize(new Dimension(420, 32));
-        joystickSlot.setMinimumSize(new Dimension(140, 32)); // a narrow window: the name shortens before a button goes
-        topLeft.add(joystickSlot);
-        topLeft.add(Box.createHorizontalStrut(10));
-        // locked while connected: it shows (stripes, padlock), and a click on it says why, under it (never over the video).
-        // No controller: the same kind of notice says so
-        ((TacticalButton) calibrateButton).setShowLocked(true);
-        // I-010: by the words of the button that ends the link now (STOP before the link is up)
-        Map<String, LockedNotice> calibrateLocked = new HashMap<>();
-        LockedNotice noController = new LockedNotice(calibrateButton, video, "NO CONTROLLER",
-                "Plug the radio in by USB, choose 'USB Joystick (HID)' on it, then CALIBRATE again.");
-        calibrateButton.addActionListener(e -> {
-            if (hasController()) {
-                calibrateAsk(); // round 3 (M): DRONE or ROVER first
-                return;
-            }
-            logLine("CALIBRATE: plug the radio in by USB, choose 'USB Joystick (HID)'.");
-            calibrateLocked.values().forEach(LockedNotice::dismiss);
-            if (!noController.pop()) calibrateAsk(); // no room for the notice: the choice, then calibrate() says it
-        });
-        calibrateButton.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mousePressed(MouseEvent e) {
-                if (calibrateButton.isEnabled()) return;
-                if (roverConnected()) { // round 3: a rover's own calibration while connected - only on a disarmed rover
-                    logLine("CALIBRATE: disarm the rover first.");
-                    calibrateLocked.computeIfAbsent("rover armed", b -> new LockedNotice(calibrateButton, video, "DISARM FIRST",
-                            "The rover is armed (or not heard): disarm it, then CALIBRATE (ROVER).")).pop();
-                    return;
-                }
-                String end = endLinkButton();
-                logLine("CALIBRATE locked while connected: " + end + " first.");
-                noController.dismiss();
-                calibrateLocked.computeIfAbsent(end, b -> new LockedNotice(calibrateButton, video, "CALIBRATE IS LOCKED",
-                        "Connected: " + b + " first. No sticks may reach the drone while calibrating.")).pop();
-            }
-        });
-        topLeft.add(calibrateButton); // 1.0.56: RC check moved to TOOLS (the pilot)
-        top.add(topLeft);
-        JPanel states = new JPanel(new GridLayout(3, 1, 0, 0));
-        states.setOpaque(false);
-        states.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 0));
-        states.add(calibrationLabel);
-        states.add(rcStateLabel);
-        states.add(fcStateLabel);
-        top.add(states);
-        minimizeButton.addActionListener(e -> {
-            setControllerMinimized(!controllerMinimized, true); // also mid-fold: turns it round
-            save(Map.of(MINIMIZED_KEY, Boolean.toString(controllerMinimized)));
-        });
-        top.add(minimizeButton);
-        top.setLayout(new WrapRowLayout(topLeft, states, minimizeButton, 10, 8)); // narrow: the status lines under the buttons
-        controller.add(top, BorderLayout.NORTH);
-
-        // F-090: the sticks 440 wide, the channel list beside them; short and narrow, the list keeps the width its rows
-        // need and scrolls, the sticks draw small. Folded away together: no gap is left for them
-        ControllerSticks sticks = new ControllerSticks(leftGimbal, rightGimbal, channelBars);
-        controller.add(sticks, BorderLayout.CENTER);
-        gimbalPanel = sticks;
-        channelList = sticks.channelList();
-        column.add(controller, BorderLayout.SOUTH);
-        setControllerMinimized("true".equalsIgnoreCase(config.getString(MINIMIZED_KEY)), false);
+        // round 10: the controller card that stood under the video is gone - the video takes the column
         return column;
-    }
-
-    /** The stick boxes' height, and the least they are squeezed to in a small window (F-010). */
-    private static final int GIMBALS_HEIGHT = ControllerSticks.STICKS_HEIGHT, GIMBALS_MIN_HEIGHT = ControllerSticks.STICKS_MIN_HEIGHT;
-    /** What the video card needs besides its button column: its border and the gap to the controller card. */
-    private static final int VIDEO_CARD_EXTRA = 44;
-
-    /** Minimized: only the top row stays - the controller's name, its buttons and the status lines; the video grows into the space. */
-    /**
-     * @param animate fold or unfold over CONTROLLER_ANIM_MS (easing out), the video growing or shrinking with it;
-     *                the stick boxes shrink or grow with the card, the channel bars are away meanwhile. The video
-     *                is rescaled at each step, so only on the pilot's click, never by itself.
-     */
-    private void setControllerMinimized(boolean minimized, boolean animate) {
-        if (controllerAnim != null) controllerAnim.stop();
-        controllerMinimized = minimized;
-        int from = controllerCard.getHeight();
-        controllerAnimHeight = -1;
-        gimbalPanel.setVisible(!minimized);
-        channelList.setVisible(!minimized);
-        int to = controllerCard.getPreferredSize().height;
-        minimizeButton.setText(minimized ? "EXPAND" : "MINIMIZE");
-        minimizeButton.setToolTipText(minimized ? "Show sticks and channels" : "Hide sticks and channels");
-        if (!animate || !controllerCard.isShowing() || from <= 0 || from == to) {
-            controllerCard.revalidate();
-            controllerCard.repaint();
-            return;
-        }
-        gimbalPanel.setVisible(true); // the stick boxes shrink with the card; hidden once folded
-        channelList.setVisible(false); // squeezed, the bars would run into the status lines under them
-        controllerAnimHeight = from;
-        long start = System.currentTimeMillis();
-        controllerAnim = new Timer(15, e -> {
-            float t = Math.min(1f, (System.currentTimeMillis() - start) / (float) CONTROLLER_ANIM_MS);
-            float ease = 1 - (1 - t) * (1 - t) * (1 - t);
-            controllerAnimHeight = Math.round(from + (to - from) * ease);
-            if (t >= 1) {
-                ((Timer) e.getSource()).stop();
-                controllerAnimHeight = -1;
-                gimbalPanel.setVisible(!minimized);
-                channelList.setVisible(!minimized);
-            }
-            controllerCard.revalidate();
-            controllerCard.repaint();
-        });
-        controllerAnim.start();
     }
 
     /** A small, quiet text button (COPY, MINIMIZE): muted, red on hover. */
@@ -2897,7 +2720,6 @@ public class MainWindow extends JFrame {
 
     /** Shows the saved settings again (the setup wizards change them). */
     void reloadSettings() {
-        channelBars.setPurposes(ModeSwitch.purposes(config)); // AUX rows named after Drone setup's switches
         if (connection == null) {
             roleCombo.setSelectedItem(savedRole());
             updatePhoneList();
@@ -2921,18 +2743,6 @@ public class MainWindow extends JFrame {
         return calibrated;
     }
 
-    /**
-     * The controller card's line while the sticks are not sent, by what they wait for ({@code RcSession.waitingFor}).
-     * F-037 (the test bench, 2026-11-19): it said "LOWER THROTTLE TO ENABLE" whatever it was - also with the throttle
-     * down and the ARM switch left on, where lowering the throttle does nothing and the switch was not named.
-     */
-    static String rcOffLine(String waitingFor) {
-        String what = waitingFor == null || "THROTTLE DOWN".equals(waitingFor) ? "LOWER THROTTLE TO ENABLE"
-                : "ARM SWITCH OFF".equals(waitingFor) ? "ARM SWITCH OFF TO ENABLE"
-                : waitingFor; // THROTTLE DOWN, ARM OFF; READING FC; PHONE UPDATING; NO RADIO; MAPPING INCOMPLETE; ARM SWITCH NOT SENT
-        return "RC OUTPUT: OFF - " + what;
-    }
-
     private void rebuildMapper() {
         try {
             mapper = config.createMapper();
@@ -2945,23 +2755,10 @@ public class MainWindow extends JFrame {
         }
     }
 
-    private void onJoystickChosen() {
-        if (updatingCombo) return;
-        Joystick.Info info = (Joystick.Info) joystickCombo.getSelectedItem();
-        if (info == null) return;
-        chooseJoystick(info);
-    }
-
     /** This controller from now on (the main window's list, or the setup's radio step); remembered by name. */
     void chooseJoystick(Joystick.Info info) {
         service.select(info.id());
         save(Map.of(JOYSTICK_KEY, info.name()));
-    }
-
-    /** @return true when a new calibration was saved */
-    private boolean hasController() {
-        JoystickService.Snapshot snap = service.getSnapshot();
-        return snap.selected() != null && snap.state() != null;
     }
 
     /** Round 3 (M): the rover's calibration window and its lifetime (RoverCalibration). */
@@ -3124,7 +2921,6 @@ public class MainWindow extends JFrame {
         if (save(result)) {
             save(Map.of(DroneSetup.RADIO_REDO_KEY, "false")); // the switches Drone setup wrote are now the right ones
             rebuildMapper();
-            channelBars.setPurposes(ModeSwitch.purposes(config));
             logLine("Calibration saved: " + mappingSummary());
             return true;
         }
@@ -4589,9 +4385,6 @@ public class MainWindow extends JFrame {
         }
         phoneCombo.setEnabled(editable);
         roleCombo.setEnabled(editable);
-        joystickCombo.setEnabled(editable);
-        calibrateButton.setEnabled(editable);
-        calibrateButton.setToolTipText(editable ? null : "Locked while connected: " + endLinkButton() + " first");
         refreshConnectText();
         connectButton.setBackground(editable ? Theme.ACCENT : Theme.BAD);
     }
@@ -5356,13 +5149,7 @@ public class MainWindow extends JFrame {
         long now = MonoClock.ms();
         boolean slow = slowRefreshDue(now, slowRefreshedAt);
         if (slow) slowRefreshedAt = now;
-        // minimized: the controller card isn't seen (the video may be, popped out) - its sticks and lines aren't drawn
-        boolean seen = (getExtendedState() & JFrame.ICONIFIED) == 0;
         JoystickService.Snapshot snap = service.getSnapshot();
-        if (seen) {
-            refreshJoystickCombo(snap);
-            refreshController(snap); // the sticks: every time
-        }
         refreshLink(slow); // the link's state, its pill, the power modes, LOST DRONE: every time; its texts slow
         if (slow) refreshControllerLine(snap); // round 10
         if (slow) refreshPowerMarks();
@@ -5381,146 +5168,6 @@ public class MainWindow extends JFrame {
         if (slow) refreshItsDown();
         // keeps the HUD (and the latency test's time code) live even when no video frames arrive
         if (connection != null || latencyMeter != null) videoView.repaint();
-    }
-
-    private void refreshJoystickCombo(JoystickService.Snapshot snap) {
-        // rover work (e): the pad drives - its name in the field (it said "No controller", the frame pulsing red)
-        de.droiddrone.pc.rover.RoverDriving pd = roverDriving;
-        if (pd != null && pd.using() == de.droiddrone.pc.rover.RoverDriving.Use.KEYS) { // Rover: the keys drive, not "No controller"
-            joystickCards.show(joystickSlot, "field");
-            if (!"Keyboard (KEYS)".equals(joystickField.getText())) joystickField.setText("Keyboard (KEYS)");
-            joystickField.setForeground(Theme.TEXT);
-            joystickFrame = Theme.LINE;
-            joystickField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.LINE, 1),
-                    BorderFactory.createEmptyBorder(0, 10, 0, 10)));
-            joystickField.setToolTipText("The keys drive the rover");
-            return;
-        }
-        if (pd != null && pd.using() == de.droiddrone.pc.rover.RoverDriving.Use.PAD && pd.padPresent() && pd.padName() != null) {
-            joystickCards.show(joystickSlot, "field");
-            String text = pd.padName() + " (pad)";
-            if (!text.equals(joystickField.getText())) joystickField.setText(text);
-            joystickField.setForeground(Theme.TEXT);
-            if (!Theme.LINE.equals(joystickFrame)) {
-                joystickFrame = Theme.LINE;
-                joystickField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.LINE, 1),
-                        BorderFactory.createEmptyBorder(0, 10, 0, 10)));
-            }
-            joystickField.setToolTipText("The pad drives the rover");
-            return;
-        }
-        List<Joystick.Info> list = snap.joysticks();
-        // nothing to choose between: a plain field with the controller's name (or that there is none)
-        boolean choice = list.size() > 1;
-        joystickCards.show(joystickSlot, choice ? "combo" : "field");
-        if (!choice) {
-            String text = list.isEmpty() ? "No controller" : list.get(0).name();
-            if (!text.equals(joystickField.getText())) joystickField.setText(text);
-            joystickField.setForeground(list.isEmpty() ? Theme.WARN : Theme.TEXT);
-            // no controller: the field's frame pulses red
-            Color frame = list.isEmpty() ? Theme.alpha(Theme.ACCENT, Math.round(60 + 195 * pulse())) : Theme.LINE;
-            if (!frame.equals(joystickFrame)) {
-                joystickFrame = frame;
-                joystickField.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(frame, 1),
-                        BorderFactory.createEmptyBorder(0, 10, 0, 10)));
-            }
-            joystickField.setToolTipText(list.isEmpty() ? null : "The only controller found");
-        }
-        DefaultComboBoxModel<Joystick.Info> model = (DefaultComboBoxModel<Joystick.Info>) joystickCombo.getModel();
-        boolean same = model.getSize() == list.size();
-        for (int i = 0; same && i < list.size(); i++) same = model.getElementAt(i).equals(list.get(i));
-        if (same && Objects.equals(model.getSelectedItem(), snap.selected())) return;
-        updatingCombo = true;
-        if (!same) {
-            model.removeAllElements();
-            list.forEach(model::addElement);
-        }
-        model.setSelectedItem(snap.selected());
-        updatingCombo = false;
-    }
-
-    /** 0..1, about twice a second: for things that blink to get attention. */
-    private static float pulse() {
-        return 0.5f + 0.5f * (float) Math.sin(System.currentTimeMillis() / 160.0);
-    }
-
-    /** 2026-11-27 Q-99 demo: the controller card's line while DEMO's keys stand in for the radio and the sticks go out. */
-    static final String DEMO_KEYS_LIVE = "RC OUTPUT: LIVE - DEMO KEYS";
-
-    private void refreshController(JoystickService.Snapshot snap) {
-        leftGimbal.setDisconnected(snap.selected() == null);
-        rightGimbal.setDisconnected(snap.selected() == null);
-        short[] channels = null;
-        if (session != null) {
-            channels = session.getLastChannels();
-        } else if (mapper != null && snap.state() != null) {
-            channels = mapper.map(snap.state().axes(), snap.state().buttons());
-        }
-        if (channels != null) {
-            leftGimbal.setValues((int) channels[2], (int) channels[PcConfig.THROTTLE_INDEX]);
-            rightGimbal.setValues((int) channels[0], (int) channels[1]);
-        } else {
-            leftGimbal.setValues(null, null);
-            rightGimbal.setValues(null, null);
-        }
-        channelBars.setValues(channels, mapper == null ? 8 : Math.max(4, mapper.getChannelCount()));
-
-        if (mapper == null) {
-            setLabel(calibrationLabel, "MAPPING INVALID: " + mapperError, Theme.BAD);
-        } else if (!calibrated) {
-            setLabel(calibrationLabel, "NOT CALIBRATED - PRESS CALIBRATE", Theme.WARN);
-        } else {
-            setLabel(calibrationLabel, "CALIBRATED", Theme.OK);
-        }
-
-        de.droiddrone.pc.rover.RoverDriving padDrives = roverDriving;
-        if (session != null && padDrives != null && padDrives.using() == de.droiddrone.pc.rover.RoverDriving.Use.PAD) {
-            // rover work (the rover walk, 2026-12-02): the pad drives - it said NO CONTROLLER - PLUG IN THE RADIO in red
-            if (!padDrives.padPresent()) setLabel(rcStateLabel, "PAD LOST - PLUG IT IN", Theme.alpha(Theme.BAD, Math.round(110 + 145 * pulse())));
-            else if (session.isRcEnabled()) setLabel(rcStateLabel, "RC OUTPUT: LIVE (PAD)", Theme.OK);
-            else setLabel(rcStateLabel, "PAD: CENTRE THE STICKS", Theme.WARN);
-        } else if (session != null && padDrives != null && padDrives.using() == de.droiddrone.pc.rover.RoverDriving.Use.KEYS) {
-            // Rover: the keys drive (KEYS) - not NO CONTROLLER in red
-            setLabel(rcStateLabel, session.isRcEnabled() ? "RC OUTPUT: LIVE (KEYS)" : "KEYS: LET GO OF THE KEYS", session.isRcEnabled() ? Theme.OK : Theme.WARN);
-        } else if (snap.selected() == null && session != null && session.isRcEnabled() && demoKeySticks() != null) {
-            // 2026-11-27 Q-99 demo (the DEMO bench scene): DEMO's keys fly the drone - it blinked NO CONTROLLER - PLUG IN THE
-            // RADIO (USB) in red the whole time the keys flew it
-            setLabel(rcStateLabel, DEMO_KEYS_LIVE, Theme.OK);
-        } else if (snap.selected() == null) {
-            setLabel(rcStateLabel, RoverCardWords.noController(roverChosen()), Theme.alpha(Theme.BAD, Math.round(110 + 145 * pulse()))); // round 7 night: a rover's pad or radio
-        } else if (session == null) {
-            setLabel(rcStateLabel, "RC OUTPUT: NOT CONNECTED", Theme.MUTED);
-        } else if (session.isRcEnabled()) {
-            setLabel(rcStateLabel, "RC OUTPUT: LIVE", Theme.OK);
-        } else {
-            setLabel(rcStateLabel, rcOffLine(session.waitingFor()), Theme.WARN);
-        }
-
-        FcTelemetry.Status fc = connection == null ? null : connection.getLink().getTelemetry().getStatus();
-        if (connection != null && connection.getLink().isFcLost()) {
-            setLabel(fcStateLabel, "FC: NOT ON THE DEVICE - CHECK THE USB DATA CABLE", Theme.BAD);
-        } else if (fc == null || MonoClock.ms() - fc.receivedAt() > 3000 || !fc.armedKnown()) {
-            // F-062: nor a status read before the mode names came - it said DISARMED - READY TO ARM of a drone in the air
-            ControlLink l = connection == null ? null : connection.getLink();
-            setLabel(fcStateLabel, l == null ? " " : fcNoStatus(l.wasEverReady(), l.getState() == ControlLink.State.READY,
-                    fc != null && fc.armedKnown()), Theme.MUTED);
-        } else if (fc.armed()) {
-            setLabel(fcStateLabel, "FC: ARMED" + (fc.activeModes().size() > 1 ? "  ·  " + String.join(" ", fc.activeModes()) : ""), Theme.BAD);
-        } else if (fc.blockers().isEmpty()) {
-            boolean unread = session != null && session.isArmSwitchUnknown(); // I-003: as the OSD's ARM SWITCH NOT READ
-            setLabel(fcStateLabel, RoverCardWords.readyToArm(unread, roverConnected(), padDrives == null ? null : padDrives.using()), RoverCardWords.readyToArmColour(unread, roverConnected())); // round 7 night: a rover's own (no drone arm switch)
-        } else {
-            setLabel(fcStateLabel, "FC: ARMING BLOCKED BY " + fc.blockers().stream().map(FcTelemetry.Blocker::osdName)
-                    .reduce((a, b) -> a + ", " + b).orElse("") + "  (DEVELOPER > RC CHECK)", Theme.WARN); // F-043: all in capitals
-        }
-    }
-
-    /**
-     * The card's line for a disarmed FC with nothing blocking: I-003 - with the radio's arm switch not read (no Drone
-     * setup), it said READY TO ARM in green while the OSD said ARM SWITCH NOT READ - RUN DRONE SETUP.
-     */
-    static String readyToArmText(boolean armSwitchUnread) {
-        return armSwitchUnread ? "FC: READY TO ARM - ARM SWITCH NOT READ" : "FC: DISARMED - READY TO ARM";
     }
 
     /** "%APPDATA%\DraupneLink\..." rather than a full path with the Windows user name in it. */
@@ -6560,8 +6207,6 @@ public class MainWindow extends JFrame {
             String tip = waiting && !c.getLink().isSpectator() ? "Press: stop waiting - the drone sleeps on"
                     : PowerController.STOP.equals(text) ? PowerController.STOP_TIP : null;
             if (!java.util.Objects.equals(tip, connectButton.getToolTipText())) connectButton.setToolTipText(tip);
-            // I-010: CALIBRATE's lock names the button as it reads now (STOP, then STANDBY MODE once the link is up)
-            if (!calibrateButton.isEnabled()) calibrateButton.setToolTipText("Locked while connected: " + endLinkButton() + " first");
         }
     }
 
@@ -8581,7 +8226,6 @@ public class MainWindow extends JFrame {
             logLine("Rover: ARM on AUX1, centred sticks to arm.");
         }
         roverPanel.follow(roverDriving); // Rover: none for a spectator or a watcher (no driving made for them)
-        if (roverConnected() && calibrateButton.isEnabled() != roverCalibrationOffered()) calibrateButton.setEnabled(roverCalibrationOffered()); // round 3
         roverCalibration.follow(roverDriving, true); // round 3 (M): never outlives its connection (R4-6)
         String stateText = connection.describe(state);
         if (state != lastState || !Objects.equals(stateText, lastStateText)) {
@@ -8710,14 +8354,6 @@ public class MainWindow extends JFrame {
 
     static final String LINK_LOST = "LINK LOST";
     static final String NO_TAILSCALE = "NO TAILSCALE";
-
-    /**
-     * F-074: the controller card's FC line with no fresh status - NO STATUS YET until this connection's first link and
-     * first status; NO DATA once the link was up and is lost, or the status it had stopped coming.
-     */
-    static String fcNoStatus(boolean everReady, boolean linkUp, boolean statusSeen) {
-        return everReady && (!linkUp || statusSeen) ? "FC: NO DATA" : "FC: NO STATUS YET";
-    }
 
     /**
      * Connected as pilot, but another PC flies: this one can't, and is a spectator now. Said where it can't be missed:
@@ -8949,10 +8585,6 @@ public class MainWindow extends JFrame {
         return menuButton;
     }
 
-    JComponent tourMinimizeButton() {
-        return minimizeButton;
-    }
-
     /** POP OUT VIDEO / VIDEO BACK on the video card: always in sight, connected or not. */
     JComponent tourPopOutButton() {
         return popOutButton;
@@ -9036,11 +8668,6 @@ public class MainWindow extends JFrame {
     /** The tour's finale: the sound on, so the BTR is heard before the arming (which mutes it as always). */
     void tourSoundOn() {
         if (audioMuted) setAudioMuted(false, true);
-    }
-
-    /** The tour starts with the controller card open, so the pilot folds it when asked. */
-    void tourExpandController() {
-        if (controllerMinimized) setControllerMinimized(false, false);
     }
 
     JComponent tourBeeperButton() {
@@ -9539,7 +9166,6 @@ public class MainWindow extends JFrame {
     private void toggleVideoOnly() {
         boolean show = !linkColumn.isVisible();
         linkColumn.setVisible(show);
-        controllerCard.setVisible(show);
         revalidate();
     }
 

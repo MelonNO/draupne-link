@@ -114,19 +114,8 @@ class LinkCardTest {
         assertEquals(3, MainWindow.offeredPhones(all, java.util.Set.of("MobileZulu"), "mobilezulu").size());
     }
 
-    /**
-     * The test bench's F-037: the controller card said "LOWER THROTTLE TO ENABLE" whatever the sticks waited for -
-     * also with the throttle down and the ARM switch left on. It names what they wait for.
-     */
-    @Test
-    void theControllerCardNamesWhatTheSticksWaitFor() {
-        assertEquals("RC OUTPUT: OFF - LOWER THROTTLE TO ENABLE", MainWindow.rcOffLine("THROTTLE DOWN"));
-        assertEquals("RC OUTPUT: OFF - ARM SWITCH OFF TO ENABLE", MainWindow.rcOffLine("ARM SWITCH OFF"));
-        assertEquals("RC OUTPUT: OFF - THROTTLE DOWN, ARM OFF", MainWindow.rcOffLine("THROTTLE DOWN, ARM OFF"));
-        assertEquals("RC OUTPUT: OFF - READING FC", MainWindow.rcOffLine("READING FC"));
-        assertEquals("RC OUTPUT: OFF - DRONE APP UPDATING", MainWindow.rcOffLine("DRONE APP UPDATING"));
-        assertEquals("RC OUTPUT: OFF - LOWER THROTTLE TO ENABLE", MainWindow.rcOffLine(null), "as it was while nothing is known");
-    }
+    // round 10: the controller card is gone - its "RC OUTPUT: OFF - ..." line (F-037, rcOffLine) with it; the OSD's
+    // RC OFF words (below) and, with the OSD off, the LINK card's line say what the sticks wait for (ControllerLinkLineTest)
 
     /**
      * I-003 (the bench's fly-arm-switch-known, fly, observation, 1.0.71): the video said "RC OFF - ARM SWITCH OFF" (a
@@ -140,7 +129,6 @@ class LinkCardTest {
         assertEquals("RC OFF - THROTTLE DOWN", OsdRenderer.rcOffText(null));
         assertEquals("RC OFF - THROTTLE DOWN, ARM OFF", OsdRenderer.rcOffText("THROTTLE DOWN, ARM OFF"));
         assertEquals("RC OFF - NO RADIO", OsdRenderer.rcOffText("NO RADIO"));
-        assertEquals("FC: DISARMED - READY TO ARM", MainWindow.readyToArmText(false));
-        assertEquals("FC: READY TO ARM - ARM SWITCH NOT READ", MainWindow.readyToArmText(true));
+        // round 10: the card's FC line (readyToArmText) is gone with the card; the OSD's ARM SWITCH NOT READ stays
     }
 }

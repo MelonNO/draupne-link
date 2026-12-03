@@ -206,11 +206,8 @@ class LinkReviewRoundTest {
     void aLinkThatWasUpIsLostInTheHeaderAndTheCard() {
         assertEquals("LINK LOST", MainWindow.waitingPill(ControlLink.State.CONNECTING, false, true));
         assertEquals("LINK LOST", MainWindow.waitingPill(ControlLink.State.CONFIGURING, false, true), "the phone heard again, settings not through yet");
-        assertEquals("FC: NO STATUS YET", MainWindow.fcNoStatus(false, false, false), "before the first link");
-        assertEquals("FC: NO STATUS YET", MainWindow.fcNoStatus(true, true, false), "the first link up, its first status on its way");
-        assertEquals("FC: NO DATA", MainWindow.fcNoStatus(true, false, false), "the link lost before a status came");
-        assertEquals("FC: NO DATA", MainWindow.fcNoStatus(true, false, true), "the link lost");
-        assertEquals("FC: NO DATA", MainWindow.fcNoStatus(true, true, true), "back, the status from before the loss old");
+        // round 10: the controller card and its FC line (fcNoStatus: NO STATUS YET / NO DATA) are gone - the LINK card's
+        // pill above and the OSD say it
     }
 
     /** "Waiting for the phone... (DRAUPNE Flight open? On Tailscale? Same key?)" in the log, of a phone that sleeps as asked. */
