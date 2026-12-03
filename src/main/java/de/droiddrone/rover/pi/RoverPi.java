@@ -1142,7 +1142,9 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         int result = s.item == RoverWire.SET_DISARM ? disarm(s.seq)
                 : s.item == RoverWire.SET_ARM_TO_DRIVE ? armToDrive(s.seq, s.value) : set(s.item, s.value);
         synchronized (this) {
-            if (lastSetSeq == s.seq) lastSetResult = result;
+            // WORKING is set above already, and its final answer is another thread's (DISARM: the slow thread, ARM TO
+            // DRIVE: the tick thread) - which may have written it by now: never overwritten with WORKING (round 11)
+            if (lastSetSeq == s.seq && result != RoverWire.RESULT_WORKING) lastSetResult = result;
         }
         if (result != RoverWire.RESULT_DONE && result != RoverWire.RESULT_WORKING) log("ROVER_SET item " + s.item + " value " + s.value + ": result " + result);
         sendState(); // the answer at once, not up to 200 ms later
