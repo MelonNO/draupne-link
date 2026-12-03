@@ -26,6 +26,8 @@ import java.util.function.Consumer;
  */
 final class MadeUpBoard implements FcPort {
     volatile boolean alive = true, armed, gpsFix = true, answer = true;
+    /** FIXED_MAG_CAL_YAW stores offsets (false: taken, nothing changed - as with a compass it does not use). */
+    volatile boolean calibrates = true;
     /** The next PREFLIGHT_CALIBRATION / FIXED_MAG_CAL_YAW answers this when set (else as ArduRover would). */
     volatile Integer forceResult;
     /** Each command waits for this before it answers (null: at once). */
@@ -171,7 +173,7 @@ final class MadeUpBoard implements FcPort {
                     say(3, "Mag: no position available");
                     return RESULT_FAILED;
                 }
-                if (params.get("COMPASS_USE") == 0) return RESULT_ACCEPTED; // ArduRover: taken, nothing changed (m11)
+                if (params.get("COMPASS_USE") == 0 || !calibrates) return RESULT_ACCEPTED; // ArduRover: taken, nothing changed (m11)
                 params.put("COMPASS_OFS_X", 4.8f);
                 params.put("COMPASS_OFS_Y", 13.3f);
                 params.put("COMPASS_OFS_Z", -18f);

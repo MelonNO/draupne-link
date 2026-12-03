@@ -181,9 +181,68 @@ public final class BootPart implements PiPart {
         return RoverBootWire.RESULT_DONE;
     }
 
-    /** COMPASS on the slow thread (being built). */
+    /** COMPASS on the slow thread: its RoverBootWire.RESULT_*. */
     private int compass(float headingDeg) throws InterruptedException {
-        return RoverBootWire.RESULT_FAILED;
+        if (!fc.disarmedKnown()) return RoverBootWire.RESULT_REFUSED_ARMED; // armed meanwhile
+        if (!gpsFixNow()) { // the earth's field for this place needs one (lat / lon 0: the Pixhawk's own position)
+            said = "No GPS fix";
+            return RoverBootWire.RESULT_NO_POSITION;
+        }
+        Float use = reread(COMPASS_USE);
+        boolean switchedOn = false;
+        if (use == null || use != 1f) { // with the compass off ArduRover takes the calibration and changes nothing
+            Float now = write(COMPASS_USE, 1f);
+            if (now == null || now != 1f) {
+                said = "COMPASS_USE not taken";
+                return RoverBootWire.RESULT_FAILED;
+            }
+            switchedOn = true;
+        }
+        int r = calibrate(headingDeg);
+        if (r != RoverBootWire.RESULT_DONE && switchedOn) write(COMPASS_USE, use == null ? 0f : use); // never left on uncalibrated
+        if (r == RoverBootWire.RESULT_DONE) checks();
+        return r;
+    }
+
+    private int calibrate(float headingDeg) throws InterruptedException {
+        if (!fc.disarmedKnown()) return RoverBootWire.RESULT_REFUSED_ARMED;
+        heard.clear();
+        listening = true;
+        int ack = fc.command(CMD_FIXED_MAG_CAL_YAW, headingDeg, 0, 0, 0, 0, 0, 0, COMPASS_TIMEOUT_MS);
+        listening = false;
+        int r = answer(ack);
+        if (r != RoverBootWire.RESULT_DONE) return r;
+        for (String n : COMPASS_OFFSETS) reread(n);
+        if (allZero(COMPASS_OFFSETS)) {
+            said = "the offsets stayed 0";
+            return RoverBootWire.RESULT_NOT_TAKEN;
+        }
+        return RoverBootWire.RESULT_DONE;
+    }
+
+    /** A 3D fix in GPS_RAW_INT within 3 s. */
+    private boolean gpsFixNow() {
+        return gpsAt >= 0 && now() - gpsAt < 3000 && gpsFix >= 3;
+    }
+
+    /** PARAM_SET through the choke point, waited for the Pixhawk's PARAM_VALUE; its value then, or null: no answer. */
+    private Float write(String name, float value) throws InterruptedException {
+        long asked = now();
+        byte[] id = new byte[16];
+        byte[] b = name.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(b, 0, id, 0, b.length);
+        fc.send(new msg_param_set(value, (short) Math.max(1, fc.fcSysId()), (short) 1, id, (short) 9, FcLink.GCS_SYSID, FcLink.GCS_COMPID, true).pack());
+        return heardSince(name, asked);
+    }
+
+    private Float heardSince(String name, long asked) throws InterruptedException {
+        long end = asked + PARAM_TIMEOUT_MS;
+        while (now() < end) {
+            float[] v = read.get(name);
+            if (v != null && v[1] >= asked) return v[0];
+            Thread.sleep(20);
+        }
+        return null;
     }
 
     /** An ack as this part's result; FAILED keeps the Pixhawk's last words. */
@@ -242,13 +301,7 @@ public final class BootPart implements PiPart {
         byte[] b = name.getBytes(StandardCharsets.US_ASCII);
         System.arraycopy(b, 0, id, 0, b.length);
         fc.send(new msg_param_request_read((short) -1, (short) Math.max(1, fc.fcSysId()), (short) 1, id, FcLink.GCS_SYSID, FcLink.GCS_COMPID, true).pack());
-        long end = asked + PARAM_TIMEOUT_MS;
-        while (now() < end) {
-            float[] v = read.get(name);
-            if (v != null && v[1] >= asked) return v[0];
-            Thread.sleep(20);
-        }
-        return null;
+        return heardSince(name, asked);
     }
 
     /** A parameter as last heard (by this part or by the FcPort); null: not known. */
@@ -281,7 +334,7 @@ public final class BootPart implements PiPart {
         if (use != null && use == 1f) f |= RoverBootWire.COMPASS_ON;
         if (known(COMPASS_OFFSETS) && !allZero(COMPASS_OFFSETS)) f |= RoverBootWire.COMPASS_CALIBRATED;
         if (known(ACCEL_OFFSETS) && !allZero(ACCEL_OFFSETS)) f |= RoverBootWire.ACCEL_CALIBRATED;
-        if (gpsAt >= 0 && now - gpsAt < 3000 && gpsFix >= 3) f |= RoverBootWire.GPS_FIX;
+        if (gpsFixNow()) f |= RoverBootWire.GPS_FIX;
         if (sysStatusAt >= 0 && now - sysStatusAt < 3000) f |= RoverBootWire.PREARM_KNOWN | (preArmOk ? RoverBootWire.PREARM_OK : 0);
         if (levelWasAccelCal) f |= RoverBootWire.LEVEL_WAS_ACCEL_CAL;
         return new RoverBootWire.Boot(count & 0xFFFF, running, levelResult, compassResult, f, headingX10, said);
