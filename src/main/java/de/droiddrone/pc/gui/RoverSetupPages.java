@@ -45,6 +45,8 @@ final class RoverSetupPages {
         volatile boolean restartOwed;
         /** The router's, the Pi's, the camera's and the link's steps. */
         volatile RoverSetupSteps steps = RoverSetupSteps.later();
+        /** The rover the Pi install of this run found by its name (null: none yet - the device chosen in the window counts). */
+        volatile String installedRover;
         /**
          * The board's identity (its chip id from AUTOPILOT_VERSION) when it was found: after RESTART PIXHAWK only the same
          * board is worked on (review R4). In memory only, never logged or shown.
@@ -132,6 +134,11 @@ final class RoverSetupPages {
         // round 8: the Pi install for real - SSH with the Pi's password, this PC's link key and port, found by its name
         state.steps = state.steps.withPi(de.droiddrone.pc.rover.setup.SshPi.forApp(() -> main.config().getKey(), () -> main.config().getPort(),
                 main.names(), () -> main.nameService().scanSoon()));
+        // round 8: the router check (through the rover's Pi), the camera check and the link / bench check for real, on a
+        // link of the setup's own to the rover the Pi install found (else the rover chosen in the window)
+        state.steps = de.droiddrone.pc.rover.setup.RoverSetupLive.with(state.steps, main.config(),
+                de.droiddrone.pc.rover.setup.RoverSetupLive.appTarget(main.config(), main.names(), () -> state.installedRover),
+                line -> javax.swing.SwingUtilities.invokeLater(() -> main.logLine(line)));
         WizardDialog w = create(main, state, pages(state), () -> main.logLine("Rover setup finished."));
         w.setVisible(true);
         state.close();
