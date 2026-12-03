@@ -2,8 +2,10 @@ package de.droiddrone.bench.ui;
 
 import de.droiddrone.bench.AppRig;
 import de.droiddrone.bench.Ui;
+import de.droiddrone.bench.Watch;
 import de.droiddrone.pc.Joystick;
 import de.droiddrone.pc.fleet.VirtualFleet;
+import de.droiddrone.pc.gui.RoverCalibrationWalkAccess;
 import de.droiddrone.pc.gui.RoverWalkAccess;
 import de.droiddrone.pc.rover.GamepadInput;
 import de.droiddrone.pc.rover.PadState;
@@ -40,12 +42,13 @@ import java.util.regex.Pattern;
  * made-up network the walk can cut. Each step is checked on what the window shows (the video's OSD as it paints it,
  * read through PaintedWords; the window's controls) and on what the rover itself does (its Pixhawk's state):
  * <ol>
- * <li>found by name: the PHONE list, a FLEET row with wheels; CONTROL ROVER: LINK READY, DISCONNECT (no STANDBY MODE);</li>
+ * <li>found by name: the PHONE list, a FLEET row with wheels; CONTROL ROVER: LINK READY, DISCONNECT (no STANDBY MODE);
+ * the controller card: FC: DISARMED - HOLD MENU TO ARM (no drone's ARM SWITCH NOT READ);</li>
  * <li>the rover's picture; its OSD: volts per cell and battery %, no mAh/km; a trigger on the disarmed rover: NOT ARMED,
  * HOLD [Menu] TO ARM in the warnings box, nothing moves;</li>
  * <li>the ROVER menu: each section opens and closes, nothing of it left on the window; WARNINGS &gt; Battery cells
- * changes the per-cell figure; CALIBRATION... is offered (its window is not opened here: its first paint freezes the
- * window under load - see the walk's report of 3 Dec);</li>
+ * changes the per-cell figure; CALIBRATION... opens "Rover calibration", its 3D pad drawn and following the left stick,
+ * the window answering within the bench's freeze limit all the while (it froze 0.6 - 0.7 s until 3 Dec);</li>
  * <li>Menu tapped: not armed; Menu held with a trigger in: refused; Menu held 1 s: ARMED, MANUAL;</li>
  * <li>trigger and steering: the rover drives and turns right; D-pad left / right: the throttle limit; X / B / Y: the
  * diffs and the lights on the picture; left-stick click: SPEED and back to MANUAL;</li>
@@ -182,7 +185,12 @@ class RoverWalkScenario {
                 List<String> bar = Ui.edt(() -> RoverWalkAccess.modeButtons(main));
                 rig.check(!bar.contains("STP") && !bar.contains("GO") && !bar.contains("LAND"), "no STOP / GO / LAND for a rover on the mode bar: " + bar);
                 rig.check(ui.sees("Xbox Controller (pad)"), "the controller card names the pad");
-                step(rig, "CONTROL ROVER: LINK READY, DISCONNECT (no STANDBY MODE, no DEEP SLEEP), no horizon, DRIVE timer, mode bar " + bar);
+                // 3 Dec (run W-defects): a disarmed rover's controller card said the drone's "FC: READY TO ARM - ARM SWITCH NOT
+                // READ" (amber; the Drone setup's arm switch) - a rover is armed by the pad's Menu held, and its card says so
+                ui.until("the controller card's FC line for a disarmed rover", 8000, () -> ui.sees("FC: DISARMED - HOLD MENU TO ARM"));
+                rig.check(!ui.sees("ARM SWITCH NOT READ"), "no drone arm-switch words on a rover's controller card");
+                step(rig, "CONTROL ROVER: LINK READY, DISCONNECT (no STANDBY MODE, no DEEP SLEEP), no horizon, DRIVE timer, mode bar " + bar
+                        + "; the card: FC: DISARMED - HOLD MENU TO ARM (no ARM SWITCH NOT READ)");
 
                 // ---------------------------------------------------------- 2. the picture and the OSD, disarmed
                 ui.until("the rover's picture", 30_000, () -> Ui.edt(() -> RoverWalkAccess.hasPicture(main)));
@@ -212,7 +220,7 @@ class RoverWalkScenario {
                         + " (the Menu sign drawn between HOLD and TO ARM); the rover stands");
 
                 // ---------------------------------------------------------- 3. the ROVER menu, disarmed
-                roverMenu(rig, main, r);
+                roverMenu(rig, main, r, pad);
 
                 // ---------------------------------------------------------- 4. arming from the pad
                 pad.hold(PadState.MENU, 300);
@@ -411,7 +419,7 @@ class RoverWalkScenario {
     /** Its sections, as the menu names them (WARNINGS with the rover's name). */
     static final List<String> SECTIONS = List.of("DRIVING", "CAMERA", "HOME", "PARKED", "WARNINGS: " + ROVER);
 
-    private void roverMenu(AppRig rig, Window main, VirtualRover r) {
+    private void roverMenu(AppRig rig, Window main, VirtualRover r, BenchPad pad) {
         Ui ui = rig.ui;
         for (String section : SECTIONS) {
             openRoverMenu(ui);
@@ -464,14 +472,53 @@ class RoverWalkScenario {
         });
         step(rig, "ROVER > WARNINGS > Battery cells: 6S -> " + cells6 + "/CELL (was " + cells4 + ", pack " + fmt(packV) + " V; kept as " + setting + "); 4S again");
 
-        // CALIBRATION...: the row is there. Its window is not opened in this walk: its 3D pad's first paint holds the
-        // window's thread 0.6 - 0.7 s on this PC under load (PadRender, runs W-r1 / W-r2) and fails the walk as a freeze
+        // CALIBRATION...: "Rover calibration" opens, its 3D pad drawn, and follows the left stick swept end to end. Until 3 Dec
+        // its first paint held the window's thread 0.6 - 0.7 s (the pad rendered on it: runs W-r1 / W-r2 / W-defects); the
+        // window's slowest answer from the click to the close is measured here (the bench calls 500 ms a freeze)
+        long[] slowest = {0};
+        java.util.concurrent.atomic.AtomicBoolean probing = new java.util.concurrent.atomic.AtomicBoolean(true);
+        Thread probe = new Thread(() -> {
+            while (probing.get()) {
+                long t = System.nanoTime();
+                try {
+                    javax.swing.SwingUtilities.invokeAndWait(() -> { });
+                } catch (Exception e) {
+                    return;
+                }
+                slowest[0] = Math.max(slowest[0], (System.nanoTime() - t) / 1_000_000);
+                Ui.pause(20);
+            }
+        }, "walkCalibrationProbe");
         openRoverMenu(ui);
-        rig.check(ui.has("CALIBRATION..."), "ROVER > CALIBRATION... offered");
-        closeMenus(ui);
+        probe.setDaemon(true);
+        probe.start();
+        Window cal;
+        try {
+            ui.click("CALIBRATION...");
+            ui.until("the rover calibration's window", 6000, () -> ui.window("Rover calibration") != null);
+            cal = ui.window("Rover calibration");
+            ui.until("the calibration's 3D pad drawn", 10_000, () -> Ui.edt(() -> RoverCalibrationWalkAccess.padPictureShown(cal)));
+            for (int i = 0; i <= 40; i++) { // the left stick swept, each reading a new picture of the pad
+                pad.axis(PadState.LEFT_X, (float) Math.sin(i * Math.PI / 20));
+                Ui.pause(40);
+            }
+            pad.rest();
+            ui.shot("ROVER > CALIBRATION...");
+            ui.closeWindow(cal);
+            ui.until("the calibration's window closed", 6000, () -> ui.window("Rover calibration") == null);
+        } finally {
+            probing.set(false);
+        }
+        try {
+            probe.join(2000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        rig.check(slowest[0] < Watch.FREEZE_MS, "the window answered within " + Watch.FREEZE_MS + " ms while the rover calibration opened and its pad moved: " + slowest[0] + " ms");
         String left = leftOver(ui, main);
-        rig.check(left == null, "the ROVER menu closed, nothing of it left: " + left);
-        step(rig, "ROVER > CALIBRATION... offered (its window not opened: see the report)");
+        rig.check(left == null, "ROVER > CALIBRATION... closed, nothing of the menu left: " + left);
+        step(rig, "ROVER > CALIBRATION...: \"Rover calibration\" opened, its 3D pad drawn, the left stick swept 1.6 s, closed; the window's slowest answer meanwhile "
+                + slowest[0] + " ms");
     }
 
     /** MENU (if its row is folded) and ROVER pressed: the ROVER menu open. */
