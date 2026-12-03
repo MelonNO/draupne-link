@@ -66,12 +66,14 @@ class PadCalibrationWizardTest {
         assertTrue(steer.words().contains("DEAD ZONE"), steer.words());
     }
 
+    /** Round 7 (the pilot: "not say the user pressed the wrong button"): no control is the wrong one - RT moved is followed. */
     @Test
-    void theWrongControlIsNamedAndOnlyOptionalStepsSkip() {
+    void anotherControlIsFollowedAndOnlyOptionalStepsSkip() {
         PadCalibrationWizard w = new PadCalibrationWizard();
         feed(w, PadState.rest().with(PadState.RIGHT_TRIGGER, 1f), 100);
-        assertEquals("RT", w.wrong());
-        assertEquals("Steer right", w.step().title(), "a wrong control does nothing");
+        assertEquals("Release RT", w.step().title(), "RT moved: RT is calibrated, its release next");
+        feed(w, PadState.rest(), 300);
+        assertEquals("Steer right", w.step().title(), "let go: the first not done");
         assertFalse(w.canSkip());
         w.skip();
         assertEquals("Steer right", w.step().title(), "the steering may not be left out");
