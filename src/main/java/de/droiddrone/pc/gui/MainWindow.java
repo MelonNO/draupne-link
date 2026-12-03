@@ -1052,6 +1052,11 @@ public class MainWindow extends JFrame {
             }
 
             @Override
+            public boolean selfDrivingStarting() {
+                return roverAuto.auto().busy(); // round 11 (G1): View's tap cancels GO HERE while it arms the rover too
+            }
+
+            @Override
             public boolean go() {
                 roverAuto.auto().pilotActed("GO"); // rover round 2: so does the pilot's GO (MANUAL)
                 return link.sendFcCommand(de.droiddrone.common.FcCommand.mode(de.droiddrone.rover.RoverRules.MODE_MANUAL));
@@ -7251,12 +7256,14 @@ public class MainWindow extends JFrame {
         @Override
         public String drone() {
             if (roverAuto.goHereWhyNot() != null) return null; // rover round 2: a disarmed rover gets no GO HERE
+            if (RoverAutoUi.connectFirst(pickedPhone, flownLink() != null) != null) return null; // round 11 (G1)
             return guidedDrone();
         }
 
         @Override
         public String whyNot() {
             String rover = roverAuto.goHereWhyNot(); // rover round 2: "arm first"
+            if (rover == null) rover = RoverAutoUi.connectFirst(pickedPhone, flownLink() != null); // round 11 (G1): "CONNECT first"
             return rover != null ? rover : guidedWhyNot();
         }
 
@@ -7284,7 +7291,7 @@ public class MainWindow extends JFrame {
 
         @Override
         public boolean flies() {
-            return !roverAuto.ground(); // rover round 2: no FLY HERE, no heights for a rover
+            return !roverAuto.ground() && RoverAutoUi.connectFirst(pickedPhone, flownLink() != null) == null; // rover round 2 / 11
         }
 
         @Override

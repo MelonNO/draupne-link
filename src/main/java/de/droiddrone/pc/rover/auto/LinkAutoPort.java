@@ -174,4 +174,78 @@ public final class LinkAutoPort implements AutoPort {
     public void log(String line) {
         if (log != null) log.accept(line);
     }
+
+    // ------------------------------------------------------------------ round 11 (G1): GO HERE arms and drives
+
+    /** No pad's driving on the link (a bench, a test): the arming's sequence number sent straight, and when (-1: none). */
+    private volatile int armSeq = -1;
+
+    /**
+     * ROVER_SET SET_ARM_TO_DRIVE, value = the approval's stamp (the link's next stick-frame number: the Pi counts its age in
+     * the pilot's frames), ahead of everything on the rover's one queue (RoverSets: 2 s at most, never sent again later).
+     */
+    @Override
+    public boolean armToDrive() {
+        ControlLink l = link.get();
+        if (l == null || !pilotOfRover()) return false;
+        int stamp = l.rcSeqNext() & 0xFFFF;
+        RoverDriving d = driving.get();
+        if (d != null) {
+            d.drive().sets().requestFirst(RoverWire.SET_ARM_TO_DRIVE, stamp, MonoClock.ms());
+            return true;
+        }
+        int seq = l.nextRoverSeq();
+        armSeq = seq & 0xFFFF;
+        byte[] payload = new RoverWire.Set(seq, RoverWire.SET_ARM_TO_DRIVE, stamp).encode();
+        boolean any = false;
+        for (int i = 0; i < 3; i++) any |= l.sendRover(RoverWire.ROVER_SET, payload); // one number: the Pi runs it once
+        return any;
+    }
+
+    @Override
+    public SetAnswer setAnswer(int item) {
+        RoverDriving d = driving.get();
+        if (d != null) {
+            de.droiddrone.pc.rover.RoverSets.Outcome o = d.drive().sets().outcome();
+            if (o == null || o.item() != item || o.result() == RoverWire.RESULT_WORKING) return null;
+            return new SetAnswer(o.result(), o.at());
+        }
+        ControlLink l = link.get();
+        RoverWire.State s = l == null ? null : l.getRoverState();
+        int seq = armSeq;
+        if (item != RoverWire.SET_ARM_TO_DRIVE || s == null || seq < 0 || (s.lastSetSeq & 0xFFFF) != seq
+                || s.lastSetResult == RoverWire.RESULT_WORKING || s.lastSetResult == RoverWire.RESULT_NONE) return null;
+        return new SetAnswer(s.lastSetResult, MonoClock.ms());
+    }
+
+    /** The pad's (or the radio's) sticks as DriveInput reads them; no pad's driving on the link: the Pi judges alone. */
+    @Override
+    public String sticksWhy() {
+        RoverDriving d = driving.get();
+        return d == null ? null : d.drive().restWhy();
+    }
+
+    @Override
+    public boolean armOnItsWay() {
+        RoverDriving d = driving.get();
+        if (d == null || !d.drive().armOn()) return false;
+        RoverWire.State s = state();
+        return s == null || !s.has(RoverWire.FLAG_ARMED);
+    }
+
+    /** The newest "PreArm: ..." / "Arm: ..." text of the Pixhawk's since then, its prefix taken off; null: none. */
+    @Override
+    public String armReason(long since) {
+        ControlLink l = link.get();
+        if (l == null) return null;
+        List<FcTelemetry.StatusText> texts = l.getTelemetry().recentStatusTexts();
+        for (int i = texts.size() - 1; i >= 0; i--) {
+            FcTelemetry.StatusText t = texts.get(i);
+            if (t.receivedAt() < since) break;
+            String x = t.text();
+            if (x.regionMatches(true, 0, "PreArm:", 0, 7)) return x.substring(7).trim();
+            if (x.regionMatches(true, 0, "Arm:", 0, 4)) return x.substring(4).trim();
+        }
+        return null;
+    }
 }

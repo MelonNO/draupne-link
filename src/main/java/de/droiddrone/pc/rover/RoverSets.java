@@ -81,12 +81,13 @@ public final class RoverSets {
 
     /**
      * Asks for item = value ahead of everything (DISARM): sent now; a request in flight goes back to wait first in line
-     * (sent again with a new number after this one - every item sets an absolute value, so twice is the same).
+     * (sent again with a new number after this one - every item sets an absolute value, so twice is the same). Round 11
+     * (G1): but GO HERE's arming (SET_ARM_TO_DRIVE) is one approval's, once - it is dropped, never sent again later.
      */
     public synchronized void requestFirst(int item, int value, long now) {
         queue.removeIf(w -> w.item == item);
         RoverWire.Set c = current;
-        if (c != null && c.item != item) {
+        if (c != null && c.item != item && c.item != RoverWire.SET_ARM_TO_DRIVE) {
             queue.addFirst(new Waiting(c.item, c.value));
             while (queue.size() > QUEUE_MAX) queue.pollLast();
         }
@@ -212,6 +213,7 @@ public final class RoverSets {
             case RoverWire.SET_THROTTLE_LIMIT -> "Limit";
             case RoverWire.SET_LOCK -> "Lock";
             case RoverWire.SET_DISARM -> "Disarm";
+            case RoverWire.SET_ARM_TO_DRIVE -> "GO HERE's ARM"; // round 11 (G1)
             case de.droiddrone.rover.RoverDriveWire.SET_SPEED_LIMIT_HAND -> "Hand limit";
             case de.droiddrone.rover.RoverDriveWire.SET_SPEED_LIMIT_AUTO -> "Self limit";
             case de.droiddrone.rover.RoverDriveWire.SET_LINKLOSS_WAIT -> "Drive back";

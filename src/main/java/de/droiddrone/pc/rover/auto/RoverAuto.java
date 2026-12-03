@@ -46,14 +46,14 @@ public final class RoverAuto {
      * limit, the rover's true diffs, more lines, and why it may not start (null: it may).
      */
     public record Plan(Kind kind, String rover, double lat, double lon, double distanceM, double speedKmh, String outputs,
-                       List<String> lines, String refusal) {
+                       List<String> lines, String refusal, boolean arms) {
         public boolean mayStart() {
             return refusal == null;
         }
 
         /** The same at this speed (round 5: HOME's own speed, never above the self-driving limit). */
         public Plan withSpeed(double kmh) {
-            return new Plan(kind, rover, lat, lon, distanceM, kmh, outputs, lines, refusal);
+            return new Plan(kind, rover, lat, lon, distanceM, kmh, outputs, lines, refusal, arms);
         }
     }
 
@@ -93,6 +93,9 @@ public final class RoverAuto {
         long takenAt;
         /** Click-to-go's place goes through the rover's tunnel and has its own answer (RoverGuided). */
         boolean viaTunnel, answered;
+        /** Round 11 (G1): the rover asked to arm first (no place yet), since when; it armed for this job. */
+        boolean arming, armedHere;
+        long armAskedAt;
         long answeredAt;
         /** A route: uploaded first (then START), the pilot's "continue without link" tick, and when it went to the rover. */
         boolean viaUpload, uploaded, keepGoing, keepSent;
@@ -162,10 +165,23 @@ public final class RoverAuto {
         AutoCheck.Facts f = facts();
         AutoPort.Fix x = f.fix();
         double d = x == null || !x.ok() || Double.isNaN(lat) ? Double.NaN : Mercator.distanceM(x.lat(), x.lon(), lat, lon);
-        String why = AutoCheck.refusal(f, true);
+        // round 11 (G1, "GO arms and drives"): GO HERE on a rover both words say is disarmed arms it first
+        boolean arms = kind == Kind.GO_TO && AutoCheck.disarmedByBoth(f);
+        String why = arms ? armWhy(f) : AutoCheck.refusal(f, true);
         if (why == null && (kind == Kind.GO_TO || kind == Kind.HOME_POINT) && d < AutoCheck.ALREADY_THERE_M) why = "Already there";
-        List<String> lines = new ArrayList<>(more);
-        return new Plan(kind, port.name(), lat, lon, d, AutoCheck.autoLimitKmh(f.state()), AutoCheck.outputs(f.state()), lines, why);
+        List<String> lines = new ArrayList<>();
+        if (arms) lines.add("Not armed: " + AutoCheck.ARMS_AND_DRIVES + " (sticks at rest).");
+        lines.addAll(more);
+        return new Plan(kind, port.name(), lat, lon, d, AutoCheck.autoLimitKmh(f.state()), AutoCheck.outputs(f.state()), lines, why, arms);
+    }
+
+    /** Round 11 (G1): why a GO HERE that arms the rover may not start now, in the pilot's words; null: it may. */
+    private String armWhy(AutoCheck.Facts f) {
+        String why = AutoCheck.armRefusal(f);
+        if (why != null) return why;
+        if (port.armOnItsWay()) return "ARM on its way: wait";
+        String sticks = port.sticksWhy();
+        return sticks == null ? null : "Sticks not at rest: " + sticks;
     }
 
     // ------------------------------------------------------------------ the pilot's acts
@@ -182,7 +198,9 @@ public final class RoverAuto {
         Plan now = p.kind() == Kind.HOME ? planHome() : p.kind() == Kind.HOME_TRACK ? planHomeTrack()
                 : plan(p.kind(), p.lat(), p.lon(), p.lines());
         if (now.refusal() != null) return now.refusal();
+        if (now.arms() && !p.arms()) return "Not armed now: look again"; // round 11: the box said it only drives
         if (p.speedKmh() > 0 && p.speedKmh() < now.speedKmh()) now = now.withSpeed(p.speedKmh()); // round 5: a slower one asked
+        if (now.arms()) return armThenPlace(now);
         if (p.kind() == Kind.GO_TO || p.kind() == Kind.HOME_POINT) return sendPlace(now);
         return send(now, FcCommand.mode(p.kind().mode));
     }
@@ -199,6 +217,58 @@ public final class RoverAuto {
         port.log(p.kind().word + " asked of " + p.rover() + (Double.isNaN(p.distanceM()) ? "" : ", " + AutoCheck.distance(p.distanceM())) + ".");
         port.goTo(p.lat(), p.lon(), p.speedKmh() / 3.6, () -> current(j), why -> answered(j, why));
         return null;
+    }
+
+    /**
+     * Round 11 (G1): GO HERE on a disarmed rover - the job stands from now, ARMING: the rover's Pi asked to arm it (once, the
+     * approval's own request); the place goes only once the rover says ARMED (tick), as {@link #sendPlace} sends it.
+     */
+    private String armThenPlace(Plan p) {
+        Job j;
+        synchronized (this) {
+            j = new Job(p, clock.getAsLong());
+            j.viaTunnel = true;
+            j.arming = true;
+            j.armAskedAt = j.sentAt;
+            job = j;
+            say(p.kind().word + ": ARMING");
+        }
+        port.log(p.kind().word + " asked of " + p.rover() + (Double.isNaN(p.distanceM()) ? "" : ", " + AutoCheck.distance(p.distanceM()))
+                + ": not armed - it arms first.");
+        if (!port.armToDrive()) {
+            synchronized (this) {
+                if (job == j) job = null;
+                say("NOT SENT: no link");
+            }
+            return "Not sent: no link to the rover";
+        }
+        return null;
+    }
+
+    /** Round 11 (G1): the Pi armed it, or why not in words (null: still arming). Under this. */
+    private String armingOver(Job j, AutoCheck.Facts f, long now) {
+        AutoPort.SetAnswer a = port.setAnswer(RoverWire.SET_ARM_TO_DRIVE);
+        if (a != null && a.at() >= j.armAskedAt && a.result() != RoverWire.RESULT_DONE) return armWords(a.result(), f, j.armAskedAt);
+        return now - j.armAskedAt > ARM_WAIT_MS ? "no answer" : null;
+    }
+
+    /** The Pi's answer to the arming in the pilot's words. */
+    private String armWords(int result, AutoCheck.Facts f, long since) {
+        return switch (result) {
+            case RoverWire.RESULT_BAD_VALUE -> "too old - GO again";
+            case RoverWire.RESULT_DID_NOT_MOVE -> {
+                String r = port.armReason(since);
+                yield "The Pixhawk said no" + (r == null || r.isBlank() ? "" : ": " + r);
+            }
+            case RoverWire.RESULT_REFUSED_MODE -> {
+                String own = armWhy(f);
+                yield own != null ? own : "the rover's rules (see its log)";
+            }
+            case RoverWire.RESULT_NO_FC -> "no Pixhawk";
+            case RoverWire.RESULT_UNKNOWN_ITEM -> "not on this rover - update its Pi";
+            case de.droiddrone.pc.rover.RoverSets.RESULT_NO_ANSWER -> "no answer";
+            default -> de.droiddrone.pc.rover.RoverSets.text(result);
+        };
     }
 
     /** The job is still the one under way (no STOP, no other start since): its place may still go. */
@@ -244,7 +314,7 @@ public final class RoverAuto {
         }
         double speed = r == null ? limit : RoverRoute.capped(r.speedKmh(), limit);
         return new Plan(Kind.ROUTE, port.name(), first == null ? Double.NaN : first.lat(), first == null ? Double.NaN : first.lon(),
-                len, speed, AutoCheck.outputs(f.state()), lines, why);
+                len, speed, AutoCheck.outputs(f.state()), lines, why, false);
     }
 
     /**
@@ -433,6 +503,8 @@ public final class RoverAuto {
     public static final long STOP_GUARD_MS = 4000;
     /** Click-to-go: the tunnel's answer waited for this long at most. */
     static final long ANSWER_WAIT_MS = 8000;
+    /** Round 11 (G1): GO HERE's arming waited for this long at most (the Pi answers within 2 s of the Pixhawk's word). */
+    public static final long ARM_WAIT_MS = 5000;
 
     /** Called a few times a second: taken, refused, arrived (then HOLD), or ended; after STOP, the guard. */
     public void tick() {
@@ -453,6 +525,40 @@ public final class RoverAuto {
             port.log("HOLD: the rover showed " + AutoCheck.modeWord(f.mode()) + " after a STOP or a start not taken.");
             return;
         }
+        Job placeFor = null;
+        synchronized (this) { // round 11 (G1): arming first - the place only once the rover says ARMED
+            Job j = job;
+            if (j != null && j.arming) {
+                String name = port.name();
+                RoverWire.State s = f.state();
+                if (!f.pilotOfRover() || name == null || !name.equalsIgnoreCase(j.plan.rover())) {
+                    job = null;
+                    say("ENDED: link changed");
+                    return;
+                }
+                if (f.stateFresh() && f.armed() && s != null && s.has(RoverWire.FLAG_ARMED)) {
+                    j.arming = false;
+                    j.armedHere = true;
+                    j.sentAt = now; // the place's own clock from here
+                    say(j.plan.kind().word + ": ASKED");
+                    placeFor = j;
+                } else {
+                    String no = armingOver(j, f, now);
+                    if (no == null) return;
+                    job = null;
+                    stoppedAt = now;
+                    say("NOT ARMED: " + no);
+                    port.log(j.plan.kind().word + ": " + j.plan.rover() + " not armed - " + no + ".");
+                    return;
+                }
+            }
+        }
+        if (placeFor != null) {
+            Job j = placeFor;
+            port.log(j.plan.kind().word + ": " + j.plan.rover() + " armed - the place goes.");
+            port.goTo(j.plan.lat(), j.plan.lon(), j.plan.speedKmh() / 3.6, () -> current(j), why -> answered(j, why));
+            return;
+        }
         Job limitFor = null;
         synchronized (this) {
             Job j = job;
@@ -463,6 +569,14 @@ public final class RoverAuto {
             if (!f.pilotOfRover() || name == null || !name.equalsIgnoreCase(j.plan.rover())) {
                 job = null;
                 say("ENDED: link changed");
+                return;
+            }
+            RoverWire.State st = f.state();
+            if (j.armedHere && f.stateFresh() && st != null && !st.has(RoverWire.FLAG_ARMED)) { // round 11: a DISARM wins
+                job = null;
+                stoppedAt = now;
+                say("ENDED: DISARMED");
+                port.log(k.word + " ended: " + j.plan.rover() + " disarmed.");
                 return;
             }
             if (j.viaUpload && !j.uploaded) return; // the route still going up (its sender gives up by itself)
