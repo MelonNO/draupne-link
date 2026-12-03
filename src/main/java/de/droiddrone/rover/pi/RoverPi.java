@@ -1138,7 +1138,8 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             lastSetItem = s.item;
             lastSetResult = RoverWire.RESULT_WORKING;
         }
-        int result = s.item == RoverWire.SET_DISARM ? disarm(s.seq) : set(s.item, s.value);
+        int result = s.item == RoverWire.SET_DISARM ? disarm(s.seq)
+                : s.item == RoverWire.SET_ARM_TO_DRIVE ? armToDrive(s.seq, s.value) : set(s.item, s.value);
         synchronized (this) {
             if (lastSetSeq == s.seq) lastSetResult = result;
         }
@@ -1171,6 +1172,86 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
             sendState();
         });
         return RoverWire.RESULT_WORKING;
+    }
+
+    /** Round 11 (G1): the approvals' stamps taken (any result), newest last - one approval arms once. Under this. */
+    private final java.util.LinkedHashSet<Integer> armStamps = new java.util.LinkedHashSet<>();
+
+    /**
+     * Round 11 (G1, the pilot: "GO arms and drives"): SET_ARM_TO_DRIVE - GO HERE approved on a disarmed rover. Its stamp
+     * (the PC's next stick-frame number at GO) taken once: used before or old (ARM_APPROVAL_FRAMES): BAD_VALUE. Then the
+     * arming rule and GUIDED's own ({@link #armToDriveRefused}): REFUSED_MODE, why in the log. Else the plain ARM
+     * (COMPONENT_ARM_DISARM 1, never forced) sent at once, answered WORKING, then DONE once the heartbeat says ARMED
+     * (ARM_SHOWS_MS), DID_NOT_MOVE when it does not - the Pixhawk said no (its "Arm: ..." text goes to the PC).
+     * Already armed: DONE, nothing sent. The mode is not changed: the drive follows as GO HERE's own (GUIDED's rule).
+     */
+    private int armToDrive(int seq, int stamp) {
+        if (!fc.alive()) return RoverWire.RESULT_NO_FC;
+        synchronized (this) {
+            boolean fresh = armStamps.add(stamp);
+            while (armStamps.size() > 16) armStamps.remove(armStamps.iterator().next());
+            if (!fresh) {
+                log("ARM TO DRIVE refused: approval " + stamp + " was taken before");
+                return RoverWire.RESULT_BAD_VALUE;
+            }
+        }
+        if (fc.armed()) return RoverWire.RESULT_DONE;
+        String old = approvalOld(stamp);
+        if (old != null) {
+            log("ARM TO DRIVE refused: " + old);
+            return RoverWire.RESULT_BAD_VALUE;
+        }
+        String why = armToDriveRefused(FcLink.now());
+        if (why != null) {
+            log("ARM TO DRIVE refused: " + why);
+            return RoverWire.RESULT_REFUSED_MODE;
+        }
+        // sent here, at once (never queued behind the slow thread's work: an approval goes now or not at all)
+        log("ARM TO DRIVE: GO HERE approved, sticks at rest - ARM");
+        long sentAt = FcLink.now();
+        if (!fc.armDisarm(true)) return RoverWire.RESULT_NO_FC;
+        slow.execute(() -> {
+            try {
+                while (!fc.armed() && FcLink.now() - sentAt < ARM_SHOWS_MS) Thread.sleep(50);
+            } catch (InterruptedException e) {
+                return;
+            }
+            int r = fc.armed() ? RoverWire.RESULT_DONE : fc.alive() ? RoverWire.RESULT_DID_NOT_MOVE : RoverWire.RESULT_NO_FC;
+            if (r != RoverWire.RESULT_DONE) log("ARM TO DRIVE: the Pixhawk did not arm in " + ARM_SHOWS_MS / 1000 + " s (its reason went to the PC)");
+            synchronized (RoverPi.this) {
+                if (lastSetSeq == seq) lastSetResult = r;
+            }
+            sendState();
+        });
+        return RoverWire.RESULT_WORKING;
+    }
+
+    /** The arm to drive shows ARMED in the heartbeat within this, or the Pixhawk said no. */
+    static final long ARM_SHOWS_MS = 3000;
+
+    /** The approval's stamp too old (or from no frame yet): why; null: fresh. */
+    private String approvalOld(int stamp) {
+        int last = link.lastRcSeq();
+        if (last < 0) return "no numbered stick frame from the pilot";
+        int since = (short) (last - stamp); // frames since the approval's own (16-bit numbers)
+        if (since > ARM_APPROVAL_FRAMES || since < -ARM_APPROVAL_AHEAD) return "approval " + stamp + " is " + since + " stick frames old";
+        return null;
+    }
+
+    /**
+     * Round 11 (G1): why the rover may not be armed for GO HERE now; null: it may - the rover-aware pilot's session, known
+     * DISARMED, in MANUAL or HOLD (the arming rule's modes), the pilot's frames fresh and at rest with his ARM switch off
+     * (RoverSticks.armToDriveWhy), and everything GUIDED will ask once armed (a position, the diffs at an end, the speed
+     * limit on the Pixhawk): it never arms for a drive it would refuse.
+     */
+    String armToDriveRefused(long now) {
+        if (!link.roverAware()) return "not from the rover-aware pilot";
+        if (!fc.disarmedKnown()) return "not known DISARMED";
+        int m = fc.mode();
+        if (m != RoverRules.MODE_MANUAL && m != RoverRules.MODE_HOLD) return "arming only in MANUAL or HOLD (" + RoverRules.modeName(m) + ")";
+        String sticksWhy = sticks.armToDriveWhy(now);
+        if (sticksWhy != null) return sticksWhy;
+        return driveRefused(now, RoverRules.MODE_GUIDED);
     }
 
     int set(int item, int value) {
@@ -1320,10 +1401,21 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
     /** A mode asked within this of the session's HOLD is refused: every command goes twice, unnumbered. */
     static final long HOLD_GUARD_MS = 1000;
 
+    /**
+     * Round 11 (G1): an arm-to-drive approval counts this many of the pilot's stick frames after its own (2 - 5 s at 20 - 50
+     * frames a second; the PC sends it for 2 s at most), and at most ARM_APPROVAL_AHEAD before it arrived; else it is old.
+     */
+    static final int ARM_APPROVAL_FRAMES = 100, ARM_APPROVAL_AHEAD = 20;
+
     /** The rule for anything that makes the Pixhawk drive itself (a mode, a route's start, a guided target). Null: allowed. */
     String selfDrivingRefused(long now, int mode) {
         // ArduRover 4.7.3 refuses RTL disarmed AND raises "Internal Errors 0x100000": no ARM until it restarts (K, SITL)
         if (!fc.armed()) return "arm first (the rover is not known ARMED)";
+        return driveRefused(now, mode);
+    }
+
+    /** selfDrivingRefused's rules after ARMED - also what an arm to drive must find first (round 11). Null: allowed. */
+    private String driveRefused(long now, int mode) {
         if (!link.roverAware()) return "not from the rover-aware pilot";
         if (!pilotFresh(now) || linkLoss.active()) return "no fresh frame from the pilot";
         if (!positionOk()) return "no GPS position";

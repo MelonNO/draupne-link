@@ -31,6 +31,7 @@ public final class RoverWire {
     // Who owns which numbers (so parts built side by side never meet):
     //   ROVER_SET items    0-3 switched outputs | 16-31 driving (limits, speed) | 32 lock | 48 disarm | 64 hello
     //                      80-95 link loss | 96-111 camera | 112-127 parked | 128-143 self-driving | 144-159 video
+    //                      self-driving: 128 arm to drive (round 11, G1)
     //                      160-175 the setup's checks (160 LAN check: RoverLanWire; extra 35)
     //                      parked, from the top: 126 a sweep zone taken, 127 a sweep's zones asked (RoverParkWire, round 9)
     //                      176-191 boot: 176 LEVEL, 177 COMPASS (round 9)
@@ -68,6 +69,12 @@ public final class RoverWire {
      * armed while this PC's own ARM is off (after a PC restart or a take-over), where the ARM channel has no edge to give.
      */
     public static final int SET_DISARM = 48;
+    /**
+     * Round 11 (G1, self-driving range): "GO HERE approved on a disarmed rover - arm it to drive". value = the approval's
+     * stamp: the PC's next stick-frame number when the pilot pressed GO. The Pi arms (plain, never forced) only by its
+     * own rules (RoverPi.armToDriveRefused) and never twice for one stamp; the drive itself follows as GO HERE does.
+     */
+    public static final int SET_ARM_TO_DRIVE = 128;
 
     public static final int RESULT_NONE = 0, RESULT_DONE = 1, RESULT_REFUSED_SPEED = 2, RESULT_REFUSED_LOCKED = 3,
             RESULT_NO_FC = 4, RESULT_DID_NOT_MOVE = 5, RESULT_REFUSED_ARMED = 6, RESULT_UNKNOWN_ITEM = 7,
