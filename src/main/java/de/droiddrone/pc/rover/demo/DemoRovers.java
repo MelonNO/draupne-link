@@ -57,10 +57,14 @@ public final class DemoRovers implements AutoCloseable {
      * @param groundAmsl the ground's height (DEMO's one ground: WedgeDrones.GROUND)
      */
     public DemoRovers(Fleet fleet, double lat, double lon, int count, boolean camera, double groundAmsl, Consumer<String> log) throws IOException {
+        this(fleet, lat, lon, freeNames(fleet, Math.max(1, Math.min(9, count))), camera, groundAmsl, log);
+    }
+
+    /** As above, with their names claimed already (freeNames; given back at close, also when they don't come up). */
+    private DemoRovers(Fleet fleet, double lat, double lon, List<String> names, boolean camera, double groundAmsl, Consumer<String> log) throws IOException {
         this.fleet = fleet;
         this.log = log == null ? s -> { } : log;
         try {
-            List<String> names = freeNames(fleet, Math.max(1, Math.min(9, count)));
             claimed.addAll(names);
             if (names.isEmpty()) throw new IOException("no free rover names");
             for (int i = 0; i < names.size(); i++) {
@@ -105,9 +109,22 @@ public final class DemoRovers implements AutoCloseable {
 
     /** DEMO's rovers being made in the lane ({@link #startLater}); taken on the window's thread, or dropped. */
     public static final class Starting {
+        private final List<String> names;
         private DemoRovers made;
         private boolean dropped;
         private volatile String failure;
+
+        private Starting(List<String> names) {
+            this.names = List.copyOf(names);
+        }
+
+        /**
+         * The names they take, west to east - claimed at once (the caller's thread), so whatever they leave can be noted
+         * before they are up (DemoMode: the tour host's traces, gone with DEMO's even when they are dropped).
+         */
+        public List<String> names() {
+            return names;
+        }
 
         /** The rovers, once (the window's thread, in done); null: dropped, already taken, or not made (failure). */
         public synchronized DemoRovers take() {
@@ -146,15 +163,16 @@ public final class DemoRovers implements AutoCloseable {
     }
 
     /**
-     * As the constructor, but made in the lane: returns at once; done gets the Starting on the window's thread once they
-     * are up (or not: its failure says why).
+     * As the constructor, but made in the lane: their names claimed now, the rest later; returns at once; done gets the
+     * Starting on the window's thread once they are up (or not: its failure says why).
      */
     public static Starting startLater(Fleet fleet, double lat, double lon, int count, boolean camera, double groundAmsl,
                                       Consumer<String> log, Consumer<Starting> done) {
-        Starting s = new Starting();
+        List<String> names = freeNames(fleet, Math.max(1, Math.min(9, count)));
+        Starting s = new Starting(names);
         LANE.execute(() -> {
             try {
-                s.made(new DemoRovers(fleet, lat, lon, count, camera, groundAmsl, log));
+                s.made(new DemoRovers(fleet, lat, lon, names, camera, groundAmsl, log));
             } catch (IOException | RuntimeException e) {
                 s.failure = String.valueOf(e.getMessage());
             }

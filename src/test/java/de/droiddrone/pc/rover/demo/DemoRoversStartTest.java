@@ -64,7 +64,7 @@ class DemoRoversStartTest {
     void aStopWhileTheyAreMadeClosesThemAndTheNextStartWaitsForThat() throws Exception {
         List<String> log = new CopyOnWriteArrayList<>();
         Fleet fleet = fleet(log);
-        AtomicReference<DemoRovers.Starting> first = new AtomicReference<>();
+        AtomicReference<DemoRovers.Starting> first = new AtomicReference<>(), second = new AtomicReference<>();
         AtomicReference<DemoRovers> firstGot = new AtomicReference<>(), secondGot = new AtomicReference<>();
         List<String> order = new CopyOnWriteArrayList<>();
         try {
@@ -75,19 +75,22 @@ class DemoRoversStartTest {
                     firstGot.set(s.take());
                 }));
                 first.get().drop();
-                // Demo mode again at once: the same names and addresses, free only once the first two are closed
-                DemoRovers.startLater(fleet, 59.9, 10.7, DemoRovers.COUNT, false, 100, line -> order.add("2 " + line), s -> {
+                // Demo mode again at once: the same loopback addresses, free only once the first two are closed
+                second.set(DemoRovers.startLater(fleet, 59.9, 10.7, DemoRovers.COUNT, false, 100, line -> order.add("2 " + line), s -> {
                     order.add("2 back");
                     secondGot.set(s.take());
-                });
+                }));
             });
+            int z = Names.LETTERS.length - 1;
+            assertEquals(List.of(Names.Kind.ROVER.name(z), Names.Kind.ROVER.name(z - 1)), first.get().names(), "named at once, before they are up");
+            assertTrue(java.util.Collections.disjoint(first.get().names(), second.get().names()),
+                    "never two with one name: " + first.get().names() + " " + second.get().names());
             Waits.waitFor(() -> secondGot.get() != null, 20_000, "the second start's rovers", order);
             assertNull(firstGot.get(), "a dropped start hands nothing back: " + order);
             int gone = order.indexOf("1 Rovers: gone."), up2 = -1;
             for (int i = 0; i < order.size(); i++) if (order.get(i).startsWith("2 Rovers:") && order.get(i).contains("up")) up2 = i;
             assertTrue(gone >= 0 && up2 > gone, "the first two closed before the next two came up: " + order);
-            int z = Names.LETTERS.length - 1;
-            assertEquals(List.of(Names.Kind.ROVER.name(z), Names.Kind.ROVER.name(z - 1)), secondGot.get().names(), "their names free again: " + order);
+            assertEquals(second.get().names(), secondGot.get().names(), "up with the names claimed: " + order);
             assertEquals(DemoRovers.COUNT, fleet.extras().size(), "only the second two announced");
         } finally {
             DemoRovers r = secondGot.get();
@@ -108,6 +111,9 @@ class DemoRoversStartTest {
             Waits.waitFor(() -> log.contains("Rovers: gone."), 20_000, "closed after the stop", log);
             Waits.waitFor(() -> fleet.extras().isEmpty(), 5000, "the announcement withdrawn", log);
             SwingUtilities.invokeAndWait(() -> assertNull(s.get().take(), "nothing to take once dropped"));
+            try (DemoRovers again = new DemoRovers(fleet, 59.9, 10.7, 1, false, 100, log::add)) {
+                assertEquals(s.get().names(), again.names(), "its name free again");
+            }
         } finally {
             fleet.close();
         }

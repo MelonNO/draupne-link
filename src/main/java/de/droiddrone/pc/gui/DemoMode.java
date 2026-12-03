@@ -159,9 +159,12 @@ final class DemoMode implements AutoCloseable {
             return;
         }
         double[] at = de.droiddrone.pc.fleet.WedgeDrones.rowPlace(de.droiddrone.pc.fleet.FleetLayout.launch());
-        roversStarting = de.droiddrone.pc.rover.demo.DemoRovers.startLater(fleet, at[0], at[1],
+        de.droiddrone.pc.rover.demo.DemoRovers.Starting s = de.droiddrone.pc.rover.demo.DemoRovers.startLater(fleet, at[0], at[1],
                 de.droiddrone.pc.rover.demo.DemoRovers.COUNT, true, de.droiddrone.pc.fleet.WedgeDrones.GROUND,
                 line -> SwingUtilities.invokeLater(() -> main.logLine(PREFIX + line)), this::roversMade);
+        roversStarting = s;
+        // their traces go with DEMO's at its end - noted now, before they are up: also when End demo drops them coming
+        if (!s.names().isEmpty()) main.tourHost().begin(s.names());
     }
 
     /** The window's thread: DEMO's rovers made - kept while this DEMO still waits for them and no real link is open. */
@@ -178,8 +181,7 @@ final class DemoMode implements AutoCloseable {
             main.logLine(PREFIX + "rovers not started: " + s.failure());
             return;
         }
-        rovers = r;
-        main.tourHost().begin(r.names()); // their traces go with DEMO's at its end
+        rovers = r; // their traces: noted at the start (startRovers)
         main.tourScanNames();
     }
 
