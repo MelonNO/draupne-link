@@ -213,7 +213,7 @@ public final class RoverDriveOsd implements RoverUiPart {
         DriveInput in = d.drive();
         DriveInput.ArmHint hint = in.armHint(now);
         if (hint != null) {
-            String[] w = hintWords(hint, in.armHintSource());
+            String[] w = hintWords(hint, in.armHintSource(), d.padLayout());
             l.add(new Line(w[0], OsdRenderer.RED));
             l.add(new Line(w[1].toUpperCase(java.util.Locale.ROOT), OsdRenderer.WHITE));
         }
@@ -296,10 +296,22 @@ public final class RoverDriveOsd implements RoverUiPart {
 
     /** The hint's two lines for whose throttle it is: its title, and how that one arms (\u2261: the Menu sign, drawn). */
     static String[] hintWords(DriveInput.ArmHint h, String source) {
+        return hintWords(h, source, de.droiddrone.pc.rover.PadLayout.DEFAULT);
+    }
+
+    /**
+     * Round 10: the pad's way to arm names the control that has ARM / DISARM in its layout (Menu: its sign, drawn).
+     * @param pad the pad's layout in use (null: today's)
+     */
+    static String[] hintWords(DriveInput.ArmHint h, String source, de.droiddrone.pc.rover.PadLayout pad) {
         String how = switch (source == null ? "Pad" : source) { // round 6: no lock any more
             case "Keys" -> "hold Enter to arm";
             case "Radio" -> "switch ARM on";
-            default -> "hold ≡ to arm";
+            default -> {
+                de.droiddrone.pc.rover.PadLayout l = pad == null ? de.droiddrone.pc.rover.PadLayout.DEFAULT : pad;
+                int b = l.button(de.droiddrone.pc.rover.PadLayout.Fn.ARM);
+                yield b == de.droiddrone.pc.rover.PadState.MENU || b < 0 ? "hold ≡ to arm" : "hold " + l.name(de.droiddrone.pc.rover.PadLayout.Fn.ARM) + " to arm";
+            }
         };
         return new String[]{"NOT ARMED", how};
     }
