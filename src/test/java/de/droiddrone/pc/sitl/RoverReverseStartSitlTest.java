@@ -160,4 +160,62 @@ class RoverReverseStartSitlTest {
     void speedReverseAgainstForwards() throws Exception {
         measure(SPEED_INSTANCE, true);
     }
+
+    static final int PROPOSALS_INSTANCE = 47;
+
+    /** The Pixhawk's own values a pilot may change (never written to the real rover by a builder), written on SITL alone. */
+    private static void set(RoverChainRig r, String name, float value) throws Exception {
+        assertEquals(value, r.sitl.fc.setParam(name, value, 3000), 0.01f, name + " written on SITL");
+    }
+
+    /** Four starts at one limit, each row named by the variant. */
+    private static void four(RoverChainRig r, List<String> rows, String label, boolean speedMode, int pct) throws Exception {
+        r.limit(pct);
+        double target = TOP_MS * pct / 100.0;
+        double accel = r.sitl.fc.readParam("ATC_ACCEL_MAX", 3000);
+        long atSpeed = speedMode ? Math.round(target / accel * 1000) + 1500 : 2000;
+        long watch = speedMode ? Math.min(11_000, Math.round(2 * target / accel * 1000) + 2500) : 2500;
+        for (int[] c : new int[][]{{+1, 0}, {-1, 0}, {-1, 1}, {+1, 1}}) {
+            Start s = start(r, speedMode, pct, c[0], c[1] == 1, atSpeed, watch);
+            rows.add(s.row().replaceFirst("\\| (MANUAL|SPEED) ", "| " + label + " "));
+        }
+    }
+
+    /**
+     * What the Pixhawk's values would give (for the pilot's choice, SITL only): MANUAL at 40 % with the output ramp
+     * MOT_SLEWRATE 0 (off), 200, 400 %/s; MOT_THR_MIN 10 at 15 % (the output starts 10 % out of neutral, for an ESC
+     * that does nothing near it); SPEED at 40 % with ATC_ACCEL_MAX 2 and 3 m/s/s.
+     * gradlew roverSitl --tests '*RoverReverseStartSitlTest.pixhawk*' (instance 47). About four minutes.
+     */
+    @Test
+    void pixhawkValuesForThePilot() throws Exception {
+        Assumptions.assumeTrue(RoverSitl.installed(), "ArduRover SITL not installed");
+        Assumptions.assumeFalse(RoverSitl.portTaken(RoverSitl.consolePort(PROPOSALS_INSTANCE)), "SITL instance 47 is in use");
+        List<String> rows = new ArrayList<>(List.of("| values | limit | start | input ms | RC2 (input %) | moves ms | 90 % ms | out2 end | speed 90 % ms |"));
+        try (RoverChainRig r = new RoverChainRig(PROPOSALS_INSTANCE, RoverChainRig.REAL_DRIVING, state)) {
+            r.armInManual();
+            for (int slew : new int[]{0, 200, 400}) {
+                set(r, "MOT_SLEWRATE", slew);
+                four(r, rows, "MANUAL MOT_SLEWRATE " + slew, false, 40);
+            }
+            set(r, "MOT_SLEWRATE", 100);
+            set(r, "MOT_THR_MIN", 10);
+            four(r, rows, "MANUAL MOT_THR_MIN 10", false, 15);
+            set(r, "MOT_THR_MIN", 0);
+            r.stop();
+            r.speedMode();
+            for (float accel : new float[]{2f, 3f}) {
+                set(r, "ATC_ACCEL_MAX", accel);
+                four(r, rows, "SPEED ATC_ACCEL_MAX " + Math.round(accel), true, 40);
+            }
+            r.stop();
+        }
+        rows.forEach(l -> System.out.println("SITL proposals table: " + l));
+        try {
+            Files.createDirectories(RoverSitlExperiments.RESULTS);
+            Files.write(RoverSitlExperiments.RESULTS.resolve("r7-reverse-proposals.log"), rows, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            System.out.println("SITL proposals: table not saved: " + e);
+        }
+    }
 }
