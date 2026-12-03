@@ -36,7 +36,18 @@ public final class RoverSetupSteps {
         Outcome apply(char[] adminPassword, String apn, Consumer<String> log);
     }
 
-    /** Steps 3 and 4: the Pi's SD card, then the install over SSH from this PC. */
+    /** A device of this PC's tailnet (tailscale status --json) for the Pi install's PI list. */
+    public record PiDevice(String name, String address, boolean online) {
+        @Override
+        public String toString() {
+            return name + "  " + address + (online ? "" : "  (offline)");
+        }
+    }
+
+    /**
+     * Steps 3 and 4: the Pi's SD card, then the install over SSH from this PC. Round 8: CHECK and INSTALL with the Pi's
+     * user and password ({@link PiInstaller}); the methods from before stay for the made-up ones.
+     */
     public interface Pi {
         /** This PC's SSH public key for the card (null: none yet). */
         String publicKey();
@@ -46,6 +57,36 @@ public final class RoverSetupSteps {
 
         /** Tailscale (its login link shown), the rover software, the read-only system, the clock wake-up. */
         Outcome install(String roverName, Consumer<String> log);
+
+        /** Round 8: this PC's tailnet's devices for the PI list (online first); none: the PI is typed. */
+        default List<PiDevice> devices() {
+            return List.of();
+        }
+
+        /** Round 8: the name the page offers - the next free RoverAlpha, RoverBravo ... */
+        default String nextName() {
+            return "RoverAlpha";
+        }
+
+        /** Round 8, CHECK: logs in with the password, says what it found, changes nothing. The login is wiped after. */
+        default Outcome check(PiLogin login, Consumer<String> log) {
+            login.wipe();
+            return find();
+        }
+
+        /**
+         * Round 8, INSTALL: the rover program onto the Pi with these settings, started, until it answers by its name. The
+         * login is wiped after.
+         */
+        default Outcome install(PiLogin login, PiSettings settings, Consumer<String> log) {
+            login.wipe();
+            return install(settings.name(), log);
+        }
+    }
+
+    /** These steps with another Pi part (round 8: the app's own, {@link SshPi}). */
+    public RoverSetupSteps withPi(Pi other) {
+        return new RoverSetupSteps(router, other, camera, link);
     }
 
     /** Step 9's checks. */

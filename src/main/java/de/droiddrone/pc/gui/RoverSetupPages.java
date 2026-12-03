@@ -129,6 +129,9 @@ final class RoverSetupPages {
     /** SETUP &rarr; Set up a new rover. */
     static void open(MainWindow main) {
         State state = new State();
+        // round 8: the Pi install for real - SSH with the Pi's password, this PC's link key and port, found by its name
+        state.steps = state.steps.withPi(de.droiddrone.pc.rover.setup.SshPi.forApp(() -> main.config().getKey(), () -> main.config().getPort(),
+                main.names(), () -> main.nameService().scanSoon()));
         WizardDialog w = create(main, state, pages(state), () -> main.logLine("Rover setup finished."));
         w.setVisible(true);
         state.close();

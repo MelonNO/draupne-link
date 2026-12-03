@@ -37,8 +37,13 @@ dependencies {
         exclude group: 'org.boofcv', module: 'boofcv-geo'
     }
 
+    // rover round 8: SETUP > ROVER's Pi install logs in to the rover's Pi with the pilot's password (no ssh.exe: it takes a
+    // password only from a terminal); pinned, no dependencies of its own, Revised BSD
+    implementation 'com.github.mwiede:jsch:2.28.8'
+
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'org.apache.sshd:sshd-core:2.17.1' // rover round 8's tests: an SSH server inside the test plays the Pi
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
