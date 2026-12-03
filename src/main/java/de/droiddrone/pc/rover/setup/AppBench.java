@@ -137,6 +137,21 @@ public final class AppBench implements RoverBench {
     };
 
     @Override
+    public boolean ask(int item, int value) {
+        DriveInput d = drive;
+        if (d == null || !connected()) return false;
+        d.sets().request(item, value, MonoClock.ms());
+        return true;
+    }
+
+    @Override
+    public int answer(int item) {
+        DriveInput d = drive;
+        de.droiddrone.pc.rover.RoverSets.Outcome o = d == null ? null : d.sets().outcome();
+        return o == null || o.item() != item ? -1 : o.result();
+    }
+
+    @Override
     public Picture picture(long ms) throws InterruptedException {
         if (link == null) return null;
         int before = frameCount.get();

@@ -34,6 +34,16 @@ public final class RoverSetupSteps {
 
         /** Admin password (kept on this PC with Windows' own encryption), LAN, the Pi's fixed address, APN, the Pi's read-only user. */
         Outcome apply(char[] adminPassword, String apn, Consumer<String> log);
+
+        /** Round 8: CHECK - a router that is set up, one line per check on log; done when the rover can be driven through it. */
+        default Outcome check(Consumer<String> log) {
+            return reachable();
+        }
+
+        /** Round 8: why this PC does not set the router up (its password and CONFIRM greyed with these words); null: it does. */
+        default String setUpRefused() {
+            return null;
+        }
     }
 
     /** Steps 3 and 4: the Pi's SD card, then the install over SSH from this PC. */

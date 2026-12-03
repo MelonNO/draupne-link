@@ -36,6 +36,16 @@ public interface RoverBench {
     /** The link let go (after the check's own neutral and disarm). */
     void close();
 
+    /** ROVER_SET item = value, asked again until the rover answers (RoverSets); false: not asked (no link). */
+    default boolean ask(int item, int value) {
+        return false;
+    }
+
+    /** The rover's answer to the newest ROVER_SET of this item (RoverWire.RESULT_*), -1: none yet. */
+    default int answer(int item) {
+        return -1;
+    }
+
     /** What arrived of the rover's picture over this link in a while: whole frames, the stream's size (0: no config yet). */
     record Picture(int frames, int width, int height, long ms) {}
 
