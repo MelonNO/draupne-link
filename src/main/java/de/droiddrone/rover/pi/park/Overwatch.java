@@ -121,6 +121,9 @@ public final class Overwatch implements AutoCloseable {
     private volatile long picturesSeen, lastPictureAt;
 
     // the event
+    /** Round 11 (O1): where this event's motion has been, per view (an "again" only for somewhere new), and the PC's DISMISS (-1 none). */
+    private final MotionPlaces places = new MotionPlaces();
+    private long dismissedAt = -1;
     private OverwatchProtocol.Alert alert;
     private boolean alertAcked;
     private long alertSentAt;
@@ -471,7 +474,7 @@ public final class Overwatch implements AutoCloseable {
     // ------------------------------------------------------------------ pictures and detections
 
     /** An analysis picture (the motion feed's thread). */
-    private void picture(byte[] y, int w, int h, long t) {
+    void picture(byte[] y, int w, int h, long t) {
         MotionDetector d;
         synchronized (lock) {
             if (!running || detector == null) return;
@@ -491,8 +494,11 @@ public final class Overwatch implements AutoCloseable {
     private void onDetection(MotionDetector.Detection b, boolean night, long now) {
         synchronized (lock) {
             if (!running) return;
-            OverwatchEvent.Action a = event.onDetection(now);
+            OverwatchEvent.Action a = event.onDetection(now, b.x + b.w / 2, b.y + b.h / 2); // round 11: where, as the phone's
+            if (a == OverwatchEvent.Action.START) places.clear();
+            places.note(view < 0 ? 0 : view, b.x, b.y, b.w, b.h);
             if (a == OverwatchEvent.Action.START) {
+                dismissedAt = -1;
                 alert = makeAlert(b, night, System.currentTimeMillis());
                 alertAcked = false;
                 alerts++;
@@ -500,6 +506,11 @@ public final class Overwatch implements AutoCloseable {
                 startRecording();
                 log("OVERWATCH: MOTION - event " + event.event() + (pc == null ? "" : ", calling the PC"));
             } else if (a == OverwatchEvent.Action.ALERT_AGAIN) {
+                // round 11 (O1): the same movement where it was (a cart turning, the detector's pause) rings no more; motion
+                // somewhere new does, and a scene still moving 10 min after a DISMISS (the phone's rule) does
+                boolean capRing = dismissedAt >= 0 && now - dismissedAt >= OverwatchEvent.DISMISS_CAP_MS;
+                if (!places.takeElsewhere() && !capRing) return;
+                if (capRing) dismissedAt = -1;
                 alert = makeAlert(b, night, alert == null ? System.currentTimeMillis() : alert.startedAt);
                 alertAcked = false;
                 alerts++;
@@ -722,7 +733,11 @@ public final class Overwatch implements AutoCloseable {
             }
             case OverwatchProtocol.CMD_DISMISS -> {
                 synchronized (lock) {
-                    if (c.event == event.event()) event.dismiss(now);
+                    if (c.event == event.event() && event.isActive()) {
+                        event.dismiss(now);
+                        dismissedAt = now;
+                        places.takeElsewhere(); // the pilot saw what there is
+                    }
                 }
             }
             case OverwatchProtocol.CMD_CONNECT -> stop("the PC connects");
