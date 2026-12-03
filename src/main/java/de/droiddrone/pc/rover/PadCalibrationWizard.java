@@ -39,7 +39,12 @@ public final class PadCalibrationWizard {
      * hint (the drone's style: short, the control in capitals), the axis or button, the way (+1 / -1, an END), whether
      * SKIP may leave it out, and its row on "Check and save" (null: none of its own).
      */
-    public record Step(Kind kind, String control, String title, String hint, int index, int way, boolean optional, String row) {}
+    public record Step(Kind kind, String control, String title, String hint, int index, int way, boolean optional, String row) {
+        /** Round 10 (stub): the function this step asks. */
+        public PadLayout.Fn fn() {
+            return null;
+        }
+    }
 
     /** A stick or trigger counts as at its end this far (once reached); one that stops short is taken where it rests still. */
     public static final float FULL = 0.9f, SHORT = 0.6f;
@@ -164,6 +169,25 @@ public final class PadCalibrationWizard {
         w.index = CHECK;
         w.fromSaved = true;
         return w;
+    }
+
+    /** Round 10 (stub): opened on "Check and save" with this layout. */
+    public static PadCalibrationWizard checking(String saved, PadLayout layout) {
+        return checking(saved);
+    }
+
+    /** Round 10 (stub): the layout learnt so far. */
+    public PadLayout layout() {
+        return PadLayout.DEFAULT;
+    }
+
+    /** Round 10 (stub): today's layout back. */
+    public void defaultLayout() {
+    }
+
+    /** Round 10 (stub): why SAVE may not keep this layout (null: it may). */
+    public String saveBlocked() {
+        return "stub";
     }
 
     /** Learnt nothing (opened with nothing saved, no steps since). */
