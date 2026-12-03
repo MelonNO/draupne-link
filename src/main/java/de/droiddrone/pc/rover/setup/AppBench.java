@@ -120,6 +120,12 @@ public final class AppBench implements RoverBench {
     }
 
     @Override
+    public String name() {
+        Target t = target == null ? null : target.get();
+        return t == null || t.name() == null ? "the rover" : t.name();
+    }
+
+    @Override
     public boolean connected() {
         ControlLink l = link;
         DriveInput d = drive;

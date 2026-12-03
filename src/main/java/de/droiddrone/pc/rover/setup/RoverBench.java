@@ -12,6 +12,9 @@ public interface RoverBench {
     /** Opens the link to the rover; null when it answers as a rover (link ready, hello answered, a fresh state), else why not. */
     String connect(long timeoutMs) throws InterruptedException;
 
+    /** The rover's name (as the setup knows it), never null. */
+    String name();
+
     /** The link is open and the rover's state is fresh. */
     boolean connected();
 
