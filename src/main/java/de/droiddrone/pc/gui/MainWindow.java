@@ -1877,9 +1877,9 @@ public class MainWindow extends JFrame {
                     logLine(on ? "Spectators allowed: other PCs can watch through this one."
                             : "Spectators off.");
                 }));
+        if (!advanced) return menu; // Name map (round 11), STANAG 4609: TOOLS > Advanced
         menu.add(new MenuRows.WindowRow("Name map", "Every drone, rover and PC, the port and key",
                 this::openNameMap));
-        if (!advanced) return menu; // STANAG 4609: TOOLS > Advanced
         menu.addSeparator();
         menu.add(new MenuRows.SwitchRow("STANAG 4609 streams", "One per drone, for ATAK, QGIS, VLC. On a weak link it can delay the sticks",
                 stanagEnabled(), on -> {
@@ -1907,8 +1907,8 @@ public class MainWindow extends JFrame {
                     save(Map.of(GPS_SOURCE_KEY, preferPhone ? "phone" : "drone"));
                     if (mapWindow != null) mapWindow.setPreferPhone(preferPhone);
                 }));
-        menu.addSeparator();
-        menu.add(new MenuRows.SwitchRow("Latency test", "Measures the real video delay",
+        if (advanced) menu.addSeparator();
+        if (advanced) menu.add(new MenuRows.SwitchRow("Latency test", "Measures the real video delay", // round 11: Advanced only
                 latencyMeter != null, this::setLatencyTest));
         if (advanced) menu.add(new MenuRows.WindowRow("Reset setup", "Settings back to a fresh install", () -> ResetSetup.ask(this)));
         menu.addSeparator();
@@ -1916,6 +1916,7 @@ public class MainWindow extends JFrame {
                 advanced, on -> {
                     advanced = on;
                     if (!on && developer) setDeveloper(false); // round 4: the developer menu needs Advanced
+                    if (!on) setLatencyTest(false); // round 11: its row goes with Advanced - a running test ends, its result logged
                     save(Map.of(ADVANCED_KEY, Boolean.toString(on)));
                     logLine(on ? "Advanced settings shown."
                             : "Advanced settings hidden; their values stay.");
@@ -3215,7 +3216,7 @@ public class MainWindow extends JFrame {
         String text = "Two devices answer as " + target.name() + ": " + String.join(" and ", ips) + ".\n"
                 + press + " could reach the wrong " + (phone ? "drone" : "PC") + ": refused until one is renamed.";
         if (free == null || others.isEmpty()) {
-            Dialogs.message(this, text + "\nRename one in the NAME MAP.", "Cannot connect", JOptionPane.WARNING_MESSAGE);
+            Dialogs.message(this, text + "\nRename one in LINK > Name map (TOOLS > Advanced on).", "Cannot connect", JOptionPane.WARNING_MESSAGE);
             return true;
         }
         String other = others.get(0);

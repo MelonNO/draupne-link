@@ -158,7 +158,7 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
 
 - The mobile network (typically 40–100 ms round trip) is the biggest delay. Tailscale should go direct; setup says if relayed.
 - PC side: about 3–4 ms per 720p frame from last packet to screen.
-- Bitrate drops the moment ping jumps. Measure it: TOOLS > *Latency test*.
+- Bitrate drops the moment ping jumps. Measure it: TOOLS > *Latency test* (TOOLS > Advanced on).
 - Betaflight must handle MSP fast enough. Drone setup sets it; by hand in the CLI:
   ```
   set serial_update_rate_hz = 2000
@@ -171,7 +171,7 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
 
 | Problem | Fix |
 |---|---|
-| Drone not in the DEVICE list | Open DRAUPNE Flight, check Tailscale and mobile data. Name map > *Ask again* |
+| Drone not in the DEVICE list | Open DRAUPNE Flight, check Tailscale and mobile data. LINK > Name map (TOOLS > Advanced on) > *Ask again* |
 | FC disconnected | USB-A data cable, OTG on, tap Allow. Tick *Always open* to stop the prompt |
 | RXLOSS / NO FLIGHT CONTROLLER | Run Drone setup (`serial_update_rate_hz`). Check the cable. The link log shows the cause |
 | Grey or green bands | Weak uplink. AUTO switches to LOW; or choose LOW |
