@@ -293,25 +293,23 @@ final class RoverMenu {
         m.add(new MenuRows.WindowRow("Calibration", "The controller, rover form", calibrate));
     }
 
-    // ------------------------------------------------------------------ PARKED (R3 changes these rows after round 9)
+    // ------------------------------------------------------------------ PARKED (round 9: R3's overwatch, set up one way only)
+
+    /** OVERWATCH's own question for this rover (MainWindow's askPower), and its end (wakePhone): one way only. */
+    private Runnable setUpWatch = () -> { }, stopWatch = () -> { };
+
+    /** MainWindow: what "Set up overwatch" and "Stop the watch" run - the same as the OVERWATCH button and its end. */
+    void overwatch(Runnable setUp, Runnable stop) {
+        setUpWatch = setUp;
+        stopWatch = stop;
+    }
 
     private void parkedPage(JPopupMenu m) {
-        MenuRows.ChoiceRow watch = new MenuRows.ChoiceRow("Overwatch", "The next watch", new String[]{"HOLD", "SWEEP"}, 0, i -> {
-            RoverParkControls p = park();
-            if (p != null) {
-                if (i == 0) p.hold();
-                else p.sweep();
-            }
-            followNow();
-        });
-        JMenuItem saveView = MenuRows.action("Save view", "Where the camera looks", () -> {
-            RoverParkControls p = park();
-            if (p != null) p.saveView();
-        });
-        JMenuItem clear = MenuRows.action("Clear views", "Forget the saved views", () -> {
-            RoverParkControls p = park();
-            if (p != null) p.clearViews();
-        });
+        javax.swing.JLabel watch = wide(new javax.swing.JLabel(MenuRows.html("Overwatch", "-")));
+        watch.setFont(Theme.font(java.awt.Font.PLAIN, 13.5f));
+        watch.setBorder(javax.swing.BorderFactory.createEmptyBorder(8, 36, 8, 14));
+        MenuRows.WindowRow setUp = new MenuRows.WindowRow("Set up overwatch", "STATIC or SWEEP", () -> setUpWatch.run());
+        JMenuItem stop = MenuRows.action("Stop the watch", "Camera back to normal", () -> stopWatch.run());
         follow.add(() -> {
             RoverDriving d = rover();
             RoverParkControls p = park();
@@ -319,20 +317,26 @@ final class RoverMenu {
             boolean armed = s != null && s.has(RoverWire.FLAG_ARMED);
             if (p == null || !p.enabled() || armed) {
                 String why = d == null ? "No rover connected" : armed ? "Only while disarmed" : "No parked part reported";
-                MenuRows.grey(watch, "Overwatch", why);
-                MenuRows.grey(saveView, "Save view", why);
-                MenuRows.grey(clear, "Clear views", why);
+                info(watch, "Overwatch", why, false);
+                MenuRows.grey(setUp, "Set up overwatch", why);
+                MenuRows.grey(stop, "Stop the watch", why);
                 return;
             }
-            watch.follow(p.sweepChosen() ? 1 : 0);
-            MenuRows.ready(watch, "Overwatch", p.sweepPossible() ? "The next watch" : "SWEEP: save two views first");
-            MenuRows.ready(saveView, "Save view", "Where the camera looks (" + p.viewsText() + ")");
-            if (p.clearPossible()) MenuRows.ready(clear, "Clear views", "Forget the saved views");
-            else MenuRows.grey(clear, "Clear views", "None saved");
+            info(watch, "Overwatch", p.watchText(), true); // R3's words: STATIC, SWEEP 3 zones x 20 s, - watching, choosing zone 2 of 4
+            MenuRows.ready(setUp, "Set up overwatch", "STATIC or SWEEP");
+            if (p.watching()) MenuRows.ready(stop, "Stop the watch", "Camera back to normal");
+            else MenuRows.grey(stop, "Stop the watch", "No watch running");
         });
         m.add(watch);
-        m.add(saveView);
-        m.add(clear);
+        m.add(setUp);
+        m.add(stop);
+    }
+
+    /** A line that only says something (the watch that is set): its words, muted when they say why it is not there. */
+    private static void info(javax.swing.JLabel l, String title, String detail, boolean lit) {
+        l.setForeground(lit ? Theme.TEXT : Theme.MUTED);
+        String html = MenuRows.html(title, detail);
+        if (!html.equals(l.getText())) l.setText(html);
     }
 
     /** The rover's parked part's controls (round 4), as before; null: no rover. */

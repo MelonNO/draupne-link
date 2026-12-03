@@ -289,43 +289,46 @@ class RoverMenuTest {
 
     @Test
     void parkedOnlyWhileDisarmedThroughItsOwnersCalls() throws Exception {
+        // round 9 (R3's overwatch): PARKED says the watch that is set and offers the one way to set it up and its end;
+        // HOLD / SWEEP / Save view / Clear views went (OVERWATCH's question covers them)
         d = rover();
-        d.drive().onRoverState(RoverMenuTest.parked(false, 1));
+        d.drive().onRoverState(parked(false, 1));
         menu(null);
+        int[] setUps = {0}, stops = {0};
         SwingUtilities.invokeAndWait(() -> {
+            menu.overwatch(() -> setUps[0]++, () -> stops[0]++);
             JPopupMenu m = menu.menu();
             menu.open(RoverMenu.PARKED);
-            assertEquals(List.of("PARKED", "OVERWATCH", "SAVE VIEW", "CLEAR VIEWS"), titles(m));
-            MenuRows.ChoiceRow watch = (MenuRows.ChoiceRow) row(m, "OVERWATCH");
-            assertEquals(0, watch.selected(), "the rover's choice lit: HOLD");
-            assertEquals("SWEEP: save two views first", detail(watch), "one view: no sweep");
-            assertEquals("Where the camera looks (1 saved)", detail(row(m, "SAVE VIEW")));
-            choose(m, "OVERWATCH", 1);
-            assertEquals(0, watch.selected(), "SWEEP refused by its owner (one view): back to the rover's HOLD");
-            ((javax.swing.JMenuItem) row(m, "SAVE VIEW")).doClick();
-            ((javax.swing.JMenuItem) row(m, "CLEAR VIEWS")).doClick();
+            assertEquals(List.of("PARKED", "OVERWATCH", "SET UP OVERWATCH", "STOP THE WATCH"), titles(m));
+            assertEquals("STATIC", detail(row(m, "OVERWATCH")), "the watch that is set, in RoverParkControls' words");
+            assertTrue(row(m, "SET UP OVERWATCH") instanceof MenuRows.WindowRow, "it opens OVERWATCH's question");
+            assertEquals("STATIC or SWEEP", detail(row(m, "SET UP OVERWATCH")));
+            assertFalse(row(m, "STOP THE WATCH").isEnabled(), "no watch running");
+            ((JMenuItem) row(m, "SET UP OVERWATCH")).doClick();
+            assertEquals(1, setUps[0], "Set up overwatch: the window's own question (askPower), one way only");
         });
-        poll(6);
-        assertFalse(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_OVERWATCH), "no SWEEP with one view " + sent);
-        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_SAVE_VIEW), "Save view " + sent);
-        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_CLEAR_VIEWS), "Clear views " + sent);
-        sent.clear();
-        d.drive().onRoverState(RoverMenuTest.parked(false, 2));
+        RoverWire.State watching = state(false);
+        watching.extras.put(de.droiddrone.rover.RoverParkWire.EXTRA_PARK, new de.droiddrone.rover.RoverParkWire.Park(
+                de.droiddrone.rover.RoverParkWire.Park.OVERWATCH, 1, de.droiddrone.rover.RoverParkWire.OVERWATCH_HOLD, 0, 0, 0, 30,
+                de.droiddrone.rover.RoverParkWire.OVERWATCH_HOLD).encode());
+        d.drive().onRoverState(watching);
         SwingUtilities.invokeAndWait(() -> {
             JPopupMenu m = menu.menu();
             menu.open(RoverMenu.PARKED);
-            choose(m, "OVERWATCH", 1);
+            assertEquals("STATIC - watching", detail(row(m, "OVERWATCH")));
+            assertTrue(row(m, "STOP THE WATCH").isEnabled(), "a watch runs: it can be stopped");
+            assertEquals("Camera back to normal", detail(row(m, "STOP THE WATCH")));
+            ((JMenuItem) row(m, "STOP THE WATCH")).doClick();
+            assertEquals(1, stops[0], "Stop the watch: the window's own end of it (wakePhone)");
         });
-        poll(2);
-        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_OVERWATCH
-                && x.value == de.droiddrone.rover.RoverParkWire.OVERWATCH_SWEEP), "two views: SWEEP " + sent);
-        d.drive().onRoverState(RoverMenuTest.parked(true, 2));
+        assertTrue(sent.stream().noneMatch(x -> x.item >= 112 && x.item <= 127), "the menu itself asks the parked part nothing (its question and its end do)");
+        d.drive().onRoverState(parked(true, 2));
         SwingUtilities.invokeAndWait(() -> {
             JPopupMenu m = menu.menu();
             menu.open(RoverMenu.PARKED);
-            for (String r : new String[]{"OVERWATCH", "SAVE VIEW", "CLEAR VIEWS"}) {
-                assertFalse(row(m, r).isEnabled(), r);
+            for (String r : new String[]{"OVERWATCH", "SET UP OVERWATCH", "STOP THE WATCH"}) {
                 assertEquals("Only while disarmed", detail(row(m, r)), r);
+                if (!r.equals("OVERWATCH")) assertFalse(row(m, r).isEnabled(), r);
             }
         });
     }

@@ -237,7 +237,7 @@ class RoverTabTest {
                 }
             }
             assertTrue(switches, "on / off rows are TOOLS's switch rows");
-            assertTrue(choices, "a few values: TOOLS's choice rows");
+            // a few values: TOOLS's choice rows (since R3's PARKED: BOOT's heading N / E / S / W, Job B)
         });
     }
 

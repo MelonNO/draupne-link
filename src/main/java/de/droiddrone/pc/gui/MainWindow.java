@@ -2143,6 +2143,7 @@ public class MainWindow extends JFrame {
                 () -> RoverMenu.calibrate(this, roverCalibration, () -> connection != null, roverDriving, service,
                         new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)), () -> { headerMenu.revalidate(); headerMenu.repaint(); });
         dropdown(roverMenu.button(), roverMenu::menu);
+        roverMenu.overwatch(() -> askPower(ControlLink.POWER_OVERWATCH, roverMenu.button()), this::wakePhone); // round 9 (R1): PARKED's one way to overwatch
         updateButton.setVisible(false);
         updateButton.addActionListener(e -> startUpdate());
         popOutButton.addActionListener(e -> togglePopOut());
