@@ -157,7 +157,7 @@ class PiInstallerTest {
         RoverSetupSteps.Outcome o = installer().install(login(), PiSettings.of("RoverCharlie", PiSettings.portFor(7101)), log::add);
         assertTrue(o.done(), o.line() + " " + log);
         assertEquals("7101", pi.confAtStart.get("PORT"));
-        assertEquals("", PiSettings.portFor(de.droiddrone.rover.pi.PiLink.DEFAULT_PORT), "this PC on the program's own port: empty");
+        assertEquals("", PiSettings.portFor(6286), "this PC on the program's own port (6286): empty");
     }
 
     @Test
