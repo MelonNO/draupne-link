@@ -613,6 +613,8 @@ public class MainWindow extends JFrame {
             new ClipIndex(ClipIndex.defaultRoot()));
     /** The token of the OVERWATCH request being made (the phone's overwatch packets carry it). */
     private int overwatchToken;
+    /** Round 9 (R3): OVERWATCH with a rover connected here asks STATIC or SWEEP first (a drone is never asked). */
+    private final RoverWatchSetup roverWatch = RoverWatchSetup.of(() -> this.roverDriving, () -> askPower(ControlLink.POWER_OVERWATCH, overwatchButton), this::wakePhone, this::logLine, (near, title, text) -> refused(near == null ? overwatchButton : near, ControlLink.POWER_OVERWATCH, title, text));
     /** The drones put to overwatch, for the hub after a restart: name|token|pose;... */
     static final String OVERWATCH_KEY = "overwatch.watched";
     /** POP OUT MAP: says OVERWATCH while an alert waits and the map window is closed. */
@@ -5878,6 +5880,7 @@ public class MainWindow extends JFrame {
      */
     private void askPower(int mode, JComponent pressed) {
         if (demoPower(mode)) return;
+        if (mode == ControlLink.POWER_OVERWATCH && roverWatch.asks(pressed)) return; // round 9 (R3): a rover asks STATIC or SWEEP first
         String phone = config.getString(Names.PHONE_NAME_KEY);
         Connection linked = connection;
         boolean spectator = linked != null && linked.getLink().isSpectator();

@@ -59,6 +59,27 @@ final class RoverWatchSetup {
         this.host = host;
     }
 
+    /** A refusal said where it was pressed (the window's refused). */
+    interface Refuser {
+        void refused(JComponent near, String title, String text);
+    }
+
+    /** The window's one line: its pieces as they are. */
+    static RoverWatchSetup of(java.util.function.Supplier<RoverDriving> driving, Runnable start, Runnable stop,
+                              java.util.function.Consumer<String> log, Refuser refused) {
+        return new RoverWatchSetup(new Host() {
+            public RoverDriving driving() { return driving.get(); }
+            public boolean padThere() {
+                RoverDriving d = driving.get();
+                return d != null && d.padPresent();
+            }
+            public void start() { start.run(); }
+            public void stop() { stop.run(); }
+            public void log(String line) { log.accept(line); }
+            public void refused(JComponent near, String title, String text) { refused.refused(near, title, text); }
+        });
+    }
+
     /** A rover connected here (its driving made). */
     private RoverDriving rover() {
         RoverDriving d = host.driving();
