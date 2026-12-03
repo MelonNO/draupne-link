@@ -320,10 +320,122 @@ final class Tour {
         this.main = main;
         finale = new TourFinale(main);
         spectatorPart = new TourSpectator(main, finale::fleet);
-        roverPart = new TourRover(main, finale::fleet); // rover work (K)
+        roverPart = new TourRover(roverScreen()); // rover work (K); round 11: through its port
         retry.setRepeats(false);
         buildSteps();
         if (only != null) steps.removeIf(s -> s.feature == null || !only.contains(s.feature));
+    }
+
+    /** Round 11: what the rover steps use of the window - MainWindow's tour methods, as the other steps use them. */
+    private TourRover.Screen roverScreen() {
+        return new TourRover.Screen() {
+            @Override
+            public JComponent deviceList() {
+                return main.tourPhoneCombo();
+            }
+
+            @Override
+            public JComponent modeList() {
+                return main.tourRoleCombo();
+            }
+
+            @Override
+            public JComponent connectButton() {
+                return main.tourConnectButton();
+            }
+
+            @Override
+            public JComponent video() {
+                return main.tourVideo();
+            }
+
+            @Override
+            public JComponent header() {
+                return main.tourHeader();
+            }
+
+            @Override
+            public JComponent overwatchButton() {
+                return main.tourOverwatchButton();
+            }
+
+            @Override
+            public String chosen() {
+                return main.tourChosenPhone();
+            }
+
+            @Override
+            public boolean controlling(String name) {
+                return main.tourFlying(name);
+            }
+
+            @Override
+            public boolean linked() {
+                return main.tourConnected();
+            }
+
+            @Override
+            public boolean pilotMode() {
+                return main.tourPilotRole();
+            }
+
+            @Override
+            public void openMenu() {
+                closeMenus();
+                main.tourOpenMenu();
+            }
+
+            @Override
+            public void closeMenus() {
+                Tour.this.closeMenus();
+            }
+
+            @Override
+            public void log(String line) {
+                main.logLine(line);
+            }
+
+            @Override
+            public void tell(String text) {
+                Dialogs.message(main, text, "Tour", JOptionPane.INFORMATION_MESSAGE);
+            }
+
+            @Override
+            public void traces(List<String> names) {
+                main.tourHost().begin(names);
+                main.tourScanNames(); // the device list knows it within a second or two
+            }
+
+            @Override
+            public void forget(List<String> names) {
+                main.tourHost().forget(names);
+            }
+
+            @Override
+            public de.droiddrone.pc.fleet.Fleet tourFleet() {
+                return finale.fleet();
+            }
+
+            @Override
+            public de.droiddrone.pc.fleet.Fleet roverFleet(boolean mayAsk) {
+                // the pilot's own virtual fleet writes the same announcement: asked to close it first, as for the drones
+                if (!de.droiddrone.pc.fleet.VirtualFleet.announcedNow().isEmpty() && (!mayAsk || !closePilotsFleet())) return null;
+                de.droiddrone.pc.fleet.Fleet f = new de.droiddrone.pc.fleet.Fleet(main.config(), de.droiddrone.pc.fleet.VirtualFleet.file(),
+                        line -> SwingUtilities.invokeLater(() -> main.logLine("Tour: " + line)));
+                f.startHeartbeat();
+                return f;
+            }
+        };
+    }
+
+    /**
+     * Why a step's control can't be lit now: "not shown" (hidden on purpose: skipped at once), "not on screen" (no window
+     * yet, or inside a hidden panel: tried again, then skipped), or null (it can be lit).
+     */
+    static String notShowing(JComponent anchor) {
+        if (anchor != null && !anchor.isVisible()) return "not shown";
+        if (anchor == null || !anchor.isShowing()) return "not on screen";
+        return null;
     }
 
     /** The order, worked out from where things are (1.0.52): top to bottom of the main window, then the map window, then the fleet. */
@@ -1045,12 +1157,13 @@ final class Tour {
             // the window isn't there (yet): as not showing
         }
         // hidden on purpose (UPDATE with no update known): skipped at once - waiting for it was the pause before MINIMIZE
-        if (anchor != null && !anchor.isVisible()) {
+        String why = notShowing(anchor);
+        if ("not shown".equals(why)) {
             main.logLine("Tour: step " + (index + 1) + " (" + s.title + ") skipped: not shown.");
             next();
             return;
         }
-        if (anchor == null || !anchor.isShowing()) {
+        if (why != null) {
             if (++tries >= MAX_TRIES) { // not on screen (a window that didn't open): skipped
                 main.logLine("Tour: step " + (index + 1) + " (" + s.title + ") skipped: not on screen.");
                 next();
