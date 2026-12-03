@@ -492,8 +492,7 @@ public class MainWindow extends JFrame {
         @Override
         public boolean groundVehicle() { // the pilot on the real rover, 3 Dec 00:40: no drone fleet switch from a rover's pad
             Connection c = connection;
-            return c != null && c.getLink().isGroundVehicle() || roverDriving != null
-                    || isRoverName(config.getString(Names.PHONE_NAME_KEY));
+            return fleetSwitchesOff(c != null && c.getLink().isGroundVehicle(), roverDriving, config.getString(Names.PHONE_NAME_KEY));
         }
 
         @Override
@@ -897,6 +896,15 @@ public class MainWindow extends JFrame {
     /** Rover work (A6): a link to this name gets the rover's ARM gate at connect, before its first frame (Rover* names). */
     static boolean roverGateAtConnect(String target, int armAux, boolean watch) {
         return !watch && target != null && Names.kindOf(target) == Names.Kind.ROVER && roverArmGateMissing(armAux);
+    }
+
+    /**
+     * FleetOps' host: the vehicle controlled or chosen is a rover - no drone fleet switch from its pad (3 Dec). Its link
+     * says so, a rover's state came on it (roverHeard: a pad driving alone is made for every link, a drone's too - the
+     * bench's DEMO of 3 Dec: C and L dead with a drone flown), or its name is a rover's.
+     */
+    static boolean fleetSwitchesOff(boolean linkSaysGround, de.droiddrone.pc.rover.RoverDriving driving, String chosen) {
+        return roverConnection(linkSaysGround, roverHeard(driving), chosen);
     }
 
     /** Rover work (B1, B3): a name that is a rover's - never a drone in the air (reserves, closest approach). */
