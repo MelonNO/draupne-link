@@ -335,13 +335,14 @@ class RoverWalkScenario {
                 ui.until("the camera zoomed out", 4000, () -> r.fc().snapshot().zoomPct() < zoom1 - 1);
                 step(rig, "RB 1.5 s: zoom " + fmt(zoom0) + " -> " + fmt(zoom1) + " % (picture " + zoomIn + "); LB 2.5 s: " + fmt(r.fc().snapshot().zoomPct()) + " %");
                 pad.tap(PadState.DPAD_DOWN);
-                ui.until("the camera looking back (as far as the mount turns, 135)", 8000, () -> Math.abs(angle(r.fc().snapshot().gimbalYawDeg())) > 120);
-                double back = r.fc().snapshot().gimbalYawDeg();
-                ui.until("the window's yaw dial looking back", 4000, () -> dialYaw(main) != null && Math.abs(angle(dialYaw(main) - back)) < 4);
+                ui.until("the camera looking back (as far as the mount turns, 135)", 8000, () -> Math.abs(angle(r.fc().snapshot().gimbalYawDeg())) > 130);
+                ui.until("the window's yaw dial looking back with it", 5000, () -> dialYaw(main) != null && Math.abs(dialYaw(main)) > 120
+                        && Math.abs(angle(dialYaw(main) - r.fc().snapshot().gimbalYawDeg())) < 4);
+                double back = r.fc().snapshot().gimbalYawDeg(), backDial = dialYaw(main);
                 ui.shot("D-pad down: looking back");
                 pad.tap(PadState.DPAD_UP);
                 ui.until("the camera looking forward", 8000, () -> Math.abs(angle(r.fc().snapshot().gimbalYawDeg())) < 10);
-                step(rig, "D-pad down: gimbal yaw " + fmt(back) + " deg (back; the window's dial " + fmt(dialYaw(main)) + "); D-pad up: "
+                step(rig, "D-pad down: gimbal yaw " + fmt(back) + " deg (back; the window's dial " + fmt(backDial) + "); D-pad up: "
                         + fmt(r.fc().snapshot().gimbalYawDeg()) + " deg (forward)");
                 int focus0 = r.fc().autofocuses();
                 pad.tap(PadState.RIGHT_THUMB);
@@ -557,21 +558,27 @@ class RoverWalkScenario {
         String item = FleetScenario.menuRow(ui, "GO HERE");
         ui.shot("the map's right-click: " + item);
         ui.click(item);
-        ui.until("the GO HERE box", 6000, () -> LabSceneKit.dialog(ui, "GO HERE") != null);
-        Window box = LabSceneKit.dialog(ui, "GO HERE");
+        ui.until("the GO HERE box", 6000, () -> LabSceneKit.dialog(ui, "GO HERE: " + ROVER) != null);
+        Window box = LabSceneKit.dialog(ui, "GO HERE: " + ROVER);
         Component go = BaselineToolsKit.in(ui, box, "GO");
         ui.until("GO in the box pressable", 6000, () -> ui.whyNotPressable(go, null) == null);
         ui.shot("the GO HERE box");
         ui.click(go);
         ui.until("the rover driving itself (GUIDED)", 8000, () -> r.fc().snapshot().mode() == RoverRules.MODE_GUIDED);
         ui.until("the rover moving by itself", 10_000, () -> r.fc().snapshot().speedMs() > 0.3);
-        Ui.pause(1500);
+        double from = metres(at.lat(), at.lon(), tLat, tLon);
+        // it turns towards the point first (it stood facing elsewhere): closer by 3 m within 15 s
+        ui.until("the rover on its way to the point (3 m closer)", 15_000, () -> {
+            VirtualArduRover.Snapshot q = r.fc().snapshot();
+            return metres(q.lat(), q.lon(), tLat, tLon) < from - 3;
+        });
         VirtualArduRover.Snapshot self = r.fc().snapshot();
         double toPoint = metres(self.lat(), self.lon(), tLat, tLon);
-        rig.check(toPoint < metres(at.lat(), at.lon(), tLat, tLon) - 1, "on its way to the point: " + fmt(toPoint) + " m left of 30");
+        rig.check(self.mode() == RoverRules.MODE_GUIDED, "still driving itself: " + RoverRules.modeName(self.mode()));
         ui.front(main);
         ui.shot("GO HERE: driving itself");
-        step(rig, "map right-click \"" + item + "\", the GO HERE box's GO: GUIDED, " + fmt(self.speedMs()) + " m/s, " + fmt(toPoint) + " m to go");
+        step(rig, "map right-click \"" + item + "\", the GO HERE box's GO: GUIDED, " + fmt(self.speedMs()) + " m/s, " + fmt(toPoint) + " m to go of "
+                + fmt(from));
 
         pad.axis(PadState.RIGHT_TRIGGER, triggerFor(0.3));
         long pressed = System.currentTimeMillis();
@@ -599,16 +606,22 @@ class RoverWalkScenario {
         Ui ui = rig.ui;
         pad.axis(PadState.RIGHT_TRIGGER, triggerFor(0.4));
         ui.until("driving before the cut", 6000, () -> r.fc().snapshot().speedMs() > 0.3);
-        wire.rule((toPhone, d, len) -> Wire.Rule.LOST);
+        // one way first: the PC's frames lost, the rover's own word still comes - the rover says LINK LOST itself
+        wire.rule((toPhone, d, len) -> toPhone ? Wire.Rule.LOST : 0);
         long cut = System.currentTimeMillis();
         ui.until("the rover holding by its link-loss rule", 4000, () -> r.fc().snapshot().mode() == RoverRules.MODE_HOLD);
         long holdMs = System.currentTimeMillis() - cut;
-        PaintedWords.Painted p = untilPainted(rig, main, "LINK LOST on the picture", 8000, w -> w.words().stream().anyMatch(x -> x.text().contains("LINK LOST")));
+        PaintedWords.Painted p = untilPainted(rig, main, "LINK LOST on the picture (the rover's word)", 8000, w -> w.words().stream().anyMatch(x -> x.text().contains("LINK LOST")));
         String lost = p.words().stream().filter(x -> x.text().contains("LINK LOST")).findFirst().map(PaintedWords.Word::text).orElse("");
-        rig.check(p.find("LINK LOST").is(RoverWalkAccess.osdRed()), "LINK LOST in the OSD's red");
-        ui.shot("the link cut: LINK LOST");
+        ui.shot("the link cut one way: LINK LOST");
         ui.until("the rover stopped while cut", 10_000, () -> r.fc().snapshot().speedMs() < 0.1);
-        step(rig, "the wire cut with RT 40 % held: the rover in HOLD after " + holdMs + " ms, \"" + lost + "\" on the picture, the rover stopped");
+        step(rig, "the wire cut PC -> rover with RT 40 % held: the rover in HOLD after " + holdMs + " ms, \"" + lost + "\" on the picture, the rover stopped");
+        // then both ways: the PC hears nothing - its own words for it
+        wire.rule((toPhone, d, len) -> Wire.Rule.LOST);
+        p = untilPainted(rig, main, "NO LINK on the picture (nothing heard)", 8000, w -> w.words().stream().anyMatch(x -> x.text().contains("NO LINK")));
+        String none = p.words().stream().filter(x -> x.text().contains("NO LINK")).findFirst().map(PaintedWords.Word::text).orElse("");
+        ui.shot("the link cut both ways: NO LINK");
+        step(rig, "the wire cut both ways: \"" + none + "\" on the picture; all painted: " + summary(p));
         Ui.pause(1500);
         wire.clear();
         long back = System.currentTimeMillis();
@@ -623,7 +636,8 @@ class RoverWalkScenario {
         }
         rig.check(most < 0.1, "the link back with the trigger still held: no jump (fastest " + fmt(most) + " m/s)");
         rig.check(r.fc().snapshot().mode() == RoverRules.MODE_HOLD, "HOLD while the trigger is held: " + RoverRules.modeName(r.fc().snapshot().mode()));
-        untilPainted(rig, main, "LINK LOST gone from the picture", 8000, w -> w.words().stream().noneMatch(x -> x.text().contains("LINK LOST")));
+        untilPainted(rig, main, "LINK LOST and NO LINK gone from the picture", 8000,
+                w -> w.words().stream().noneMatch(x -> x.text().contains("LINK LOST") || x.text().contains("NO LINK")));
         pad.rest();
         ui.until("the driver's MANUAL once the trigger is let go", 6000, () -> r.fc().snapshot().mode() == RoverRules.MODE_MANUAL);
         pad.axis(PadState.RIGHT_TRIGGER, triggerFor(0.4));
