@@ -36,8 +36,16 @@ import java.util.function.Consumer;
  *   ArduRover takes the calibration and changes nothing - SITL-FINDINGS, compass 5.), then MAV_CMD_FIXED_MAG_CAL_YAW with
  *   the heading and the place from the Pixhawk's own GPS (no 3D fix: refused, said), then the offsets read back.</li>
  * </ul>
- * After either the pre-arm checks run once (MAV_CMD_RUN_PREARM_CHECKS) and their complaints are read. Nothing here arms,
- * changes a mode or moves anything; the choke point (FcLink.out) sees every message as it sees the core's.
+ * After either the pre-arm checks run once (MAV_CMD_RUN_PREARM_CHECKS) and their complaints are read.
+ * <p>
+ * Round 11, STEERING REVERSED ({@link RoverBootWire#SET_STEERING_REVERSED}, the pilot: "add a setting in under the rover
+ * menu that reveres the steering direction"): SERVOn_REVERSED of the output whose SERVOn_FUNCTION is ground steering (26;
+ * found by its function, never a fixed number; none or two: refused) written and read back, on the Pixhawk - so hand
+ * driving and self-driving both steer the other way. The PC's tunnel still refuses SERVOn_REVERSED (ParamGuard): this
+ * is the Pi's own write. The state says the steering output's direction as the Pixhawk last said it, never a guess.
+ * <p>
+ * Nothing here arms, changes a mode or moves anything; the choke point (FcLink.out) sees every message as it sees the
+ * core's.
  */
 public final class BootPart implements PiPart {
     static final int CMD_PREFLIGHT_CALIBRATION = 241, CMD_RUN_PREARM_CHECKS = 401, CMD_FIXED_MAG_CAL_YAW = 42006;
@@ -48,6 +56,16 @@ public final class BootPart implements PiPart {
     static final String[] ACCEL_OFFSETS = {"INS_ACCOFFS_X", "INS_ACCOFFS_Y", "INS_ACCOFFS_Z"};
     static final String[] COMPASS_OFFSETS = {"COMPASS_OFS_X", "COMPASS_OFS_Y", "COMPASS_OFS_Z"};
     static final String COMPASS_USE = "COMPASS_USE";
+    /** The outputs looked at for the steering, and ArduPilot's SERVOn_FUNCTION of ground steering. */
+    static final int OUTPUTS = 16, FN_STEERING = 26;
+
+    static String function(int output) {
+        return "SERVO" + output + "_FUNCTION";
+    }
+
+    static String reversed(int output) {
+        return "SERVO" + output + "_REVERSED";
+    }
 
     /** How long the pre-arm checks' words are gathered after RUN_PREARM_CHECKS. */
     private final long checkMs;
@@ -59,7 +77,9 @@ public final class BootPart implements PiPart {
     private final long settleMs;
     private Host host;
     private FcPort fc;
-    private volatile int count, running = RoverBootWire.JOB_NONE, levelResult, compassResult, headingX10, checkFlags;
+    private volatile int count, running = RoverBootWire.JOB_NONE, levelResult, compassResult, headingX10, checkFlags, steeringResult;
+    /** A STEERING write whose value nobody heard: its direction is "asking" until the Pixhawk says it after this (ms); -1 none. */
+    private volatile long steeringUnknownSince = -1, steeringAskedAt = -1;
     private volatile boolean levelWasAccelCal;
     private volatile String said = "";
     private volatile int gpsFix = -1;
@@ -128,6 +148,7 @@ public final class BootPart implements PiPart {
         for (String n : ACCEL_OFFSETS) fc.requestParam(n);
         for (String n : COMPASS_OFFSETS) fc.requestParam(n);
         fc.requestParam(COMPASS_USE);
+        for (int n = 1; n <= OUTPUTS; n++) fc.requestParam(function(n));
     }
 
     @Override
@@ -145,31 +166,35 @@ public final class BootPart implements PiPart {
     @Override
     public int set(int item, int value, long nowMs) {
         if (item < RoverBootWire.SET_LEVEL || item > RoverBootWire.SET_LEVEL + 15) return NOT_MINE;
-        if (item != RoverBootWire.SET_LEVEL && item != RoverBootWire.SET_COMPASS) return RoverWire.RESULT_UNKNOWN_ITEM;
-        boolean level = item == RoverBootWire.SET_LEVEL;
-        if (!level && (value < 0 || value > 3599)) return RoverWire.RESULT_BAD_VALUE;
+        int job = item == RoverBootWire.SET_LEVEL ? RoverBootWire.JOB_LEVEL : item == RoverBootWire.SET_COMPASS ? RoverBootWire.JOB_COMPASS
+                : item == RoverBootWire.SET_STEERING_REVERSED ? RoverBootWire.JOB_STEERING : RoverBootWire.JOB_NONE;
+        if (job == RoverBootWire.JOB_NONE) return RoverWire.RESULT_UNKNOWN_ITEM;
+        boolean level = job == RoverBootWire.JOB_LEVEL;
+        if (job == RoverBootWire.JOB_COMPASS && (value < 0 || value > 3599)) return RoverWire.RESULT_BAD_VALUE;
+        if (job == RoverBootWire.JOB_STEERING && value != 0 && value != 1) return RoverWire.RESULT_BAD_VALUE;
+        String name = jobName(job, value);
         synchronized (this) {
             if (running != RoverBootWire.JOB_NONE) return RoverWire.RESULT_REFUSED_MODE; // one at a time
             int refused = !fc.alive() ? RoverBootWire.RESULT_NO_FC : !fc.disarmedKnown() ? RoverBootWire.RESULT_REFUSED_ARMED : 0;
             count++;
             if (level) levelResult = refused;
-            else {
+            else if (job == RoverBootWire.JOB_COMPASS) {
                 compassResult = refused;
                 headingX10 = value;
-            }
+            } else steeringResult = refused;
             if (refused != 0) {
                 said = "";
-                host.log((level ? "LEVEL" : "COMPASS") + " refused: " + (refused == RoverBootWire.RESULT_NO_FC ? "no Pixhawk" : "armed"));
+                host.log(name + " refused: " + (refused == RoverBootWire.RESULT_NO_FC ? "no Pixhawk" : "armed"));
                 return refused == RoverBootWire.RESULT_NO_FC ? RoverWire.RESULT_NO_FC : RoverWire.RESULT_REFUSED_ARMED;
             }
-            running = level ? RoverBootWire.JOB_LEVEL : RoverBootWire.JOB_COMPASS;
+            running = job;
             said = "";
-            checkFlags = 0;
+            if (job != RoverBootWire.JOB_STEERING) checkFlags = 0; // the pre-arm checks' word stays for a steering request
         }
         worker.execute(() -> {
             int r;
             try {
-                r = level ? level() : compass(value / 10f);
+                r = level ? level() : job == RoverBootWire.JOB_COMPASS ? compass(value / 10f) : steering(value == 1);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 r = RoverBootWire.RESULT_TIMEOUT;
@@ -181,12 +206,18 @@ public final class BootPart implements PiPart {
             }
             synchronized (this) {
                 if (level) levelResult = r;
-                else compassResult = r;
+                else if (job == RoverBootWire.JOB_COMPASS) compassResult = r;
+                else steeringResult = r;
                 running = RoverBootWire.JOB_NONE;
             }
-            host.log((level ? "LEVEL" : "COMPASS " + value / 10f + " deg") + ": " + r + (said.isEmpty() ? "" : " (" + said + ")"));
+            host.log((job == RoverBootWire.JOB_COMPASS ? "COMPASS " + value / 10f + " deg" : name) + ": " + r + (said.isEmpty() ? "" : " (" + said + ")"));
         });
         return RoverWire.RESULT_WORKING;
+    }
+
+    private static String jobName(int job, int value) {
+        return job == RoverBootWire.JOB_LEVEL ? "LEVEL" : job == RoverBootWire.JOB_COMPASS ? "COMPASS"
+                : value == 1 ? "STEERING REVERSED" : "STEERING NORMAL";
     }
 
     /** LEVEL on the slow thread: its RoverBootWire.RESULT_*. */
@@ -242,6 +273,77 @@ public final class BootPart implements PiPart {
             return RoverBootWire.RESULT_NOT_TAKEN;
         }
         return RoverBootWire.RESULT_DONE;
+    }
+
+    /**
+     * STEERING on the requests' thread: the outputs' functions read again (the setup may have moved the steering), the
+     * one output of ground steering found, SERVOn_REVERSED written and read back. Its RoverBootWire.RESULT_*.
+     */
+    private int steering(boolean reverse) throws InterruptedException {
+        String[] functions = new String[OUTPUTS];
+        for (int n = 1; n <= OUTPUTS; n++) functions[n - 1] = function(n);
+        if (!rereadAll(functions)) return RoverBootWire.RESULT_TIMEOUT; // its parameters not answered: nor would its write be
+        java.util.List<Integer> outs = steeringOutputs();
+        if (outs == null) return RoverBootWire.RESULT_TIMEOUT;
+        if (outs.isEmpty()) return RoverBootWire.RESULT_NO_STEERING;
+        if (outs.size() > 1) { // two servos steering: which one is mounted the other way is the setup's question
+            said = "Steering on outputs " + outs.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(" and "));
+            return RoverBootWire.RESULT_FAILED;
+        }
+        String name = reversed(outs.get(0));
+        if (!fc.disarmedKnown()) return RoverBootWire.RESULT_REFUSED_ARMED; // armed meanwhile: nothing written
+        float want = reverse ? 1f : 0f;
+        Float echo = write(name, want);
+        Float back = reread(name); // what the Pixhawk keeps, asked once more after the write
+        // no answer to that: the write's own answer counts only when it says the new value (an old value heard then may
+        // be another read's answer from before the write)
+        if (back == null && echo != null && Math.round(echo) == Math.round(want)) back = echo;
+        if (back == null) { // the write may have been taken or not: its direction is not known until the Pixhawk says it
+            steeringUnknownSince = now();
+            return RoverBootWire.RESULT_TIMEOUT;
+        }
+        if (Math.round(back) != Math.round(want)) {
+            said = "the Pixhawk kept " + Math.round(back);
+            return RoverBootWire.RESULT_NOT_TAKEN;
+        }
+        return RoverBootWire.RESULT_DONE;
+    }
+
+    /** The outputs that are ground steering, by what is known; null: not every output's function is known yet. */
+    private java.util.List<Integer> steeringOutputs() {
+        java.util.List<Integer> l = new java.util.ArrayList<>();
+        for (int n = 1; n <= OUTPUTS; n++) {
+            Float f = value(function(n));
+            if (f == null) return null;
+            if (Math.round(f) == FN_STEERING) l.add(n);
+        }
+        return l;
+    }
+
+    /** Parameters asked again all at once, waited for together; false: none answered. */
+    private boolean rereadAll(String[] names) throws InterruptedException {
+        long asked = now();
+        for (String n : names) fc.send(requestRead(n));
+        long end = asked + PARAM_TIMEOUT_MS;
+        boolean any = false;
+        while (now() < end) {
+            int heardAll = 0;
+            for (String n : names) {
+                Heard v = read.get(n);
+                if (v != null && v.at() >= asked) heardAll++;
+            }
+            any = heardAll > 0;
+            if (heardAll == names.length) return true;
+            Thread.sleep(20);
+        }
+        return any;
+    }
+
+    private MAVLinkPacket requestRead(String name) {
+        byte[] id = new byte[16];
+        byte[] b = name.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(b, 0, id, 0, b.length);
+        return new msg_param_request_read((short) -1, (short) Math.max(1, fc.fcSysId()), (short) 1, id, FcLink.GCS_SYSID, FcLink.GCS_COMPID, true).pack();
     }
 
     /** A 3D fix in GPS_RAW_INT within 3 s. */
@@ -333,10 +435,7 @@ public final class BootPart implements PiPart {
     /** A parameter asked of the Pixhawk again and waited for (its new value in the FcPort's and this part's cache). */
     private Float reread(String name) throws InterruptedException {
         long asked = now();
-        byte[] id = new byte[16];
-        byte[] b = name.getBytes(StandardCharsets.US_ASCII);
-        System.arraycopy(b, 0, id, 0, b.length);
-        fc.send(new msg_param_request_read((short) -1, (short) Math.max(1, fc.fcSysId()), (short) 1, id, FcLink.GCS_SYSID, FcLink.GCS_COMPID, true).pack());
+        fc.send(requestRead(name));
         return heardSince(name, asked);
     }
 
@@ -372,7 +471,31 @@ public final class BootPart implements PiPart {
         if (gpsFixNow()) f |= RoverBootWire.GPS_FIX;
         if (sysStatusAt >= 0 && now - sysStatusAt < 3000) f |= RoverBootWire.PREARM_KNOWN | (preArmOk ? RoverBootWire.PREARM_OK : 0);
         if (levelWasAccelCal) f |= RoverBootWire.LEVEL_WAS_ACCEL_CAL;
-        return new RoverBootWire.Boot(count & 0xFFFF, running, levelResult, compassResult, f, headingX10, said);
+        java.util.List<Integer> outs = steeringOutputs();
+        int steering = outs == null ? RoverBootWire.STEERING_ASKING : outs.isEmpty() ? RoverBootWire.STEERING_NONE : direction(outs.get(0), now);
+        int output = outs == null || outs.isEmpty() ? 0 : outs.get(0);
+        return new RoverBootWire.Boot(count & 0xFFFF, running, levelResult, compassResult, f, headingX10, said, steeringResult, steering, output);
+    }
+
+    /** The steering output's direction as the Pixhawk said it (asked for when not known); ASKING: not said (since a lost write). */
+    private int direction(int output, long now) {
+        String name = reversed(output);
+        fc.requestParam(name); // FcLink asks once and again each second until it has it
+        long since = steeringUnknownSince;
+        Float r;
+        if (since >= 0) {
+            Heard h = read.get(name);
+            if (h == null || h.at() < since) {
+                if (running != RoverBootWire.JOB_STEERING && now - steeringAskedAt >= 1000) { // asked again (FcLink's copy is old)
+                    steeringAskedAt = now;
+                    fc.send(requestRead(name));
+                }
+                return RoverBootWire.STEERING_ASKING;
+            }
+            steeringUnknownSince = -1;
+            r = h.value();
+        } else r = value(name);
+        return r == null ? RoverBootWire.STEERING_ASKING : r >= 0.5f ? RoverBootWire.STEERING_REVERSED : RoverBootWire.STEERING_NORMAL;
     }
 
     private boolean known(String[] names) {

@@ -209,7 +209,7 @@ class BootLevelTest {
         part();
         assertEquals(PiPart.NOT_MINE, part.set(175, 0, 0), "the setup's range");
         assertEquals(PiPart.NOT_MINE, part.set(192, 0, 0));
-        assertEquals(RoverWire.RESULT_UNKNOWN_ITEM, part.set(178, 0, 0), "boot's range, no such item");
+        assertEquals(RoverWire.RESULT_UNKNOWN_ITEM, part.set(179, 0, 0), "boot's range, no such item");
         assertTrue(board.commands.isEmpty());
     }
 }
