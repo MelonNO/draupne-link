@@ -94,6 +94,11 @@ public final class GamepadInput {
         mapper.curves(c);
     }
 
+    /** Round 10: the layout the pad is read by now (the default until one is given). */
+    public PadLayout layout() {
+        return mapper.layout();
+    }
+
     /** The pad's state at the last poll, null when none was read. */
     public PadState lastState() {
         return lastState;
