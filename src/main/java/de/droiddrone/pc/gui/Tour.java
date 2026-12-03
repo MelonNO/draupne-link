@@ -452,6 +452,18 @@ final class Tour {
     }
 
     /**
+     * Round 11 (the pilot: "Change to not have the step counter."): the tour's lines in the log name the step by its
+     * title, never by a number ("Tour: ROVERS skipped: not on screen.").
+     */
+    static String skippedLine(Step s, String why) {
+        return "Tour: " + s.title + " skipped: " + why + ".";
+    }
+
+    static String endedLine(Step s, String why) {
+        return "Tour: ended at " + s.title + ": " + why + ".";
+    }
+
+    /**
      * Why a step's control can't be lit now: "not shown" (hidden on purpose: skipped at once), "not on screen" (no window
      * yet, or inside a hidden panel: tried again, then skipped), or null (it can be lit).
      */
@@ -1134,7 +1146,7 @@ final class Tour {
             try {
                 s.before.run();
             } catch (RuntimeException e) {
-                main.logLine("Tour: step " + (index + 1) + " (" + s.title + ") failed to open: " + e);
+                main.logLine("Tour: " + s.title + " failed to open: " + e);
             }
         }
         if (s.transition != null) {
@@ -1159,7 +1171,7 @@ final class Tour {
     private void end(String why) {
         if (index >= 0 && index < steps.size()) {
             // said in the log, so a tour that "skipped" its end can be told from one that was closed
-            main.logLine("Tour: ended at step " + (index + 1) + " (" + steps.get(index).title + "): " + why + ".");
+            main.logLine(endedLine(steps.get(index), why));
         }
         if (notice != null) notice.dismiss();
         notice = null;
@@ -1197,7 +1209,7 @@ final class Tour {
         try {
             steps.get(index).onNext.run();
         } catch (RuntimeException e) {
-            main.logLine("Tour: step " + (index + 1) + " could not go on: " + e);
+            main.logLine("Tour: " + steps.get(index).title + " could not go on: " + e);
         }
     }
 
@@ -1207,7 +1219,7 @@ final class Tour {
         try {
             steps.get(index).after.run();
         } catch (RuntimeException e) {
-            main.logLine("Tour: step " + (index + 1) + " could not clean up: " + e);
+            main.logLine("Tour: " + steps.get(index).title + " could not clean up: " + e);
         }
     }
 
@@ -1236,13 +1248,13 @@ final class Tour {
         // hidden on purpose (UPDATE with no update known): skipped at once - waiting for it was the pause before MINIMIZE
         String why = notShowing(anchor);
         if ("not shown".equals(why)) {
-            main.logLine("Tour: step " + (index + 1) + " (" + s.title + ") skipped: not shown.");
+            main.logLine(skippedLine(s, why));
             next();
             return;
         }
         if (why != null) {
             if (++tries >= MAX_TRIES) { // not on screen (a window that didn't open): skipped
-                main.logLine("Tour: step " + (index + 1) + " (" + s.title + ") skipped: not on screen.");
+                main.logLine(skippedLine(s, why));
                 next();
                 return;
             }
@@ -1286,7 +1298,7 @@ final class Tour {
     }
 
     /**
-     * The notice: pointer at the control, the text, STEP i OF n, NEXT across the bottom and a cross top right that
+     * The notice: pointer at the control, the text (no step counter: round 11), NEXT across the bottom and a cross top right that
      * exits the tour; the rest of the window dims. Centred (the welcome, the finish): a box in the middle, no pointer.
      * It stays at its control and follows it as its window moves; its bottom right corner makes it wider or narrower.
      */
@@ -1324,7 +1336,6 @@ final class Tour {
         private List<String> tipLines;
         /** How wide the pilot made it (shared by the tour's notices). */
         private final NoticePlace spot;
-        private final String counter;
         private final JButton next = Theme.primaryButton("Next");
         private final JButton exit = new CloseButton();
         /**
@@ -1394,7 +1405,6 @@ final class Tour {
             this.auto = s.auto;
             this.pressMovesOn = s.pressMovesOn;
             this.reopen = s.reopen;
-            counter = s.finish || s.legend ? "" : "STEP " + step + " OF " + of;
             setOpaque(false);
             setLayout(null);
             wrapText();
@@ -1902,12 +1912,9 @@ final class Tour {
                 g.fillRect(0, top, 3, boxH);
 
                 int y = top + PAD;
-                g.setFont(Theme.headingFont(11f));
-                FontMetrics fm = g.getFontMetrics();
-                g.setColor(Theme.MUTED);
-                g.drawString(counter, w - PAD - CLOSE - 2 - fm.stringWidth(counter), y + fm.getAscent()); // left of the cross
+                // round 11 (the pilot): no step counter left of the cross
                 g.setFont(Theme.headingFont(14f));
-                fm = g.getFontMetrics();
+                FontMetrics fm = g.getFontMetrics();
                 g.setColor(Theme.ACCENT);
                 g.drawString(title, PAD + 2, y + fm.getAscent());
                 y += titleHeight() + 6;
