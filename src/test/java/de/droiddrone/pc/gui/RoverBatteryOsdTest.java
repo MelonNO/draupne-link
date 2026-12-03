@@ -15,8 +15,7 @@ import de.droiddrone.pc.rover.RoverSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import javax.swing.JMenu;
-import javax.swing.JMenuItem;
+import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
@@ -175,28 +174,34 @@ class RoverBatteryOsdTest {
     void theCountIsSetPerRoverInTheRoverMenusWarnings() throws Exception {
         SwingUtilities.invokeAndWait(() -> menu = new RoverMenu(() -> null, null, settings::get, settings::putAll, () -> chosen, () -> { }, () -> { }));
         SwingUtilities.invokeAndWait(() -> {
-            JMenuItem row = RoverMenuTest.find(menu.menu(), "Battery cells");
+            JPopupMenu m = menu.menu(); // round 9: WARNINGS is a page of the tab, Battery cells a - / + row on it
+            menu.open(RoverMenu.WARNINGS);
+            MenuRows.StepRow row = (MenuRows.StepRow) RoverTabTest.row(m, "BATTERY CELLS");
             assertNotNull(row, "ROVER > WARNINGS > Battery cells");
-            assertEquals("Battery cells: 4S", row.getText(), "never set: 4");
-            List<String> choices = RoverMenuTest.texts((JMenu) row);
-            assertEquals(14, choices.size(), String.valueOf(choices));
-            assertEquals("1S", choices.get(0));
-            assertEquals("4S (default)", choices.get(3));
-            assertEquals("14S", choices.get(13));
-            RoverMenuTest.find(row, "6S").doClick();
+            assertEquals("4S", row.value(), "never set: 4");
+            for (int i = 0; i < 5; i++) RoverTabTest.step(m, "BATTERY CELLS", -1);
+            assertEquals("1S", row.value(), "1S the fewest");
+            for (int i = 0; i < 20; i++) RoverTabTest.step(m, "BATTERY CELLS", 1);
+            assertEquals("14S", row.value(), "14S the most");
+            for (int i = 0; i < 8; i++) RoverTabTest.step(m, "BATTERY CELLS", -1);
         });
         assertEquals("6", settings.get("rover.battery.RoverAlpha.cells"), "kept in this PC's settings by the rover's name");
         assertEquals(6, RoverBattery.cells(settings::get, "RoverAlpha"));
         assertEquals(4, RoverBattery.cells(settings::get, "RoverBravo"), "another rover: its own");
         chosen = "RoverBravo";
         SwingUtilities.invokeAndWait(() -> {
-            assertEquals("Battery cells: 4S", RoverMenuTest.find(menu.menu(), "Battery cells").getText(), "RoverBravo's");
+            JPopupMenu m = menu.menu();
+            menu.open(RoverMenu.WARNINGS);
+            assertEquals("4S", ((MenuRows.StepRow) RoverTabTest.row(m, "BATTERY CELLS")).value(), "RoverBravo's");
             chosen = "RoverAlpha";
-            JMenuItem row = RoverMenuTest.find(menu.menu(), "Battery cells");
-            assertEquals("Battery cells: 6S", row.getText(), "RoverAlpha's, read back");
-            assertTrue(RoverMenuTest.find(row, "6S").isSelected());
+            menu.open(RoverMenu.WARNINGS);
+            assertEquals("6S", ((MenuRows.StepRow) RoverTabTest.row(m, "BATTERY CELLS")).value(), "RoverAlpha's, read back");
         });
         chosen = "MobileWhiskey";
-        SwingUtilities.invokeAndWait(() -> assertNull(RoverMenuTest.find(menu.menu(), "Battery cells"), "no rover chosen: no row"));
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.menu();
+            menu.open(RoverMenu.WARNINGS);
+            assertFalse(RoverTabTest.titles(m).contains("BATTERY CELLS"), "no rover chosen: no row");
+        });
     }
 }

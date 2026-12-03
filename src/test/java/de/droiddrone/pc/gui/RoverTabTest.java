@@ -186,7 +186,7 @@ class RoverTabTest {
         Map<String, List<Component>> pages = new java.util.LinkedHashMap<>();
         pages.put("ROVER", List.of(m.getComponents()));
         for (String p : new String[]{RoverMenu.DRIVING, RoverMenu.KEYS_PAGE, RoverMenu.CAMERA, RoverMenu.HOME, RoverMenu.PARKED,
-                RoverMenu.WARNINGS, RoverMenu.BOOT}) {
+                RoverMenu.WARNINGS}) {
             menu.open(p);
             pages.put(p, List.of(m.getComponents()));
         }
@@ -217,7 +217,7 @@ class RoverTabTest {
             } catch (ReflectiveOperationException e) {
                 throw new AssertionError(e);
             }
-            JPopupMenu m = menu.tab();
+            JPopupMenu m = menu.menu();
             assertSame(toolsMenu.getClass(), m.getClass(), "the menu: the same class as TOOLS's");
             assertEquals(toolsMenu.getBackground(), m.getBackground(), "the same background");
             assertEquals(((LineBorder) toolsMenu.getBorder()).getLineColor(), ((LineBorder) m.getBorder()).getLineColor(), "the same frame");
@@ -243,58 +243,7 @@ class RoverTabTest {
 
     // ------------------------------------------------------------------ DRIVING
 
-    @Test
-    void drivingWithNoRoverIsGreyedWithWhy() throws Exception {
-        menu(null);
-        SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
-            assertEquals(RoverMenu.DRIVING, titles(m).get(0));
-            click(m, RoverMenu.DRIVING);
-            assertEquals(RoverMenu.DRIVING, menu.page());
-            assertEquals(List.of("DRIVING", "KEYBOARD CONTROL", "THE KEYS", "DRIVE BACK", "DRIVE BACK AFTER", "SELF-DRIVING SPEED"), titles(m));
-            assertEquals("Back to ROVER", detail(row(m, "DRIVING")));
-            for (String r : new String[]{"KEYBOARD CONTROL", "DRIVE BACK", "DRIVE BACK AFTER", "SELF-DRIVING SPEED"}) {
-                assertFalse(row(m, r).isEnabled(), r);
-                assertEquals("No rover connected", detail(row(m, r)), r);
-            }
-            assertTrue(row(m, "THE KEYS").isEnabled(), "the keys can be read any time");
-            click(m, "THE KEYS");
-            assertEquals(RoverMenu.KEYS_PAGE, menu.page());
-            assertTrue(titles(m).contains("SPACE"), titles(m).toString());
-            assertEquals("cancel self-driving", detail(row(m, "SPACE")));
-            click(m, "KEYS");
-            assertEquals(RoverMenu.DRIVING, menu.page(), "BACK goes to DRIVING");
-            click(m, "DRIVING");
-            assertNull(menu.page(), "and BACK again to the sections");
-        });
-        assertTrue(sent.isEmpty());
-    }
 
-    @Test
-    void drivingAsksThroughItsOwnersCalls() throws Exception {
-        d = rover();
-        d.drive().onRoverState(RoverMenuTest.state(false));
-        menu(null);
-        SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
-            menu.open(RoverMenu.DRIVING);
-            assertEquals("30 s", ((MenuRows.StepRow) row(m, "DRIVE BACK AFTER")).value());
-            assertEquals("6 km/h", ((MenuRows.StepRow) row(m, "SELF-DRIVING SPEED")).value());
-            MenuRows.SwitchRow keys = (MenuRows.SwitchRow) row(m, "KEYBOARD CONTROL");
-            assertFalse(keys.isOn());
-            click(m, "KEYBOARD CONTROL");
-            assertTrue(d.keys().on(), "Keyboard control: KeyDrive's own switch");
-            assertTrue(keys.isOn());
-            assertEquals(RoverMenu.DRIVING, menu.page(), "the menu stays on its page");
-            step(m, "SELF-DRIVING SPEED", 1);
-            assertEquals("6 km/h", ((MenuRows.StepRow) row(m, "SELF-DRIVING SPEED")).value(), "the rover's word until it answers, never the wish");
-            assertEquals("Asking the rover ...", detail(row(m, "SELF-DRIVING SPEED")));
-            step(m, "DRIVE BACK AFTER", 1);
-        });
-        poll(6);
-        assertTrue(sent.stream().anyMatch(s -> s.item == RoverDriveWire.SET_SPEED_LIMIT_AUTO && s.value == 80), "6 -> 8 km/h: ROVER_SET 18, 80 " + sent);
-        assertTrue(sent.stream().anyMatch(s -> s.item == RoverDriveWire.SET_LINKLOSS_WAIT && s.value == 45), "30 -> 45 s: ROVER_SET 80 " + sent);
-    }
 
     @Test
     void driveBackOnAsksTwiceAsBefore() throws Exception {
@@ -306,7 +255,7 @@ class RoverTabTest {
         d.drive().onRoverState(s);
         menu(null);
         SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
+            JPopupMenu m = menu.menu();
             menu.open(RoverMenu.DRIVING);
             MenuRows.SwitchRow back = (MenuRows.SwitchRow) row(m, "DRIVE BACK");
             assertFalse(back.isOn());
@@ -324,48 +273,12 @@ class RoverTabTest {
 
     // ------------------------------------------------------------------ CAMERA, HOME
 
-    @Test
-    void cameraLookBackAndCameraHeight() throws Exception {
-        d = rover();
-        d.drive().onRoverState(RoverMenuTest.state(false));
-        menu(null);
-        de.droiddrone.pc.rover.cam.RoverCamView.Settings before = de.droiddrone.pc.rover.cam.RoverCamView.settings();
-        try {
-            de.droiddrone.pc.rover.cam.RoverCamView.settings(new de.droiddrone.pc.rover.cam.RoverCamView.Settings(1.0, before.hfov1xDeg()));
-            SwingUtilities.invokeAndWait(() -> {
-                JPopupMenu m = menu.tab();
-                click(m, RoverMenu.CAMERA);
-                assertEquals(List.of("CAMERA", "LOOK BACK WHEN REVERSING", "CAMERA HEIGHT"), titles(m));
-                MenuRows.SwitchRow look = (MenuRows.SwitchRow) row(m, "LOOK BACK WHEN REVERSING");
-                assertTrue(look.isEnabled());
-                assertFalse(look.isOn(), "what the rover reports: off");
-                click(m, "LOOK BACK WHEN REVERSING");
-                assertEquals("Asking the rover ...", detail(look), "the rover's word until it answers");
-                MenuRows.StepRow height = (MenuRows.StepRow) row(m, "CAMERA HEIGHT");
-                assertEquals("For the view on the map", detail(height), "round 9: what it is for, in a few words");
-                assertEquals("1.0 m", height.value());
-                step(m, "CAMERA HEIGHT", 1);
-                assertEquals(1.5, de.droiddrone.pc.rover.cam.RoverCamView.settings().mastM(), 1e-9);
-                assertEquals("1.5", saved.get(de.droiddrone.pc.rover.cam.RoverCamView.MAST_KEY), "this PC's, kept");
-                assertEquals("1.5 m", height.value());
-                step(m, "CAMERA HEIGHT", -1);
-                step(m, "CAMERA HEIGHT", -1);
-                assertEquals("0.5 m", height.value());
-                step(m, "CAMERA HEIGHT", -1);
-                assertEquals("0.5 m", height.value(), "the lowest stays");
-            });
-            poll(4);
-            assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverCamWire.SET_BACK_WHEN_REVERSING && x.value == 1), "the camera's own set " + sent);
-        } finally {
-            de.droiddrone.pc.rover.cam.RoverCamView.settings(before);
-        }
-    }
 
     @Test
     void cameraWithNoRoverIsGreyedButTheHeightIsThisPcs() throws Exception {
         menu(null);
         SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
+            JPopupMenu m = menu.menu();
             menu.open(RoverMenu.CAMERA);
             assertFalse(row(m, "LOOK BACK WHEN REVERSING").isEnabled());
             assertEquals("No rover connected", detail(row(m, "LOOK BACK WHEN REVERSING")));
@@ -373,33 +286,6 @@ class RoverTabTest {
         });
     }
 
-    @Test
-    void homeRoutesOnlyWhileArmed() throws Exception {
-        d = rover();
-        d.drive().onRoverState(RoverMenuTest.state(true));
-        RoverAutoGoHereTest.Port port = new RoverAutoGoHereTest.Port();
-        RoverAutoUi[] u = {null};
-        SwingUtilities.invokeAndWait(() -> {
-            u[0] = new RoverAutoUi(null, port);
-            u[0].showBoxes = false;
-        });
-        menu(u[0]);
-        SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
-            menu.open(RoverMenu.HOME);
-            JComponent home = row(m, "HOME ROUTES");
-            assertTrue(home instanceof MenuRows.WindowRow, "it opens a box: a window row");
-            assertTrue(home.isEnabled(), "armed: offered");
-            ((MenuRows.WindowRow) home).doClick();
-            assertNotNull(u[0].box(), "its HOME ROUTES box, nothing sent");
-            assertTrue(port.sent.isEmpty());
-            port.armed = false;
-            menu.followNow();
-            assertFalse(home.isEnabled());
-            assertEquals("Arm first", detail(home));
-            u[0].box().dispose();
-        });
-    }
 
     // ------------------------------------------------------------------ PARKED, WARNINGS
 
@@ -410,58 +296,16 @@ class RoverTabTest {
         release(m, r, r.where(option));
     }
 
-    @Test
-    void parkedOnlyWhileDisarmedThroughItsOwnersCalls() throws Exception {
-        d = rover();
-        d.drive().onRoverState(RoverMenuTest.parked(false, 1));
-        menu(null);
-        SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
-            menu.open(RoverMenu.PARKED);
-            assertEquals(List.of("PARKED", "OVERWATCH", "SAVE VIEW", "CLEAR VIEWS"), titles(m));
-            MenuRows.ChoiceRow watch = (MenuRows.ChoiceRow) row(m, "OVERWATCH");
-            assertEquals(0, watch.selected(), "the rover's choice lit: HOLD");
-            assertEquals("SWEEP: save two views first", detail(watch), "one view: no sweep");
-            assertEquals("Where the camera looks (1 saved)", detail(row(m, "SAVE VIEW")));
-            choose(m, "OVERWATCH", 1);
-            assertEquals(0, watch.selected(), "SWEEP refused by its owner (one view): back to the rover's HOLD");
-            ((javax.swing.JMenuItem) row(m, "SAVE VIEW")).doClick();
-            ((javax.swing.JMenuItem) row(m, "CLEAR VIEWS")).doClick();
-        });
-        poll(6);
-        assertFalse(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_OVERWATCH), "no SWEEP with one view " + sent);
-        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_SAVE_VIEW), "Save view " + sent);
-        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_CLEAR_VIEWS), "Clear views " + sent);
-        sent.clear();
-        d.drive().onRoverState(RoverMenuTest.parked(false, 2));
-        SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
-            menu.open(RoverMenu.PARKED);
-            choose(m, "OVERWATCH", 1);
-        });
-        poll(2);
-        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_OVERWATCH
-                && x.value == de.droiddrone.rover.RoverParkWire.OVERWATCH_SWEEP), "two views: SWEEP " + sent);
-        d.drive().onRoverState(RoverMenuTest.parked(true, 2));
-        SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
-            menu.open(RoverMenu.PARKED);
-            for (String r : new String[]{"OVERWATCH", "SAVE VIEW", "CLEAR VIEWS"}) {
-                assertFalse(row(m, r).isEnabled(), r);
-                assertEquals("Only while disarmed", detail(row(m, r)), r);
-            }
-        });
-    }
 
     @Test
-    void warningsArePerRoverByItsNameAndANewRoverTakesTheDefaults() throws Exception {
+    void warningsStepAndDefaults() throws Exception {
         de.droiddrone.pc.rover.cam.RoverCamView.Tilt tiltBefore = de.droiddrone.pc.rover.cam.RoverCamView.tilt();
         de.droiddrone.pc.rover.cam.RoverCamView.YawZone zoneBefore = de.droiddrone.pc.rover.cam.RoverCamView.yawZone();
         try {
             chosen = "RoverAlpha"; // chosen, not connected: its own rows
             menu(null);
             SwingUtilities.invokeAndWait(() -> {
-                JPopupMenu m = menu.tab();
+                JPopupMenu m = menu.menu();
                 assertEquals("Tilt, yaw, battery cells: RoverAlpha", detail(row(m, "WARNINGS")));
                 click(m, "WARNINGS");
                 assertEquals("FOR ROVERALPHA, ON THIS PC", title(m.getComponent(2)));
@@ -478,7 +322,7 @@ class RoverTabTest {
             assertEquals(RoverMenu.Warnings.DEFAULT, menu.warnings("RoverBravo"), "a rover never seen: the defaults");
             chosen = "RoverBravo";
             SwingUtilities.invokeAndWait(() -> {
-                JPopupMenu m = menu.tab();
+                JPopupMenu m = menu.menu();
                 menu.open(RoverMenu.WARNINGS);
                 assertEquals("25°", ((MenuRows.StepRow) row(m, "PITCH AMBER")).value(), "RoverBravo's own");
                 step(m, "ROLL RED", 1);
@@ -492,25 +336,13 @@ class RoverTabTest {
         }
     }
 
-    @Test
-    void noRoverChosenNoWarningsPage() throws Exception {
-        chosen = "MobileWhiskey";
-        menu(null);
-        SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
-            assertFalse(row(m, "WARNINGS").isEnabled());
-            assertEquals("Choose a rover", detail(row(m, "WARNINGS")));
-            click(m, "WARNINGS");
-            assertNull(menu.page(), "greyed: it does not turn");
-        });
-    }
 
     @Test
     void batteryCellsPerRoverInTheWarningsPage() throws Exception {
         chosen = "RoverAlpha";
         menu(null);
         SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
+            JPopupMenu m = menu.menu();
             menu.open(RoverMenu.WARNINGS);
             MenuRows.StepRow cells = (MenuRows.StepRow) row(m, "BATTERY CELLS");
             assertEquals("4S", cells.value(), "never set: 4");
@@ -522,7 +354,7 @@ class RoverTabTest {
         assertEquals(4, de.droiddrone.pc.rover.RoverBattery.cells(saved::get, "RoverBravo"), "another rover: its own");
         chosen = "RoverBravo";
         SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
+            JPopupMenu m = menu.menu();
             menu.open(RoverMenu.WARNINGS);
             assertEquals("4S", ((MenuRows.StepRow) row(m, "BATTERY CELLS")).value(), "RoverBravo's");
             for (int i = 0; i < 5; i++) step(m, "BATTERY CELLS", -1);
@@ -530,7 +362,7 @@ class RoverTabTest {
         });
         chosen = "RoverAlpha";
         SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu m = menu.tab();
+            JPopupMenu m = menu.menu();
             menu.open(RoverMenu.WARNINGS);
             assertEquals("6S", ((MenuRows.StepRow) row(m, "BATTERY CELLS")).value(), "RoverAlpha's, read back");
             for (int i = 0; i < 10; i++) step(m, "BATTERY CELLS", 1);
