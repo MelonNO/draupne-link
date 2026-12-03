@@ -31,8 +31,9 @@ import static de.droiddrone.bench.ui.BaselineToolsKit.*;
  * in the log, and are as chosen after a restart. LATENCY TEST paints its code over the video and Esc ends it, said in
  * the log; RESET SETUP asks first (Cancel: nothing gone) and refuses while a link is up; VIRTUAL FLEET starts the fleet
  * program (through the bench's door); the about line names the PC's version; ADVANCED off hides its rows and on shows
- * them again; NAME MAP lists the phones and takes THIS PC IS; RC CHECK says what it needs and, connected, that the
- * sticks go out; ARDUPILOT FLIGHT LOGS and MISSION PLANNER BRIDGE say what they need with no ArduPilot drone.
+ * them again (and, round 4, switches the Developer menu off: DEVELOPER comes back only by its own switch); NAME MAP
+ * lists the drones and takes THIS PC IS; RC CHECK (DEVELOPER, round 4) says what it needs and, connected, that the
+ * sticks go out. (ARDUPILOT FLIGHT LOGS and MISSION PLANNER BRIDGE went in round 4, the pilot's order.)
  */
 @Tag("ui")
 class BaselineToolsMenusScenario {
@@ -72,7 +73,9 @@ class BaselineToolsMenusScenario {
             ui.shot("MENU open: SETUP, VIDEO, LINK, TOOLS");
             rig.film.remark("MENU's slide as it opened (per cent): " + open);
             rig.check(open.get(open.size() - 1) == 100 && inBetween(open), "MENU slides open (in between seen): " + open);
-            for (String m : MenusScenario.MENUS) rig.check(ui.whyNotPressable(in(ui, main, m), null) == null, m + " can be pressed once MENU is open");
+            for (String m : MenusScenario.DEFAULT_MENUS) rig.check(ui.whyNotPressable(in(ui, main, m), null) == null, m + " can be pressed once MENU is open");
+            // round 4 (the pilot: DEVELOPER "is only shown when developer tab is enbled"): ADVANCED alone does not show it
+            rig.check(!MenusScenario.inTheBar(ui, "DEVELOPER"), "no DEVELOPER with ADVANCED on and the Developer menu off");
 
             // a switch's knob slides: LINK > WARNING SOUNDS, pressed twice (back as it was)
             JMenuItem sounds = row(rig, "LINK", "WARNING SOUNDS");
@@ -142,9 +145,9 @@ class BaselineToolsMenusScenario {
     }
 
     /**
-     * TOOLS: the about line, LATENCY TEST, VIRTUAL FLEET, RESET SETUP (asked, Cancel), ADVANCED off and on; LINK: NAME
-     * MAP; SETUP: ARDUPILOT FLIGHT LOGS and MISSION PLANNER BRIDGE with no ArduPilot drone; TOOLS: RC CHECK before and
-     * after PILOT UAV, and RESET SETUP refused while the link is up.
+     * TOOLS: the about line, LATENCY TEST, DEVELOPER > VIRTUAL FLEET, RESET SETUP (asked, Cancel), ADVANCED off and on
+     * (the Developer menu off with it, on again by its switch); LINK: NAME MAP; DEVELOPER: RC CHECK before and after
+     * PILOT UAV; TOOLS: RESET SETUP refused while the link is up.
      */
     @Test
     void theToolsRowsAndTheWindowsTheyOpenDoWhatTheySay() throws Exception {
@@ -174,6 +177,11 @@ class BaselineToolsMenusScenario {
             ui.shot("LATENCY TEST: its code on the video");
             rig.check(differ > 500, "its code is painted over the video: " + differ + " sampled pixels changed");
             int from2 = rig.log().size();
+            // the mouse off the video first: it rests where the menu's row was, and the video's tooltip (F11, F2, M ...)
+            // comes up there - a showing tooltip takes the first Esc to close itself (Swing's ToolTipManager), and the
+            // test would end only at the second (seen 2026-12-03 with the bench's real mouse)
+            ui.hover(ui.first(javax.swing.JLabel.class, l -> "DRAUPNE".equals(Ui.textOf(l)) && SwingUtilities.getWindowAncestor(l) == main));
+            Ui.pause(300);
             ui.key(KeyEvent.VK_ESCAPE);
             rig.check(within(3000, () -> !logSince(rig, from2, "Latency test, camera to screen").isEmpty()), "Esc ends it: the log says its result");
 
@@ -211,6 +219,17 @@ class BaselineToolsMenusScenario {
             MenusScenario.open(ui, "VIDEO");
             rig.check(LabSceneKit.menuRow(ui, "OSD LAYOUT") != null, "ADVANCED on again: OSD LAYOUT is back");
             ui.key(KeyEvent.VK_ESCAPE);
+            // round 4 (the pilot: DEVELOPER "can only be enabled once advanced is enebled"): ADVANCED off switched the
+            // Developer menu off too, and ADVANCED on again leaves it off until its own switch is pressed
+            rig.check(within(3000, () -> "false".equals(settings(rig).get("developerMenu"))), "ADVANCED off switched the Developer menu off: developerMenu="
+                    + settings(rig).get("developerMenu"));
+            rig.check(!MenusScenario.inTheBar(ui, "DEVELOPER"), "ADVANCED on again: no DEVELOPER until its switch");
+            Ui.pause(400);
+            ui.click(row(rig, "TOOLS", "DEVELOPER MENU"));
+            rig.check(within(3000, () -> "true".equals(settings(rig).get("developerMenu"))), "TOOLS > DEVELOPER MENU on again: developerMenu=true");
+            MenusScenario.closeAndWait(ui);
+            rig.check(within(3000, () -> MenusScenario.inTheBar(ui, "DEVELOPER")), "and DEVELOPER is back in the menu bar");
+            ui.shot("DEVELOPER back after ADVANCED off and on");
 
             // NAME MAP: the phones listed, THIS PC IS kept
             ui.click(row(rig, "LINK", "NAME MAP"));
@@ -225,8 +244,9 @@ class BaselineToolsMenusScenario {
             within(10_000, () -> listedNow.get().size() >= rig.fleet.drones().size());
             List<String> listed = listedNow.get();
             rig.film.remark("NAME MAP lists: " + listed);
+            // round 3 (the pilot: "Change all names where phone is mentioned to drone"): its WHAT column says drone
             for (de.droiddrone.pc.fleet.VirtualDrone d : rig.fleet.drones()) {
-                rig.check(listed.stream().anyMatch(n -> n.startsWith(d.name() + " phone")), "NAME MAP lists " + d.name() + " as a phone");
+                rig.check(listed.stream().anyMatch(n -> n.startsWith(d.name() + " drone")), "NAME MAP lists " + d.name() + " as a drone");
             }
             @SuppressWarnings("rawtypes")
             javax.swing.JComboBox own = comboWith(ui, names, "PCKilo");
