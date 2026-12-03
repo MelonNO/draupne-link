@@ -45,10 +45,14 @@ final class RoverWindowPower implements AutoCloseable {
     /** autoDisconnect asked by this refresh (the window does it later on its thread). */
     private boolean disconnectAsked;
     int connects, disconnects, starts;
+    /** The map window's hub (MainWindow's overwatch): told the token (prepareOverwatch), handed the link's datagrams (connect). */
+    volatile de.droiddrone.pc.overwatch.OverwatchHub hub;
+    /** A pad is there (SWEEP: A takes each zone). */
+    volatile boolean pad;
 
     final RoverWatchSetup watch = new RoverWatchSetup(new RoverWatchSetup.Host() {
         public RoverDriving driving() { return driving; }
-        public boolean padThere() { return false; }
+        public boolean padThere() { return pad; }
         public void start() { starts++; askOverwatch(); }
         public void stop() { wakePhone(); }
         public void log(String line) { log.add(line); }
@@ -93,6 +97,7 @@ final class RoverWindowPower implements AutoCloseable {
             public boolean isPad(de.droiddrone.pc.Joystick.Info info) { return false; }
         }), () -> RoverDriving.Pick.AUTO, MonoClock::ms);
         link = l;
+        if (hub != null) l.setOverwatchSink(hub::offer); // MainWindow.connect: the link holds the link port now
         l.start();
         on = true;
         joystick = new Thread(() -> { // the window's joystick thread: the requests' repeats
@@ -129,6 +134,7 @@ final class RoverWindowPower implements AutoCloseable {
         power.askedAt = MonoClock.ms();
         power.notSent();
         power.sentIntervalMin = MainWindow.sentInterval(5, -1, true);
+        if (hub != null) hub.watch(name, token, null); // prepareOverwatch: the hub knows its token
         log.add("OVERWATCH asked");
     }
 
@@ -154,6 +160,8 @@ final class RoverWindowPower implements AutoCloseable {
     void refresh() {
         ControlLink l = link;
         if (l == null) return;
+        RoverDriving d = driving;
+        if (d != null) d.zones().tick(pad); // the joystick thread's poll (RoverDriving): the zones' choosing
         refreshPower(l);
         if (l.getState() == ControlLink.State.READY && !power.phoneAsleep) power.awaitingWake = false; // the refresh's, after refreshPower
         if (disconnectAsked) { // the window's autoDisconnect: later on its thread, only for this same link
