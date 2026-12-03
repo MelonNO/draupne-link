@@ -38,10 +38,27 @@ final class PadRender extends JComponent {
     /** One control the pad shows (what a wizard step asks for, or every one live). */
     enum Control { NONE, STEER, RT, LT, CAMERA, LB, RB, A, B, X, Y, DUP, DRIGHT, DDOWN, DLEFT, LS_CLICK, RS_CLICK, MENU, VIEW, GUIDE }
 
-    /** What the pad acts out: a control pushed to a target and held (loop), the sticks at rest, or the reading live. */
-    record Act(Control control, double x, double y, String label) {
+    /**
+     * What the pad acts out: a control pushed to a target and held (loop), the sticks at rest, or the reading live.
+     * follow (round 7): the reading live with this control lit - the one the pilot moves, calibrated now.
+     */
+    record Act(Control control, double x, double y, String label, boolean follow) {
         static final Act REST = new Act(Control.NONE, 0, 0, "HANDS OFF - STICKS CENTRED, TRIGGERS OUT");
         static final Act LIVE = new Act(Control.NONE, 0, 0, "YOUR PAD");
+
+        Act(Control control, double x, double y, String label) {
+            this(control, x, y, label, false);
+        }
+
+        /** The pad as it reads, this control lit (no arrows: the pilot is moving it). */
+        static Act following(Control control, String label) {
+            return new Act(control, 0, 0, label, true);
+        }
+
+        /** The pad's parts move with the reading (LIVE, or a control followed). */
+        boolean live() {
+            return this == LIVE || follow;
+        }
     }
 
     static final String RESOURCE = "/model/xbox-pad-mesh.bin.gz";
@@ -322,7 +339,7 @@ final class PadRender extends JComponent {
         double tlx = 0, tly = 0, trx = 0, try_ = 0, tlt = 0, trt = 0;
         double[] tp = new double[press.length];
         PadState s = live;
-        if (act == Act.LIVE) {
+        if (act.live()) {
             if (s != null) {
                 tlx = s.axis(PadState.LEFT_X);
                 tly = -s.axis(PadState.LEFT_Y); // GLFW: + down
@@ -354,7 +371,7 @@ final class PadRender extends JComponent {
                 default -> tp[act.control().ordinal()] = k > 0.5 ? 1 : 0; // a press: in, held, out
             }
         }
-        double k = fixedNow >= 0 ? 1 : act == Act.LIVE ? 0.55 : 0.35;
+        double k = fixedNow >= 0 ? 1 : act.live() ? 0.55 : 0.35;
         lx += (tlx - lx) * k;
         ly += (tly - ly) * k;
         rx += (trx - rx) * k;
@@ -844,6 +861,10 @@ final class PadRender extends JComponent {
         g.setColor(Theme.ACCENT);
         double z = m.faceZ + 0.3, off = 2.2;
         double[] ls = m.pivot[LSTICK], rs = m.pivot[RSTICK];
+        if (act.follow()) { // the pilot is moving it: lit, no arrows
+            label(g, act.label());
+            return;
+        }
         switch (act.control()) {
             case STEER, CAMERA -> { // above the stick for a sideways move, to its left for up / down: clear of the D-pad and buttons
                 double[] p = act.control() == Control.STEER ? ls : rs;
@@ -958,11 +979,17 @@ final class PadRender extends JComponent {
 
     /** A frame of a step this far into it (ms), as the window draws it. */
     static BufferedImage frame(Act a, long atMs, int w, int h) {
+        return frame(a, null, atMs, w, h);
+    }
+
+    /** The same with the pad reading this (a LIVE or a followed control's picture). */
+    static BufferedImage frame(Act a, PadState reading, long atMs, int w, int h) {
         PadRender r = new PadRender();
         r.setSize(w, h);
         r.fixedNow = 1_000_000 + atMs;
         r.shownAt = 1_000_000;
         r.act = a;
+        r.live = reading;
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = img.createGraphics();
         r.paintComponent(g);

@@ -12,7 +12,8 @@ import java.util.Locale;
  * here sends anything or stops anything (the pilot: "up to the operator").
  * <ul>
  * <li>BATTERY LOW at {@link CellVolts#LOW} a cell, BATTERY CRITICAL at {@link #CRITICAL_CELL} - the limits the drone side
- * uses (CellVolts; ArduPlan's critical for ArduPilot drones). A rover's pack is 4S or 6S Li-ion: the count is decided
+ * uses (CellVolts; ArduPlan's critical for ArduPilot drones). Round 7: the app sets each rover's own count
+ * ({@link #cellCount(int)}, RoverBattery) and that one is used. Without one: a rover's pack is 4S or 6S Li-ion, the count is decided
  * once the voltage has held steady ({@link #STEADY_MS}) - over {@link #FOUR_S_MAX} V a 6S, else a 4S - and kept, as the
  * drone side's CellCount keeps Betaflight's, until the pack is gone (under {@link #UNPLUGGED_V} V, or no word from the
  * rover for {@link #GONE_MS}). A sag under load does not flicker it: a warning comes after {@link #HOLD_MS} at or under its
@@ -70,10 +71,31 @@ public final class RoverWarnings {
     }
 
     /**
+     * Round 7 (the pilot: "make the battery cell count be a adjustable value"): the rover's count as set (RoverBattery, per
+     * rover by its name, 1 - 14) - THE count, never a guess from the voltage; a pack under RoverBattery.NO_PACK_CELL_V a
+     * cell is none. 0: not set - the count is decided from the voltage as before (4S or 6S).
+     */
+    private int setCells;
+
+    public synchronized void cellCount(int n) {
+        setCells = Math.max(0, n);
+    }
+
+    /** The count set (0: none - decided from the voltage). */
+    public synchronized int cellCount() {
+        return setCells;
+    }
+
+    /**
      * The pack voltage now (NaN or under UNPLUGGED_V: none): the count decided once steady, kept until the pack is gone.
+     * With a count set (round 7): that count while there is a pack.
      * @return the count to use, 0 while unknown
      */
     synchronized int cells(double volts, long now) {
+        if (setCells > 0) {
+            cells = Double.isNaN(volts) || volts / setCells < RoverBattery.NO_PACK_CELL_V ? 0 : setCells;
+            return cells;
+        }
         if (now - lastSeen > GONE_MS) cells = 0; // no word for a while: a pack may have been swapped
         if (Double.isNaN(volts) || volts < UNPLUGGED_V) {
             cells = 0;

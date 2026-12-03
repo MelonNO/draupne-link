@@ -136,7 +136,8 @@ final class RoverDriveElements {
                             List<RoverAutoOsd.Line> status = new java.util.ArrayList<>(); // round 6: its warnings are in the box
                             for (RoverAutoOsd.Line x : l) if (!x.warn()) status.add(x);
                             RoverAutoOsd.paintLinesIn(g, autoStatusBox(p), status, Math.max(11f, p.height / 38f));
-                        }, false));
+                        }, false),
+                RoverBatteryOsd.elements().get(0), RoverBatteryOsd.elements().get(1)); // round 7: volts per cell, battery %
     }
 
     /**
@@ -151,7 +152,10 @@ final class RoverDriveElements {
                 WARNINGS_X, WARNINGS_Y, share, aspect, false, null, (g, box, c) -> {
                     List<RoverDriveOsd.Line> l;
                     if (c.preview()) l = sampleWarnings(3);
-                    else if (c.driving() == null) l = List.of();
+                    else if (c.driving() == null) { // round 7: no driving (a watcher): the base OSD's lines - LINK LOST is never lost
+                        List<String[]> base = OsdRenderer.groundWarningsNow;
+                        l = withBase(new java.util.ArrayList<>(), base == null ? List.of() : base);
+                    }
                     else {
                         RoverAutoUi ui = RoverAutoUi.current();
                         List<String> auto = new java.util.ArrayList<>();

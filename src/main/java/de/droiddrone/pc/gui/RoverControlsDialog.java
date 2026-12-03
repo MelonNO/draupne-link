@@ -43,7 +43,8 @@ import java.util.Map;
  * driving a rover (ControllerRender, ControlsLearner's steps: steering, throttle - centre is stop -, ARM, MANUAL / SPEED,
  * camera, zoom, then the front diff, rear diff and lights switches and STOP, which cancels self-driving). It opens on
  * Check and save showing what this PC has, live; CALIBRATE starts the steps; FINISH with nothing recalibrated writes
- * back what was there.
+ * back what was there. Round 7: the pad's steps follow the pilot's hands - any order, the control he moves shown lit and
+ * calibrated, a checklist beside it; nothing says a control is the wrong one.
  * <p>
  * Its controllers come from a {@link Source}: a connected rover's driving (the steps only while that rover says it is
  * disarmed; meanwhile no controller's frames go, the first a centred one - RoverDriving.learning; the window ends with
@@ -179,6 +180,10 @@ final class RoverControlsDialog extends JDialog {
     private final JLabel[] rowsNow = new JLabel[ControlsLearner.STEPS.length];
     private final JLabel switchesRow = Theme.label("SWITCHES: -", Theme.font(Font.PLAIN, 13f), Theme.TEXT);
     private final JLabel stopRow = Theme.label("STOP: -", Theme.font(Font.PLAIN, 13f), Theme.TEXT);
+    // the pad's steps (round 7): the checklist in any order, the pad's bars under it
+    private final JPanel padList = new JPanel(new java.awt.GridBagLayout());
+    private final RawAxesView padRaw = new RawAxesView();
+    private List<PadCalibrationWizard.Item> listShown;
     // the pad's Check and save
     private final JPanel padVerdicts = new JPanel(new java.awt.GridBagLayout());
     private final JPanel padRanges = new JPanel(new GridLayout(0, 5, 10, 3));
@@ -275,6 +280,7 @@ final class RoverControlsDialog extends JDialog {
         values.add(rawAxes, "raw");
         values.add(radioCheck(), "radiocheck");
         values.add(padCheck(), "padcheck");
+        values.add(padStepsCard(), "padsteps");
         JScrollPane scroll = new JScrollPane(new WidthTrackingPanel(values));
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.getViewport().setOpaque(false);
@@ -384,6 +390,19 @@ final class RoverControlsDialog extends JDialog {
         body.add(heading("FEEL"));
         body.add(left(row(Theme.label("Throttle curve", Theme.font(Font.PLAIN, 13f), Theme.TEXT), triggerCurve, triggerText)));
         body.add(left(row(Theme.label("Steering expo", Theme.font(Font.PLAIN, 13f), Theme.TEXT), steerExpo, steerText)));
+        return top(body);
+    }
+
+    /** The pad's steps: every control's line (DONE, NOW, NEXT ...), any order; the live bars under it. */
+    private JComponent padStepsCard() {
+        JPanel body = new JPanel();
+        body.setOpaque(false);
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.add(heading("CONTROLS - ANY ORDER"));
+        padList.setOpaque(false);
+        body.add(left(padList));
+        body.add(heading("LIVE"));
+        body.add(left(padRaw));
         return top(body);
     }
 
@@ -587,8 +606,17 @@ final class RoverControlsDialog extends JDialog {
         }
     }
 
-    /** The pad's picture acting out the step (the drone's: the step shown, the live values beside it). */
+    /**
+     * The pad's picture: a control the pilot moves shown as he moves it, lit (round 7: it follows his hands); with
+     * nothing moved, the first control not done acted out (the drone's: the step shown, the live values beside it).
+     */
     private PadRender.Act padAct() {
+        PadRender.Act a = padActOut();
+        if (!padWizard.following() || a.control() == PadRender.Control.NONE) return a;
+        return PadRender.Act.following(a.control(), a.label());
+    }
+
+    private PadRender.Act padActOut() {
         PadCalibrationWizard.Step st = padWizard.step();
         return switch (st.kind()) {
             case CHECK -> PadRender.Act.LIVE;
@@ -652,6 +680,48 @@ final class RoverControlsDialog extends JDialog {
         return Float.isNaN(v) ? "-" : Math.round(v * 100) + " %";
     }
 
+    /** The pad's checklist, two columns (redrawn when a line changes). */
+    private void padListRows() {
+        List<PadCalibrationWizard.Item> items = padWizard.checklist();
+        if (items.equals(listShown)) return;
+        listShown = items;
+        padList.removeAll();
+        int half = (items.size() + 1) / 2;
+        for (int k = 0; k < items.size(); k++) {
+            PadCalibrationWizard.Item it = items.get(k);
+            boolean current = it.mark() == PadCalibrationWizard.Mark.NOW || it.mark() == PadCalibrationWizard.Mark.NEXT;
+            java.awt.GridBagConstraints c = new java.awt.GridBagConstraints();
+            c.gridy = k % half;
+            c.gridx = k < half ? 0 : 2;
+            c.anchor = java.awt.GridBagConstraints.WEST;
+            c.insets = new java.awt.Insets(2, 0, 2, 12);
+            padList.add(Theme.label(it.name(), Theme.headingFont(12f), current ? Theme.ACCENT : Theme.TEXT), c);
+            c.gridx++;
+            c.insets = new java.awt.Insets(2, 0, 2, 28);
+            padList.add(Theme.label(markWords(it.mark()), Theme.font(Font.BOLD, 13f), switch (it.mark()) {
+                case DONE -> Theme.OK;
+                case NOW, NEXT -> Theme.ACCENT;
+                default -> Theme.MUTED;
+            }), c);
+        }
+        java.awt.GridBagConstraints glue = new java.awt.GridBagConstraints();
+        glue.gridx = 4;
+        glue.weightx = 1;
+        padList.add(Box.createHorizontalGlue(), glue);
+        padList.revalidate();
+        values.repaint();
+    }
+
+    static String markWords(PadCalibrationWizard.Mark m) {
+        return switch (m) {
+            case DONE -> "DONE";
+            case NOW -> "NOW";
+            case NEXT -> "NEXT";
+            case SKIPPED -> "SKIPPED";
+            case TODO -> "-";
+        };
+    }
+
     // ------------------------------------------------------------------ the window as the step needs it
 
     /** Which controller now: the one in its steps; else the pilot's pick; else the pad, else the radio. */
@@ -699,8 +769,13 @@ final class RoverControlsDialog extends JDialog {
 
     private void showPad(long now, boolean checking) {
         PadCalibrationWizard.Step st = padWizard.step();
-        progress.setProgress(padWizard.stepIndex(), PadCalibrationWizard.stepCount());
-        stepCounter.setText("STEP " + (padWizard.stepIndex() + 1) + " OF " + PadCalibrationWizard.stepCount());
+        if (checking) {
+            progress.setProgress(padWizard.stepIndex(), PadCalibrationWizard.stepCount());
+            stepCounter.setText("STEP " + (padWizard.stepIndex() + 1) + " OF " + PadCalibrationWizard.stepCount());
+        } else { // any order: how many are done, not which step
+            progress.setProgress(padWizard.itemsDone(), PadCalibrationWizard.itemCount() + 1);
+            stepCounter.setText(padWizard.itemsDone() + " OF " + PadCalibrationWizard.itemCount() + " DONE");
+        }
         title.setText(st.title().toUpperCase(Locale.ROOT)); // as the drone's
         if (checking) {
             prompt.setText(padWizard.isEmpty() ? "Not calibrated yet: CALIBRATE takes you through each control."
@@ -719,8 +794,9 @@ final class RoverControlsDialog extends JDialog {
             padCheckRows();
             valueCards.show(values, "padcheck");
         } else {
-            rawAxes.setData(padData(now));
-            valueCards.show(values, "raw");
+            padListRows();
+            padRaw.setData(padData(now));
+            valueCards.show(values, "padsteps");
         }
         back.setVisible(!checking);
         back.setEnabled(padWizard.canBack());
@@ -728,12 +804,19 @@ final class RoverControlsDialog extends JDialog {
         skip.setEnabled(padWizard.canSkip());
         next.setText(checking ? "FINISH" : "NEXT");
         next.setEnabled(checking ? !padWizard.isEmpty() || padLearnt : padWizard.canNext(now));
-        String w = padWizard.wrong();
-        status.setForeground(w != null ? Theme.WARN : Theme.MUTED);
+        status.setForeground(Theme.MUTED);
         status.setText(checking ? (padWizard.isEmpty() ? " " : padWizard.allPass() ? "Every control passes." : "Not every control passes.")
-                : w != null ? "That is " + w + "." : st.kind() == PadCalibrationWizard.Kind.CENTRE
-                ? (padWizard.centreReady(now) ? "Sticks at rest - press Next." : "Hands off ...")
-                : padWizard.holdProgress(now) > 0 ? "Hold ... " + Math.round(padWizard.holdProgress(now) * 100) + " %" : " ");
+                : padStatus(st, now));
+    }
+
+    /** The footer during the pad's steps: the centre's, a stick held short, the next not done, or "Any order." */
+    private String padStatus(PadCalibrationWizard.Step st, long now) {
+        if (st.kind() == PadCalibrationWizard.Kind.CENTRE) return padWizard.centreReady(now) ? "Sticks at rest - press Next." : "Hands off ...";
+        double p = padWizard.holdProgress(now);
+        if (p > 0 && p < 1) return "Hold ... " + Math.round(p * 100) + " %";
+        if (!padWizard.following()) return "Any order.";
+        PadCalibrationWizard.Step h = padWizard.hintStep();
+        return h == null || h == st ? " " : "Next: " + h.title().toUpperCase(Locale.ROOT);
     }
 
     /** The pad's axes and buttons for the bars beside it (the drone's raw view). */
@@ -898,6 +981,18 @@ final class RoverControlsDialog extends JDialog {
 
     boolean padSteps() {
         return padSteps;
+    }
+
+    /** Tests: what the 3D pad shows now (null: the model could not be read). */
+    PadRender.Act padActShown() {
+        return padPicture == null ? null : padPicture.shown();
+    }
+
+    /** Tests: the checklist's lines as shown ("RT  FORWARD: DONE"). */
+    List<String> padListTexts() {
+        List<String> out = new java.util.ArrayList<>();
+        if (listShown != null) for (PadCalibrationWizard.Item it : listShown) out.add(it.name() + ": " + markWords(it.mark()));
+        return out;
     }
 
     void setCurves(int trigger, int steer) {

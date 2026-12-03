@@ -72,13 +72,38 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
 
     /** The OSD layout painted now: the pilot's, or for a ground vehicle without the flying elements (tests, the bench). */
     OsdLayout shownLayout() {
-        return roverGround.getAsBoolean() ? OsdLayout.forGround(osdLayout) : osdLayout;
+        return groundOsd() ? OsdLayout.forGround(osdLayout) : osdLayout;
+    }
+
+    /** Rover: the OSD is a ground vehicle's - the link says so, or (round 7) it is a rover's whose kind is not known. */
+    private boolean groundOsd() {
+        return roverGround.getAsBoolean() || roverKindUnknown.getAsBoolean();
     }
 
     /** Rover: where the vehicle's kind and its rover state come from (MainWindow, per connection). */
     void setRover(java.util.function.BooleanSupplier ground, Supplier<de.droiddrone.rover.RoverWire.State> state) {
         roverGround = ground == null ? () -> false : ground;
         roverState = state == null ? () -> null : state;
+        roverKindUnknown = () -> false; // round 7: a new connection says it again (setRoverKindUnknown), DISCONNECT clears it
+    }
+
+    /**
+     * Round 7 (G, the pilot: "remove the mah/km on rover"): the link is a rover's whose flight controller's kind is not
+     * known - before the rover's first FcInfo (its Pixhawk not heard yet) and after 60 s without link (ControlLink forgets
+     * the FC then; the pilot's drive of 3 Dec, 02:14 - 02:20: a drone's OSD with mAh/km for six minutes). ControlLink's
+     * vehicle() is null then (a rover's name or version, no FC kind); never for a drone (COPTER). Set after setRover.
+     */
+    private volatile java.util.function.BooleanSupplier roverKindUnknown = () -> false;
+
+    void setRoverKindUnknown(java.util.function.BooleanSupplier unknown) {
+        roverKindUnknown = unknown == null ? () -> false : unknown;
+    }
+
+    /** The layout the OSD was last painted with on screen (null: none yet) - tests. */
+    private volatile OsdLayout painted;
+
+    OsdLayout paintedLayout() {
+        return painted;
     }
     /** When the newest picture was handed over, and the smoothed wait until Swing painted it (shown in the stats). */
     private volatile long presentedNs;
@@ -291,8 +316,10 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
         if (data != null && data.connected()) {
             osd.setDisplayMs(displayMs);
             osd.setPictureFlip(mirror != upsideDown, upsideDown); // the motion boxes turn with the picture
-            boolean ground = roverGround.getAsBoolean();
-            osd.paint(g, (w - ow) / 2, (h - oh) / 2, ow, oh, data, ground ? groundLayout(osdLayout) : osdLayout);
+            boolean ground = groundOsd();
+            OsdLayout layout = ground ? groundLayout(osdLayout) : osdLayout;
+            painted = layout;
+            osd.paint(g, (w - ow) / 2, (h - oh) / 2, ow, oh, data, layout);
             if (ground) paintRoverLayers(g, pictureRect, data); // round 3: the rover's movable OSD elements and every part's lights
         } else {
             paintStats(g);
@@ -466,7 +493,7 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
      * copy with the OSD; null for a drone, or while nothing is connected.
      */
     BufferedImage roverOverlayNow() {
-        if (!roverGround.getAsBoolean()) return null;
+        if (!groundOsd()) return null;
         OsdRenderer.Data d = osdData.get();
         Rectangle r = pictureRect;
         if (d == null || !d.connected() || r == null || r.width <= 0 || r.height <= 0) return null;
@@ -499,7 +526,7 @@ class VideoView extends JComponent implements VideoPipeline.FrameSink {
     /** The Swing thread, each paint: while a recording with the OSD runs, a rover's layers are kept fresh for its frames. */
     private void keepRoverOverlay(OsdRenderer.Data fresh) {
         Rectangle r = pictureRect;
-        if (!osdRecording || !roverGround.getAsBoolean() || fresh == null || !fresh.connected() || r.width <= 0 || r.height <= 0) {
+        if (!osdRecording || !groundOsd() || fresh == null || !fresh.connected() || r.width <= 0 || r.height <= 0) {
             roverOverlay = null;
             return;
         }
