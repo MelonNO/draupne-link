@@ -53,8 +53,10 @@ class DemoScenario {
         String lead, newLead, betaflight;
         List<String> called = new ArrayList<>();
         volatile boolean sampling = true, paused;
-        final Map<String, Double> maxStep = new LinkedHashMap<>(), maxSignStep = new LinkedHashMap<>();
+        final Map<String, Double> maxStep = new LinkedHashMap<>(), maxSignStep = new LinkedHashMap<>(), maxRawStep = new LinkedHashMap<>();
         volatile int frozenWhileMoving, framesCompared;
+        /** 2026-12-03 (S2): the longest time between two looks of the sampler at the wedge's drones (its steps are per look). */
+        volatile long maxLookGapMs;
     }
 
     @Test
@@ -89,6 +91,10 @@ class DemoScenario {
             rig.film.remark("The drones' biggest step in 0.5 s (m), as they fly: " + jumps);
             rig.film.remark("Their signs' biggest step on the map in 0.5 s (m): " + signJumps);
             rig.film.remark("Video pictures compared while the flown drone moved: " + s.framesCompared + ", the same picture: " + s.frozenWhileMoving);
+            rig.film.remark("The sampler's longest time between two looks at the drones (meant 500 ms): " + s.maxLookGapMs + " ms.");
+            List<String> raw = new ArrayList<>();
+            s.maxRawStep.forEach((n, m) -> raw.add(String.format(Locale.ROOT, "%s %.1f", n, m)));
+            rig.film.remark("Their biggest step between two looks, not per 0.5 s (m): " + raw);
             rig.check(s.maxStep.values().stream().allMatch(m -> m < 12), "no wedge drone jumped (over 12 m in 0.5 s): " + jumps);
             // 2026-11-27 B9 (demo-2357: 48-69 m, the signs went by the 5 s name scan): each sign goes with its drone's
             // group reports - twice a second, so a step of two of the drone's own at most
@@ -558,11 +564,13 @@ class DemoScenario {
             int[] lastFrame = null;
             double[] lastFlown = null;
             String lastFlownName = null;
-            long tick = 0;
+            long tick = 0, lookedAt = 0, signLookedAt = 0;
             while (s.sampling) {
                 Ui.pause(500);
                 tick++;
                 if (s.paused || s.start == null) {
+                    lookedAt = 0;
+                    signLookedAt = 0;
                     last.clear();
                     lastSign.clear();
                     lastFrame = null;
@@ -573,27 +581,42 @@ class DemoScenario {
                     DemoBenchAccess.Wedge w = wedge(s);
                     if (w == null) {
                         last.clear();
+                        lookedAt = 0;
+                        lastSign.clear();
+                        signLookedAt = 0;
                         continue;
                     }
+                    // 2026-12-03 (S2, runs 1203-0703-ui / 1203-0717-ui): the steps are per 0.5 s of real time between two
+                    // looks - a look comes 500 ms plus the window's answers after the last one (its EDT calls, the video's
+                    // paint), and with DEMO's rovers up that was about twice as long: the same flight measured 12 - 14 m
+                    // "in 0.5 s" (the wedge's copters step a fixed 50 ms in their own thread: they cannot jump)
+                    long at = System.currentTimeMillis();
+                    long gapMs = lookedAt == 0 ? 500 : Math.max(500, at - lookedAt);
+                    if (lookedAt != 0 && !last.isEmpty()) s.maxLookGapMs = Math.max(s.maxLookGapMs, at - lookedAt);
+                    lookedAt = at;
                     for (String n : w.all()) {
                         DemoBenchAccess.Drone d = drone(s, n);
                         if (d == null) continue;
                         double[] was = last.put(n, new double[]{d.e(), d.n(), d.heightM()});
                         if (was != null) {
                             double step = Math.sqrt(Math.pow(d.e() - was[0], 2) + Math.pow(d.n() - was[1], 2) + Math.pow(d.heightM() - was[2], 2));
-                            s.maxStep.merge(n, step, Math::max);
+                            s.maxRawStep.merge(n, step, Math::max);
+                            s.maxStep.merge(n, step * 500 / gapMs, Math::max);
                         }
                     }
                     Window map = s.map;
                     Component mv = map == null ? null : edt(() -> DemoBenchAccess.map(map));
                     if (mv != null) {
                         Map<String, double[]> signs = edt(() -> SceneBenchAccess.signs(mv));
+                        long signAt = System.currentTimeMillis();
+                        long signGapMs = signLookedAt == 0 ? 500 : Math.max(500, signAt - signLookedAt);
+                        signLookedAt = signAt;
                         for (Map.Entry<String, double[]> e : signs.entrySet()) {
                             if (!w.all().contains(e.getKey())) continue;
                             double[] was = lastSign.put(e.getKey(), e.getValue());
                             if (was != null) {
                                 double step = de.droiddrone.common.group.GeoLocal.distance(was[0], was[1], e.getValue()[0], e.getValue()[1]);
-                                s.maxSignStep.merge(e.getKey(), step, Math::max);
+                                s.maxSignStep.merge(e.getKey(), step * 500 / signGapMs, Math::max);
                             }
                         }
                         // 2026-11-27 B9: a step between two looks that both show the sign - the drone flown here has none
