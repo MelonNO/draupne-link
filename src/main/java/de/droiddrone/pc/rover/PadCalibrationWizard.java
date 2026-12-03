@@ -1,19 +1,33 @@
 package de.droiddrone.pc.rover;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * The rover's Xbox pad calibration (round 4, the pilot: "the end results should be almost identical to the drone
- * calibration with the TX16 only with the XBOX controller and set to the rover setup"): the drone's wizard, step for
- * step, for the pad - the steering stick to both ends and its centre, each trigger fully in and released, the camera
- * stick four ways, each button once with what it does on the rover, then "Check and save" with the ranges and centres
- * learnt, the dead zones, and pass or fail for every control. The pad's controls are fixed (the Xbox layout), so the
- * steps check each one works and learn how far it goes and where it rests; nothing is reassigned.
+ * calibration with the TX16 only with the XBOX controller and set to the rover setup"): the steering stick to both ends
+ * and its centre, each trigger fully in and released, the camera stick four ways, each button once with what it does on
+ * the rover, then "Check and save" with the ranges and centres learnt, the dead zones, and pass or fail for every
+ * control. The pad's controls are fixed (the Xbox layout), so the steps check each one works and learn how far it goes
+ * and where it rests; nothing is reassigned.
+ * <p>
+ * Round 7 (the pilot, 3 Dec: "Calibration must follow the button inputs. and not say the user pressed the wrong
+ * button."): the steps are a checklist in any order. Whatever control the pilot moves is the one being calibrated now -
+ * its step becomes the current one, its ends, rest or press are taken from what he does (a stick: its circle - an end
+ * counts once reached; a trigger: fully in, then let go; a button: one press), and it is ticked when it has what it
+ * needs. Two moved at once are both followed. A ticked control is redone by moving it again. Nothing is ever "the wrong
+ * one". With nothing moved, the current step is the first not done (only a hint; the list's order). The centre is taken
+ * with hands off and Next, as before. Done - "Check and save" - when every step is done or skipped (SKIP only where it
+ * may; it leaves out the current step's whole control).
  * <p>
  * Pure: the window feeds it the pad's states and the time. Stick Y as GLFW reads it (+ down); a trigger -1 out .. 1 in.
  */
@@ -27,32 +41,34 @@ public final class PadCalibrationWizard {
      */
     public record Step(Kind kind, String control, String title, String hint, int index, int way, boolean optional, String row) {}
 
-    /** A stick or trigger counts as at its end this far; one that stops short is taken where it rests still. */
+    /** A stick or trigger counts as at its end this far (once reached); one that stops short is taken where it rests still. */
     public static final float FULL = 0.9f, SHORT = 0.6f;
-    public static final long HOLD_MS = 400, SHORT_HOLD_MS = 1200, STILL_MS = 500, RELEASE_MS = 250;
+    /** A stick this far out that way, a trigger this far in, a button down: the pilot is moving it - it is followed. */
+    public static final float ENGAGE = 0.3f;
+    public static final long SHORT_HOLD_MS = 1200, STILL_MS = 500, RELEASE_MS = 250;
     public static final float STILL_TOLERANCE = 0.01f;
     /** On "Check and save": a range this far counts as full, a rest within the dead zone as centred. */
     public static final float PASS_RANGE = 0.95f;
-    /** Another control this far from its rest while one is asked: the pilot moved the wrong one. */
-    public static final float WRONG = 0.6f;
 
     public static final String KEY = "rover.pad.calibration";
+    /** The centre step's line in the checklist (it has no row on "Check and save"). */
+    public static final String CENTRE_ITEM = "CENTRE  HANDS OFF";
 
     private static final int LX = PadState.LEFT_X, LY = PadState.LEFT_Y, RX = PadState.RIGHT_X, RY = PadState.RIGHT_Y,
             LT = PadState.LEFT_TRIGGER, RT = PadState.RIGHT_TRIGGER;
 
     public static final List<Step> STEPS = List.of(
-            new Step(Kind.END, "STEER", "Steer right", "LEFT STICK fully RIGHT and hold.", LX, 1, false, null),
-            new Step(Kind.END, "STEER", "Steer left", "LEFT STICK fully LEFT and hold.", LX, -1, false, "STEERING"),
+            new Step(Kind.END, "STEER", "Steer right", "LEFT STICK fully RIGHT.", LX, 1, false, null),
+            new Step(Kind.END, "STEER", "Steer left", "LEFT STICK fully LEFT.", LX, -1, false, "STEERING"),
             new Step(Kind.CENTRE, "NONE", "Centre the sticks", "Both sticks to the centre, triggers out. Thumbs off. Then press Next.", -1, 0, false, null),
-            new Step(Kind.TRIGGER_IN, "RT", "Throttle: RT in", "RT fully IN and hold. RT drives forward.", RT, 1, false, null),
+            new Step(Kind.TRIGGER_IN, "RT", "Throttle: RT in", "RT fully IN. RT drives forward.", RT, 1, false, null),
             new Step(Kind.TRIGGER_OUT, "RT", "Release RT", "Let RT go, fully out.", RT, 0, false, "RT  FORWARD"),
-            new Step(Kind.TRIGGER_IN, "LT", "Brake: LT in", "LT fully IN and hold. LT brakes, then reverses.", LT, 1, false, null),
+            new Step(Kind.TRIGGER_IN, "LT", "Brake: LT in", "LT fully IN. LT brakes, then reverses.", LT, 1, false, null),
             new Step(Kind.TRIGGER_OUT, "LT", "Release LT", "Let LT go, fully out.", LT, 0, false, "LT  BRAKE / REVERSE"),
-            new Step(Kind.END, "CAMERA", "Camera right", "RIGHT STICK fully RIGHT and hold.", RX, 1, true, null),
-            new Step(Kind.END, "CAMERA", "Camera left", "RIGHT STICK fully LEFT and hold.", RX, -1, true, "CAMERA  LEFT / RIGHT"),
-            new Step(Kind.END, "CAMERA", "Camera up", "RIGHT STICK fully UP and hold.", RY, -1, true, null),
-            new Step(Kind.END, "CAMERA", "Camera down", "RIGHT STICK fully DOWN and hold.", RY, 1, true, "CAMERA  UP / DOWN"),
+            new Step(Kind.END, "CAMERA", "Camera right", "RIGHT STICK fully RIGHT.", RX, 1, true, null),
+            new Step(Kind.END, "CAMERA", "Camera left", "RIGHT STICK fully LEFT.", RX, -1, true, "CAMERA  LEFT / RIGHT"),
+            new Step(Kind.END, "CAMERA", "Camera up", "RIGHT STICK fully UP.", RY, -1, true, null),
+            new Step(Kind.END, "CAMERA", "Camera down", "RIGHT STICK fully DOWN.", RY, 1, true, "CAMERA  UP / DOWN"),
             new Step(Kind.BUTTON, "LB", "Press LB", "Zoom out (held).", PadState.LB, 0, true, "LB  ZOOM OUT"),
             new Step(Kind.BUTTON, "RB", "Press RB", "Zoom in (held).", PadState.RB, 0, true, "RB  ZOOM IN"),
             new Step(Kind.BUTTON, "A", "Press A", "TRACK: the camera locks onto what is at the centre.", PadState.A, 0, true, "A  TRACK"),
@@ -69,20 +85,62 @@ public final class PadCalibrationWizard {
             new Step(Kind.BUTTON, "VIEW", "Press VIEW", "Driving: a tap cancels a self-driving action.", PadState.VIEW, 0, true, "VIEW  CANCEL SELF-DRIVING"),
             new Step(Kind.CHECK, "NONE", "Check and save", "Move every stick, trigger and button: each must follow. Then FINISH.", -1, 0, false, null));
 
+    private static final int N = STEPS.size(), CHECK = N - 1;
+    private static final long NONE = Long.MIN_VALUE;
+    /** Each step's line in the checklist: its row, its pair's row (a stick's first end, a trigger's IN), or the centre's. */
+    private static final String[] ITEM = new String[N];
+    private static final List<String> ITEMS;
+
+    static {
+        Set<String> items = new LinkedHashSet<>();
+        for (int i = 0; i < CHECK; i++) {
+            Step st = STEPS.get(i);
+            String item = st.kind() == Kind.CENTRE ? CENTRE_ITEM : st.row();
+            for (int j = i + 1; item == null && j < CHECK; j++) {
+                if (STEPS.get(j).control().equals(st.control()) && STEPS.get(j).row() != null) item = STEPS.get(j).row();
+            }
+            if (item == null) throw new IllegalStateException(st.title() + ": no line in the checklist");
+            ITEM[i] = item;
+            items.add(item);
+        }
+        ITEMS = List.copyOf(items);
+    }
+
     /** Each axis's smallest and largest reading seen, and its rest (the centre step; a trigger: released). */
     private final float[] min = new float[PadState.AXES], max = new float[PadState.AXES], rest = new float[PadState.AXES];
     private final boolean[] restKnown = new boolean[PadState.AXES];
     /** The controls this wizard saw work (STEP controls by their rows), and those left out. */
     private final Set<String> seen = new LinkedHashSet<>(), skipped = new LinkedHashSet<>();
+    /** The step shown now: the one being moved, else the first not done; CHECK when all are done or skipped. */
     private int index;
     private boolean fromSaved;
     private PadState last;
-    private long heldSince = -1, stillSince = -1, releasedSince = -1;
+    private long lastNow;
+
+    // each step's own: done or left out, when, and how far it is
+    private final boolean[] done = new boolean[N], left = new boolean[N], pressed = new boolean[N], heldFull = new boolean[N];
+    private final long[] settledAt = filled(), engagedSince = filled(), heldSince = filled(), releasedSince = filled();
+    /** The steps being moved now (followed), from the last update. */
+    private final boolean[] followed = new boolean[N];
+    private boolean following;
+    /** A trigger fully in and not yet let go: its release is asked for. */
+    private final boolean[] pulled = new boolean[PadState.AXES];
+    /** The steps done or left out, the latest first (BACK takes the latest back). */
+    private final Deque<Integer> history = new ArrayDeque<>();
+    /** The step BACK took back: the hint until it is done again (-1: none). */
+    private int focus = -1;
+
+    // the sticks at rest, shared by every step (the centre's average, a stick or trigger that stops short)
+    private long stillSince = NONE;
     private float[] stillRef;
     private double[] stillSum;
     private int stillCount;
-    private boolean pressed;
-    private String wrong;
+
+    private static long[] filled() {
+        long[] a = new long[N];
+        Arrays.fill(a, NONE);
+        return a;
+    }
 
     public PadCalibrationWizard() {
         for (int i = 0; i < PadState.AXES; i++) {
@@ -95,7 +153,7 @@ public final class PadCalibrationWizard {
     public static PadCalibrationWizard checking(String saved) {
         PadCalibrationWizard w = new PadCalibrationWizard();
         if (!w.decode(saved)) return new PadCalibrationWizard();
-        w.index = STEPS.size() - 1;
+        w.index = CHECK;
         w.fromSaved = true;
         return w;
     }
@@ -103,7 +161,7 @@ public final class PadCalibrationWizard {
     /** Nothing saved: "Check and save" with nothing learnt - every control NOT SEEN until CALIBRATE. */
     public static PadCalibrationWizard notCalibrated() {
         PadCalibrationWizard w = new PadCalibrationWizard();
-        w.index = STEPS.size() - 1;
+        w.index = CHECK;
         w.fromSaved = true;
         return w;
     }
@@ -117,6 +175,7 @@ public final class PadCalibrationWizard {
         return fromSaved;
     }
 
+    /** The step shown now: the control being moved, else the first not done, else "Check and save". */
     public Step step() {
         return STEPS.get(index);
     }
@@ -129,84 +188,165 @@ public final class PadCalibrationWizard {
         return STEPS.size();
     }
 
-    /** The control the pilot moved instead of the asked one (its words), or null. */
+    /** Round 7: no control is ever the wrong one - always null (kept until the round-4 test that named one is changed). */
+    @Deprecated
     public String wrong() {
-        return wrong;
+        return null;
     }
 
-    /** 0..1: how far the asked control has been held (END, TRIGGER_IN), for the status line. */
+    /** The step shown is a control the pilot is moving now (not only the hint). */
+    public boolean following() {
+        return following;
+    }
+
+    /** The first step not done yet (the hint, "Next: ..."), or null when every one is done or left out. */
+    public Step hintStep() {
+        int h = hint();
+        return h == CHECK ? null : STEPS.get(h);
+    }
+
+    /** 0..1: how far a stick or trigger that stops short has been held still (END, TRIGGER_IN), for the status line. */
     public double holdProgress(long now) {
-        if (heldSince < 0) return 0;
-        return Math.min(1, (now - heldSince) / (double) HOLD_MS);
+        if (index == CHECK || heldSince[index] == NONE || heldFull[index]) return 0;
+        return Math.min(1, (now - heldSince[index]) / (double) SHORT_HOLD_MS);
     }
 
     public void update(PadState s, long now) {
         if (s == null) return;
         last = s;
-        Step st = step();
-        if (st.kind() == Kind.CHECK) { // the check only shows: saving what was there changes nothing
-            wrong = null;
-            return;
-        }
+        lastNow = now;
+        if (index == CHECK) return; // the check only shows: saving what was there changes nothing
         for (int i = 0; i < PadState.AXES; i++) {
             float v = s.axis(i);
             min[i] = Math.min(min[i], v);
             max[i] = Math.max(max[i], v);
         }
-        wrong = wrongControl(s, st);
+        stillTick(s, now);
+        for (int i = 0; i < CHECK; i++) track(i, s, now);
+        choose();
+    }
+
+    /** One step against the reading: followed while moved, done when it has what it needs. */
+    private void track(int i, PadState s, long now) {
+        Step st = STEPS.get(i);
         switch (st.kind()) {
-            case END -> {
-                float v = s.axis(st.index()) * st.way();
-                boolean full = v >= FULL, near = v >= SHORT && still(s, now);
+            case END, TRIGGER_IN -> {
+                float v = st.kind() == Kind.END ? s.axis(st.index()) * st.way() : trigger(s.axis(st.index()));
+                engage(i, v >= ENGAGE, now);
+                boolean full = v >= FULL, near = v >= SHORT && sticksStill(now);
                 if (!full && !near) {
-                    heldSince = -1;
+                    heldSince[i] = NONE;
                     return;
                 }
-                if (heldSince < 0) heldSince = now;
-                if (now - heldSince >= (full ? HOLD_MS : SHORT_HOLD_MS)) {
-                    if (st.row() != null) seen.add(st.row());
-                    advance();
+                if (heldSince[i] == NONE) heldSince[i] = now;
+                heldFull[i] = full;
+                if ((full || now - heldSince[i] >= SHORT_HOLD_MS) && (!done[i] || fresh(i))) {
+                    settle(i, now, true);
+                    if (st.kind() == Kind.TRIGGER_IN) pulled[st.index()] = true;
                 }
-            }
-            case CENTRE -> still(s, now);
-            case TRIGGER_IN -> {
-                float v = trigger(s.axis(st.index()));
-                boolean full = v >= FULL, near = v >= SHORT && still(s, now);
-                if (!full && !near) {
-                    heldSince = -1;
-                    return;
-                }
-                if (heldSince < 0) heldSince = now;
-                if (now - heldSince >= (full ? HOLD_MS : SHORT_HOLD_MS)) advance();
             }
             case TRIGGER_OUT -> {
-                float v = trigger(s.axis(st.index()));
-                if (v > 0.08f) {
-                    releasedSince = -1;
+                int ax = st.index();
+                engage(i, pulled[ax], now);
+                if (!pulled[ax] || trigger(s.axis(ax)) > 0.08f) {
+                    releasedSince[i] = NONE;
                     return;
                 }
-                if (releasedSince < 0) releasedSince = now;
-                if (now - releasedSince >= RELEASE_MS) {
-                    rest[st.index()] = s.axis(st.index());
-                    restKnown[st.index()] = true;
-                    seen.add(st.row());
-                    advance();
+                if (releasedSince[i] == NONE) releasedSince[i] = now;
+                if (now - releasedSince[i] >= RELEASE_MS) {
+                    rest[ax] = s.axis(ax);
+                    restKnown[ax] = true;
+                    pulled[ax] = false;
+                    settle(i, now, true);
                 }
             }
             case BUTTON -> {
-                if (s.button(st.index())) {
-                    pressed = true;
-                } else if (pressed) { // pressed and let go: on, so the next step does not see this press
-                    seen.add(st.row());
-                    advance();
+                boolean down = s.button(st.index());
+                engage(i, down, now);
+                if (down) {
+                    pressed[i] = true;
+                } else if (pressed[i]) { // pressed and let go
+                    pressed[i] = false;
+                    if (!done[i]) settle(i, now, true);
                 }
             }
-            case CHECK -> { }
+            case CENTRE, CHECK -> { }
         }
     }
 
-    /** The sticks have rested STILL_MS (and their average over it is kept for the centre). */
-    private boolean still(PadState s, long now) {
+    private void engage(int i, boolean on, long now) {
+        if (!on) engagedSince[i] = NONE;
+        else if (engagedSince[i] == NONE) engagedSince[i] = now;
+    }
+
+    /** Moved again since it was done or left out: a redo. */
+    private boolean fresh(int i) {
+        return engagedSince[i] != NONE && engagedSince[i] > settledAt[i];
+    }
+
+    private boolean settledStep(int i) {
+        return done[i] || left[i];
+    }
+
+    /** Done (or left out by SKIP): its line in the checklist and on "Check and save" follow. */
+    private void settle(int i, long now, boolean isDone) {
+        if (isDone) {
+            done[i] = true;
+            left[i] = false;
+        } else {
+            left[i] = true;
+        }
+        settledAt[i] = now;
+        history.remove(i);
+        history.push(i);
+        if (focus == i) focus = -1;
+        syncRow(ITEM[i]);
+    }
+
+    /** A row is seen when all its steps are done; left out when one is skipped and not all are done. */
+    private void syncRow(String item) {
+        if (item == null || item.equals(CENTRE_ITEM)) return;
+        boolean all = true, anyLeft = false;
+        for (int j = 0; j < CHECK; j++) {
+            if (!item.equals(ITEM[j])) continue;
+            all &= done[j];
+            anyLeft |= left[j];
+        }
+        if (all) {
+            seen.add(item);
+            skipped.remove(item);
+        } else {
+            seen.remove(item);
+            if (anyLeft) skipped.add(item); else skipped.remove(item);
+        }
+    }
+
+    /** The step to show: of those moved now, one not done first, then the one moved last; else the hint. */
+    private void choose() {
+        int best = -1;
+        boolean bestUndone = false;
+        for (int i = 0; i < CHECK; i++) {
+            followed[i] = engagedSince[i] != NONE && (!settledStep(i) || fresh(i));
+            if (!followed[i]) continue;
+            boolean undone = !done[i];
+            if (best < 0 || undone && !bestUndone || undone == bestUndone && engagedSince[i] > engagedSince[best]) {
+                best = i;
+                bestUndone = undone;
+            }
+        }
+        following = best >= 0;
+        index = following ? best : hint();
+    }
+
+    /** The first step not done or left out (BACK's step first); CHECK when there is none. */
+    private int hint() {
+        if (focus >= 0 && !settledStep(focus)) return focus;
+        for (int i = 0; i < CHECK; i++) if (!settledStep(i)) return i;
+        return CHECK;
+    }
+
+    /** Every update: how long the sticks have rested (their sum since, for the centre). */
+    private void stillTick(PadState s, long now) {
         int[] sticks = {LX, LY, RX, RY};
         boolean moved = stillRef == null;
         for (int k = 0; !moved && k < sticks.length; k++) moved = Math.abs(s.axis(sticks[k]) - stillRef[k]) > STILL_TOLERANCE;
@@ -219,72 +359,65 @@ public final class PadCalibrationWizard {
         }
         for (int k = 0; k < sticks.length; k++) stillSum[k] += s.axis(sticks[k]);
         stillCount++;
-        return now - stillSince >= STILL_MS;
+    }
+
+    private boolean sticksStill(long now) {
+        return stillRef != null && now - stillSince >= STILL_MS;
     }
 
     /** CENTRE: the sticks rested long enough, the triggers out - Next may take the centres. */
     public boolean centreReady(long now) {
         if (step().kind() != Kind.CENTRE || stillRef == null || last == null) return false;
-        return now - stillSince >= STILL_MS && trigger(last.axis(LT)) < 0.1f && trigger(last.axis(RT)) < 0.1f;
+        return sticksStill(now) && trigger(last.axis(LT)) < 0.1f && trigger(last.axis(RT)) < 0.1f;
     }
 
     public boolean canNext(long now) {
         return switch (step().kind()) {
             case CENTRE -> centreReady(now);
             case CHECK -> true;
-            default -> false; // the steps go on by themselves when done
+            default -> false; // the steps are done by the pad itself
         };
     }
 
     public void next(long now) {
-        Step st = step();
-        if (st.kind() == Kind.CENTRE) {
-            if (!centreReady(now)) return;
-            int[] sticks = {LX, LY, RX, RY};
-            for (int k = 0; k < sticks.length; k++) {
-                rest[sticks[k]] = (float) (stillSum[k] / Math.max(1, stillCount));
-                restKnown[sticks[k]] = true;
-            }
-            advance();
+        if (step().kind() != Kind.CENTRE || !centreReady(now)) return;
+        int[] sticks = {LX, LY, RX, RY};
+        for (int k = 0; k < sticks.length; k++) {
+            rest[sticks[k]] = (float) (stillSum[k] / Math.max(1, stillCount));
+            restKnown[sticks[k]] = true;
         }
+        settle(index, now, true);
+        choose();
     }
 
     public boolean canSkip() {
         return step().optional();
     }
 
+    /** SKIP: the current step's control left out (all its steps not done yet); moving it later still calibrates it. */
     public void skip() {
         Step st = step();
         if (!st.optional()) return;
-        if (st.row() != null) skipped.add(st.row());
-        advance();
+        String item = ITEM[index];
+        for (int j = 0; j < CHECK; j++) if (item.equals(ITEM[j]) && !settledStep(j)) settle(j, lastNow, false);
+        choose();
     }
 
     public boolean canBack() {
-        return index > 0 && !fromSaved;
+        return !fromSaved && !history.isEmpty();
     }
 
+    /** BACK: the step done or left out last is taken back and shown until it is done again. */
     public void back() {
         if (!canBack()) return;
-        index--;
-        Step st = step();
-        if (st.row() != null) {
-            seen.remove(st.row());
-            skipped.remove(st.row());
-        }
-        reset();
-    }
-
-    private void advance() {
-        if (index < STEPS.size() - 1) index++;
-        reset();
-    }
-
-    private void reset() {
-        heldSince = stillSince = releasedSince = -1;
-        stillRef = null;
-        pressed = false;
-        wrong = null;
+        int i = history.pop();
+        done[i] = false;
+        left[i] = false;
+        settledAt[i] = engagedSince[i] = heldSince[i] = releasedSince[i] = NONE;
+        pressed[i] = false;
+        syncRow(ITEM[i]);
+        focus = i;
+        choose();
     }
 
     /** A trigger as 0 (out) .. 1 (in). */
@@ -292,26 +425,45 @@ public final class PadCalibrationWizard {
         return Math.max(0, Math.min(1, (v + 1) / 2));
     }
 
-    /** What the pilot moved that the step did not ask for, in words ("RT", "B"), or null. */
-    private String wrongControl(PadState s, Step st) {
-        if (st.kind() == Kind.CHECK || st.kind() == Kind.CENTRE) return null;
-        String[] axisNames = {"LEFT STICK", "LEFT STICK", "RIGHT STICK", "RIGHT STICK", "LT", "RT"};
-        for (int i = 0; i < PadState.AXES; i++) {
-            if (i == st.index() || st.kind() == Kind.END && sameStick(i, st.index())) continue;
-            float v = i == LT || i == RT ? trigger(s.axis(i)) : Math.abs(s.axis(i) - (restKnown[i] ? rest[i] : 0));
-            if (v >= WRONG) return axisNames[i];
+    // ------------------------------------------------------------------ the checklist
+
+    /** A line of the checklist: DONE, NOW (being moved), NEXT (the hint, nothing moved), SKIPPED, or TODO. */
+    public enum Mark { TODO, NEXT, NOW, DONE, SKIPPED }
+
+    public record Item(String name, Mark mark) {}
+
+    /** Every control's line (the centre's too), in the list's order. */
+    public List<Item> checklist() {
+        Map<String, Mark> marks = new LinkedHashMap<>();
+        for (String item : ITEMS) {
+            boolean all = true, anyLeft = false, now = false;
+            for (int j = 0; j < CHECK; j++) {
+                if (!item.equals(ITEM[j])) continue;
+                all &= done[j];
+                anyLeft |= left[j];
+                now |= followed[j] && index != CHECK;
+            }
+            boolean next = !following && index != CHECK && item.equals(ITEM[index]);
+            marks.put(item, now ? Mark.NOW : next ? Mark.NEXT : all ? Mark.DONE : anyLeft ? Mark.SKIPPED : Mark.TODO);
         }
-        String[] buttonNames = {"A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "XBOX", "LEFT STICK CLICK", "RIGHT STICK CLICK",
-                "D-PAD UP", "D-PAD RIGHT", "D-PAD DOWN", "D-PAD LEFT"};
-        for (int b = 0; b < buttonNames.length; b++) {
-            if (st.kind() == Kind.BUTTON && b == st.index()) continue;
-            if (s.button(b)) return buttonNames[b];
-        }
-        return null;
+        List<Item> out = new ArrayList<>();
+        marks.forEach((k, v) -> out.add(new Item(k, v)));
+        return out;
     }
 
-    private static boolean sameStick(int a, int b) {
-        return a / 2 == b / 2 && a < 4 && b < 4;
+    public static int itemCount() {
+        return ITEMS.size();
+    }
+
+    /** Lines whose steps are all done. */
+    public int itemsDone() {
+        int n = 0;
+        for (String item : ITEMS) {
+            boolean all = true;
+            for (int j = 0; j < CHECK; j++) if (item.equals(ITEM[j])) all &= done[j];
+            if (all) n++;
+        }
+        return n;
     }
 
     // ------------------------------------------------------------------ what was learnt, and the check
