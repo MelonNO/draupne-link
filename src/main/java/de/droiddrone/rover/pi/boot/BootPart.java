@@ -78,8 +78,11 @@ public final class BootPart implements PiPart {
     private Host host;
     private FcPort fc;
     private volatile int count, running = RoverBootWire.JOB_NONE, levelResult, compassResult, headingX10, checkFlags, steeringResult;
-    /** A STEERING write whose value nobody heard: its direction is "asking" until the Pixhawk says it after this (ms); -1 none. */
-    private volatile long steeringUnknownSince = -1, steeringAskedAt = -1;
+    /**
+     * A STEERING write whose value nobody heard: its direction is "asking" until the Pixhawk says it in a PARAM_VALUE
+     * heard after this one (its number, {@link Heard#n}); -1 none. And when the direction was last asked for again (ms).
+     */
+    private volatile long steeringUnknownAfter = -1, steeringAskedAt = -1;
     private volatile boolean levelWasAccelCal;
     private volatile String said = "";
     private volatile int gpsFix = -1;
@@ -97,8 +100,15 @@ public final class BootPart implements PiPart {
         t.setDaemon(true);
         return t;
     });
-    /** A parameter's value as the Pixhawk said it, and when (monotonic ms - a long: a float lost tens of ms). */
-    private record Heard(float value, long at) {}
+    /**
+     * A parameter's value as the Pixhawk said it, and its number among the PARAM_VALUEs this part heard. Round 11: what
+     * answers a request is decided by that number, not by the time - a value heard in the same millisecond just BEFORE
+     * the request went (an earlier read's late answer) was taken as its answer (BootSteeringTest).
+     */
+    private record Heard(float value, long n) {}
+
+    /** PARAM_VALUEs heard so far (each Heard's number). */
+    private final java.util.concurrent.atomic.AtomicLong heardCount = new java.util.concurrent.atomic.AtomicLong();
 
     /** Parameters heard by this part (PARAM_VALUE). */
     private final Map<String, Heard> read = new ConcurrentHashMap<>();
@@ -116,7 +126,7 @@ public final class BootPart implements PiPart {
     private final Consumer<MAVLinkPacket> param = p -> {
         msg_param_value v = new msg_param_value(p);
         String id = v.getParam_Id();
-        if (id != null) read.put(id.trim(), new Heard(v.param_value, now()));
+        if (id != null) read.put(id.trim(), new Heard(v.param_value, heardCount.incrementAndGet()));
     };
 
     public BootPart() {
@@ -299,7 +309,7 @@ public final class BootPart implements PiPart {
         // be another read's answer from before the write)
         if (back == null && echo != null && Math.round(echo) == Math.round(want)) back = echo;
         if (back == null) { // the write may have been taken or not: its direction is not known until the Pixhawk says it
-            steeringUnknownSince = now();
+            steeringUnknownAfter = heardCount.get();
             return RoverBootWire.RESULT_TIMEOUT;
         }
         if (Math.round(back) != Math.round(want)) {
@@ -322,15 +332,15 @@ public final class BootPart implements PiPart {
 
     /** Parameters asked again all at once, waited for together; false: none answered. */
     private boolean rereadAll(String[] names) throws InterruptedException {
-        long asked = now();
+        long after = heardCount.get();
         for (String n : names) fc.send(requestRead(n));
-        long end = asked + PARAM_TIMEOUT_MS;
+        long end = now() + PARAM_TIMEOUT_MS;
         boolean any = false;
         while (now() < end) {
             int heardAll = 0;
             for (String n : names) {
                 Heard v = read.get(n);
-                if (v != null && v.at() >= asked) heardAll++;
+                if (v != null && v.n() > after) heardAll++;
             }
             any = heardAll > 0;
             if (heardAll == names.length) return true;
@@ -353,19 +363,20 @@ public final class BootPart implements PiPart {
 
     /** PARAM_SET through the choke point, waited for the Pixhawk's PARAM_VALUE; its value then, or null: no answer. */
     private Float write(String name, float value) throws InterruptedException {
-        long asked = now();
+        long after = heardCount.get();
         byte[] id = new byte[16];
         byte[] b = name.getBytes(StandardCharsets.US_ASCII);
         System.arraycopy(b, 0, id, 0, b.length);
         fc.send(new msg_param_set(value, (short) Math.max(1, fc.fcSysId()), (short) 1, id, (short) 9, FcLink.GCS_SYSID, FcLink.GCS_COMPID, true).pack());
-        return heardSince(name, asked);
+        return heardAfter(name, after);
     }
 
-    private Float heardSince(String name, long asked) throws InterruptedException {
-        long end = asked + PARAM_TIMEOUT_MS;
+    /** The parameter's value in a PARAM_VALUE heard after number {@code after} (read just before the request went); null: none in time. */
+    private Float heardAfter(String name, long after) throws InterruptedException {
+        long end = now() + PARAM_TIMEOUT_MS;
         while (now() < end) {
             Heard v = read.get(name);
-            if (v != null && v.at() >= asked) return v.value();
+            if (v != null && v.n() > after) return v.value();
             Thread.sleep(20);
         }
         return null;
@@ -434,9 +445,9 @@ public final class BootPart implements PiPart {
 
     /** A parameter asked of the Pixhawk again and waited for (its new value in the FcPort's and this part's cache). */
     private Float reread(String name) throws InterruptedException {
-        long asked = now();
+        long after = heardCount.get();
         fc.send(requestRead(name));
-        return heardSince(name, asked);
+        return heardAfter(name, after);
     }
 
     /** A parameter as last heard (by this part or by the FcPort); null: not known. */
@@ -481,18 +492,18 @@ public final class BootPart implements PiPart {
     private int direction(int output, long now) {
         String name = reversed(output);
         fc.requestParam(name); // FcLink asks once and again each second until it has it
-        long since = steeringUnknownSince;
+        long unknownAfter = steeringUnknownAfter;
         Float r;
-        if (since >= 0) {
+        if (unknownAfter >= 0) {
             Heard h = read.get(name);
-            if (h == null || h.at() < since) {
+            if (h == null || h.n() <= unknownAfter) {
                 if (running != RoverBootWire.JOB_STEERING && now - steeringAskedAt >= 1000) { // asked again (FcLink's copy is old)
                     steeringAskedAt = now;
                     fc.send(requestRead(name));
                 }
                 return RoverBootWire.STEERING_ASKING;
             }
-            steeringUnknownSince = -1;
+            steeringUnknownAfter = -1;
             r = h.value();
         } else r = value(name);
         return r == null ? RoverBootWire.STEERING_ASKING : r >= 0.5f ? RoverBootWire.STEERING_REVERSED : RoverBootWire.STEERING_NORMAL;
