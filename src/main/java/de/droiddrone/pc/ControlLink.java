@@ -1573,12 +1573,17 @@ public class ControlLink {
     /** As above; overwatch: the phone overwatches (F-200, 2026-11-26: it was logged "Phone in DEEP SLEEP" all the same). */
     public void setDormant(boolean dormant, boolean overwatch) {
         this.dormant = dormant;
-        if (dormant) log(dormantLine(overwatch));
+        if (dormant) log(dormantLine(overwatch, isGroundVehicle())); // round 11: a rover's own words
     }
 
     /** The log's line for a phone gone quiet (dormant). */
     static String dormantLine(boolean overwatch) {
         return "Drone in " + (overwatch ? "OVERWATCH" : "DEEP SLEEP") + ": quiet until it is woken.";
+    }
+
+    /** Round 11 (O1): a rover's link ends when its watch starts - it never sleeps. */
+    static String dormantLine(boolean overwatch, boolean rover) {
+        return rover && overwatch ? "Rover in OVERWATCH: the link ends; it watches on its own." : dormantLine(overwatch);
     }
 
     /**

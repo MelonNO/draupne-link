@@ -175,6 +175,44 @@ final class RoverWatchSetup {
         return connected && !(groundVehicle && dormant);
     }
 
+    /**
+     * Round 11 (O1, the pilot's log of 3 Dec 15:21: "RoverAlpha: OVERWATCH refused - The drone is changing mode."): the
+     * window's power words, written for a drone, as a rover's - it has no sleep (it watches, always listening), its
+     * CONNECT is CONTROL ROVER and takes it back. Longest first; a drone's words stay as they are.
+     */
+    private static final String[][] WATCH_WORDS = {
+            {"OVERWATCH asked: sleeps with the camera watching; motion calls the map window. Always listening: PILOT UAV reaches it at once.",
+                    "OVERWATCH asked: the camera watches, always listening; motion calls the map window."},
+            {"Drone overwatches: motion shows in the map window. Always listening: PILOT UAV reaches it at once; PILOT UAV brings it back.",
+                    "Rover overwatches: motion shows in the map window; CONTROL ROVER takes it back."},
+            {"Disconnected: the drone sleeps (PILOT UAV brings it back).", "Disconnected: the rover watches on its own (CONTROL ROVER takes it back)."},
+            {"PILOT UAV brings it back", "CONTROL ROVER takes it back"},
+            {"PILOT UAV wakes the drone", "CONTROL ROVER wakes it"},
+            {"No sleep while the drone is armed", "No overwatch while the rover is armed"},
+            {"No standby while the drone is armed", "No standby while the rover is armed"},
+            {"The drone is changing mode.", "The rover is changing mode."},
+            {"Drone awake.", "Rover back: its watch has ended."},
+    };
+
+    /** A power line or refusal written for a drone, for the vehicle: a rover's own words (a drone's unchanged). */
+    static String words(String droneText, boolean rover) {
+        if (!rover || droneText == null) return droneText;
+        String out = droneText;
+        for (String[] w : WATCH_WORDS) out = out.replace(w[0], w[1]);
+        return de.droiddrone.pc.Words.forVehicle(out, true);
+    }
+
+    /**
+     * A power press's refusal (MainWindow.powerRefusal: {title, words}, null none) for the vehicle: a rover's words; and a
+     * rover still connecting is told so (it was "changing mode" - the pilot's 15:21 press while its link was not up).
+     * @param linkReady the link to it is READY
+     */
+    static String[] refusal(String[] droneNo, boolean rover, boolean linkReady) {
+        if (!rover || droneNo == null) return droneNo;
+        if ("WAIT".equals(droneNo[0]) && !linkReady) return new String[]{"WAIT", "The rover is not connected yet."};
+        return new String[]{droneNo[0], words(droneNo[1], true)};
+    }
+
     /** The watch set on the rover in a few words: "STATIC", "SWEEP 3 zones x 20 s". */
     static String watchWords(RoverParkWire.Park p) {
         int mode = p.power() == RoverParkWire.Park.OVERWATCH && p.overwatch() != 0 ? p.overwatch() : p.chosen();
