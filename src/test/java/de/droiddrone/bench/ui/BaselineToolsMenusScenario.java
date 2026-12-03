@@ -37,7 +37,7 @@ import static de.droiddrone.bench.ui.BaselineToolsKit.*;
  */
 @Tag("ui")
 class BaselineToolsMenusScenario {
-    private static final String[] VIDEO = {"AUTO", "SHARP", "NORMAL", "ROBUST", "SURVIVAL"};
+    private static final String[] VIDEO = de.droiddrone.pc.VideoNames.choices(); // round 11: AUTO, HIGH, MEDIUM, LOW, SURVIVAL
 
     private static JMenuItem row(AppRig rig, String menu, String start) {
         return LabSceneKit.openRow(rig, menu, start);
@@ -87,19 +87,19 @@ class BaselineToolsMenusScenario {
             ui.click(sounds);
             rig.check(within(1000, () -> BaselineToolsAccess.switchOn(sounds) == was), "a second press puts it back");
 
-            // VIDEO's picture: SHARP
+            // VIDEO's picture: HIGH (round 11; saved as sharp, as before)
             JMenuItem video = row(rig, "VIDEO", "VIDEO AUTO PICKS");
             rig.check(Ui.edt(() -> BaselineToolsAccess.choiceSelected(video)) == 0 && accentAt(video, VIDEO, 0) > 30, "VIDEO's choice starts on AUTO, lit");
             Map<String, String> before = rig.settingsOnDisk();
             int from = rig.log().size();
             pick(ui, video, VIDEO, 1);
-            ui.shot("VIDEO: SHARP picked");
-            rig.check(Ui.edt(() -> BaselineToolsAccess.choiceSelected(video)) == 1, "SHARP pressed: the row has SHARP");
-            rig.check(accentAt(video, VIDEO, 1) > 30 && accentAt(video, VIDEO, 0) < 10, "SHARP's segment is lit, AUTO's no longer: " + accentAt(video, VIDEO, 1) + " / "
+            ui.shot("VIDEO: HIGH picked");
+            rig.check(Ui.edt(() -> BaselineToolsAccess.choiceSelected(video)) == 1, "HIGH pressed: the row has HIGH");
+            rig.check(accentAt(video, VIDEO, 1) > 30 && accentAt(video, VIDEO, 0) < 10, "HIGH's segment is lit, AUTO's no longer: " + accentAt(video, VIDEO, 1) + " / "
                     + accentAt(video, VIDEO, 0) + " red pixels");
             rig.check(changed(before, rig.settingsOnDisk()).contains("videoMode=auto -> sharp") || "sharp".equals(rig.settingsOnDisk().get("videoMode")),
                     "videoMode=sharp is kept: " + changed(before, rig.settingsOnDisk()));
-            rig.check(within(3000, () -> !logSince(rig, from, "Video: always SHARP").isEmpty()), "the log says: Video: always SHARP");
+            rig.check(within(3000, () -> !logSince(rig, from, "Video: always HIGH").isEmpty()), "the log says: Video: always HIGH");
             rig.check(ui.whyNotPressable(video, null) == null, "the menu stays open after a pick");
 
             // VIDEO's Motion detection (Advanced): the last segment
@@ -128,7 +128,7 @@ class BaselineToolsMenusScenario {
         AppRig.scenario("baseline-tools-menus-choices-2").drones(1).sameUserAs(user[0]).run(rig -> {
             Ui ui = rig.ui;
             JMenuItem video = row(rig, "VIDEO", "VIDEO AUTO PICKS");
-            rig.check(Ui.edt(() -> BaselineToolsAccess.choiceSelected(video)) == 1 && accentAt(video, VIDEO, 1) > 30, "after the restart VIDEO's choice is SHARP, lit");
+            rig.check(Ui.edt(() -> BaselineToolsAccess.choiceSelected(video)) == 1 && accentAt(video, VIDEO, 1) > 30, "after the restart VIDEO's choice is HIGH, lit");
             JMenuItem position = row(rig, "TOOLS", "POSITION FROM");
             rig.check(Ui.edt(() -> BaselineToolsAccess.choiceSelected(position)) == 1, "and Position from is PHONE");
             ui.shot("the choices after the restart");
@@ -213,8 +213,12 @@ class BaselineToolsMenusScenario {
             MenusScenario.open(ui, "VIDEO");
             rig.check(LabSceneKit.menuRow(ui, "OSD LAYOUT") == null && LabSceneKit.menuRow(ui, "MOTION DETECTION") == null, "ADVANCED off: VIDEO has no OSD LAYOUT, no MOTION DETECTION");
             MenusScenario.open(ui, "LINK");
-            rig.check(LabSceneKit.menuRow(ui, "STANAG 4609 STREAMS") == null, "and LINK no STANAG 4609");
-            ui.shot("ADVANCED off: LINK without STANAG");
+            rig.check(LabSceneKit.menuRow(ui, "STANAG 4609 STREAMS") == null && LabSceneKit.menuRow(ui, "NAME MAP") == null,
+                    "and LINK no STANAG 4609, no NAME MAP (round 11)");
+            ui.shot("ADVANCED off: LINK without STANAG and NAME MAP");
+            MenusScenario.open(ui, "TOOLS");
+            rig.check(LabSceneKit.menuRow(ui, "LATENCY TEST") == null && LabSceneKit.menuRow(ui, "ADVANCED") != null,
+                    "and TOOLS no LATENCY TEST (round 11), ADVANCED still there");
             ui.click(row(rig, "TOOLS", "ADVANCED"));
             MenusScenario.open(ui, "VIDEO");
             rig.check(LabSceneKit.menuRow(ui, "OSD LAYOUT") != null, "ADVANCED on again: OSD LAYOUT is back");

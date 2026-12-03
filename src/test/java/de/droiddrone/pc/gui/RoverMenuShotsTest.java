@@ -48,9 +48,7 @@ class RoverMenuShotsTest extends RoverMenuTest {
         styled.setAccessible(true);
         JPopupMenu menu = (JPopupMenu) styled.invoke(null);
         menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or its device's", new String[]{"DRONE", "DEVICE"}, 0, i -> { }));
-        menu.addSeparator();
-        menu.add(new MenuRows.SwitchRow("Latency test", "Measures the real video delay", false, on -> { }));
-        menu.addSeparator();
+        menu.addSeparator(); // round 11: Latency test (and the line over it) only with Advanced
         menu.add(new MenuRows.SwitchRow("Advanced", "Shows the settings few pilots need", false, on -> { }));
         menu.addSeparator();
         JLabel about = Theme.label("PC 1.0.0   /   DRONE APP 2.3.0", Theme.headingFont(11f), Theme.MUTED);

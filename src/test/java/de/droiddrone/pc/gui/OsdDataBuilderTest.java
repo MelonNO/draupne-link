@@ -238,7 +238,7 @@ class OsdDataBuilderTest {
         b.tier = ControlLink.Tier.SHARP;
         assertNull(b.build().tierTag());
         b.tier = ControlLink.Tier.ROBUST;
-        assertEquals("ROBUST", b.build().tierTag(), "the menu's word");
+        assertEquals("LOW", b.build().tierTag(), "the menu's word (round 11: LOW, was ROBUST)");
         b.tier = ControlLink.Tier.SURVIVAL;
         assertEquals("SURVIVAL", b.build().tierTag());
         b.ready = false;

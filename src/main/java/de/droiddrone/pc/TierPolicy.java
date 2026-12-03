@@ -134,7 +134,7 @@ final class TierPolicy {
             Tier was = tier;
             tier = forced;
             entered(now, false);
-            return new Change(forced, was, "VIDEO is " + mode.name());
+            return new Change(forced, was, "VIDEO is " + VideoNames.of(mode));
         }
         if (forced == null && tier == Tier.SHARP) {
             tier = Tier.NORMAL;
@@ -191,7 +191,7 @@ final class TierPolicy {
         Tier forced = mode.forced();
         if (forced != null) { // a tier chosen: held, whatever the link
             want = forced;
-            why = "VIDEO is " + mode.name();
+            why = "VIDEO is " + VideoNames.of(mode);
         } else if (tier == Tier.SHARP) {
             // the sharp tier holds while the link carries it: a stall, a relay, or the bitrate under the normal top for
             // SHARP_DROP_MS (the bitrate control had to step down) ends it - back to the normal picture first
