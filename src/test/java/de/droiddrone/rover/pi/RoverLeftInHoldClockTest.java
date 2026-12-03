@@ -105,6 +105,12 @@ class RoverLeftInHoldClockTest {
         Thread.sleep(LEFT_MS + 1500); // the program now older than the clock
         sending = false;
         long lastFrame = FcLink.now();
+        // round 11 (G1): the cut silences the PC, not only its frames - a PC still talking holds its session until it is
+        // closed (Takeover.SAME_IP_SILENT_MS, 2 s of silence while armed), and the new one came in only ~4 s after the
+        // last frame: at the Pi's rightful left-in-HOLD DISARM, which the check below then raced
+        RawPc cut = pc;
+        pc = null;
+        cut.close();
         Waits.waitFor(() -> rover.mode == RoverRules.MODE_HOLD, 3000, "the link-loss HOLD");
         return lastFrame;
     }
