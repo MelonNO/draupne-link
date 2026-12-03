@@ -33,7 +33,7 @@ public final class RoverWire {
     //                      80-95 link loss | 96-111 camera | 112-127 parked | 128-143 self-driving | 144-159 video
     //                      160-175 the setup's checks (160 LAN check: RoverLanWire; extra 35)
     //                      parked, from the top: 126 a sweep zone taken, 127 a sweep's zones asked (RoverParkWire, round 9)
-    //                      176-191 boot: 176 LEVEL, 177 COMPASS (round 9)
+    //                      176-191 boot: 176 LEVEL, 177 COMPASS (round 9), 178 STEERING REVERSED (round 11)
     //   State extras ids   1-15 Pi core and link loss | 16-31 camera | 32-47 parked, router, health
     //                      48-63 self-driving | 64-79 driving | 80-95 video | 96-111 boot (96: RoverBootWire, round 9)
 
