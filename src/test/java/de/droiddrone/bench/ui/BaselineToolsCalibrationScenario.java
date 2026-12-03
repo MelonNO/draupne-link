@@ -20,13 +20,14 @@ import static de.droiddrone.bench.ui.BaselineToolsKit.*;
 /**
  * 2026-11-30 baseline (AREA C, the tools): the radio calibration with the bench's made-up TX16S proven still to work
  * after main's 1.0.73 was merged with the fleet work - the paths CalibrationScenario (circles to FINISH) does not walk.
- * The controller card says CALIBRATED and the radio's name, EXPAND / MINIMIZE fold it and are kept. In the wizard: the
+ * Round 10: the controller card is gone (no CALIBRATE, MINIMIZE or EXPAND on the main window); SETUP > Set up the
+ * controller says DRONE: CALIBRATED and the radio's name, and its CALIBRATE FOR A DRONE opens the calibration. In the wizard: the
  * live line counts the sticks swept; NEXT waits for the sticks at rest; a held stick is taken; BACK goes back a step
  * and takes it again; SKIP passes an AUX step; at the summary a skipped AUX has no INVERT, a stick's INVERT ticks;
  * the radio pulled out mid-way is said and the step kept; CANCEL and the window's X leave the settings file as it was.
- * CALIBRATE with no radio says to plug it in; while a drone is connected CALIBRATE is greyed. Since the rover rounds:
- * CALIBRATE asks DRONE or ROVER first (round 3), and the drone's window opens on CHECK AND SAVE with what this PC has
- * and a CALIBRATE button that starts the steps (round 4).
+ * With no radio the LINK card says NO CONTROLLER and CALIBRATE FOR A DRONE is locked with its reason; while a drone is
+ * connected it is locked (CALIBRATE IS LOCKED). The drone's window opens on CHECK AND SAVE with what this PC has and a
+ * CALIBRATE button that starts the steps (round 4).
  */
 @Tag("ui")
 class BaselineToolsCalibrationScenario {
@@ -67,26 +68,18 @@ class BaselineToolsCalibrationScenario {
             Ui ui = rig.ui;
             FakeRadio radio = rig.radio;
             Window main = rig.main();
-            rig.check(ui.sees("CALIBRATED") && ui.sees(FakeRadio.NAME), "the controller card says CALIBRATED and the radio's name " + FakeRadio.NAME);
-
-            // EXPAND / MINIMIZE, kept
-            ui.click(in(ui, main, "EXPAND"));
-            rig.check(within(3000, () -> has(ui, main, "MINIMIZE")), "EXPAND unfolds the card: MINIMIZE");
-            rig.check(within(3000, () -> "false".equals(settingOf(rig, "controllerMinimized"))), "and is kept: controllerMinimized=false");
-            ui.shot("the controller card unfolded");
-            ui.click(in(ui, main, "MINIMIZE"));
-            rig.check(within(3000, () -> has(ui, main, "EXPAND")) && within(3000, () -> "true".equals(settingOf(rig, "controllerMinimized"))),
-                    "MINIMIZE folds it again, kept");
+            // round 10 (the pilot's order): the controller card is gone - its words are in SETUP > Set up the controller
+            rig.check(!has(ui, main, "CALIBRATE") && !has(ui, main, "MINIMIZE") && !has(ui, main, "EXPAND"),
+                    "the controller card is gone: no CALIBRATE, MINIMIZE or EXPAND on the main window");
+            Window setup = openSetup(ui);
+            rig.check(within(3000, () -> ui.sees("DRONE: CALIBRATED") && ui.sees("IN USE NOW: " + FakeRadio.NAME)),
+                    "the controller's setup says DRONE: CALIBRATED and the radio's name " + FakeRadio.NAME);
+            rig.check(has(ui, setup, "CALIBRATE FOR A DRONE") && has(ui, setup, "CALIBRATE FOR A ROVER") && has(ui, setup, "AUTO"),
+                    "it offers AUTO and both calibrations: " + LabMoreScenario.saysIn(ui, setup));
+            ui.shot("SETUP > Set up the controller");
 
             Map<String, String> atStart = rig.settingsOnDisk();
-            ui.click(in(ui, main, "CALIBRATE"));
-            // round 3 (the pilot: "when calibrate is pressed, the user must get a option for rovers or drones"): DRONE or
-            // ROVER first, DRONE chosen beforehand for a radio with no link
-            Window ask = waitDialog(ui, "Calibrate", 10_000);
-            rig.check(ui.sees("Calibrate the controller for a drone or for a rover?") && has(ui, ask, "DRONE") && has(ui, ask, "ROVER"),
-                    "CALIBRATE asks DRONE or ROVER first: " + LabMoreScenario.saysIn(ui, ask));
-            ui.shot("CALIBRATE asks DRONE or ROVER");
-            ui.click(in(ui, ask, "DRONE"));
+            ui.click(in(ui, setup, "CALIBRATE FOR A DRONE"));
             ui.until("the calibration window", 10_000, () -> ui.window("Controller calibration") != null);
             Window w = ui.window("Controller calibration");
             // round 4 (the pilot, 2 Dec 18:20: both calibrations open on "Check and save" with a CALIBRATE button): the
@@ -164,11 +157,10 @@ class BaselineToolsCalibrationScenario {
             ui.until("the calibration window gone", 5000, () -> !w.isShowing());
             rig.check(within(3000, () -> !logSince(rig, from, "Calibration cancelled.").isEmpty()), "the log says: Calibration cancelled.");
             rig.check(changed(atStart, rig.settingsOnDisk()).isEmpty(), "CANCEL: the settings file as it was: " + changed(atStart, rig.settingsOnDisk()));
-            rig.check(ui.sees("CALIBRATED"), "the card still says CALIBRATED");
+            rig.check(within(3000, () -> ui.sees("DRONE: CALIBRATED")), "the controller's setup still says DRONE: CALIBRATED");
 
             // the window's X: nothing kept either
-            ui.click(in(ui, main, "CALIBRATE"));
-            ui.click(in(ui, waitDialog(ui, "Calibrate", 10_000), "DRONE"));
+            ui.click(in(ui, setup, "CALIBRATE FOR A DRONE"));
             ui.until("the calibration window again", 10_000, () -> ui.window("Controller calibration") != null);
             Window again = ui.window("Controller calibration");
             circles(radio, true, true, 2000);
@@ -177,35 +169,42 @@ class BaselineToolsCalibrationScenario {
             ui.until("closed by its X", 5000, () -> !again.isShowing());
             rig.check(changed(atStart, rig.settingsOnDisk()).isEmpty(), "closed by its X: the settings file as it was");
 
-            // no radio: CALIBRATE says to plug it in
+            // no radio: the LINK card says it (round 10: the card's line), CALIBRATE FOR A DRONE is locked and says why
             radio.plugged(false);
-            rig.check(within(5000, () -> ui.sees("No controller")), "the radio out: the card says No controller");
-            rig.check(within(5000, () -> ui.sees("NO CONTROLLER - PLUG IN THE RADIO")), "and NO CONTROLLER - PLUG IN THE RADIO (USB)");
-            int from2 = rig.log().size();
-            ui.click(in(ui, main, "CALIBRATE"));
+            rig.check(within(5000, () -> ui.sees("NO CONTROLLER - PLUG IN THE RADIO")), "the radio out: the LINK card says NO CONTROLLER - PLUG IN THE RADIO (USB)");
+            rig.check(within(5000, () -> ui.sees("IN USE NOW: NO CONTROLLER")), "and the controller's setup: IN USE NOW: NO CONTROLLER");
+            rig.check(within(5000, () -> !in(ui, setup, "CALIBRATE FOR A DRONE").isEnabled()) && ui.sees("Plug the radio in by USB"),
+                    "CALIBRATE FOR A DRONE locked, its reason under it: NO CONTROLLER - plug the radio in");
+            ui.click(in(ui, setup, "CALIBRATE FOR A DRONE"));
             Ui.pause(800);
-            // the notice under the button says it; with no room for it, DRONE or ROVER is asked and DRONE then says it
-            Window ask3 = dialog(ui, "Calibrate");
-            if (ask3 != null) {
-                rig.film.remark("No room for the notice: DRONE or ROVER asked, DRONE pressed.");
-                ui.click(in(ui, ask3, "DRONE"));
-                Ui.pause(800);
-            }
-            rig.check(ui.window("Controller calibration") == null, "CALIBRATE with no radio opens no calibration");
-            rig.check(!logSince(rig, from2, "CALIBRATE: plug the radio in by USB").isEmpty(), "the log says to plug the radio in");
-            ui.shot("CALIBRATE with no radio");
-            if (ui.window("No controller") != null) ui.click(in(ui, ui.window("No controller"), "OK"));
+            rig.check(ui.window("Controller calibration") == null, "CALIBRATE FOR A DRONE with no radio opens no calibration");
+            ui.shot("no radio");
             radio.plugged(true);
-            rig.check(within(5000, () -> ui.sees(FakeRadio.NAME)), "plugged in again: the radio's name is back");
+            rig.check(within(5000, () -> ui.sees("IN USE NOW: " + FakeRadio.NAME)), "plugged in again: the radio's name is back");
+            ui.closeWindow(setup); // out of the LINK card's way
 
-            // connected: CALIBRATE greyed
+            // connected: CALIBRATE FOR A DRONE locked
             Pilot pilot = new Pilot(rig);
             pilot.connect();
-            rig.check(within(5000, () -> !in(ui, main, "CALIBRATE").isEnabled()), "while a drone is connected CALIBRATE is greyed");
-            ui.shot("CALIBRATE greyed while connected");
+            Window linked = openSetup(ui);
+            rig.check(within(5000, () -> !in(ui, linked, "CALIBRATE FOR A DRONE").isEnabled() && ui.sees("CALIBRATE IS LOCKED")),
+                    "while a drone is connected CALIBRATE FOR A DRONE is locked: CALIBRATE IS LOCKED");
+            rig.check(ui.sees("Locked while connected"), "and the list: Locked while connected");
+            ui.shot("CALIBRATE FOR A DRONE locked while connected");
+            ui.closeWindow(linked);
             pilot.standby();
-            rig.check(within(5000, () -> in(ui, main, "CALIBRATE").isEnabled()), "after STANDBY MODE it can be pressed again");
+            Window after = openSetup(ui);
+            rig.check(within(5000, () -> in(ui, after, "CALIBRATE FOR A DRONE").isEnabled()), "after STANDBY MODE it can be pressed again");
+            ui.closeWindow(after);
         });
+    }
+
+    /** Round 10: SETUP > Set up the controller, open (the controller card and its CALIBRATE are gone). */
+    static Window openSetup(Ui ui) {
+        MenusScenario.open(ui, "SETUP");
+        ui.click("SET UP THE CONTROLLER");
+        ui.until("SETUP > Set up the controller", 10_000, () -> ui.window("Set up the controller") != null);
+        return ui.window("Set up the controller");
     }
 
     private static String settingOf(AppRig rig, String key) {

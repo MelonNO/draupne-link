@@ -17,9 +17,10 @@ import java.util.Set;
  * summary, FINISH - and the four sticks are then four different axes in the settings file. On the way: a switch
  * flipped in the first step is not one of the "4 stick axes" (F-034: it got a tick as if it were). Every AUX step is
  * answered with a switch of its own (F-101, 2026-11-25: the radio has a TX16S's eight - AUX5 and AUX6 were skipped),
- * the fleet's DISCARD LEAD and CALL RESERVE pressed and let go as buttons are. Since the rover rounds CALIBRATE asks
- * DRONE or ROVER first (round 3) and the drone's window opens on CHECK AND SAVE with CALIBRATE (round 4): DRONE, then
- * CALIBRATE, then the steps as before.
+ * the fleet's DISCARD LEAD and CALL RESERVE pressed and let go as buttons are. Since round 10 the calibration opens from
+ * SETUP > Set up the controller (CALIBRATE FOR A DRONE; the controller card and its CALIBRATE, which asked DRONE or
+ * ROVER since round 3, are gone), and the drone's window opens on CHECK AND SAVE with CALIBRATE (round 4): then the
+ * steps as before.
  */
 @Tag("ui")
 class CalibrationScenario {
@@ -53,11 +54,15 @@ class CalibrationScenario {
         AppRig.scenario("calibration").drones(1).run(rig -> {
             Ui ui = rig.ui;
             FakeRadio radio = rig.radio;
-            ui.click("CALIBRATE");
-            // round 3 (the pilot: "when calibrate is pressed, the user must get a option for rovers or drones"): DRONE
-            Window ask = BaselineToolsKit.waitDialog(ui, "Calibrate", 10_000);
-            rig.check(ui.sees("Calibrate the controller for a drone or for a rover?"), "CALIBRATE asks DRONE or ROVER first");
-            ui.click(BaselineToolsKit.in(ui, ask, "DRONE"));
+            // round 10 (the pilot: the controller card goes, "set up the controller" in its place): SETUP > Set up the
+            // controller, CALIBRATE FOR A DRONE (round 3's DRONE / ROVER question is gone with the card's CALIBRATE)
+            MenusScenario.open(ui, "SETUP");
+            ui.click("SET UP THE CONTROLLER");
+            ui.until("SETUP > Set up the controller", 10_000, () -> ui.window("Set up the controller") != null);
+            Window setup = ui.window("Set up the controller");
+            rig.check(BaselineToolsKit.has(ui, setup, "CALIBRATE FOR A DRONE") && BaselineToolsKit.has(ui, setup, "CALIBRATE FOR A ROVER"),
+                    "the controller's setup offers CALIBRATE FOR A DRONE and FOR A ROVER");
+            ui.click(BaselineToolsKit.in(ui, setup, "CALIBRATE FOR A DRONE"));
             ui.until("the calibration window", 10_000, () -> ui.window("Controller calibration") != null);
             Window w = ui.window("Controller calibration");
             // round 4 (the pilot, 2 Dec 18:20): it opens on "Check and save" with the calibration this PC has, and
@@ -173,7 +178,7 @@ class CalibrationScenario {
                         "DISCARD LEAD and CALL RESERVE pressed in the calibration: they are on the radio (" + de.droiddrone.pc.FleetSwitches.ON_RADIO_KEY
                                 + "=" + saved.get(de.droiddrone.pc.FleetSwitches.ON_RADIO_KEY) + ")");
             }
-            rig.check(ui.sees("CALIBRATED"), "the controller card says CALIBRATED");
+            rig.check(BaselineToolsKit.within(3000, () -> ui.sees("DRONE: CALIBRATED")), "the controller's setup says DRONE: CALIBRATED"); // round 10: the card is gone
         });
     }
 }
