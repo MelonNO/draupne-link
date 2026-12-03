@@ -83,7 +83,8 @@ class RoverCalibrationRemapWindowTest {
         assertEquals("STEER RIGHT", d.titleText());
         PadState r = PadState.rest();
         hold(d, s, r.with(LEFT_X, -1f), 200);
-        assertTrue(d.padListTexts().contains("STEER RIGHT  LEFT STICK LEFT: NOW"), d.padListTexts().toString());
+        // its line names the new control at once; the left end is asked next (the stick still held the first way)
+        assertTrue(d.padListTexts().contains("STEER RIGHT  LEFT STICK LEFT: NEXT"), d.padListTexts().toString());
         hold(d, s, r.with(LEFT_X, 1f), 200);
         hold(d, s, r, 700);
         d.padWizard().next(now);

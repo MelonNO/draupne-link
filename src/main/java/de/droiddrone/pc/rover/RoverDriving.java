@@ -395,6 +395,11 @@ public final class RoverDriving {
         return pad == null ? null : pad.lastState();
     }
 
+    /** Round 10: the pad read last (its layout is kept under its name and id); null: none yet. */
+    public Joystick.Info padDevice() {
+        return pad.device();
+    }
+
     /** Round 10: the layout the pad drives by now (the OSD's words name its controls). */
     public PadLayout padLayout() {
         return pad.layout();

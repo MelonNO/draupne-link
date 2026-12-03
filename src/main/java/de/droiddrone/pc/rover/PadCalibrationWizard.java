@@ -588,7 +588,8 @@ public final class PadCalibrationWizard {
             case BUTTON -> t.job() + " " + t.fn().kinds() + " - the one you want. " + now;
             default -> "";
         };
-        int way = t.kind() == Kind.END ? (t.second() ? -shown.sign() : shown.sign()) : t.kind() == Kind.TRIGGER_IN ? 1 : 0;
+        int way = t.kind() == Kind.END ? (t.second() ? -shown.sign() : shown.sign())
+                : t.kind() == Kind.TRIGGER_IN || t.kind() == Kind.TRIGGER_OUT ? shown.sign() : 0; // a stick half: its way
         return new Step(t.kind(), pictureName(shown), t.title(), hint, shown.index(), way, t.optional(), t.row(), t.fn());
     }
 
