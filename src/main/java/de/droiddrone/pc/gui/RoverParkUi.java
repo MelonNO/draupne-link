@@ -25,6 +25,36 @@ public final class RoverParkUi implements RoverUiPart {
         // round 3: the parked line is a movable OSD element now (G's RoverDriveElements.PARKED)
     }
 
+    /** Round 9 (R3): the zones' line ("ZONE 1 OF 4 - AIM, PRESS A") - its element's key. */
+    static final String ZONES = "roverZones";
+
+    /**
+     * Round 9 (R3): the zones' line as a movable element, always on (it is the step the pilot is in; it draws only while
+     * zones are chosen and a few seconds after), left of the middle third where nothing else is, in the warnings box's
+     * own text (the base OSD's value font, outlined).
+     */
+    @Override
+    public java.util.List<de.droiddrone.pc.rover.RoverOsdElement> osdElements() {
+        double share = 0.09, aspect = 0.30 * 1280 / (share * 720);
+        return java.util.List.of(new de.droiddrone.pc.rover.RoverOsdElement(ZONES, "Rover: sweep zones",
+                "While a sweep's zones are chosen: ZONE 1 OF 4 - AIM, PRESS A. Always on.", true, 0.03, 0.36, share, aspect, false,
+                null, (g, box, c) -> paintZones(g, box, c.preview() ? java.util.List.of(
+                de.droiddrone.pc.rover.park.RoverZones.zoneLine(2, 4), "VIEW CANCELS") : zoneLines(c.driving(), c.state()), c.picture())).alwaysOn());
+    }
+
+    /** The lines now: this connection's choosing (its own words too: PAD LOST ...), else the rover's word alone (a watcher). */
+    static java.util.List<String> zoneLines(RoverDriving d, RoverWire.State s) {
+        if (d != null) return d.zones().lines();
+        return new de.droiddrone.pc.rover.park.RoverZones(() -> s, (i, v) -> {}, () -> 0).lines();
+    }
+
+    static void paintZones(Graphics2D g, java.awt.geom.Rectangle2D box, java.util.List<String> lines, Rectangle picture) {
+        if (lines == null || lines.isEmpty()) return;
+        java.util.List<RoverDriveOsd.Line> l = new java.util.ArrayList<>();
+        for (String t : lines) l.add(new RoverDriveOsd.Line(t, t.endsWith("NOTHING STARTED") ? OsdRenderer.YELLOW : OsdRenderer.WHITE));
+        RoverDriveOsd.paintWarnings(g, box, l, picture);
+    }
+
     /** The line (nothing when empty): the health line's font and backing, one line above it. @return true if drawn */
     static boolean paintLine(Graphics2D g, Rectangle picture, String line) {
         if (line == null || line.isEmpty() || picture == null || picture.width <= 0) return false;
