@@ -64,11 +64,28 @@ final class MenuRows {
         }
     }
 
+    /** A row that does one thing and closes the menu, as SETUP's rows (MainWindow.addMenuItem): title and what it does. */
+    static JMenuItem action(String title, String detail, Runnable run) {
+        JMenuItem item = new JMenuItem(html(title, detail));
+        style(item, 14);
+        item.addActionListener(e -> run.run());
+        return item;
+    }
+
     /** A row greyed with why (rover round 9): the title muted, the reason in the line under it. */
     static void grey(JMenuItem row, String title, String why) {
         row.setEnabled(false);
-        row.setForeground(Theme.MUTED);
-        row.setText(html(title, why));
+        row.setForeground(Theme.MUTED); // the menu item's UI draws its words again in this colour
+        String html = html(title, why);
+        if (!html.equals(row.getText())) row.setText(html);
+    }
+
+    /** The row usable, with its line under the title (rover round 9: what {@link #grey} undoes). */
+    static void ready(JMenuItem row, String title, String detail) {
+        row.setEnabled(true);
+        row.setForeground(Theme.TEXT);
+        String html = html(title, detail);
+        if (!html.equals(row.getText())) row.setText(html);
     }
 
     /**
@@ -242,6 +259,22 @@ final class MenuRows {
 
         private int left() {
             return getWidth() - 14 - options.length * segW;
+        }
+
+        /** Rover round 9: the owner's choice now, lit; nothing is asked. */
+        void follow(int selected) {
+            if (this.selected == selected) return;
+            this.selected = selected;
+            repaint();
+        }
+
+        int selected() {
+            return selected;
+        }
+
+        /** Where an option's segment is, for a click (tests). */
+        java.awt.Point where(int option) {
+            return new java.awt.Point(left() + option * segW + segW / 2, getHeight() / 2);
         }
 
         @Override

@@ -18,6 +18,22 @@ final class RoverBatteryMenu {
     private RoverBatteryMenu() {
     }
 
+    /**
+     * Round 9: the row in the ROVER tab's WARNINGS page, in the other tabs' style - the count between - and +, 1S - 14S,
+     * each step kept at once by the same call as before ({@link RoverBattery#setting}).
+     */
+    static MenuRows.StepRow row(String rover, Function<String, String> get, Consumer<Map<String, String>> save) {
+        int[] shown = {RoverBattery.cells(get, rover)};
+        MenuRows.StepRow[] row = {null};
+        row[0] = new MenuRows.StepRow("Battery cells", "Volts per cell, battery %, warnings", shown[0] + "S", "14S", new int[]{-1, 1}, dir -> {
+            int now = RoverBattery.cells(get, rover), next = Math.max(RoverBattery.MIN_CELLS, Math.min(RoverBattery.MAX_CELLS, now + dir));
+            if (next != now) save.accept(RoverBattery.setting(rover, next));
+            row[0].value(RoverBattery.cells(get, rover) + "S");
+        });
+        row[0].setToolTipText("The cells in this rover's pack: volts per cell, battery % and the battery warnings use it");
+        return row[0];
+    }
+
     /** The row for this rover (never null: the WARNINGS section asks it only with a rover). */
     static JMenu cells(String rover, Function<String, String> get, Consumer<Map<String, String>> save) {
         int now = RoverBattery.cells(get, rover);

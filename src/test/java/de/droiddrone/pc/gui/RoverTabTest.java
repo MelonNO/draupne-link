@@ -177,7 +177,8 @@ class RoverTabTest {
     static boolean aMenuRowsPart(Component c) {
         return c instanceof MenuRows.SwitchRow || c instanceof MenuRows.ChoiceRow || c instanceof MenuRows.WindowRow
                 || c instanceof MenuRows.PageRow || c instanceof MenuRows.StepRow || c instanceof JSeparator
-                || c instanceof JLabel;
+                || c instanceof JLabel
+                || c.getClass() == javax.swing.JMenuItem.class; // a row that does one thing, as SETUP's (MainWindow.addMenuItem)
     }
 
     /** All pages of the tab, each opened in turn: page name -> its rows. */
@@ -224,7 +225,7 @@ class RoverTabTest {
             assertEquals(toolsMenu.isLightWeightPopupEnabled(), m.isLightWeightPopupEnabled(), "a window of its own, as TOOLS's");
             assertEquals(toolsMenu.getPopupMenuListeners().length, m.getPopupMenuListeners().length, "the same wipe out (TacticalCombo.menu)");
             Map<String, List<Component>> pages = allPages(m);
-            boolean switches = false;
+            boolean switches = false, choices = false;
             for (Map.Entry<String, List<Component>> p : pages.entrySet()) {
                 for (Component c : p.getValue()) {
                     assertFalse(c instanceof JMenu, p.getKey() + ": no submenu (" + title(c) + ")");
@@ -232,9 +233,11 @@ class RoverTabTest {
                             p.getKey() + ": no tick box or radio row (" + title(c) + ")");
                     assertTrue(aMenuRowsPart(c), p.getKey() + ": " + c.getClass() + " " + title(c));
                     if (c.getClass() == MenuRows.SwitchRow.class) switches = true;
+                    if (c.getClass() == MenuRows.ChoiceRow.class) choices = true;
                 }
             }
             assertTrue(switches, "on / off rows are TOOLS's switch rows");
+            assertTrue(choices, "a few values: TOOLS's choice rows");
         });
     }
 
@@ -395,6 +398,143 @@ class RoverTabTest {
             assertFalse(home.isEnabled());
             assertEquals("Arm first", detail(home));
             u[0].box().dispose();
+        });
+    }
+
+    // ------------------------------------------------------------------ PARKED, WARNINGS
+
+    /** A click on one option of a choice row. */
+    static void choose(JPopupMenu m, String title, int option) {
+        laidOut(m);
+        MenuRows.ChoiceRow r = (MenuRows.ChoiceRow) row(m, title);
+        release(m, r, r.where(option));
+    }
+
+    @Test
+    void parkedOnlyWhileDisarmedThroughItsOwnersCalls() throws Exception {
+        d = rover();
+        d.drive().onRoverState(RoverMenuTest.parked(false, 1));
+        menu(null);
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.tab();
+            menu.open(RoverMenu.PARKED);
+            assertEquals(List.of("PARKED", "OVERWATCH", "SAVE VIEW", "CLEAR VIEWS"), titles(m));
+            MenuRows.ChoiceRow watch = (MenuRows.ChoiceRow) row(m, "OVERWATCH");
+            assertEquals(0, watch.selected(), "the rover's choice lit: HOLD");
+            assertEquals("SWEEP: save two views first", detail(watch), "one view: no sweep");
+            assertEquals("Where the camera looks (1 saved)", detail(row(m, "SAVE VIEW")));
+            choose(m, "OVERWATCH", 1);
+            assertEquals(0, watch.selected(), "SWEEP refused by its owner (one view): back to the rover's HOLD");
+            ((javax.swing.JMenuItem) row(m, "SAVE VIEW")).doClick();
+            ((javax.swing.JMenuItem) row(m, "CLEAR VIEWS")).doClick();
+        });
+        poll(6);
+        assertFalse(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_OVERWATCH), "no SWEEP with one view " + sent);
+        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_SAVE_VIEW), "Save view " + sent);
+        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_CLEAR_VIEWS), "Clear views " + sent);
+        sent.clear();
+        d.drive().onRoverState(RoverMenuTest.parked(false, 2));
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.tab();
+            menu.open(RoverMenu.PARKED);
+            choose(m, "OVERWATCH", 1);
+        });
+        poll(2);
+        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverParkWire.SET_OVERWATCH
+                && x.value == de.droiddrone.rover.RoverParkWire.OVERWATCH_SWEEP), "two views: SWEEP " + sent);
+        d.drive().onRoverState(RoverMenuTest.parked(true, 2));
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.tab();
+            menu.open(RoverMenu.PARKED);
+            for (String r : new String[]{"OVERWATCH", "SAVE VIEW", "CLEAR VIEWS"}) {
+                assertFalse(row(m, r).isEnabled(), r);
+                assertEquals("Only while disarmed", detail(row(m, r)), r);
+            }
+        });
+    }
+
+    @Test
+    void warningsArePerRoverByItsNameAndANewRoverTakesTheDefaults() throws Exception {
+        de.droiddrone.pc.rover.cam.RoverCamView.Tilt tiltBefore = de.droiddrone.pc.rover.cam.RoverCamView.tilt();
+        de.droiddrone.pc.rover.cam.RoverCamView.YawZone zoneBefore = de.droiddrone.pc.rover.cam.RoverCamView.yawZone();
+        try {
+            chosen = "RoverAlpha"; // chosen, not connected: its own rows
+            menu(null);
+            SwingUtilities.invokeAndWait(() -> {
+                JPopupMenu m = menu.tab();
+                assertEquals("Tilt, yaw, battery cells: RoverAlpha", detail(row(m, "WARNINGS")));
+                click(m, "WARNINGS");
+                assertEquals("FOR ROVERALPHA, ON THIS PC", title(m.getComponent(2)));
+                assertEquals("25°", ((MenuRows.StepRow) row(m, "PITCH AMBER")).value(), "never seen: the defaults");
+                for (int i = 0; i < 2; i++) step(m, "PITCH AMBER", 1);
+                assertEquals("35°", ((MenuRows.StepRow) row(m, "PITCH AMBER")).value());
+                assertEquals("36°", ((MenuRows.StepRow) row(m, "PITCH RED")).value(), "red stays above amber");
+                step(m, "YAW RED ZONE RIGHT", -1);
+            });
+            assertEquals("35", saved.get(RoverMenu.key("RoverAlpha", "pitchAmberDeg")), "kept in this PC's settings by its name");
+            assertEquals("36", saved.get(RoverMenu.key("RoverAlpha", "pitchRedDeg")));
+            assertEquals("150", saved.get(RoverMenu.key("RoverAlpha", "yawRedRightDeg")));
+            assertEquals(new RoverMenu.Warnings(35, 36, 15, 20, 150, 159), menu.warnings("RoverAlpha"));
+            assertEquals(RoverMenu.Warnings.DEFAULT, menu.warnings("RoverBravo"), "a rover never seen: the defaults");
+            chosen = "RoverBravo";
+            SwingUtilities.invokeAndWait(() -> {
+                JPopupMenu m = menu.tab();
+                menu.open(RoverMenu.WARNINGS);
+                assertEquals("25°", ((MenuRows.StepRow) row(m, "PITCH AMBER")).value(), "RoverBravo's own");
+                step(m, "ROLL RED", 1);
+                ((javax.swing.JMenuItem) row(m, "DEFAULTS")).doClick();
+            });
+            assertEquals(RoverMenu.Warnings.DEFAULT, menu.warnings("RoverBravo"), "DEFAULTS");
+            assertEquals(new RoverMenu.Warnings(35, 36, 15, 20, 150, 159), menu.warnings("RoverAlpha"), "RoverAlpha's untouched");
+        } finally {
+            de.droiddrone.pc.rover.cam.RoverCamView.tilt(tiltBefore);
+            de.droiddrone.pc.rover.cam.RoverCamView.yawZone(zoneBefore);
+        }
+    }
+
+    @Test
+    void noRoverChosenNoWarningsPage() throws Exception {
+        chosen = "MobileWhiskey";
+        menu(null);
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.tab();
+            assertFalse(row(m, "WARNINGS").isEnabled());
+            assertEquals("Choose a rover", detail(row(m, "WARNINGS")));
+            click(m, "WARNINGS");
+            assertNull(menu.page(), "greyed: it does not turn");
+        });
+    }
+
+    @Test
+    void batteryCellsPerRoverInTheWarningsPage() throws Exception {
+        chosen = "RoverAlpha";
+        menu(null);
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.tab();
+            menu.open(RoverMenu.WARNINGS);
+            MenuRows.StepRow cells = (MenuRows.StepRow) row(m, "BATTERY CELLS");
+            assertEquals("4S", cells.value(), "never set: 4");
+            step(m, "BATTERY CELLS", 1);
+            step(m, "BATTERY CELLS", 1);
+            assertEquals("6S", cells.value());
+        });
+        assertEquals("6", saved.get("rover.battery.RoverAlpha.cells"), "kept in this PC's settings by the rover's name");
+        assertEquals(4, de.droiddrone.pc.rover.RoverBattery.cells(saved::get, "RoverBravo"), "another rover: its own");
+        chosen = "RoverBravo";
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.tab();
+            menu.open(RoverMenu.WARNINGS);
+            assertEquals("4S", ((MenuRows.StepRow) row(m, "BATTERY CELLS")).value(), "RoverBravo's");
+            for (int i = 0; i < 5; i++) step(m, "BATTERY CELLS", -1);
+            assertEquals("1S", ((MenuRows.StepRow) row(m, "BATTERY CELLS")).value(), "1S the fewest");
+        });
+        chosen = "RoverAlpha";
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.tab();
+            menu.open(RoverMenu.WARNINGS);
+            assertEquals("6S", ((MenuRows.StepRow) row(m, "BATTERY CELLS")).value(), "RoverAlpha's, read back");
+            for (int i = 0; i < 10; i++) step(m, "BATTERY CELLS", 1);
+            assertEquals("14S", ((MenuRows.StepRow) row(m, "BATTERY CELLS")).value(), "14S the most");
         });
     }
 

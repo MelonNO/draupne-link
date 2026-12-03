@@ -3,6 +3,7 @@ package de.droiddrone.pc.gui;
 import de.droiddrone.pc.MonoClock;
 import de.droiddrone.pc.Names;
 import de.droiddrone.pc.rover.DriveSettings;
+import de.droiddrone.pc.rover.RoverBattery;
 import de.droiddrone.pc.rover.RoverDriving;
 import de.droiddrone.pc.rover.RoverSettings;
 import de.droiddrone.pc.rover.cam.RoverCamControl;
@@ -495,6 +496,8 @@ final class RoverMenu {
                 case KEYS_PAGE -> keysPage(m);
                 case CAMERA -> cameraPage(m);
                 case HOME -> homePage(m);
+                case PARKED -> parkedPage(m);
+                case WARNINGS -> warningsPage(m);
                 default -> { }
             }
         }
@@ -512,6 +515,116 @@ final class RoverMenu {
         m.add(new MenuRows.PageRow(DRIVING, "Keyboard, drive back, speed limit", false, () -> turn(DRIVING)));
         m.add(new MenuRows.PageRow(CAMERA, "Look back, camera height", false, () -> turn(CAMERA)));
         m.add(new MenuRows.PageRow(HOME, "Home routes", false, () -> turn(HOME)));
+        m.add(new MenuRows.PageRow(PARKED, "Overwatch, saved views", false, () -> turn(PARKED)));
+        String rover = warningsRover();
+        MenuRows.PageRow warnings = new MenuRows.PageRow(WARNINGS, "Tilt, yaw, battery cells: " + rover, false, () -> turn(WARNINGS));
+        if (rover == null) MenuRows.grey(warnings, WARNINGS, "Choose a rover");
+        m.add(warnings);
+    }
+
+    // ------------------------------------------------------------------ PARKED (R3 changes these rows after round 9)
+
+    private void parkedPage(JPopupMenu m) {
+        MenuRows.ChoiceRow watch = new MenuRows.ChoiceRow("Overwatch", "The next watch", new String[]{"HOLD", "SWEEP"}, 0, i -> {
+            RoverParkControls p = park();
+            if (p != null) {
+                if (i == 0) p.hold();
+                else p.sweep();
+            }
+            followNow();
+        });
+        JMenuItem saveView = MenuRows.action("Save view", "Where the camera looks", () -> {
+            RoverParkControls p = park();
+            if (p != null) p.saveView();
+        });
+        JMenuItem clear = MenuRows.action("Clear views", "Forget the saved views", () -> {
+            RoverParkControls p = park();
+            if (p != null) p.clearViews();
+        });
+        follow.add(() -> {
+            RoverDriving d = rover();
+            RoverParkControls p = park();
+            RoverWire.State s = d == null ? null : d.drive().freshState();
+            boolean armed = s != null && s.has(RoverWire.FLAG_ARMED);
+            if (p == null || !p.enabled() || armed) {
+                String why = d == null ? "No rover connected" : armed ? "Only while disarmed" : "No parked part reported";
+                MenuRows.grey(watch, "Overwatch", why);
+                MenuRows.grey(saveView, "Save view", why);
+                MenuRows.grey(clear, "Clear views", why);
+                return;
+            }
+            watch.follow(p.sweepChosen() ? 1 : 0);
+            MenuRows.ready(watch, "Overwatch", p.sweepPossible() ? "The next watch" : "SWEEP: save two views first");
+            MenuRows.ready(saveView, "Save view", "Where the camera looks (" + p.viewsText() + ")");
+            if (p.clearPossible()) MenuRows.ready(clear, "Clear views", "Forget the saved views");
+            else MenuRows.grey(clear, "Clear views", "None saved");
+        });
+        m.add(watch);
+        m.add(saveView);
+        m.add(clear);
+    }
+
+    /** The rover's parked part's controls (round 4), as before; null: no rover. */
+    private RoverParkControls park() {
+        RoverDriving d = rover();
+        return d == null ? null : new RoverParkControls(d.drive()::freshState,
+                (item, value) -> d.drive().sets().request(item, value, MonoClock.ms()));
+    }
+
+    // ------------------------------------------------------------------ WARNINGS, per rover
+
+    /** One warning angle's row: its value among {@code values} (one set elsewhere too), stepped through them. */
+    private MenuRows.StepRow angle(String rover, String title, String detail, java.util.function.ToIntFunction<Warnings> now, int[] values,
+                                   java.util.function.BiFunction<Warnings, Integer, Warnings> with) {
+        MenuRows.StepRow row = new MenuRows.StepRow(title, detail, now.applyAsInt(warnings(rover)) + "°", "+180°", new int[]{-1, 1}, dir -> {
+            Warnings w = warnings(rover);
+            int next = nextValue(values, now.applyAsInt(w), dir);
+            if (next != Integer.MIN_VALUE) setWarnings(rover, with.apply(w, next));
+            followNow();
+        });
+        follow.add(() -> row.value(now.applyAsInt(warnings(rover)) + "°"));
+        return row;
+    }
+
+    /** The value after this one in values that way (one between them: the next one that way); MIN_VALUE: none. */
+    static int nextValue(int[] values, int now, int dir) {
+        int found = Integer.MIN_VALUE;
+        for (int v : values) {
+            if (dir > 0 && v > now) return v;
+            if (dir < 0 && v < now) found = v;
+        }
+        return dir < 0 ? found : Integer.MIN_VALUE;
+    }
+
+    private void warningsPage(JPopupMenu m) {
+        String rover = warningsRover();
+        if (rover == null) {
+            JMenuItem none = MenuRows.action("Choose a rover", "", () -> { });
+            MenuRows.grey(none, "Choose a rover", "Warnings are kept per rover");
+            m.add(none);
+            return;
+        }
+        javax.swing.JLabel who = Theme.label("FOR " + rover.toUpperCase(Locale.ROOT) + ", ON THIS PC", Theme.headingFont(11f), Theme.MUTED);
+        who.setBorder(javax.swing.BorderFactory.createEmptyBorder(6, 14, 6, 14));
+        m.add(who);
+        m.add(angle(rover, "Pitch amber", "Nose up or down from", Warnings::pitchAmber, new int[]{10, 15, 20, 25, 30, 35, 40},
+                (w, v) -> new Warnings(v, Math.max(v + 1, w.pitchRed()), w.rollAmber(), w.rollRed(), w.yawRight(), w.yawLeft())));
+        m.add(angle(rover, "Pitch red", "Nose up or down from", Warnings::pitchRed, new int[]{15, 20, 25, 30, 35, 40, 45},
+                (w, v) -> new Warnings(Math.min(v - 1, w.pitchAmber()), v, w.rollAmber(), w.rollRed(), w.yawRight(), w.yawLeft())));
+        m.add(angle(rover, "Roll amber", "Leaning to a side from", Warnings::rollAmber, new int[]{5, 10, 15, 20, 25, 30, 35},
+                (w, v) -> new Warnings(w.pitchAmber(), w.pitchRed(), v, Math.max(v + 1, w.rollRed()), w.yawRight(), w.yawLeft())));
+        m.add(angle(rover, "Roll red", "Leaning to a side from", Warnings::rollRed, new int[]{10, 15, 20, 25, 30, 35, 40},
+                (w, v) -> new Warnings(w.pitchAmber(), w.pitchRed(), Math.min(v - 1, w.rollAmber()), v, w.yawRight(), w.yawLeft())));
+        m.add(angle(rover, "Yaw red zone right", "The yaw dial red from +", Warnings::yawRight, new int[]{120, 135, 150, 162, 170, 180},
+                (w, v) -> new Warnings(w.pitchAmber(), w.pitchRed(), w.rollAmber(), w.rollRed(), v, w.yawLeft())));
+        m.add(angle(rover, "Yaw red zone left", "The yaw dial red from -", Warnings::yawLeft, new int[]{120, 135, 150, 159, 170, 180},
+                (w, v) -> new Warnings(w.pitchAmber(), w.pitchRed(), w.rollAmber(), w.rollRed(), w.yawRight(), v)));
+        m.addSeparator();
+        MenuRows.StepRow cells = RoverBatteryMenu.row(rover, get, save);
+        follow.add(() -> cells.value(RoverBattery.cells(get, rover) + "S"));
+        m.add(cells);
+        m.addSeparator();
+        m.add(MenuRows.action("Defaults", "Tilt 25 / 30, 15 / 20; yaw +162 / -159", () -> setWarnings(rover, Warnings.DEFAULT)));
     }
 
     /** The camera heights offered, m (round 6's list). */
@@ -532,10 +645,8 @@ final class RoverMenu {
                 return;
             }
             boolean asking = d.cam().pending(RoverCamWire.SET_BACK_WHEN_REVERSING);
-            look.setEnabled(true);
-            look.setForeground(Theme.TEXT);
+            MenuRows.ready(look, "Look back when reversing", asking ? ASKING : "The camera turns round");
             if (!asking) look.follow(c.has(RoverCamWire.FLAG_BACK_WHEN_REVERSING));
-            look.setText(MenuRows.html("Look back when reversing", asking ? ASKING : "The camera turns round"));
         });
         m.add(look);
         // round 9, the pilot: "What is mast height in rover settings used for?" - only this PC uses it, for the view on the map
@@ -568,11 +679,8 @@ final class RoverMenu {
         });
         follow.add(() -> {
             boolean armed = auto != null && auto.ground() && auto.armed();
-            if (armed) {
-                routes.setEnabled(true);
-                routes.setForeground(Theme.TEXT);
-                routes.setText(MenuRows.html("Home routes", "The way home, its speed and diffs"));
-            } else MenuRows.grey(routes, "Home routes", auto == null || !auto.ground() ? "No rover connected" : "Arm first");
+            if (armed) MenuRows.ready(routes, "Home routes", "The way home, its speed and diffs");
+            else MenuRows.grey(routes, "Home routes", auto == null || !auto.ground() ? "No rover connected" : "Arm first");
         });
         m.add(routes);
     }
@@ -589,7 +697,7 @@ final class RoverMenu {
             RoverDriving d = rover();
             if (d == null) MenuRows.grey(keys, "Keyboard control", "No rover connected");
             else {
-                keys.setEnabled(true);
+                MenuRows.ready(keys, "Keyboard control", "W / S throttle, A / D steering");
                 keys.follow(d.keys().on());
             }
         });
@@ -618,17 +726,12 @@ final class RoverMenu {
             }
             DriveSettings ds = d.driveSettings();
             boolean on = DriveSettings.driveBackOn(s), asking = ds.pending(RoverDriveWire.SET_LINKLOSS_WAIT) || ds.offWanted();
-            back.setEnabled(true);
-            back.setForeground(Theme.TEXT);
             if (!asking) back.follow(on); // asked: the switch as it was pressed until the rover answers
-            back.setText(MenuRows.html("Drive back", asking ? ASKING : ds.confirming() ? "Press again within 4 s to switch on"
-                    : on ? "After " + DriveSettings.waitWords(s.waitS) + " without link" : "Off: it holds when the link is lost"));
+            MenuRows.ready(back, "Drive back", asking ? ASKING : ds.confirming() ? "Press again within 4 s to switch on"
+                    : on ? "After " + DriveSettings.waitWords(s.waitS) + " without link" : "Off: it holds when the link is lost");
             wait.value(DriveSettings.waitWords(s.waitS));
-            if (on) {
-                wait.setEnabled(true);
-                wait.setForeground(Theme.TEXT);
-                wait.setText(MenuRows.html("Drive back after", asking ? ASKING : "This long without link"));
-            } else MenuRows.grey(wait, "Drive back after", "Only while drive back is on");
+            if (on) MenuRows.ready(wait, "Drive back after", asking ? ASKING : "This long without link");
+            else MenuRows.grey(wait, "Drive back after", "Only while drive back is on");
         });
         m.add(back);
         m.add(wait);
@@ -650,11 +753,9 @@ final class RoverMenu {
                 speed.value("-");
                 return;
             }
-            speed.setEnabled(true);
-            speed.setForeground(Theme.TEXT);
             speed.value(DriveSettings.kmh(s.autoLimitX10)); // the rover's word until it answers, never the wish
-            speed.setText(MenuRows.html("Self-driving speed", d.driveSettings().pending(RoverDriveWire.SET_SPEED_LIMIT_AUTO) ? ASKING
-                    : "Top speed when it drives itself"));
+            MenuRows.ready(speed, "Self-driving speed", d.driveSettings().pending(RoverDriveWire.SET_SPEED_LIMIT_AUTO) ? ASKING
+                    : "Top speed when it drives itself");
         });
         m.add(speed);
     }
