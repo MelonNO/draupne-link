@@ -178,11 +178,11 @@ class RoverMenuTest {
             JPopupMenu m = menu.menu();
             JMenu driving = (JMenu) m.getComponent(0);
             List<String> t = texts(driving);
-            assertEquals("Keyboard control (no rover connected)", t.get(0));
+            assertEquals("Keyboard control: - (no rover connected)", t.get(0));
             assertEquals("Keyboard control: the keys", t.get(1));
             assertTrue(t.get(2).startsWith("Drive back when the link is lost: -"), t.get(2));
             assertTrue(t.get(3).startsWith("Self-driving speed limit: -"), t.get(3));
-            assertFalse(find(m, "Keyboard control (").isEnabled());
+            assertFalse(find(m, "Keyboard control: -").isEnabled());
             assertFalse(find(m, "Drive back").isEnabled());
             assertFalse(find(m, "Self-driving speed").isEnabled());
             assertTrue(find(m, "Keyboard control: the keys").isEnabled(), "the keys can be read any time");
@@ -201,8 +201,10 @@ class RoverMenuTest {
             assertEquals("Drive back when the link is lost: 30 s", find(m, "Drive back").getText());
             assertEquals("Self-driving speed limit: 6 km/h", find(m, "Self-driving speed").getText());
             assertTrue(((JMenuItem) find(m, "6 km/h")).isSelected(), "what the rover reports is the one ticked");
+            assertEquals("Keyboard control: OFF", find(m, "Keyboard control").getText());
             find(m, "Keyboard control").doClick();
             assertTrue(d.keys().on(), "Keyboard control: KeyDrive's own switch");
+            assertEquals("Keyboard control: ON", find(menu.menu(), "Keyboard control").getText());
             find(m, "8 km/h").doClick();
             assertEquals("Self-driving speed limit: 6 km/h ...", find(menu.menu(), "Self-driving speed").getText(),
                     "the rover's word until it answers, never the wish");
@@ -226,10 +228,11 @@ class RoverMenuTest {
             SwingUtilities.invokeAndWait(() -> {
                 JPopupMenu m = menu.menu();
                 JMenuItem look = find(m, "Look back when reversing");
-                assertEquals("Look back when reversing", look.getText());
+                assertEquals("Look back when reversing: OFF", look.getText());
                 assertTrue(look.isEnabled());
                 assertFalse(look.isSelected(), "what the rover reports: off");
                 look.doClick();
+                assertEquals("Look back when reversing: OFF ...", find(menu.menu(), "Look back").getText(), "the rover's word until it answers");
                 find(menu.menu(), "2.0 m").doClick();
                 assertEquals(2.0, de.droiddrone.pc.rover.cam.RoverCamView.settings().mastM(), 1e-9);
                 assertEquals("2.0", saved.get(de.droiddrone.pc.rover.cam.RoverCamView.MAST_KEY), "this PC's, kept");

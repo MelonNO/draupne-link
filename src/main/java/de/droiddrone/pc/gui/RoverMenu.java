@@ -210,7 +210,8 @@ final class RoverMenu {
     private JMenu driving() {
         JMenu m = section("DRIVING");
         RoverDriving d = rover();
-        JCheckBoxMenuItem keys = style(new JCheckBoxMenuItem("Keyboard control" + (d == null ? NO_ROVER : ""), d != null && d.keys().on()));
+        JCheckBoxMenuItem keys = style(new JCheckBoxMenuItem("Keyboard control: " + (d == null ? "-" + NO_ROVER : d.keys().on() ? "ON" : "OFF"),
+                d != null && d.keys().on()));
         keys.setEnabled(d != null);
         keys.addActionListener(e -> {
             RoverDriving r = rover();
@@ -291,7 +292,8 @@ final class RoverMenu {
         RoverDriving d = rover();
         RoverCamWire.State c = d == null ? null : RoverCamControl.cam(d.drive().freshState());
         boolean back = c != null && c.has(RoverCamWire.FLAG_BACK_WHEN_REVERSING);
-        JCheckBoxMenuItem look = style(new JCheckBoxMenuItem("Look back when reversing" + (d == null ? NO_ROVER : c == null ? " (no camera reported)" : ""), back));
+        JCheckBoxMenuItem look = style(new JCheckBoxMenuItem("Look back when reversing: " + (d == null ? "-" + NO_ROVER : c == null ? "- (no camera reported)"
+                : (back ? "ON" : "OFF") + (d.cam().pending(RoverCamWire.SET_BACK_WHEN_REVERSING) ? " ..." : "")), back));
         look.setEnabled(c != null);
         look.addActionListener(e -> {
             RoverDriving r = rover();
