@@ -7948,11 +7948,11 @@ public class MainWindow extends JFrame {
             logLine("Drone armed: sleep cancelled, drone woken.");
         }
         refreshModeAsked(reported, now); // 1.0.64: a mode asked and not taken in 15 s is taken back
-        if (ready && roverWatch.keepsWatch(roverChosen(), power.wanted, now)) return; // round 9 (R3): a PC that connects keeps a rover's watch
+        if (ready && roverWatch.keepsWatch(roverChosen(), power.wanted, power.awaitingWake, now)) return; // round 9 (R3): a PC that connects keeps a rover's watch (round 11: unless it comes to take it back)
         // the phone said DEEP SLEEP (or OVERWATCH, 1.0.47), then the link went: it sleeps now, and this PC must not wake
         // it until WAKE
         boolean sleepMode = power.wanted == ControlLink.POWER_DEEP_SLEEP || power.wanted == ControlLink.POWER_OVERWATCH;
-        if (sleepMode && reported == power.wanted && !power.phoneAsleep && !link.isConnected()) {
+        if (sleepMode && reported == power.wanted && !power.phoneAsleep && RoverWatchSetup.linkGone(link.isConnected(), link.isGroundVehicle())) { // round 11: a rover's word ends it
             power.phoneAsleep = true;
             power.awaitingWake = true;
             power.phoneOverwatching = power.wanted == ControlLink.POWER_OVERWATCH;
@@ -7965,7 +7965,7 @@ public class MainWindow extends JFrame {
             autoDisconnect(link, "asleep"); // 1.0.50, the pilot: the sleep buttons end the connection by themselves
         }
         if (power.phoneAsleep) {
-            if (link.isConnected()) {
+            if (RoverWatchSetup.awake(link.isConnected(), link.isGroundVehicle(), link.isDormant())) { // round 11: a rover's link being ended is no wake
                 power.phoneAsleep = false;
                 power.phoneOverwatching = false;
                 power.wanted = ControlLink.POWER_NORMAL;

@@ -120,6 +120,17 @@ final class RoverWatchSetup {
      * @return true: no NORMAL now (the window's refresh stops there)
      */
     boolean keepsWatch(boolean rover, int wanted, long nowMs) {
+        return keepsWatch(rover, wanted, false, nowMs);
+    }
+
+    /**
+     * As above. Round 11 (O1, the pilot: "Overwatch must disconnect on rover"): a watching rover is no longer connected
+     * to, so a PC that connects to one either knows it watches or not. takingBack: it does - PILOT UAV / CONNECT on a
+     * rover this PC lists as overwatching (the window's awaitingWake, set by its connect for a sleeper it knows): this
+     * connection's NORMAL is the pilot's own and goes, as a drone's wake (the watch ends). Not knowing: R3's rule as
+     * before - nothing is stopped by a first NORMAL, the watch is taken on (and its link then ends, as at any watch's start).
+     */
+    boolean keepsWatch(boolean rover, int wanted, boolean takingBack, long nowMs) {
         RoverDriving d = host.driving();
         if (!rover || d == null) return false;
         if (d != keptFor) {
@@ -128,6 +139,7 @@ final class RoverWatchSetup {
             askedHere = adopted = false;
             follow();
         }
+        if (takingBack && !adopted) askedHere = true;
         if (wanted != de.droiddrone.pc.ControlLink.POWER_NORMAL) askedHere = true;
         if (askedHere || adopted) return false;
         RoverParkWire.Park p = park(d.drive().freshState());
@@ -141,6 +153,26 @@ final class RoverWatchSetup {
             host.start();
         });
         return true;
+    }
+
+    /**
+     * Round 11 (O1): the window's power refresh asks this where it asks whether a sleeping vehicle's link went quiet. A
+     * phone closes its end of the link when its watch begins (the PC then hears nothing); a rover's Pi keeps its end up,
+     * so for a rover its own word that it watches (PHONE_POWER 3, the mode asked) is that moment. From there on the
+     * drone's one way: dormant (no Connects), filed as overwatching, the link ended (autoDisconnect).
+     * @param connected     the link hears its far end (ControlLink.isConnected)
+     * @param groundVehicle the far end drives (a rover's Pi)
+     */
+    static boolean linkGone(boolean connected, boolean groundVehicle) {
+        return !connected || groundVehicle;
+    }
+
+    /**
+     * Round 11 (O1): the window's "it is awake" for a vehicle filed asleep: a phone's link that hears it again. A rover's
+     * link hears it all along, so only a new connection to it (not the one just made dormant, being ended) is its wake.
+     */
+    static boolean awake(boolean connected, boolean groundVehicle, boolean dormant) {
+        return connected && !(groundVehicle && dormant);
     }
 
     /** The watch set on the rover in a few words: "STATIC", "SWEEP 3 zones x 20 s". */
