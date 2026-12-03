@@ -27,7 +27,8 @@ class LooksScenario {
         Ui ui = rig.ui;
         Pilot pilot = new Pilot(rig);
         ui.shot(at + ": the main window, nothing connected");
-        for (String menu : MenusScenario.MENUS) {
+        // the menus a pilot has (round 4: DEVELOPER only with its switch on, which these runs leave off)
+        for (String menu : MenusScenario.DEFAULT_MENUS) {
             MenusScenario.open(ui, menu);
             ui.shot(at + ": the " + menu + " menu");
         }

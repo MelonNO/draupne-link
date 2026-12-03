@@ -22,6 +22,11 @@ import java.util.Map;
 @Tag("ui")
 class MenusScenario {
     static final List<String> MENUS = List.of("SETUP", "VIDEO", "LINK", "TOOLS", "DEVELOPER");
+    /**
+     * The menus a fresh install shows: DEVELOPER only with TOOLS > Developer menu on (round 4, the pilot: "only shown when
+     * developer tab is enbled"), ROVER only with a rover chosen or connected (round 6, {@link RoverMenusScenario}).
+     */
+    static final List<String> DEFAULT_MENUS = List.of("SETUP", "VIDEO", "LINK", "TOOLS");
     /** Rows that are a switch: a press changes a setting, a second press puts it back. */
     static final Map<String, List<String>> SWITCHES = Map.of(
             "VIDEO", List.of("CAMERA UPSIDE DOWN", "CAMERA VIEW ON THE MAP", "RECORD VIDEO", "OSD"),
@@ -43,6 +48,20 @@ class MenusScenario {
 
     static boolean rowShowing(Ui ui, String row) {
         return !ui.all(row).isEmpty();
+    }
+
+    /** A menu's own button showing in MENU's bar (its words exactly: DEVELOPER, not the DEVELOPER MENU row). */
+    static boolean inTheBar(Ui ui, String menu) {
+        for (javax.swing.JButton b : ui.all(javax.swing.JButton.class)) {
+            if (Ui.edt(() -> b.isShowing() && menu.equalsIgnoreCase(Ui.textOf(b)))) return true;
+        }
+        return false;
+    }
+
+    /** Every open menu shut as the pilot shuts it (Esc), and its closing over: the next press of its button opens it. */
+    static void closeAndWait(Ui ui) {
+        LabSceneKit.closeMenus(ui);
+        Ui.pause(600);
     }
 
     private static Map<String, String> settings(AppRig rig) throws Exception {
@@ -92,12 +111,19 @@ class MenusScenario {
             Ui ui = rig.ui;
             // ADVANCED first: it shows the rows few pilots need, and they are to be pressed too
             open(ui, "TOOLS");
+            rig.check(!rowShowing(ui, "DEVELOPER MENU"), "round 4: no DEVELOPER MENU row while ADVANCED is off");
             List<String> adv = pressAndSeeWhatChanges(rig, "ADVANCED");
             rig.check(adv.stream().anyMatch(s -> s.startsWith("advanced=")), "ADVANCED is kept in the settings: " + adv);
-            // round 4: then DEVELOPER MENU (only offered with ADVANCED on), which shows the DEVELOPER menu
+            rig.check(!inTheBar(ui, "DEVELOPER"), "ADVANCED alone shows no DEVELOPER menu");
+            // round 4: then DEVELOPER MENU (only offered with ADVANCED on), which shows the DEVELOPER menu. A switch leaves
+            // its menu open, built before the press: shut, then opened again it has the row (TOOLS pressed while TOOLS is
+            // open only shuts it)
+            closeAndWait(ui);
             open(ui, "TOOLS");
             List<String> dev = pressAndSeeWhatChanges(rig, "DEVELOPER MENU");
             rig.check(dev.stream().anyMatch(s -> s.startsWith("developerMenu=")), "DEVELOPER MENU is kept in the settings: " + dev);
+            closeAndWait(ui);
+            rig.check(inTheBar(ui, "DEVELOPER"), "DEVELOPER MENU on: DEVELOPER is in the menu bar");
             for (String menu : MENUS) {
                 open(ui, menu);
                 ui.shot("the " + menu + " menu");

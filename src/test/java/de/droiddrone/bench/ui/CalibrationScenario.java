@@ -6,6 +6,7 @@ import de.droiddrone.bench.Ui;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.awt.Window;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
@@ -16,7 +17,9 @@ import java.util.Set;
  * summary, FINISH - and the four sticks are then four different axes in the settings file. On the way: a switch
  * flipped in the first step is not one of the "4 stick axes" (F-034: it got a tick as if it were). Every AUX step is
  * answered with a switch of its own (F-101, 2026-11-25: the radio has a TX16S's eight - AUX5 and AUX6 were skipped),
- * the fleet's DISCARD LEAD and CALL RESERVE pressed and let go as buttons are.
+ * the fleet's DISCARD LEAD and CALL RESERVE pressed and let go as buttons are. Since the rover rounds CALIBRATE asks
+ * DRONE or ROVER first (round 3) and the drone's window opens on CHECK AND SAVE with CALIBRATE (round 4): DRONE, then
+ * CALIBRATE, then the steps as before.
  */
 @Tag("ui")
 class CalibrationScenario {
@@ -51,7 +54,19 @@ class CalibrationScenario {
             Ui ui = rig.ui;
             FakeRadio radio = rig.radio;
             ui.click("CALIBRATE");
+            // round 3 (the pilot: "when calibrate is pressed, the user must get a option for rovers or drones"): DRONE
+            Window ask = BaselineToolsKit.waitDialog(ui, "Calibrate", 10_000);
+            rig.check(ui.sees("Calibrate the controller for a drone or for a rover?"), "CALIBRATE asks DRONE or ROVER first");
+            ui.click(BaselineToolsKit.in(ui, ask, "DRONE"));
             ui.until("the calibration window", 10_000, () -> ui.window("Controller calibration") != null);
+            Window w = ui.window("Controller calibration");
+            // round 4 (the pilot, 2 Dec 18:20): it opens on "Check and save" with the calibration this PC has, and
+            // CALIBRATE starts the steps from the first
+            rig.check(BaselineToolsKit.within(5000, () -> ui.sees("CHECK AND SAVE")) && BaselineToolsKit.has(ui, w, "CALIBRATE"),
+                    "with a calibration saved it opens on CHECK AND SAVE, with CALIBRATE: " + title(ui));
+            ui.shot("the calibration opens on CHECK AND SAVE");
+            ui.click(BaselineToolsKit.in(ui, w, "CALIBRATE"));
+            rig.check(BaselineToolsKit.within(5000, () -> ui.sees("MOVE ALL STICKS TO THEIR LIMITS")), "CALIBRATE: the first step: " + title(ui));
             Ui.pause(800);
 
             // step 1. A switch first: two flips from end to end are a full range, and no stick

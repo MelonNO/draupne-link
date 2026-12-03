@@ -25,7 +25,7 @@ import static de.droiddrone.bench.ui.BaselineToolsKit.*;
  * 2026-11-30 baseline (AREA C, the tools): the guides proven still to work after main's 1.0.73 was merged with the
  * fleet work, as far as the sealed bench allows (no real phone, Windows left as it is: the bench's doors answer). PC
  * setup on a set-up PC is walked to THE PC IS READY (that it may first show a done step: BaselineToolsFindingsScenario,
- * F-C2); CONTINUE WITH PHONE SETUP keeps setup.pcDone and opens the phone
+ * F-C2); CONTINUE WITH DEVICE SETUP keeps setup.pcDone and opens the phone
  * guide: its QR code on the screen reads as Tailscale's Play page, this PC is on Tailscale, the phone row waits and
  * turns when the made-up Tailscale names an Android phone; its settings page's rows tick and untick and are kept; Esc
  * asks first, No keeps it open, Yes closes it. The first-time setup counts its steps with their section, NEXT and BACK
@@ -88,15 +88,17 @@ class BaselineToolsGuidesScenario {
                 ui.click(in(ui, pc, "NEXT"));
                 within(3000, () -> ui.sees("THE PC IS READY"));
             }
-            rig.check(ui.sees("THE PC IS READY") && has(ui, pc, "CONTINUE WITH PHONE SETUP"), "PC setup reaches THE PC IS READY with CONTINUE WITH PHONE SETUP");
+            // round 3 (the pilot: "phone" becomes "drone", "device" for what sits on the drone): the phone's guide is the
+            // drone's device's (c3a73c3c: Device setup, TAILSCALE ON THE DEVICE, SETTINGS ON THE DEVICE)
+            rig.check(ui.sees("THE PC IS READY") && has(ui, pc, "CONTINUE WITH DEVICE SETUP"), "PC setup reaches THE PC IS READY with CONTINUE WITH DEVICE SETUP");
             ui.shot("PC setup: THE PC IS READY");
             int from = rig.log().size();
-            ui.click(in(ui, pc, "CONTINUE WITH PHONE SETUP"));
+            ui.click(in(ui, pc, "CONTINUE WITH DEVICE SETUP"));
             ui.until("the phone guide", 10_000, () -> ui.window("Device setup") != null);
             rig.check(within(3000, () -> !logSince(rig, from, "PC setup finished.").isEmpty()), "the log says: PC setup finished.");
             rig.check(within(3000, () -> "true".equals(setting(rig, "setup.pcDone"))), "setup.pcDone=true is kept");
             Window phone = ui.window("Device setup");
-            rig.check(within(10_000, () -> ui.sees("TAILSCALE ON THE PHONE")), "the phone guide opens on TAILSCALE ON THE PHONE");
+            rig.check(within(10_000, () -> ui.sees("TAILSCALE ON THE DEVICE")), "the phone guide opens on TAILSCALE ON THE DEVICE");
 
             Component qr = ui.first(Component.class, c -> c.getClass().getSimpleName().equals("QrView") && SwingUtilities.getWindowAncestor(c) == phone);
             String says = qrSays(qr);
@@ -106,20 +108,20 @@ class BaselineToolsGuidesScenario {
             Component phoneRow = Ui.edt(() -> BaselineToolsAccess.checkRow(phone, "Device on Tailscale"));
             rig.check(pcRow != null && within(10_000, () -> "OK".equals(BaselineToolsAccess.rowState(pcRow)) && BaselineToolsAccess.rowDetail(pcRow).contains("bench-pc")),
                     "This PC on Tailscale: OK, bench-pc: " + (pcRow == null ? "" : Ui.edt(() -> BaselineToolsAccess.rowDetail(pcRow))));
-            rig.check(phoneRow != null && "PENDING".equals(Ui.edt(() -> BaselineToolsAccess.rowState(phoneRow))), "Phone on Tailscale waits (no phone yet)");
-            ui.shot("TAILSCALE ON THE PHONE: waiting for the phone");
+            rig.check(phoneRow != null && "PENDING".equals(Ui.edt(() -> BaselineToolsAccess.rowState(phoneRow))), "Device on Tailscale waits (no phone yet)");
+            ui.shot("TAILSCALE ON THE DEVICE: waiting for the phone");
             rig.doors.tailscaleStatus(PHONE_ON_TAILSCALE);
             rig.check(phoneRow != null && within(10_000, () -> !"PENDING".equals(BaselineToolsAccess.rowState(phoneRow))),
                     "an Android phone on the made-up Tailscale: the row turns (" + (phoneRow == null ? "" : Ui.edt(() -> BaselineToolsAccess.rowState(phoneRow)) + " \""
                             + Ui.edt(() -> BaselineToolsAccess.rowDetail(phoneRow)) + "\")"));
             ui.shot("the phone seen on Tailscale");
 
-            // on to SETTINGS ON THE PHONE: the rows tick and untick, kept
-            for (int i = 0; i < 3 && !ui.sees("SETTINGS ON THE PHONE"); i++) {
+            // on to SETTINGS ON THE DEVICE: the rows tick and untick, kept
+            for (int i = 0; i < 3 && !ui.sees("SETTINGS ON THE DEVICE"); i++) {
                 ui.click(in(ui, phone, "NEXT"));
                 Ui.pause(1200);
             }
-            rig.check(ui.sees("SETTINGS ON THE PHONE"), "NEXT leads to SETTINGS ON THE PHONE");
+            rig.check(ui.sees("SETTINGS ON THE DEVICE"), "NEXT leads to SETTINGS ON THE DEVICE");
             Component yellow = Ui.edt(() -> BaselineToolsAccess.checkRow(phone, "No yellow lines left in DRAUPNE Flight"));
             rig.check(yellow != null && "TODO".equals(Ui.edt(() -> BaselineToolsAccess.rowState(yellow))), "its first row waits for a tick (TODO)");
             if (yellow != null) {
