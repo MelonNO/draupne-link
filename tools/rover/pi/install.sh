@@ -8,12 +8,15 @@
 #   sudo ./install.sh --rollback          back to the release before the current one (add --user-mode for that mode)
 #   sudo ./install.sh --status            what is installed, the service, the last log lines
 #   ./install.sh --dry-run ...            says what it would do, changes nothing
-#
+#   ... --name N --port P --camera URL --fc FC   these settings into the conf (others kept; '' empties one)
+#   ... --no-start   install all, start nothing, the service not enabled; then the key, then:
+#   sudo ./install.sh --start             enabled and started - refused while rover.properties has no key=
 # Without --bundle the newest program archive next to this script is taken.
 # What it changes on the Pi (uninstall.sh takes exactly these back, from /opt/draupne-rover/install.manifest):
 #   /opt/draupne-rover/releases/<build>, current -> releases/<build>, previous -> the one before, jre/
 #   /var/lib/draupne-rover               the program's own folder (owned by the service user)
-#   /etc/draupne-rover.conf              settings, made with defaults when absent, never overwritten
+#   /etc/draupne-rover.conf              settings, made with defaults when absent; only --name/--port/--camera/--fc
+#                                        change keys in it (each its own line), the rest is never overwritten
 #   /etc/systemd/system/draupne-rover.service   enabled, restarted when anything changed
 #   /etc/udev/rules.d/70-draupne-rover-modemmanager.rules   only when ModemManager is installed
 #   the service user into the group dialout (when not in it yet); the packages openjdk-21-jre-headless (when there is
@@ -37,6 +40,9 @@ FAKE=0     # --root: file changes under ROOT, system commands only printed
 ROOT=""
 CHANGED=0  # anything that needs the service restarted
 USERMODE=0 # --user-mode: the login user's own service, nothing as root
+NOSTART=0  # --no-start: installed, nothing started, the service not enabled (the key comes next, then --start)
+declare -A WANT=()  # --name/--port/--camera/--fc: conf key -> value to set
+WANT_ORDER=()
 SC=(systemctl)
 WARNINGS=()
 
@@ -54,7 +60,7 @@ sys() {
 }
 
 usage() {
-    sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 set_paths() {
@@ -177,6 +183,61 @@ point() { # link target
 
 kv() { # file key -> value of key=value
     sed -n "s/^$2=//p" "$1" | head -n 1 | tr -d '\r'
+}
+
+# ------------------------------------------------------------------ settings given as arguments (the app's Pi install)
+# a value checked before anything changes: no spaces, quotes or shell characters (the conf is read as data, the values
+# go into the program's command line); '' empties a key (PORT empty: the program's own)
+want_setting() { # conf-key value
+    local key="$1" v="$2"
+    local re_name='^[A-Za-z0-9_-]{0,32}$' re_port='^[0-9]{1,5}$' re_url='^[A-Za-z0-9._~:/?#@!&()*+,;=%-]*$' re_fc='^[A-Za-z0-9._:/*?@+-]*$'
+    case "$key" in
+        NAME) [[ "$v" =~ $re_name ]] || die "not a rover name: '$v' (letters, digits, - and _)" ;;
+        PORT) [[ -z "$v" ]] || { [[ "$v" =~ $re_port ]] && ((10#$v >= 1 && 10#$v <= 65535)); } || die "not a port: '$v' (1 to 65535, or '' for the program's own)" ;;
+        CAMERA_URL) [[ "$v" =~ $re_url ]] || die "not a camera address: '$v' (no spaces or quotes)" ;;
+        FC) [[ "$v" =~ $re_fc ]] || die "not a flight controller port: '$v'" ;;
+        *) die "no such setting: $key" ;;
+    esac
+    [[ -n "${WANT[$key]+set}" ]] || WANT_ORDER+=("$key")
+    WANT["$key"]="$v"
+}
+
+has_key() { # rover.properties -> 0 when it holds a link key
+    [[ -f "$1" ]] && grep -q '^[[:space:]]*key[[:space:]]*[=:][[:space:]]*[^[:space:]]' "$1"
+}
+
+# the settings given into the conf: each key's first line replaced (later ones of that key dropped), a missing key
+# added at the end; comments and the other keys stay as they are
+apply_settings() {
+    ((${#WANT_ORDER[@]})) || return 0
+    local line key out="" done_keys=" " k changed=()
+    if [[ -f "$CONF" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="${line%$'\r'}"
+            key=""
+            [[ "$line" =~ ^[[:space:]]*([A-Z_]+)[[:space:]]*= ]] && key="${BASH_REMATCH[1]}"
+            if [[ -n "$key" && -n "${WANT[$key]+set}" ]]; then
+                [[ "$done_keys" == *" $key "* ]] && continue
+                done_keys+="$key "
+                [[ "$line" == "$key=${WANT[$key]}" ]] || changed+=("$key")
+                line="$key=${WANT[$key]}"
+            fi
+            out+="$line"$'\n'
+        done < "$CONF"
+    fi
+    for k in "${WANT_ORDER[@]}"; do
+        if [[ "$done_keys" != *" $k "* ]]; then
+            out+="$k=${WANT[$k]}"$'\n'
+            changed+=("$k")
+        fi
+    done
+    if ((${#changed[@]} == 0)); then
+        say "Settings: unchanged ($(for k in "${WANT_ORDER[@]}"; do printf '%s=%s ' "$k" "${WANT[$k]}"; done | sed 's/ $//'))."
+        return 0
+    fi
+    put_file "$CONF" 644 "${out%$'\n'}" || true
+    for k in "${changed[@]}"; do say "Settings: $k=${WANT[$k]}"; done
+    CHANGED=1
 }
 
 # ------------------------------------------------------------------ steps
@@ -365,7 +426,8 @@ setup_state_and_conf() {
 #key=" || true
         ((USERMODE)) || sys chown "$USER_NAME:" "$props"
     fi
-    if ((!DRY && !FAKE)) && [[ -f "$props" ]] && ! grep -q '^[[:space:]]*key[[:space:]]*[=:][[:space:]]*[^[:space:]]' "$props"; then
+    # (--no-start: the key comes next, before --start - nothing to warn of)
+    if ((!DRY && !FAKE && !NOSTART)) && [[ -f "$props" ]] && ! has_key "$props"; then
         warn "no link key in $props: the rover program will not start until it has one (tools/rover/pi-linkkey.ps1 -Pi ...)"
     fi
     if [[ -e "$CONF" ]]; then
@@ -378,6 +440,7 @@ setup_state_and_conf() {
         manifest_add "file conf"
         CHANGED=1
     fi
+    apply_settings
 }
 
 setup_unit() {
@@ -405,6 +468,13 @@ setup_unit() {
         sys "${SC[@]}" daemon-reload
     fi
     manifest_add "unit $SERVICE"
+    # --no-start: not enabled either - a restart of the Pi before the key is there would start it (2 Dec: it then
+    # restarted in a loop without a key); --start enables it
+    ((NOSTART)) && return 0
+    enable_unit
+}
+
+enable_unit() {
     if ((FAKE || DRY)) || ! "${SC[@]}" is-enabled --quiet "$SERVICE" 2>/dev/null; then
         sys "${SC[@]}" enable "$SERVICE"
     fi
@@ -488,6 +558,18 @@ rollback() {
     sys "${SC[@]}" restart "$SERVICE"
 }
 
+# --start (after --no-start and the key): enabled and started; never without the link key (2 Dec 2026: the service then
+# restarted in a loop and the install hung), never without an install and its settings
+start_now() {
+    [[ -L "$OPT/current" ]] || die "nothing installed in $OPT: install first"
+    [[ -f "$CONF" ]] || die "no settings file $CONF: install first"
+    local props="$STATE/rover.properties"
+    has_key "$props" || die "no link key in $props: not started (the setup's INSTALL writes it; by hand: tools/rover/pi-linkkey.ps1)"
+    enable_unit
+    say "Starting $SERVICE ($(readlink "$OPT/current" | sed 's#releases/##'))"
+    sys "${SC[@]}" restart "$SERVICE"
+}
+
 status() {
     say "Installed in $OPT:"
     say "  current:  $(readlink "$OPT/current" 2>/dev/null | sed 's#releases/##' || echo none)"
@@ -510,6 +592,13 @@ main() {
             --jre) JRE="${2:?--jre needs a file}"; shift 2 ;;
             --rollback) mode=rollback; shift ;;
             --status) mode=status; shift ;;
+            --start) mode=start; shift ;;
+            --no-start) NOSTART=1; shift ;;
+            --name|--port|--camera|--fc)
+                (($# >= 2)) || die "$1 needs a value ('' empties it)"
+                case "$1" in --name) want_setting NAME "$2" ;; --port) want_setting PORT "$2" ;;
+                    --camera) want_setting CAMERA_URL "$2" ;; --fc) want_setting FC "$2" ;; esac
+                shift 2 ;;
             --dry-run) DRY=1; shift ;;
             --root) FAKE=1; ROOT="$(mkdir -p "${2:?--root needs a folder}" && cd "$2" && pwd)"; shift 2 ;;
             -h|--help) usage; exit 0 ;;
@@ -525,6 +614,10 @@ main() {
             USER_NAME="$me"
         fi
         [[ -n "$USER_NAME" ]] || die "no user (--user)"
+    fi
+    if [[ "$mode" != install ]]; then
+        ((!NOSTART)) || die "--no-start goes with an install, not with --$mode"
+        ((${#WANT_ORDER[@]} == 0)) || die "the settings go with an install, not with --$mode"
     fi
     set_paths
     UNPACK_TMP=""
@@ -544,6 +637,7 @@ main() {
     case "$mode" in
         rollback) rollback; report; return ;;
         status) status; ((FAKE || DRY)) || report || true; return 0 ;;
+        start) start_now; report; return ;;
     esac
 
     check_user
@@ -560,9 +654,13 @@ main() {
     setup_unit
     ((USERMODE)) && setup_linger
     switch_release
-    restart_service
     local rc=0
-    report || rc=$?
+    if ((NOSTART)); then
+        say "Installed, NOT started (--no-start): the link key next, then install.sh --start."
+    else
+        restart_service
+        report || rc=$?
+    fi
     if ((${#WARNINGS[@]})); then
         say ""
         say "Warnings:"

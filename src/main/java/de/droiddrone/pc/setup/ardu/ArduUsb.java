@@ -16,7 +16,7 @@ import java.util.function.Function;
  * The test bench can stand in for the ports ({@link #use}).
  */
 public final class ArduUsb {
-    static final int LISTEN_MS = 2500;
+    public static final int LISTEN_MS = 2500;
 
     private static volatile Function<BetaflightUsb.Port, MavSession.Wire> standIn;
 
@@ -75,7 +75,7 @@ public final class ArduUsb {
     }
 
     /** Listens (writes nothing) until a heartbeat from an autopilot comes, or LISTEN_MS. */
-    static boolean heartbeatOn(MavSession.Wire wire) throws InterruptedException {
+    public static boolean heartbeatOn(MavSession.Wire wire) throws InterruptedException {
         MavlinkSniff sniff = new MavlinkSniff();
         byte[] buf = new byte[512];
         long end = de.droiddrone.pc.MonoClock.ms() + LISTEN_MS;
@@ -93,7 +93,7 @@ public final class ArduUsb {
         return false;
     }
 
-    static MavSession.Wire open(BetaflightUsb.Port p) throws IOException {
+    public static MavSession.Wire open(BetaflightUsb.Port p) throws IOException {
         Function<BetaflightUsb.Port, MavSession.Wire> s = standIn;
         if (s != null) return s.apply(p);
         SerialPort port = SerialPort.getCommPort(p.systemName());

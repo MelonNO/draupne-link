@@ -45,6 +45,8 @@ final class RoverSetupPages {
         volatile boolean restartOwed;
         /** The router's, the Pi's, the camera's and the link's steps. */
         volatile RoverSetupSteps steps = RoverSetupSteps.later();
+        /** The rover the Pi install of this run found by its name (null: none yet - the device chosen in the window counts). */
+        volatile String installedRover;
         /**
          * The board's identity (its chip id from AUTOPILOT_VERSION) when it was found: after RESTART PIXHAWK only the same
          * board is worked on (review R4). In memory only, never logged or shown.
@@ -72,10 +74,9 @@ final class RoverSetupPages {
             params = null;
         }
 
-        /** The Pixhawk's heartbeat says ArduRover (a ground vehicle). */
+        /** The Pixhawk's heartbeat says ArduRover (a ground vehicle, ArduPilot - round 8: a PX4 rover is none). */
         boolean isRover() {
-            MavSession s = fc();
-            return s != null && RoverRules.isGround(s.mavType());
+            return de.droiddrone.pc.rover.setup.RoverSetupWriter.isArduRover(fc());
         }
 
         Path backups() throws java.io.IOException {
@@ -86,7 +87,7 @@ final class RoverSetupPages {
         /** null: the board found after a restart is the one before (a rover, the same chip id); else why it is refused. */
         static String notTheSame(de.droiddrone.pc.rover.setup.BoardId before, MavSession now) throws InterruptedException {
             String again = " Nothing is done on it: plug in this rover's Pixhawk, then PIXHAWK, SEARCH AGAIN.";
-            if (!RoverRules.isGround(now.mavType())) return "Not the same Pixhawk: a board that is no rover's answered." + again;
+            if (!de.droiddrone.pc.rover.setup.RoverSetupWriter.isArduRover(now)) return "Not the same Pixhawk: a board that is no rover's answered." + again;
             de.droiddrone.pc.rover.setup.BoardId after = de.droiddrone.pc.rover.setup.BoardId.read(now);
             boolean same = before == null ? after == null : before.same(after);
             return same ? null : "Not the same Pixhawk after the restart." + again;
@@ -104,7 +105,7 @@ final class RoverSetupPages {
                 long end = de.droiddrone.pc.MonoClock.ms() + 20_000;
                 ArduUsb.Found f = null;
                 while (f == null && de.droiddrone.pc.MonoClock.ms() < end) {
-                    f = ArduUsb.find();
+                    f = de.droiddrone.pc.rover.setup.RoverUsb.find().found(); // round 8: its second USB port is the same board
                     if (f == null) Thread.sleep(1000);
                 }
                 if (f == null) return "Not back yet: PIXHAWK, SEARCH AGAIN.";
@@ -130,6 +131,14 @@ final class RoverSetupPages {
     /** SETUP &rarr; Set up a new rover. */
     static void open(MainWindow main) {
         State state = new State();
+        // round 8: the Pi install for real - SSH with the Pi's password, this PC's link key and port, found by its name
+        state.steps = state.steps.withPi(de.droiddrone.pc.rover.setup.SshPi.forApp(() -> main.config().getKey(), () -> main.config().getPort(),
+                main.names(), () -> main.nameService().scanSoon()));
+        // round 8: the router check (through the rover's Pi), the camera check and the link / bench check for real, on a
+        // link of the setup's own to the rover the Pi install found (else the rover chosen in the window)
+        state.steps = de.droiddrone.pc.rover.setup.RoverSetupLive.with(state.steps, main.config(),
+                de.droiddrone.pc.rover.setup.RoverSetupLive.appTarget(main.config(), main.names(), () -> state.installedRover),
+                line -> javax.swing.SwingUtilities.invokeLater(() -> main.logLine(line)));
         WizardDialog w = create(main, state, pages(state), () -> main.logLine("Rover setup finished."));
         w.setVisible(true);
         state.close();
@@ -247,6 +256,11 @@ final class RoverSetupPages {
         private final JButton again = Theme.secondaryButton("SEARCH AGAIN");
         private final JButton newest = Theme.secondaryButton("NEWEST ARDUROVER");
         private final JButton file = Theme.secondaryButton("FIRMWARE FILE...");
+        /** Round 8: what the pilot does next where the app can't (Mission Planner's way), the silent ports. */
+        final JTextArea steps = new JTextArea();
+        /** Round 8: the search's ports (silent, in use); and the headline of a board let go (PX4: Mission Planner needs its port). */
+        private volatile de.droiddrone.pc.rover.setup.RoverUsb.Search seen;
+        private volatile String letGo;
         private boolean searching;
         private volatile boolean flashing;
 
@@ -280,10 +294,25 @@ final class RoverSetupPages {
             makePanel.add(sure);
             makePanel.add(row(make));
             buttons();
+            steps.setEditable(false);
+            steps.setLineWrap(true);
+            steps.setWrapStyleWord(true);
+            steps.setOpaque(false);
+            steps.setFont(Theme.font(Font.PLAIN, 13f));
+            steps.setForeground(Theme.TEXT);
+            JPanel middle = new JPanel(new BorderLayout(0, 8));
+            Theme.transparent(middle);
+            middle.add(row(again, newest, file), BorderLayout.NORTH);
+            middle.add(steps, BorderLayout.CENTER);
             p.add(result, BorderLayout.NORTH);
-            p.add(row(again, newest, file), BorderLayout.CENTER);
+            p.add(middle, BorderLayout.CENTER);
             p.add(makePanel, BorderLayout.SOUTH);
             return p;
+        }
+
+        /** The steps area's lines (on Swing's thread). */
+        private void steps(List<String> lines) {
+            steps.setText(String.join("\n", lines));
         }
 
         /** Firmware only onto a board that already runs ArduRover: never a drone's (R4, 2 Dec - one may be on this USB). */
@@ -341,25 +370,37 @@ final class RoverSetupPages {
         }
 
         /** No board spoke: one with no firmware, or sitting in its bootloader, says nothing - how to go on. */
-        static final String NOTHING_HEARD = "No ArduPilot heard on USB. A board with no firmware, or in its bootloader: flash "
-                + "ArduRover onto it with Mission Planner (Setup > Install Firmware) first, then SEARCH AGAIN.";
+        static final String NOTHING_HEARD = "No ArduPilot heard on USB. No firmware, only its bootloader, or a PX4 that says "
+                + "nothing: put ArduRover on it with Mission Planner first, then SEARCH AGAIN.";
 
         void search() {
             if (searching || flashing) return;
             searching = true;
             sure.setSelected(false); // the tick is for one board, once
             info = null;
+            seen = null;
+            letGo = null;
+            steps(List.of());
             state.close();
             buttons();
             result.setText("Listening on USB ...");
             result.setForeground(Theme.MUTED);
             background(() -> {
                 try {
-                    ArduUsb.Found f = ArduUsb.find();
+                    de.droiddrone.pc.rover.setup.RoverUsb.Search s = de.droiddrone.pc.rover.setup.RoverUsb.find();
+                    seen = s;
+                    ArduUsb.Found f = s.found();
                     if (f == null) return NOTHING_HEARD;
                     state.use(f);
                     state.id = de.droiddrone.pc.rover.setup.BoardId.read(f.session()); // in memory only
-                    info = de.droiddrone.pc.rover.setup.BoardInfo.read(f.session());
+                    de.droiddrone.pc.rover.setup.BoardInfo i = de.droiddrone.pc.rover.setup.BoardInfo.read(f.session());
+                    info = i;
+                    if (f.session().autopilot() != de.droiddrone.pc.rover.setup.BoardInfo.AUTOPILOT_ARDUPILOT) {
+                        // round 8: PX4 (a factory Pixhawk 6X) - the app can't write ArduRover through its bootloader: the port
+                        // is let go at once, Mission Planner needs it
+                        letGo = de.droiddrone.pc.rover.setup.PixhawkWords.px4(i.firmware(), f.port().systemName());
+                        state.close();
+                    }
                     return null;
                 } catch (Exception e) {
                     return e.getMessage();
@@ -368,17 +409,34 @@ final class RoverSetupPages {
                 searching = false;
                 buttons();
                 ArduUsb.Found f = state.found;
-                if (f == null) {
+                de.droiddrone.pc.rover.setup.RoverUsb.Search s = seen;
+                List<String> mp = de.droiddrone.pc.rover.setup.PixhawkWords.MISSION_PLANNER;
+                if (letGo != null) {
+                    result.setText(letGo);
+                    result.setForeground(Theme.WARN);
+                    steps(mp);
+                } else if (f == null) {
                     result.setText(failure == null ? "Not found." : failure);
                     result.setForeground(Theme.WARN);
+                    if (NOTHING_HEARD.equals(failure) && s != null) {
+                        List<String> l = new java.util.ArrayList<>(de.droiddrone.pc.rover.setup.PixhawkWords.ports(s.silent(), s.busy()));
+                        if (l.isEmpty()) l.add("No port seen at all: check the cable (the Pixhawk's own USB-C).");
+                        l.addAll(mp);
+                        steps(l);
+                    }
                 } else if (state.isRover()) {
                     result.setText("ArduRover on " + f.port().systemName() + ", id " + f.session().fcSysId());
                     result.setForeground(Theme.OK);
+                    de.droiddrone.pc.rover.setup.BoardInfo i = info;
+                    if (i != null && i.olderThan(4, 7)) steps(List.of(de.droiddrone.pc.rover.setup.PixhawkWords.older(i.firmware())));
                     log("Rover setup: Pixhawk on " + f.port().systemName());
                 } else {
                     result.setText(notARover(f.session().mavType()));
                     result.setForeground(Theme.WARN);
                     makeWhich.setText(boardName(f, f.session()));
+                    List<String> l = new java.util.ArrayList<>(List.of(de.droiddrone.pc.rover.setup.PixhawkWords.MAKE_OR_MISSION_PLANNER));
+                    l.addAll(mp);
+                    steps(l);
                 }
             });
         }
@@ -424,6 +482,12 @@ final class RoverSetupPages {
                 }
             }, failure -> {
                 flashing = false;
+                if (failure != null) { // round 8: the port let go (Mission Planner needs it), its way said
+                    state.close();
+                    List<String> l = new java.util.ArrayList<>(List.of("Stopped. Unplug the Pixhawk, plug it in again, then:"));
+                    l.addAll(de.droiddrone.pc.rover.setup.PixhawkWords.MISSION_PLANNER);
+                    steps(l);
+                }
                 buttons();
                 result.setText(failure == null ? "Done. SEARCH AGAIN once it has restarted." : failure);
                 result.setForeground(failure == null ? Theme.OK : Theme.WARN);
@@ -481,6 +545,7 @@ final class RoverSetupPages {
 
         @Override
         String status() {
+            if (state.found == null && letGo != null) return de.droiddrone.pc.rover.setup.PixhawkWords.PX4_STATUS;
             if (state.found == null) return "A Pixhawk on USB first.";
             MavSession fc = state.fc();
             return state.isRover() || fc == null ? null : notARover(fc.mavType());

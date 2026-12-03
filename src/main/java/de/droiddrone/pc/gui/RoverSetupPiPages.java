@@ -110,8 +110,8 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "The RUTX50 from its factory state: your one admin password, the rover's network, fixed addresses, the "
-                    + "mobile data. CONFIRM writes it; its Wi-Fi goes off after the link check.";
+            return "The rover's router, set up: CHECK asks the rover's Pi (on the router's network) whether the router, the "
+                    + "internet, the camera and the Pixhawk answer - one line each, OK or what to do.";
         }
 
         @Override
@@ -124,17 +124,31 @@ final class RoverSetupPiPages {
             form.add(password);
             form.add(Theme.label("APN (empty: the SIM's own)", Theme.headingFont(13f), Theme.MUTED));
             form.add(apn);
-            p.add(form, BorderLayout.NORTH);
+            JButton check = Theme.primaryButton("CHECK"), confirm = Theme.secondaryButton("CONFIRM");
+            // round 8: a router this PC does not set up - its fields and CONFIRM greyed, the reason said, never pretended
+            String refused = state.steps.router.setUpRefused();
+            JPanel top = new JPanel(new BorderLayout(0, 6));
+            Theme.transparent(top);
+            top.add(form, BorderLayout.CENTER);
+            if (refused != null) {
+                password.setEnabled(false);
+                apn.setEnabled(false);
+                confirm.setEnabled(false);
+                confirm.setToolTipText(refused);
+                RoverSetupPages.append(out, refused); // the page's first line
+            }
+            p.add(top, BorderLayout.NORTH);
             p.add(new JScrollPane(out), BorderLayout.CENTER);
-            JButton find = Theme.secondaryButton("FIND ROUTER"), confirm = Theme.primaryButton("CONFIRM");
-            find.addActionListener(e -> run("Router", () -> state.steps.router.reachable(), o -> { }));
+            check.addActionListener(e -> run("Router check", () -> state.steps.router.check(l -> RoverSetupPages.append(out, l)),
+                    o -> done = o.done()));
             confirm.addActionListener(e -> confirm());
-            p.add(RoverSetupPages.row(find, confirm), BorderLayout.SOUTH);
+            p.add(RoverSetupPages.row(check, confirm), BorderLayout.SOUTH);
             for (String l : state.steps.router.plan("")) RoverSetupPages.append(out, l);
             return p;
         }
 
         private void confirm() {
+            if (state.steps.router.setUpRefused() != null) return; // greyed: never applied
             char[] pw = password.getPassword();
             if (pw.length < 8) {
                 RoverSetupPages.append(out, "The admin password: 8 characters or more.");
@@ -166,7 +180,8 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "In Raspberry Pi Imager on this PC, as below. COPY KEY puts this PC's SSH key on the clipboard for it.";
+            return "Only for a new SD card: the Pi already runs, with SSH and Tailscale? NEXT. Else in Raspberry Pi Imager on this PC, "
+                    + "as below; COPY KEY puts this PC's SSH key on the clipboard for it.";
         }
 
         @Override
@@ -219,14 +234,24 @@ final class RoverSetupPiPages {
 
         @Override
         String status() {
-            return key == null ? "No SSH key on this PC yet." : done ? null : "COPY KEY, paste it in Imager.";
+            return done ? null : "Optional: NEXT when the Pi already runs."; // round 8: the Pi install takes a running Pi
         }
     }
 
     // ------------------------------------------------------------------ 4. PI INSTALL
 
+    /**
+     * Round 8: a Pi with a fresh Raspberry Pi OS, SSH with a user and a password, Tailscale logged in. PI (this tailnet's
+     * devices, or typed), USER, PASSWORD (never saved or logged; each click's copy wiped when its step ends, the field
+     * emptied after a good install and when the guide closes), ROVER NAME (the next free one), CAMERA. CHECK changes
+     * nothing; INSTALL ends when the rover answers by its name. The steps run on the wizard's worker (run).
+     */
     static final class PiInstallPage extends StepPage {
         private final JTextField name = new JTextField("RoverAlpha");
+        private final javax.swing.JComboBox<Object> pi = new javax.swing.JComboBox<>();
+        private final JTextField user = new JTextField("admin");
+        private final JPasswordField password = new JPasswordField();
+        private final JTextField camera = new JTextField(de.droiddrone.pc.rover.setup.PiSettings.CAMERA);
 
         PiInstallPage(RoverSetupPages.State state) {
             super(state);
@@ -239,24 +264,74 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "Finds the Pi on the router, then installs Tailscale (its login link shows here), the rover software, the "
-                    + "power-cut-proof system and the clock wake-up. The Pi then answers by its name.";
+            return "The Pi: Raspberry Pi OS (64-bit), SSH on, Tailscale logged in. CHECK changes nothing. INSTALL puts the rover "
+                    + "program on it and waits until the rover answers by its name. The password is never saved.";
         }
 
         @Override
         JComponent build() {
             JPanel p = new JPanel(new BorderLayout(0, 10));
             Theme.transparent(p);
-            p.add(RoverSetupPages.row(Theme.label("ROVER NAME", Theme.headingFont(13f), Theme.MUTED), name), BorderLayout.NORTH);
+            JPanel form = new JPanel(new GridLayout(0, 2, 10, 6));
+            Theme.transparent(form);
+            pi.setEditable(true);
+            for (String[] row : new String[][]{{"PI"}, {"USER"}, {"PASSWORD"}, {"ROVER NAME"}, {"CAMERA"}}) {
+                form.add(Theme.label(row[0], Theme.headingFont(13f), Theme.MUTED));
+                form.add(switch (row[0]) {
+                    case "PI" -> pi;
+                    case "USER" -> user;
+                    case "PASSWORD" -> password;
+                    case "ROVER NAME" -> name;
+                    default -> camera;
+                });
+            }
+            p.add(form, BorderLayout.NORTH);
             p.add(new JScrollPane(out), BorderLayout.CENTER);
-            JButton find = Theme.secondaryButton("FIND PI"), install = Theme.primaryButton("INSTALL");
-            find.addActionListener(e -> run("Pi", () -> state.steps.pi.find(), o -> { }));
-            install.addActionListener(e -> {
-                String n = name.getText().trim();
-                run("Install on " + n, () -> state.steps.pi.install(n, l -> RoverSetupPages.append(out, l)), o -> done = o.done());
+            JButton check = Theme.secondaryButton("CHECK"), install = Theme.primaryButton("INSTALL");
+            check.addActionListener(e -> {
+                if (busy) return; // (a login made here is wiped by its step)
+                de.droiddrone.pc.rover.setup.PiLogin login = login();
+                run("Check " + login.host, () -> state.steps.pi.check(login, l -> RoverSetupPages.append(out, l)), o -> login.wipe());
             });
-            p.add(RoverSetupPages.row(find, install), BorderLayout.SOUTH);
+            install.addActionListener(e -> {
+                if (busy) return;
+                de.droiddrone.pc.rover.setup.PiLogin login = login();
+                de.droiddrone.pc.rover.setup.PiSettings s = new de.droiddrone.pc.rover.setup.PiSettings(name.getText().trim(),
+                        "", camera.getText().trim(), null);
+                run("Install on " + (login.host.isEmpty() ? "the Pi" : login.host) + " as " + s.name(),
+                        () -> state.steps.pi.install(login, s, l -> RoverSetupPages.append(out, l)), o -> {
+                            login.wipe();
+                            done = o.done();
+                            if (o.done()) state.installedRover = s.name(); // the router, camera and link checks talk to this rover
+                            if (done) password.setText("");
+                        });
+            });
+            p.add(RoverSetupPages.row(check, install), BorderLayout.SOUTH);
+            background(() -> new Object[]{state.steps.pi.devices(), state.steps.pi.nextName()}, r -> {
+                if (r == null) return;
+                @SuppressWarnings("unchecked") List<RoverSetupSteps.PiDevice> devices = (List<RoverSetupSteps.PiDevice>) r[0];
+                Object typed = pi.getEditor().getItem();
+                for (RoverSetupSteps.PiDevice d : devices) pi.addItem(d);
+                if (typed != null && !typed.toString().isBlank()) pi.getEditor().setItem(typed);
+                else if (!devices.isEmpty() && devices.get(0).online()) pi.setSelectedIndex(0);
+                if ("RoverAlpha".equals(name.getText().trim()) && r[1] != null) name.setText(r[1].toString()); // never over a typed one
+            });
             return p;
+        }
+
+        /** The fields as a login: the PI's address (a device from the list) or the typed text; the password's own copy. */
+        private de.droiddrone.pc.rover.setup.PiLogin login() {
+            Object item = pi.isEditable() ? pi.getEditor().getItem() : pi.getSelectedItem();
+            String host = item instanceof RoverSetupSteps.PiDevice d ? d.address() : item == null ? "" : item.toString().trim();
+            for (int i = 0; i < pi.getItemCount(); i++) { // a device's text typed or picked: its address
+                if (pi.getItemAt(i) instanceof RoverSetupSteps.PiDevice d && d.toString().trim().equals(host)) host = d.address();
+            }
+            return new de.droiddrone.pc.rover.setup.PiLogin(host, 22, user.getText().trim(), password.getPassword());
+        }
+
+        @Override
+        void closed() {
+            password.setText("");
         }
     }
 
@@ -278,7 +353,8 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "Through the Pi: the picture, the gimbal moving, zoom, recording. How it is mounted and how high.";
+            return "Over the rover's link, nothing armed: the picture arriving here, the gimbal moving a little and back, zoom in "
+                    + "and back. How it is mounted and how high.";
         }
 
         @Override
@@ -323,9 +399,9 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "Over the mobile network, as you will drive it, WHEELS OFF THE GROUND: connect, arm, steer and drive, cut the "
-                    + "mobile network (the wheels stop), "
-                    + "stop the Pi (the wheels stop). Then the router's Wi-Fi goes off.";
+            return "WHEELS OFF THE GROUND. This PC drives the rover over its link, as you will: connect, arm, steer and drive a "
+                    + "little, cut the link (the wheels stop), stop the Pi (the wheels stop), disarm. A failed step centres the "
+                    + "sticks and disarms; so does closing this page.";
         }
 
         @Override
@@ -340,10 +416,46 @@ final class RoverSetupPiPages {
                 buttons.add(b);
             }
             p.add(buttons, BorderLayout.SOUTH);
+            state.steps.link.pilot(this::ask); // a step's question to the pilot (STOP THE PI: did the wheels stop?)
             return p;
         }
 
+        /** A step's yes / no question, on Swing's thread whoever asks (the steps run on the wizard's worker). */
+        private boolean ask(String question) {
+            if (javax.swing.SwingUtilities.isEventDispatchThread()) return confirm(question);
+            boolean[] yes = {false};
+            try {
+                javax.swing.SwingUtilities.invokeAndWait(() -> yes[0] = confirm(question));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                return false;
+            }
+            return yes[0];
+        }
+
+        private boolean confirm(String question) {
+            return Dialogs.confirm(out, question, "Link check", javax.swing.JOptionPane.YES_NO_OPTION) == javax.swing.JOptionPane.YES_OPTION;
+        }
+
+        /** The guide closes (any way, mid-step too): the sticks centred, the rover disarmed, the link let go - off Swing's thread. */
+        @Override
+        void closed() {
+            RoverSetupSteps.Link l = state.steps.link;
+            Thread t = new Thread(l::close, "roverSetupLinkClose");
+            t.setDaemon(true);
+            t.start();
+        }
+
         private void step(RoverSetupSteps.LinkStep s) {
+            if (s == RoverSetupSteps.LinkStep.DISARM && busy) { // DISARM wins over a step that runs
+                RoverSetupPages.append(out, "DISARM now.");
+                RoverSetupSteps.Link l = state.steps.link;
+                Thread t = new Thread(l::abort, "roverSetupDisarm");
+                t.setDaemon(true);
+                t.start();
+                return;
+            }
             if (s.moves && !RoverSetupPages.wheelsOff(out, s.words)) {
                 RoverSetupPages.append(out, s.words + ": not started.");
                 return;
