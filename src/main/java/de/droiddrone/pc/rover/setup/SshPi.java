@@ -38,7 +38,22 @@ public final class SshPi implements RoverSetupSteps.Pi {
      */
     public static SshPi forApp(Supplier<String> linkKey, IntSupplier linkPort, Names names, Runnable scanSoon) {
         Path known = Path.of(System.getProperty("user.home"), ".ssh", "known_hosts");
-        PiInstaller.Finder finder = new PiInstaller.Finder() {
+        PiInstaller.Finder finder = finder(linkKey, linkPort, names, scanSoon);
+        PiInstaller installer = new PiInstaller(login -> SshShell.open(login, known), () -> RoverBundle.find(RoverBundle.places()),
+                linkKey, PcSshKey.ofThisPc(), finder);
+        return new SshPi(installer, SshPi::tailnet, () -> {
+            String free = names == null ? null : names.firstFree(Names.Kind.ROVER, List.of());
+            return free == null ? "RoverAlpha" : free;
+        });
+    }
+
+    /**
+     * The app's discovery for "found by its name": the name map (the name service asked to scan at once) when it filed
+     * the name since this finder was made, at the Pi's address; else one NAME_QUERY to the Pi itself on the link port.
+     * Another device online under the name: {@link PiInstaller.Finder#elsewhere}.
+     */
+    static PiInstaller.Finder finder(Supplier<String> linkKey, IntSupplier linkPort, Names names, Runnable scanSoon) {
+        return new PiInstaller.Finder() {
             private final long since = System.currentTimeMillis();
 
             @Override
@@ -55,12 +70,6 @@ public final class SshPi implements RoverSetupSteps.Pi {
                 return e != null && e.online() && e.ip() != null && !e.ip().equals(piAddress) ? e.ip() : null;
             }
         };
-        PiInstaller installer = new PiInstaller(login -> SshShell.open(login, known), () -> RoverBundle.find(RoverBundle.places()),
-                linkKey, PcSshKey.ofThisPc(), finder);
-        return new SshPi(installer, SshPi::tailnet, () -> {
-            String free = names == null ? null : names.firstFree(Names.Kind.ROVER, List.of());
-            return free == null ? "RoverAlpha" : free;
-        });
     }
 
     /** This PC's tailnet's Linux devices (a Pi says linux), online first, then by name. */
