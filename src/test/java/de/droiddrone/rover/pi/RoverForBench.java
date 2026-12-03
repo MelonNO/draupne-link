@@ -42,6 +42,8 @@ public final class RoverForBench implements AutoCloseable {
         o.stateDir = stateDir;
         o.name = name;
         o.outputs = OutputsConfig.defaults();
+        o.systemCommands = false; // round 7 night: on this PC no program (vcgencmd) - a healthy Pi's made-up figures
+        o.router = false; // nor a router's API
         return new RoverForBench(fc, new RoverPi(o, fc).start());
     }
 

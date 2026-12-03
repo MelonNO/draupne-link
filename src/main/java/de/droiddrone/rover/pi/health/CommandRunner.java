@@ -29,7 +29,7 @@ public interface CommandRunner {
         Process p;
         try {
             p = new ProcessBuilder(command).redirectErrorStream(true).start();
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) { // RuntimeException: an empty command, a refusal - said, never thrown
             return new Result(-1, "did not start: " + e.getMessage());
         }
         try {
