@@ -136,7 +136,8 @@ final class RoverDriveElements {
                             List<RoverAutoOsd.Line> status = new java.util.ArrayList<>(); // round 6: its warnings are in the box
                             for (RoverAutoOsd.Line x : l) if (!x.warn()) status.add(x);
                             RoverAutoOsd.paintLinesIn(g, autoStatusBox(p), status, Math.max(11f, p.height / 38f));
-                        }, false));
+                        }, false),
+                RoverBatteryOsd.elements().get(0), RoverBatteryOsd.elements().get(1)); // round 7: volts per cell, battery %
     }
 
     /**

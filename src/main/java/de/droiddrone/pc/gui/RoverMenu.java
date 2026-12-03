@@ -377,6 +377,7 @@ final class RoverMenu {
                 v -> new Warnings(w.pitchAmber(), w.pitchRed(), w.rollAmber(), w.rollRed(), v, w.yawLeft()), rover, " deg"));
         m.add(choice("Yaw red zone from -", w.yawLeft(), new int[]{120, 135, 150, 159, 170, 180},
                 v -> new Warnings(w.pitchAmber(), w.pitchRed(), w.rollAmber(), w.rollRed(), w.yawRight(), v), rover, " deg"));
+        m.add(RoverBatteryMenu.cells(rover, get, save)); // round 7 (G): the rover's battery cells, per rover
         m.addSeparator();
         JMenuItem defaults = style(new JMenuItem("Back to the defaults (25 / 30, 15 / 20, +162 / -159)"));
         defaults.addActionListener(e -> setWarnings(rover, Warnings.DEFAULT));
