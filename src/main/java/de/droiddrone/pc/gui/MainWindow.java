@@ -490,6 +490,13 @@ public class MainWindow extends JFrame {
         }
 
         @Override
+        public boolean groundVehicle() { // the pilot on the real rover, 3 Dec 00:40: no drone fleet switch from a rover's pad
+            Connection c = connection;
+            return c != null && c.getLink().isGroundVehicle() || roverDriving != null
+                    || isRoverName(config.getString(Names.PHONE_NAME_KEY));
+        }
+
+        @Override
         public String ask(String question, String now) {
             return Dialogs.input(MainWindow.this, question, now); // FL-14: the floor typed
         }
