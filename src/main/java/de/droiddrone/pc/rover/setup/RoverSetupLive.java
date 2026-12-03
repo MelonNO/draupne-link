@@ -24,6 +24,6 @@ public final class RoverSetupLive {
      */
     public static RoverSetupSteps with(RoverSetupSteps base, PcConfig config, Supplier<AppBench.Target> target, Consumer<String> log) {
         AppBench bench = new AppBench(config, target, log);
-        return new RoverSetupSteps(base.router, base.pi, new RoverCameraCheck(bench), new RoverBenchCheck(bench, RoverOutputs.REAL));
+        return new RoverSetupSteps(new RoverRouterCheck(bench), base.pi, new RoverCameraCheck(bench), new RoverBenchCheck(bench, RoverOutputs.REAL));
     }
 }
