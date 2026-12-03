@@ -111,11 +111,35 @@ class GuidesScenario {
 
     @Test
     void theTourStartsAndWalksOn() throws Exception {
-        AppRig.scenario("guide-tour").drones(0).run(rig -> {
+        walkTheTour("guide-tour", "DRONE");
+    }
+
+    /** Round 11 (not run on 3 Dec: no windows that day): the tour's ROVER choice, walked as the drone's. */
+    @Test
+    void theRoverTourStartsAndWalksOn() throws Exception {
+        walkTheTour("guide-tour-rover", "ROVER");
+    }
+
+    /**
+     * SETUP > TOUR, its first note's choice (round 11, the pilot: "a choice of drone or rover" - ROVER or DRONE where
+     * START was) pressed, then each note's own button as far as the tour lets the bench press on.
+     */
+    private void walkTheTour(String name, String vehicle) throws Exception {
+        AppRig.scenario(name).drones(0).run(rig -> {
             Ui ui = rig.ui;
             MenusScenario.open(ui, "SETUP");
             ui.click("TOUR");
             ui.until("the tour's first note", 10_000, () -> !buttonsIn(ui, "TourNotice").isEmpty());
+            AbstractButton choice = null;
+            for (AbstractButton b : buttonsIn(ui, "TourNotice")) {
+                if (vehicle.equalsIgnoreCase(Ui.edt(() -> Ui.textOf(b)))) choice = b;
+            }
+            rig.check(choice != null, "the first note asks ROVER or DRONE: " + vehicle);
+            if (choice == null) return;
+            ui.shot("tour: the choice");
+            ui.click(choice);
+            rig.film.remark("The tour: " + vehicle + " chosen.");
+            Ui.pause(2500); // the next note (the rover's tour may make its rover first)
             int steps = 0;
             String last = "";
             for (int i = 0; i < 80; i++) {
