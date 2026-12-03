@@ -46,13 +46,173 @@ final class MenuRows {
         @Override
         protected void paintComponent(Graphics graphics) {
             super.paintComponent(graphics);
+            chevron(this, graphics, getWidth() - 22, false);
+        }
+    }
+
+    /** A chevron at x (the middle of the row's height), pointing right, or left for a way back. */
+    private static void chevron(JMenuItem row, Graphics graphics, int cx, boolean left) {
+        Graphics2D g = Theme.smooth((Graphics2D) graphics.create());
+        try {
+            int cy = row.getHeight() / 2, d = left ? -1 : 1;
+            g.setColor(!row.isEnabled() ? Theme.LINE : row.isArmed() ? Color.WHITE : Theme.MUTED); // hovered rows turn red
+            g.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.drawLine(cx - 4 * d, cy - 7, cx + 3 * d, cy);
+            g.drawLine(cx + 3 * d, cy, cx - 4 * d, cy + 7);
+        } finally {
+            g.dispose();
+        }
+    }
+
+    /** A row greyed with why (rover round 9): the title muted, the reason in the line under it. */
+    static void grey(JMenuItem row, String title, String why) {
+        row.setEnabled(false);
+        row.setForeground(Theme.MUTED);
+        row.setText(html(title, why));
+    }
+
+    /**
+     * Rover round 9: a row that turns the menu to a page of its own (the ROVER tab's sections), the menu staying open -
+     * a chevron at its right edge as a window row has; a way back has it at its left edge.
+     */
+    static final class PageRow extends JMenuItem {
+        private final boolean back;
+
+        PageRow(String title, String detail, boolean back, Runnable open) {
+            super(html(title, detail));
+            this.back = back;
+            style(this, back ? 14 : 44);
+            if (back) setBorder(BorderFactory.createEmptyBorder(8, 44, 8, 14));
+            addActionListener(e -> open.run()); // the keyboard's Enter, and doClick
+        }
+
+        /** A release turns the page here instead of "clicking" the item, which would close the menu. */
+        @Override
+        protected void processMouseEvent(MouseEvent e) {
+            if (e.getID() == MouseEvent.MOUSE_RELEASED && isEnabled() && contains(e.getPoint())) {
+                e.consume();
+                for (java.awt.event.ActionListener l : getActionListeners())
+                    l.actionPerformed(new java.awt.event.ActionEvent(this, java.awt.event.ActionEvent.ACTION_PERFORMED, getActionCommand()));
+                return;
+            }
+            super.processMouseEvent(e);
+        }
+
+        @Override
+        protected void paintComponent(Graphics graphics) {
+            super.paintComponent(graphics);
+            chevron(this, graphics, back ? 22 : getWidth() - 22, back);
+        }
+    }
+
+    /**
+     * Rover round 9: a value among many (a speed, a wait, a height, an angle) - the value lit between - and + in a choice
+     * row's segments; a click on a step asks the owner for the value that way ({@code step}), the menu stays open. What
+     * is shown is the owner's ({@link #value}).
+     */
+    static final class StepRow extends JMenuItem {
+        private static final int SEG_H = 22;
+        private final int[] steps;
+        private final java.util.function.IntConsumer step;
+        private final int stepW, valueW;
+        private String value;
+
+        /**
+         * @param widest the longest value it can show (its segment is as wide as that needs)
+         * @param steps  the steps, smaller first on each side: {-1, 1}, or {-10, -1, 1, 10}
+         */
+        StepRow(String title, String detail, String value, String widest, int[] steps, java.util.function.IntConsumer step) {
+            super(html(title, detail));
+            this.value = value;
+            this.steps = steps;
+            this.step = step;
+            java.awt.FontMetrics fm = getFontMetrics(Theme.headingFont(10.5f));
+            int w = 0;
+            for (int s : steps) w = Math.max(w, fm.stringWidth(label(s)));
+            stepW = Math.max(30, w + 14);
+            valueW = Math.max(58, Math.max(fm.stringWidth(widest), fm.stringWidth(value)) + 16);
+            style(this, 14 + steps.length * stepW + valueW + 8);
+        }
+
+        static String label(int s) {
+            return (s < 0 ? "−" : "+") + (Math.abs(s) == 1 ? "" : Integer.toString(Math.abs(s)));
+        }
+
+        /** The owner's value now. */
+        void value(String v) {
+            if (!v.equals(value)) {
+                value = v;
+                repaint();
+            }
+        }
+
+        String value() {
+            return value;
+        }
+
+        private int negatives() {
+            int n = 0;
+            for (int s : steps) if (s < 0) n++;
+            return n;
+        }
+
+        private int left() {
+            return getWidth() - 14 - steps.length * stepW - valueW;
+        }
+
+        /** The step under x, 0: none (the value, or beside the segments). */
+        int stepAt(int x) {
+            int at = x - left(), neg = negatives();
+            if (at < 0) return 0;
+            if (at < neg * stepW) return steps[at / stepW];
+            at -= neg * stepW + valueW;
+            if (at < 0) return 0;
+            int i = neg + at / stepW;
+            return i < steps.length ? steps[i] : 0;
+        }
+
+        /** Where a step's segment is, for a click (tests). */
+        java.awt.Point where(int s) {
+            int neg = negatives(), i = 0;
+            while (i < steps.length && steps[i] != s) i++;
+            int x = left() + (i < neg ? i * stepW : neg * stepW + valueW + (i - neg) * stepW) + stepW / 2;
+            return new java.awt.Point(x, getHeight() / 2);
+        }
+
+        @Override
+        protected void processMouseEvent(MouseEvent e) {
+            if (e.getID() == MouseEvent.MOUSE_RELEASED && isEnabled() && contains(e.getPoint())) {
+                int s = stepAt(e.getX());
+                if (s != 0) step.accept(s);
+                e.consume(); // the value or beside the segments: nothing, and the menu stays open
+                return;
+            }
+            super.processMouseEvent(e);
+        }
+
+        @Override
+        protected void paintComponent(Graphics graphics) {
+            super.paintComponent(graphics);
             Graphics2D g = Theme.smooth((Graphics2D) graphics.create());
             try {
-                int cx = getWidth() - 22, cy = getHeight() / 2;
-                g.setColor(!isEnabled() ? Theme.LINE : isArmed() ? Color.WHITE : Theme.MUTED); // hovered rows turn red
-                g.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g.drawLine(cx - 4, cy - 7, cx + 3, cy);
-                g.drawLine(cx + 3, cy, cx - 4, cy + 7);
+                int x0 = left(), y = (getHeight() - SEG_H) / 2, neg = negatives();
+                g.setColor(Theme.LINE);
+                g.fillRoundRect(x0, y, steps.length * stepW + valueW, SEG_H, 8, 8);
+                g.setFont(Theme.headingFont(10.5f));
+                int vx = x0 + neg * stepW;
+                if (isEnabled()) {
+                    g.setColor(Theme.ACCENT);
+                    g.fillRoundRect(vx + 2, y + 2, valueW - 4, SEG_H - 4, 6, 6);
+                }
+                java.awt.FontMetrics fm = g.getFontMetrics();
+                g.setColor(isEnabled() ? Color.WHITE : Theme.MUTED);
+                g.drawString(value, vx + (valueW - fm.stringWidth(value)) / 2, y + SEG_H / 2 + 4);
+                g.setColor(isEnabled() ? Theme.TEXT : Theme.MUTED);
+                for (int i = 0; i < steps.length; i++) {
+                    int x = i < neg ? x0 + i * stepW : vx + valueW + (i - neg) * stepW;
+                    String l = label(steps[i]);
+                    g.drawString(l, x + (stepW - fm.stringWidth(l)) / 2, y + SEG_H / 2 + 4);
+                }
             } finally {
                 g.dispose();
             }
@@ -149,6 +309,22 @@ final class MenuRows {
                 repaint();
                 if (t >= 1) slide.stop();
             });
+        }
+
+        /** Rover round 9: the owner's state now, shown (the switch slides to it); nothing is asked. */
+        void follow(boolean on) {
+            if (this.on == on) return;
+            this.on = on;
+            if (!isShowing()) { // not on screen: straight to the end
+                knob = on ? 1 : 0;
+                return;
+            }
+            slideStart = System.currentTimeMillis();
+            slide.restart();
+        }
+
+        boolean isOn() {
+            return on;
         }
 
         /** A release flips it here instead of "clicking" the item, which would close the menu. */

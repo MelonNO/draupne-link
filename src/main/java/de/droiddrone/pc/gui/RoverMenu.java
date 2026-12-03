@@ -117,6 +117,7 @@ final class RoverMenu {
             appliedFor = now;
             if (now != null) apply(warnings(now));
         }
+        if (tab != null && tab.isVisible()) followNow(); // round 9: the open page's rows as their owners say now
     }
 
     /** A rover's warning angles (round 6: per rover). */
@@ -423,6 +424,194 @@ final class RoverMenu {
             d.toFront();
         }
         return d;
+    }
+
+    // ------------------------------------------------------------------ round 9: the tab in the other tabs' style
+
+    /*
+     * The pilot (3 Dec): "The style of the rover tab is compleetly diffrent to the other tabs." Now one menu of the
+     * other tabs' kind (TacticalCombo.menu, the header's frame) with their rows (MenuRows: switches, choices, steps),
+     * no submenus: the first page lists the sections, a section's row turns the menu to that section's page (BACK on
+     * top), the menu staying open where it is. The rows follow their owners while it is open.
+     */
+    static final String DRIVING = "DRIVING", KEYS_PAGE = "KEYS", CAMERA = "CAMERA", HOME = "HOME", PARKED = "PARKED",
+            WARNINGS = "WARNINGS", BOOT = "BOOT";
+
+    /** The tab's menu while it is the one made last (null: none yet). */
+    private JPopupMenu tab;
+    /** The page shown (null: the sections). */
+    private String page;
+    /** The rows of the page shown, each following its owner. */
+    private final java.util.List<Runnable> follow = new java.util.ArrayList<>();
+
+    /** The menu, on the sections page (made at each opening, as the other tabs' are). */
+    JPopupMenu tab() {
+        RoverCalibration.warmAhead(); // round 7 night: CALIBRATION...'s 3D models read and rendered once meanwhile, off the window's thread
+        JPopupMenu m = TacticalCombo.menu();
+        m.setBackground(Theme.PANEL_2);
+        m.setBorder(javax.swing.BorderFactory.createLineBorder(Theme.ACCENT, 1));
+        tab = m;
+        fill(m, null);
+        return m;
+    }
+
+    /** The page shown now (null: the sections). */
+    String page() {
+        return page;
+    }
+
+    /** Turns the open menu to a page (null: the sections); its right edge stays where it is. */
+    void open(String name) {
+        JPopupMenu m = tab;
+        if (m == null) return;
+        boolean shown = m.isShowing();
+        java.awt.Point at = shown ? m.getLocationOnScreen() : null;
+        int right = shown ? at.x + m.getWidth() : 0;
+        fill(m, name);
+        if (!shown) return;
+        m.setLocation(right - m.getPreferredSize().width, at.y);
+        m.pack();
+        javax.swing.MenuSelectionManager.defaultManager().setSelectedPath(new javax.swing.MenuElement[]{m});
+    }
+
+    /** A row's turn to another page: after the click that asked it is done. */
+    private void turn(String name) {
+        if (tab != null && tab.isShowing()) javax.swing.SwingUtilities.invokeLater(() -> open(name));
+        else open(name);
+    }
+
+    private void fill(JPopupMenu m, String name) {
+        page = name;
+        follow.clear();
+        m.removeAll();
+        if (name == null) {
+            sections(m);
+        } else {
+            String up = KEYS_PAGE.equals(name) ? DRIVING : null;
+            m.add(new MenuRows.PageRow(name, up == null ? "Back to ROVER" : "Back to " + up, true, () -> turn(up)));
+            m.addSeparator();
+            switch (name) {
+                case DRIVING -> drivingPage(m);
+                case KEYS_PAGE -> keysPage(m);
+                default -> { }
+            }
+        }
+        followNow();
+        m.revalidate();
+        m.repaint();
+    }
+
+    /** Every row of the page shown, as its owner says now (the tick, and after each click). */
+    void followNow() {
+        for (Runnable r : follow) r.run();
+    }
+
+    private void sections(JPopupMenu m) {
+        m.add(new MenuRows.PageRow(DRIVING, "Keyboard, drive back, speed limit", false, () -> turn(DRIVING)));
+    }
+
+    private static final String ASKING = "Asking the rover ...";
+
+    private void drivingPage(JPopupMenu m) {
+        MenuRows.SwitchRow keys = new MenuRows.SwitchRow("Keyboard control", "W / S throttle, A / D steering", false, on -> {
+            RoverDriving r = rover();
+            if (r != null) r.keys().on(on, r.drive().now());
+            followNow();
+        });
+        follow.add(() -> {
+            RoverDriving d = rover();
+            if (d == null) MenuRows.grey(keys, "Keyboard control", "No rover connected");
+            else {
+                keys.setEnabled(true);
+                keys.follow(d.keys().on());
+            }
+        });
+        m.add(keys);
+        m.add(new MenuRows.PageRow("The keys", "What each key does", false, () -> turn(KEYS_PAGE)));
+        m.addSeparator();
+        MenuRows.SwitchRow back = new MenuRows.SwitchRow("Drive back", "When the link is lost", false, on -> {
+            RoverDriving r = rover();
+            if (r != null) r.driveSettings().pressDriveBack();
+            followNow();
+        });
+        MenuRows.StepRow wait = new MenuRows.StepRow("Drive back after", "This long without link", "-", "60 min", new int[]{-1, 1}, dir -> {
+            RoverDriving r = rover();
+            if (r != null) r.driveSettings().stepWait(dir);
+            followNow();
+        });
+        follow.add(() -> {
+            RoverDriving d = rover();
+            RoverDriveWire.State s = d == null ? null : d.driveSettings().reported();
+            if (s == null) {
+                String why = d == null ? "No rover connected" : "Not reported by this rover";
+                MenuRows.grey(back, "Drive back", why);
+                MenuRows.grey(wait, "Drive back after", why);
+                wait.value("-");
+                return;
+            }
+            DriveSettings ds = d.driveSettings();
+            boolean on = DriveSettings.driveBackOn(s), asking = ds.pending(RoverDriveWire.SET_LINKLOSS_WAIT) || ds.offWanted();
+            back.setEnabled(true);
+            back.setForeground(Theme.TEXT);
+            if (!asking) back.follow(on); // asked: the switch as it was pressed until the rover answers
+            back.setText(MenuRows.html("Drive back", asking ? ASKING : ds.confirming() ? "Press again within 4 s to switch on"
+                    : on ? "After " + DriveSettings.waitWords(s.waitS) + " without link" : "Off: it holds when the link is lost"));
+            wait.value(DriveSettings.waitWords(s.waitS));
+            if (on) {
+                wait.setEnabled(true);
+                wait.setForeground(Theme.TEXT);
+                wait.setText(MenuRows.html("Drive back after", asking ? ASKING : "This long without link"));
+            } else MenuRows.grey(wait, "Drive back after", "Only while drive back is on");
+        });
+        m.add(back);
+        m.add(wait);
+        m.addSeparator();
+        MenuRows.StepRow speed = new MenuRows.StepRow("Self-driving speed", "Top speed when it drives itself", "-", "12.5 km/h", new int[]{-1, 1}, dir -> {
+            RoverDriving r = rover();
+            RoverDriveWire.State s = r == null ? null : r.driveSettings().reported();
+            if (s != null) {
+                int next = nextSpeed(s.autoLimitX10, dir);
+                if (next > 0) r.driveSettings().setAutoKmh(next);
+            }
+            followNow();
+        });
+        follow.add(() -> {
+            RoverDriving d = rover();
+            RoverDriveWire.State s = d == null ? null : d.driveSettings().reported();
+            if (s == null) {
+                MenuRows.grey(speed, "Self-driving speed", d == null ? "No rover connected" : "Not reported by this rover");
+                speed.value("-");
+                return;
+            }
+            speed.setEnabled(true);
+            speed.setForeground(Theme.TEXT);
+            speed.value(DriveSettings.kmh(s.autoLimitX10)); // the rover's word until it answers, never the wish
+            speed.setText(MenuRows.html("Self-driving speed", d.driveSettings().pending(RoverDriveWire.SET_SPEED_LIMIT_AUTO) ? ASKING
+                    : "Top speed when it drives itself"));
+        });
+        m.add(speed);
+    }
+
+    /** The speed after this one (tenths of km/h) in SPEEDS_KMH that way, within the rover's range; 0: none. */
+    static int nextSpeed(int x10, int dir) {
+        int found = 0;
+        for (int kmh : SPEEDS_KMH) {
+            if (kmh < DriveSettings.MIN_KMH || kmh > DriveSettings.MAX_KMH) continue;
+            if (dir > 0 && kmh * 10 > x10) return kmh;
+            if (dir < 0 && kmh * 10 < x10) found = kmh;
+        }
+        return dir < 0 ? found : 0;
+    }
+
+    private void keysPage(JPopupMenu m) {
+        for (String k : KEYS) {
+            int colon = k.indexOf(':');
+            javax.swing.JLabel row = new javax.swing.JLabel(MenuRows.html(k.substring(0, colon), k.substring(colon + 1).trim()));
+            row.setFont(Theme.font(java.awt.Font.PLAIN, 13.5f));
+            row.setForeground(Theme.TEXT);
+            row.setBorder(javax.swing.BorderFactory.createEmptyBorder(6, 14, 6, 14));
+            m.add(row);
+        }
     }
 
     /** Tests: stop the look. */
