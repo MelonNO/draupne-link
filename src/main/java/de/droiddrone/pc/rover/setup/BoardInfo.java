@@ -13,8 +13,24 @@ import java.util.function.Consumer;
  * (HEARTBEAT's autopilot, AUTOPILOT_VERSION's flight_sw_version), the vehicle it is set up as (HEARTBEAT's type), and
  * ArduPilot's board id (AUTOPILOT_VERSION's board_version, upper 16 bits; -1 unknown or not ArduPilot's numbering).
  */
-public record BoardInfo(String firmware, String vehicle, int boardId) {
-    static final int AUTOPILOT_ARDUPILOT = 3, AUTOPILOT_PX4 = 12;
+public record BoardInfo(String firmware, String vehicle, int boardId, int autopilot, long version) {
+    public static final int AUTOPILOT_ARDUPILOT = 3, AUTOPILOT_PX4 = 12;
+
+    public BoardInfo(String firmware, String vehicle, int boardId) {
+        this(firmware, vehicle, boardId, -1, -1);
+    }
+
+    /** Round 8: its heartbeat says PX4 (a Pixhawk 6X may come with it). */
+    public boolean px4() {
+        return autopilot == AUTOPILOT_PX4;
+    }
+
+    /** Round 8: ArduPilot older than major.minor (its version known): a 4.7 plan's names are not all on it. */
+    public boolean olderThan(int major, int minor) {
+        if (version <= 0) return false;
+        int ma = (int) (version >>> 24 & 0xff), mi = (int) (version >>> 16 & 0xff);
+        return ma < major || ma == major && mi < minor;
+    }
 
     /** "ArduPilot 4.7.3, quad". */
     public String describe() {
@@ -67,7 +83,7 @@ public record BoardInfo(String firmware, String vehicle, int boardId) {
         String name = autopilot == AUTOPILOT_ARDUPILOT ? "ArduPilot" : autopilot == AUTOPILOT_PX4 ? "PX4" : autopilot < 0 ? "firmware unknown" : "firmware " + autopilot;
         String fw = version[0] > 0 ? name + " " + (version[0] >>> 24 & 0xff) + "." + (version[0] >>> 16 & 0xff) + "." + (version[0] >>> 8 & 0xff) : name;
         int board = autopilot == AUTOPILOT_ARDUPILOT && version[1] > 0 ? (int) (version[1] >>> 16 & 0xffff) : -1;
-        return new BoardInfo(fw, vehicle(type), board);
+        return new BoardInfo(fw, vehicle(type), board, autopilot, version[0]);
     }
 
     /** MAV_TYPE in words. */

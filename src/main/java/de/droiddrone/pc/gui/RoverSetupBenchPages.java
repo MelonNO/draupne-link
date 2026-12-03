@@ -38,6 +38,20 @@ final class RoverSetupBenchPages {
         };
     }
 
+    /**
+     * Round 8: the pre-arm texts with their next step (PreArmWords) - each refusal a factory-new Pixhawk gives says
+     * what to do, once per text while the page listens.
+     */
+    static java.util.function.Consumer<String> preArmTexts(JTextArea out) {
+        java.util.Set<String> said = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        java.util.function.Consumer<String> plain = texts(out, "PreArm", "Arm", "Mag", "EKF");
+        return t -> {
+            plain.accept(t);
+            String a = de.droiddrone.pc.rover.setup.PreArmWords.advice(t);
+            if (a != null && said.add(t)) RoverSetupPages.append(out, "    -> " + a);
+        };
+    }
+
     // ------------------------------------------------------------------ 7. CALIBRATE
 
     static final class CalibratePage extends WizardDialog.Page {
@@ -100,7 +114,7 @@ final class RoverSetupBenchPages {
             if (fc == null) return;
             if (listening != fc) {
                 listening = fc;
-                fc.onText(texts(out, "PreArm", "Arm", "Mag", "EKF"));
+                fc.onText(preArmTexts(out));
             }
             RoverSetupPixhawkPages.withParams(this, state, out, () -> { });
             background(() -> {
@@ -193,9 +207,8 @@ final class RoverSetupBenchPages {
             if (Dialogs.confirm(out, "Compass off for now?\nThe map arrow reads north until the rover drives with GPS.", "Compass off",
                     javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
             busy = true;
-            Map<String, ArduPlan.Wanted> w = new LinkedHashMap<>();
-            w.put("COMPASS_USE", new ArduPlan.Wanted(0, "compass off until it is calibrated outdoors"));
-            RoverSetupPages.writeValues(this, state, w, out, ok -> busy = false);
+            // round 8: every compass, not only the first (a Pixhawk 6X's own one stayed in use, uncalibrated)
+            RoverSetupPages.writeValues(this, state, RoverPlan.compassOff(), out, ok -> busy = false);
         }
 
         private void prearm() {

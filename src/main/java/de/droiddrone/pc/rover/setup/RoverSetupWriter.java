@@ -54,8 +54,16 @@ public final class RoverSetupWriter {
     /** Refused (the reason) or null: an ArduRover, disarmed. */
     public static String refusal(MavSession fc) {
         if (fc.armed()) return ARMED;
-        if (!RoverRules.isGround(fc.mavType())) return NOT_A_ROVER;
+        if (!isArduRover(fc)) return NOT_A_ROVER;
         return null;
+    }
+
+    /**
+     * Its heartbeat says a ground vehicle AND ArduPilot: round 8 - PX4 set up as a rover says "ground rover" too, and is
+     * no ArduRover (a factory Pixhawk 6X may come with PX4).
+     */
+    public static boolean isArduRover(MavSession fc) {
+        return fc != null && RoverRules.isGround(fc.mavType()) && fc.autopilot() == BoardInfo.AUTOPILOT_ARDUPILOT;
     }
 
     /**

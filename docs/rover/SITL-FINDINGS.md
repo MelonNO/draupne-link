@@ -338,6 +338,15 @@ but keeps a wrong heading on the map (~100 deg off in the simulator) indoors and
 check. **Undo after calibration:** `COMPASS_USE 1`, then the calibration (5.), then check that the pre-arm list is clean
 and the heading is right.
 
+**Round 8 (2026-12-03): `COMPASS_USE 0` alone is not "the compass off" on a Pixhawk 6X.** The runs above cut SITL to
+one compass. The first rover has two (`COMPASS_DEV_ID` the GPS's, `COMPASS_DEV_ID2` the Pixhawk's own, offsets 0) and
+has `COMPASS_USE 0`, `COMPASS_USE2 1`, `COMPASS_USE3 1`: ArduRover skips the compass checks (they look at the first
+compass only) but its EKF takes the heading from the next compass in use. The factory ArduRover in the simulator showed
+it ("EKF3 IMU0 MAG1 initial yaw alignment complete" with `COMPASS_USE 0`), and its speed estimate went wrong after a
+drive (VFR_HUD 1.1 m/s rising while the GPS said 0.22 m/s falling, the outputs at rest). With `COMPASS_USE`,
+`COMPASS_USE2` and `COMPASS_USE3` all 0 no "MAGn ... yaw alignment" came and the two speeds agreed. CALIBRATE's
+COMPASS OFF FOR NOW writes all three (`RoverPlan.compassOff`).
+
 ### 4. "PreArm: Gyros inconsistent" after the simple accelerometer calibration
 
 Source (`AP_Arming::ins_gyros_consistent`): with more than one gyro, any gyro more than **5 deg/s** off the primary
@@ -501,6 +510,36 @@ the EKF used the GPS (once it had its origin) - the Pi's own rule (SPEED needs a
   ArduRover set when it was armed. A home point the pilot sets on the map is kept on the PC only and is NOT used by
   the drive back (neither the Pi's nor the Pixhawk's own when the Pi is dead). It can follow later (RTL to a rally
   point, or the point sent to the Pi); until then the drive back goes to the armed spot.
+
+## From factory settings to drives (round 8, 2026-12-03)
+
+What I did (`RoverFactoryToDrivesSitlTest`, `FactoryRoverSitl`): ArduRover 4.7.3 wiped, its OWN defaults (no
+`rover-settings.param`, none of RoverSitl's SIM_BASE or wiring; only `SIM_RC_FAIL 1` and a charged 4S pack,
+`SIM_BATT_VOLTAGE 16.4`, SITL's simulated SIYI ZT30 on SERIAL5), then the setup's own classes: `RoverPlan` (the
+simulator's wiring, the gimbal on SERIAL5, the analog power module, fleet id 2) written by `RoverSetupWriter`, real
+restarts (MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN; SITL waits for its console again), the switch script by MAVLink FTP, LEVEL,
+COMPASS OFF FOR NOW, one more restart; then the real Pi program on SERIAL1, driven by the PC's ControlLink, DriveInput
+and the pad. Logs: `%LOCALAPPDATA%\DraupneRover\round8\p2-factory-run*.log`.
+
+- **The factory board refuses arming** with "PreArm: 3D Accel calibration needed" and "PreArm: Radio failsafe on"
+  (25 s after its start). LEVEL clears the first, the Pi's sticks the second. Its failsafe values: `RC_FS_TIMEOUT 1`,
+  `FS_TIMEOUT 1.5`, `FS_GCS_ENABLE 0`, `ARMING_RUDDER 2` (steering arms), `RCMAP_THROTTLE 3`, `MODE_CH 8`.
+- **One CONFIRM and one restart** write the whole plan (38 values here) and nothing is asked again - once two things
+  were fixed: (1) a factory ArduRover shows `RC1_DZ 30`, a start value it gives the steering channel without storing
+  it; after the sticks moved (RCMAP) and a restart it read 0 and the plan asked again - the plan now writes the stick
+  channels' dead zones whenever it moves the sticks; (2) the Pi keeps `WP_SPEED` at 80 % of the limit, and the plan
+  wanted 100 % - the Pi's value now counts as already so. The fleet id (`MAV_SYSID` 1 -> 2) took at once.
+- **A low pack refuses arming:** SITL's own battery (12.6 V) is below the plan's 4S low warning (12.8 V): "PreArm:
+  Battery 1 low voltage failsafe" refused every arm although `BATT_FS_LOW_ACT 0` (no action). The failsafe's state is
+  an arming check of its own; `BATT_ARM_VOLT 0` does not lift it. The plan's words say so now.
+- **The network's settings are never written to the simulator** (its network is the PC's: `NET_P2` would send UDP to
+  192.168.144.26:14550 from this PC). They are the only difference left, by name.
+- **The Pi drives it:** armed in MANUAL by Menu (1.3 s held); steering outputs 1900 / 1100 / 1500; driving 1604;
+  stopped: throttle output at rest 0.3 s after the triggers' release. The PC's link cut while driving: throttle at
+  rest and HOLD 1.31 s later (the Pi's rule); no frames: HOLD stays; frames back centred: MANUAL by the Pi, the wheels
+  still. **The Pi dead while driving: throttle output at rest 0.78 s, HOLD 1.56 s** (the plan's `RC_FS_TIMEOUT 0.5`,
+  `FS_TIMEOUT 1`; the factory values give about 2.5 s, section c.). After the drive the plan still has nothing to
+  change.
 
 ## A guided target with only a yaw rate (review 3, 8)
 
