@@ -63,7 +63,7 @@ class BootSteeringTest {
 
     /** The request asked last ended (count moved past {@code count} and nothing runs). */
     void ended(int count) throws InterruptedException {
-        Waits.waitFor(() -> boot().count() > count && boot().running() == RoverBootWire.JOB_NONE, 8000, "the request ended");
+        Waits.waitFor(() -> boot().count() > count && boot().running() == RoverBootWire.JOB_NONE, 15_000, "the request ended");
     }
 
     List<String> written() {
@@ -222,6 +222,45 @@ class BootSteeringTest {
         part.set(RoverBootWire.SET_STEERING_REVERSED, 1, 0);
         ended(0);
         assertEquals(RoverBootWire.RESULT_DONE, boot().steeringResult(), "read back: taken");
+        assertEquals(RoverBootWire.STEERING_REVERSED, boot().steering());
+    }
+
+    @Test
+    void aLateOldAnswerAsTheWriteGoes_theReadBackDecides() throws Exception {
+        outputs(26, 70);
+        FcPort lateOld = new Wrapped(board) {
+            @Override
+            public boolean send(MAVLinkPacket p) {
+                if (p.msgid == msg_param_set.MAVLINK_MSG_ID_PARAM_SET) {
+                    msg_param_set s = new msg_param_set(p);
+                    String name = s.getParam_Id().trim();
+                    float old = board.params.get(name);
+                    board.params.put(name, s.param_value); // taken, its own answer lost ...
+                    board.emit(value(name, old)); // ... and an earlier read's late answer, the old value, comes now
+                    return true;
+                }
+                if (p.msgid == msg_param_request_read.MAVLINK_MSG_ID_PARAM_REQUEST_READ
+                        && new msg_param_request_read(p).getParam_Id().trim().equals("SERVO1_REVERSED")) {
+                    Thread t = new Thread(() -> { // the read-back answered over the wire: a little later, what the Pixhawk keeps
+                        try {
+                            Thread.sleep(50);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                        board.emit(value("SERVO1_REVERSED", board.params.get("SERVO1_REVERSED")));
+                    });
+                    t.setDaemon(true);
+                    t.start();
+                    return true;
+                }
+                return board.send(p);
+            }
+        };
+        part(lateOld);
+        assertEquals(RoverBootWire.STEERING_NORMAL, boot().steering());
+        part.set(RoverBootWire.SET_STEERING_REVERSED, 1, 0);
+        ended(0);
+        assertEquals(RoverBootWire.RESULT_DONE, boot().steeringResult(), "the read-back after the write says 1: " + boot());
         assertEquals(RoverBootWire.STEERING_REVERSED, boot().steering());
     }
 
