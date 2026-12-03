@@ -103,6 +103,58 @@ final class RoverWatchSetup {
         return true;
     }
 
+    /** A rover's park entry is waited for this long after a connect before the window's first NORMAL goes. */
+    static final long KNOW_MS = 3000;
+    /** The connection the rule below is for, since when, a mode asked on it, its watch taken. */
+    private RoverDriving keptFor;
+    private long keptSince;
+    private boolean askedHere, adopted;
+
+    /**
+     * Round 9 (R3): the window's power refresh, before it asks NORMAL of a connected vehicle (a phone's overwatch ends
+     * with the next CONNECT; a rover's must not - a PC that comes later keeps it). For a rover: no NORMAL until its park
+     * entry has come ({@link #KNOW_MS} at most); a watch found running is taken on the drone's way, once (its alerts then
+     * come here). A NORMAL after a mode this PC asked on this connection (the pilot's stop, arming) goes as ever.
+     * @param rover   the vehicle connected or chosen is a rover (the window's roverChosen)
+     * @param wanted  the mode the window wants now
+     * @return true: no NORMAL now (the window's refresh stops there)
+     */
+    boolean keepsWatch(boolean rover, int wanted, long nowMs) {
+        RoverDriving d = host.driving();
+        if (!rover || d == null) return false;
+        if (d != keptFor) {
+            keptFor = d;
+            keptSince = nowMs;
+            askedHere = adopted = false;
+            follow();
+        }
+        if (wanted != de.droiddrone.pc.ControlLink.POWER_NORMAL) askedHere = true;
+        if (askedHere || adopted) return false;
+        RoverParkWire.Park p = park(d.drive().freshState());
+        if (p == null) return nowMs - keptSince < KNOW_MS; // its word first (an older Pi never says it: 3 s, then as before)
+        if (p.power() != RoverParkWire.Park.OVERWATCH) return false;
+        adopted = true;
+        host.log("Overwatch kept: the rover watches (" + watchWords(p) + "); its alerts come here.");
+        SwingUtilities.invokeLater(() -> {
+            if (host.driving() != d) return;
+            answered = true;
+            host.start();
+        });
+        return true;
+    }
+
+    /** The watch set on the rover in a few words: "STATIC", "SWEEP 3 zones x 20 s". */
+    static String watchWords(RoverParkWire.Park p) {
+        int mode = p.power() == RoverParkWire.Park.OVERWATCH && p.overwatch() != 0 ? p.overwatch() : p.chosen();
+        if (mode != RoverParkWire.OVERWATCH_SWEEP || p.views() == 0) return "STATIC";
+        return "SWEEP " + p.views() + (p.views() == 1 ? " zone x " : " zones x ") + timeWords(p.sweepS());
+    }
+
+    /** Seconds as the pilot reads them: "20 s", "2 min", "90 s". */
+    static String timeWords(int s) {
+        return s >= 60 && s % 60 == 0 ? s / 60 + " min" : s + " s";
+    }
+
     /** The zones' last one starts the watch: wired for the rover connected now (each connection's choosing). */
     void follow() {
         RoverDriving d = rover();

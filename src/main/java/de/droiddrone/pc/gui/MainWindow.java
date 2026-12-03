@@ -8182,6 +8182,7 @@ public class MainWindow extends JFrame {
             logLine("Drone armed: sleep cancelled, drone woken.");
         }
         refreshModeAsked(reported, now); // 1.0.64: a mode asked and not taken in 15 s is taken back
+        if (ready && roverWatch.keepsWatch(roverChosen(), power.wanted, now)) return; // round 9 (R3): a PC that connects keeps a rover's watch
         // the phone said DEEP SLEEP (or OVERWATCH, 1.0.47), then the link went: it sleeps now, and this PC must not wake
         // it until WAKE
         boolean sleepMode = power.wanted == ControlLink.POWER_DEEP_SLEEP || power.wanted == ControlLink.POWER_OVERWATCH;
