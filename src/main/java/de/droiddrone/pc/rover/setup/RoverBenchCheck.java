@@ -204,6 +204,10 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
         return RoverSetupSteps.Outcome.no("STILL ARMED after " + ARMED_WAIT_MS / 1000 + " s: pull the rover's battery.");
     }
 
+    /** STOP THE PI: the wheels turn slowly this long at most for the pilot to stop the Pi (tests: shorter). */
+    static final long STOP_PI_WAIT_MS = 20_000;
+    static volatile long stopPiWaitMs = STOP_PI_WAIT_MS;
+
     /** A move is held this long at most for its output to show it. */
     static final long MOVE_MAX_MS = 2500;
 
