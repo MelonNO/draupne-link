@@ -34,7 +34,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -69,7 +68,7 @@ final class HwGlassToGlassRun {
     }
 
     /** MENU &gt; VIDEO's choices, in ControlLink.VideoMode's order. */
-    private static final String[] PICTURES = Arrays.stream(ControlLink.VideoMode.values()).map(Enum::name).toArray(String[]::new);
+    private static final String[] PICTURES = de.droiddrone.pc.VideoNames.choices(); // round 11: the row's words (HIGH, MEDIUM, LOW ...)
     /** How often the meter's readings are looked at while a cell measures. */
     private static final long LOOK_MS = 200;
 

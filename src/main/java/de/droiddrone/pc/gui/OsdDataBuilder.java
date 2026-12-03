@@ -107,10 +107,9 @@ final class OsdDataBuilder {
         return "WAKING - " + s / 60 + ":" + String.format(Locale.ROOT, "%02d", s % 60);
     }
 
-    /** 1.0.64: the tier's tag by the video's figures - the menu's words (ROBUST, SURVIVAL); nothing at NORMAL or SHARP. */
+    /** 1.0.64: the tier's tag by the video's figures - the menu's words (round 11: LOW, SURVIVAL); nothing at MEDIUM or HIGH. */
     static String tierTag(ControlLink.Tier tier) {
-        if (tier == ControlLink.Tier.ROBUST) return "ROBUST";
-        if (tier == ControlLink.Tier.SURVIVAL) return "SURVIVAL";
+        if (tier == ControlLink.Tier.ROBUST || tier == ControlLink.Tier.SURVIVAL) return de.droiddrone.pc.VideoNames.of(tier);
         return null;
     }
 

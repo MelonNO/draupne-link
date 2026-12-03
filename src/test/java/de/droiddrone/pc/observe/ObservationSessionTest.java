@@ -56,7 +56,8 @@ class ObservationSessionTest {
         assertEquals("DEEP SLEEP - joins at next check-in", ObservationSession.tileStatus(null, 0, 0, true, picture, false, now));
         assertEquals("NO SIGNAL for 4 s", ObservationSession.tileStatus(null, 0, now - 4000, false, picture, false, now));
         assertEquals(0, asked[0], "the picture's figures only while it streams");
-        assertEquals("1280x720  30 FPS  SHARP", ObservationSession.tileStatus(null, 0, now - 100, false, picture, true, now));
+        assertEquals("1280x720  30 FPS  MEDIUM", // round 11: the video modes' names (was SHARP)
+                ObservationSession.tileStatus(null, 0, now - 100, false, picture, true, now));
         assertEquals("Waiting for the picture...", ObservationSession.tileStatus(null, 0, now - 100, false, () -> new int[]{0, 0, 0}, false, now));
     }
 }
