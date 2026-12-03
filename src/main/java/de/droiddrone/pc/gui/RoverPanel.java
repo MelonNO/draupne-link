@@ -232,9 +232,18 @@ final class RoverPanel extends JPanel {
         }
     }
 
+    /**
+     * The driving the OSD shows for this connection's (null: none): a ground vehicle's link - or (round 7) one a rover's
+     * state came in on, also while the link has no FC kind (before the rover's first FcInfo, after 60 s without link):
+     * the warnings box keeps NOT ARMED and the link-loss countdown. A drone's driving never (no rover's state on its link).
+     */
+    static RoverDriving osdDriving(RoverDriving d) {
+        return d != null && (d.port().isGroundVehicle() || MainWindow.roverHeard(d)) ? d : null;
+    }
+
     /** Each tick of the window: this connection's rover (null: none); shown only for a ground vehicle. */
     void follow(RoverDriving d) {
-        RoverOsd.current = d != null && d.port().isGroundVehicle() ? d : null; // round 3: the OSD's connection
+        RoverOsd.current = osdDriving(d); // round 3: the OSD's connection
         if (d != driving && driving != null) driving.keys().on(false, driving.drive().now()); // a new connection: KEYS off
         if (d != null && d != driving) {
             java.util.function.Consumer<String> log = line -> d.port().event(line);

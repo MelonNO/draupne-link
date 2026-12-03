@@ -3151,6 +3151,7 @@ public class MainWindow extends JFrame {
         if (rover != null) { VideoPipeline tv = video; rover.trackAction(() -> { de.droiddrone.pc.rover.track.RoverTracking.app().attach(tv, videoView::pictureFlipX, videoView::isUpsideDown); de.droiddrone.pc.rover.track.RoverTracking.of(rover.drive()).toggle(); }); } // Rover round 5 (T): A locks the camera onto the picture's centre / lets go
         ControlLink roverLink = connection.getLink();
         videoView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its OSD on the video (7)
+        videoView.setRoverKindUnknown(() -> roverLink.vehicle() == null); // Rover round 7: no FC kind yet / forgotten after 60 s without link - still a rover's OSD (no mAh/km)
         cameraView.setRover(roverLink::isGroundVehicle, roverLink::getRoverState); // Rover: its camera's view on the map
         // Rover: a settings folder with no ARM switch saved (or another one) still gets the ARM gate on the rover's channel
         roverArmGatePending = !watch && roverArmGateMissing(armAux);

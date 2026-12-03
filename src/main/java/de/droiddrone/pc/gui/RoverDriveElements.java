@@ -151,7 +151,10 @@ final class RoverDriveElements {
                 WARNINGS_X, WARNINGS_Y, share, aspect, false, null, (g, box, c) -> {
                     List<RoverDriveOsd.Line> l;
                     if (c.preview()) l = sampleWarnings(3);
-                    else if (c.driving() == null) l = List.of();
+                    else if (c.driving() == null) { // round 7: no driving (a watcher): the base OSD's lines - LINK LOST is never lost
+                        List<String[]> base = OsdRenderer.groundWarningsNow;
+                        l = withBase(new java.util.ArrayList<>(), base == null ? List.of() : base);
+                    }
                     else {
                         RoverAutoUi ui = RoverAutoUi.current();
                         List<String> auto = new java.util.ArrayList<>();
