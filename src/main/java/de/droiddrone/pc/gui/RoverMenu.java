@@ -376,7 +376,8 @@ final class RoverMenu {
             return;
         }
         javax.swing.JLabel who = Theme.label("FOR " + rover.toUpperCase(Locale.ROOT) + ", ON THIS PC", Theme.headingFont(11f), Theme.MUTED);
-        who.setBorder(javax.swing.BorderFactory.createEmptyBorder(6, 14, 6, 14));
+        who.setBorder(javax.swing.BorderFactory.createEmptyBorder(6, 36, 6, 14));
+        wide(who);
         m.add(who);
         m.add(angle(rover, "Pitch amber", "Nose up or down from", Warnings::pitchAmber, new int[]{10, 15, 20, 25, 30, 35, 40},
                 (w, v) -> new Warnings(v, Math.max(v + 1, w.pitchRed()), w.rollAmber(), w.rollRed(), w.yawRight(), w.yawLeft())));
@@ -542,14 +543,22 @@ final class RoverMenu {
         return dir < 0 ? found : 0;
     }
 
+    /** A line of words across the menu's width, from its left edge as the rows' words are. */
+    private static javax.swing.JLabel wide(javax.swing.JLabel l) {
+        l.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
+        l.setAlignmentX(java.awt.Component.CENTER_ALIGNMENT); // as the menu's rows are: stretched across, not pushed right
+        l.setMaximumSize(new java.awt.Dimension(Integer.MAX_VALUE, l.getPreferredSize().height));
+        return l;
+    }
+
     private void keysPage(JPopupMenu m) {
         for (String k : KEYS) {
             int colon = k.indexOf(':');
             javax.swing.JLabel row = new javax.swing.JLabel(MenuRows.html(k.substring(0, colon), k.substring(colon + 1).trim()));
             row.setFont(Theme.font(java.awt.Font.PLAIN, 13.5f));
             row.setForeground(Theme.TEXT);
-            row.setBorder(javax.swing.BorderFactory.createEmptyBorder(6, 14, 6, 14));
-            m.add(row);
+            row.setBorder(javax.swing.BorderFactory.createEmptyBorder(6, 36, 6, 14));
+            m.add(wide(row));
         }
     }
 
