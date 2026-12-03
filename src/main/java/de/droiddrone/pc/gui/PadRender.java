@@ -114,6 +114,20 @@ final class PadRender extends JComponent {
         return model;
     }
 
+    private static volatile boolean preloadAsked;
+
+    /**
+     * Round 7 night (the walk: opening the rover calibration still held the window 0.3 s reading this model, after the
+     * render had left the window's thread): the model read on the render thread ahead of the window that needs it - once
+     * a rover is connected, or CALIBRATE asks DRONE or ROVER. Returns at once; a window asking meanwhile waits only for
+     * the rest of the reading.
+     */
+    static void preload() {
+        if (preloadAsked) return;
+        preloadAsked = true;
+        RENDERER.execute(PadRender::available);
+    }
+
     /** The model reads (a test, and the window's fall-back to the drawn pad when it does not). */
     static boolean available() {
         try {
