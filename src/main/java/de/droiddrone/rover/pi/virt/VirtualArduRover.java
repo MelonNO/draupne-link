@@ -1216,7 +1216,7 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
             int fn = iparam("SERVO" + i + "_FUNCTION", 0);
             int us;
             switch (fn) {
-                case 26 -> us = (int) Math.round(steerOutUs);
+                case 26 -> us = steeringPulse(i);
                 case 70 -> us = (int) Math.round(throttleOutUs);
                 case 94, 95 -> {
                     int k = fn - 94;
@@ -1652,7 +1652,21 @@ public final class VirtualArduRover implements MavSession.Wire, AutoCloseable {
 
     /** The output of this function (26 steering, 70 throttle), 1500 when none. */
     private int servo(int function) {
-        return function == 26 ? (int) Math.round(steerOutUs) : function == 70 ? (int) Math.round(throttleOutUs) : 1500;
+        if (function == 26) { // what the steering servo gets: its output's pulse (round 11: SERVOn_REVERSED mirrors it)
+            for (int i = 1; i <= 16; i++) if (iparam("SERVO" + i + "_FUNCTION", 0) == 26) return steeringPulse(i);
+            return (int) Math.round(steerOutUs);
+        }
+        return function == 70 ? (int) Math.round(throttleOutUs) : 1500;
+    }
+
+    /**
+     * Round 11 (ROVER > BOOT > STEERING REVERSED): the steering's pulse on this output - mirrored about 1500 when its
+     * SERVOn_REVERSED is 1, as ArduRover 4.7 does (RoverSteerSignSitlTest); the servo is mounted the normal way round, so
+     * the rover then turns the other way.
+     */
+    private int steeringPulse(int output) {
+        int us = (int) Math.round(steerOutUs);
+        return iparam("SERVO" + output + "_REVERSED", 0) == 1 ? 3000 - us : us;
     }
 
     private void coast(double dt) {
