@@ -228,7 +228,8 @@ class ControllerSetupScreenTest {
             return b;
         });
         assertTrue(img.getWidth() > 300 && img.getHeight() > 300, img.getWidth() + " x " + img.getHeight());
-        String out = System.getProperty("draupne.c2.shots");
+        System.out.println("C2 view size " + img.getWidth() + " x " + img.getHeight());
+        String out = System.getenv("DRAUPNE_C2_SHOTS");
         if (out != null) javax.imageio.ImageIO.write(img, "png", new java.io.File(out, "controller-setup.png"));
     }
 

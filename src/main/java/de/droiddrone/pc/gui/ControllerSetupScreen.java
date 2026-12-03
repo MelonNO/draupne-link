@@ -42,6 +42,8 @@ final class ControllerSetupScreen extends JDialog {
     static final String TITLE = "Set up the controller";
     /** The sticks every tick, the list and the state every STATE_EVERY ticks (about 4 a second). */
     static final int TICK_MS = 33, STATE_EVERY = 8;
+    /** The sticks' height here: smaller than the old card's (262), so the screen fits a 1366 x 768 laptop at 125 %. */
+    static final int STICKS_HEIGHT = 200;
 
     /** What the screen needs of the main window. */
     interface Host {
@@ -114,7 +116,13 @@ final class ControllerSetupScreen extends JDialog {
         JPanel root = new JPanel(new BorderLayout(0, 10));
         root.setBackground(Theme.PANEL);
         root.setBorder(BorderFactory.createEmptyBorder(16, 18, 14, 18));
-        root.add(view, BorderLayout.CENTER);
+        javax.swing.JScrollPane scroll = new javax.swing.JScrollPane(view, javax.swing.ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER); // a small screen (1366 x 768 at 125 %): it scrolls
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        root.add(scroll, BorderLayout.CENTER);
         JPanel south = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         south.setOpaque(false);
         JButton close = Theme.secondaryButton("CLOSE");
@@ -123,9 +131,20 @@ final class ControllerSetupScreen extends JDialog {
         root.add(south, BorderLayout.SOUTH);
         setContentPane(root);
         pack();
+        fitScreen(owner);
         setLocationRelativeTo(owner);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         timer = new Timer(TICK_MS, e -> tick());
+    }
+
+    /** No taller than the screen it opens on (its task bar left out): the rest scrolls. */
+    private void fitScreen(Window owner) {
+        java.awt.GraphicsConfiguration gc = owner != null ? owner.getGraphicsConfiguration() : getGraphicsConfiguration();
+        if (gc == null) return;
+        java.awt.Rectangle b = gc.getBounds();
+        java.awt.Insets in = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(gc);
+        int most = b.height - in.top - in.bottom;
+        if (getHeight() > most) setSize(getWidth() + 16, most); // room for the scroll bar
     }
 
     private void tick() {
@@ -181,28 +200,38 @@ final class ControllerSetupScreen extends JDialog {
             JPanel body = new JPanel();
             body.setOpaque(false);
             body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-            body.add(left(Theme.sectionTitle("Controller")));
-            body.add(Box.createVerticalStrut(6));
+            // the choice on the left, its state beside it
+            JPanel choose = new JPanel();
+            choose.setOpaque(false);
+            choose.setLayout(new BoxLayout(choose, BoxLayout.Y_AXIS));
+            choose.add(left(Theme.sectionTitle("Controller")));
+            choose.add(Box.createVerticalStrut(6));
             list.setOpaque(false);
             list.setLayout(new GridLayout(0, 1, 0, 6));
-            body.add(left(list));
-            body.add(Box.createVerticalStrut(4));
-            body.add(left(Theme.label("<html><div style='width:420px'>AUTO: a rover drives with the pad when one is plugged in, "
+            choose.add(left(list));
+            choose.add(Box.createVerticalStrut(4));
+            choose.add(left(Theme.label("<html><div style='width:360px'>AUTO: a rover drives with the pad when one is plugged in, "
                     + "else the radio. A drone flies with the radio.</div></html>", Theme.font(Font.PLAIN, 12f), Theme.MUTED)));
-            body.add(left(listLock));
-            body.add(Box.createVerticalStrut(12));
-
-            JPanel state = new JPanel(new GridLayout(0, 1, 0, 2));
+            choose.add(left(listLock));
+            JPanel state = new JPanel(new GridLayout(0, 1, 0, 4));
             state.setOpaque(false);
             state.add(inUse);
             state.add(plugged);
             state.add(drone);
             state.add(rover);
-            body.add(left(state));
-            body.add(Box.createVerticalStrut(10));
+            JPanel stateTop = new JPanel(new BorderLayout());
+            stateTop.setOpaque(false);
+            stateTop.add(state, BorderLayout.NORTH);
+            stateTop.setBorder(BorderFactory.createEmptyBorder(22, 0, 0, 0)); // level with the list, under CONTROLLER's line
+            JPanel top = new JPanel(new BorderLayout(18, 0));
+            top.setOpaque(false);
+            top.add(choose, BorderLayout.CENTER);
+            top.add(stateTop, BorderLayout.EAST);
+            body.add(left(top));
+            body.add(Box.createVerticalStrut(12));
 
             ControllerSticks sticks = new ControllerSticks(left, right, bars);
-            sticks.setPreferredSize(new Dimension(620, ControllerSticks.STICKS_HEIGHT));
+            sticks.setPreferredSize(new Dimension(640, STICKS_HEIGHT));
             body.add(left(sticks));
             body.add(Box.createVerticalStrut(14));
 
