@@ -58,7 +58,8 @@ public final class PadMapper {
         return curves;
     }
 
-    private PadLayout layout = PadLayout.DEFAULT;
+    /** Written on the joystick thread; the screen reads it (the OSD's words). */
+    private volatile PadLayout layout = PadLayout.DEFAULT;
     /** Each act's function, PadButtons.Act's order. */
     private static final PadLayout.Fn[] ACT_FN = new PadLayout.Fn[PadButtons.Act.values().length];
 

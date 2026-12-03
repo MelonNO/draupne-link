@@ -86,6 +86,13 @@ public final class GamepadInput {
         }
         present = true;
         name = pad.name();
+        device = pad;
+        // round 10: the pad's own layout - at the connection's first reading, later only when a change may be made now
+        java.util.function.Function<Joystick.Info, PadLayout> f = layoutFor;
+        if (f != null && (!layoutTaken || layoutMayChange)) {
+            mapper.layout(f.apply(pad));
+            layoutTaken = true;
+        }
         return mapper.next(s, now);
     }
 
@@ -94,9 +101,28 @@ public final class GamepadInput {
         mapper.curves(c);
     }
 
+    private java.util.function.Function<Joystick.Info, PadLayout> layoutFor;
+    private boolean layoutMayChange, layoutTaken;
+    private volatile Joystick.Info device;
+
+    /**
+     * Round 10: where the pad's layout comes from (RoverDriving: this PC's saved one for that pad, the default when none),
+     * and whether another layout than the one in use may be taken at the next poll (the rover known disarmed). The first
+     * reading of this connection always takes its pad's layout. Joystick thread, before {@link #poll}.
+     */
+    public void layouts(java.util.function.Function<Joystick.Info, PadLayout> layoutFor, boolean mayChange) {
+        this.layoutFor = layoutFor;
+        this.layoutMayChange = mayChange;
+    }
+
     /** Round 10: the layout the pad is read by now (the default until one is given). */
     public PadLayout layout() {
         return mapper.layout();
+    }
+
+    /** Round 10: the pad read last (null: none yet) - its layout is kept under its name and id. */
+    public Joystick.Info device() {
+        return device;
     }
 
     /** The pad's state at the last poll, null when none was read. */

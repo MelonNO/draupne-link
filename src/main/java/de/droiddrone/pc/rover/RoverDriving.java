@@ -136,7 +136,9 @@ public final class RoverDriving {
         }
         RoverSettings st = settings;
         pad.curves(st.curves());
+        pad.layouts(this::savedLayout, knownDisarmed(now));
         PadReading r = pad.poll(selected, now);
+        sayLayout(now);
         boolean selectedIsPad = selected != null && pad.isPad(selected);
         boolean radioPresent = radioState != null && selected != null && !selectedIsPad;
         lastRadio = radioPresent ? radioState : null;
@@ -396,6 +398,46 @@ public final class RoverDriving {
     /** Round 10: the layout the pad drives by now (the OSD's words name its controls). */
     public PadLayout padLayout() {
         return pad.layout();
+    }
+
+    /**
+     * Round 10: another pad layout may take effect now - the rover KNOWN disarmed: a fresh state that says so and no ARM
+     * asked (never under a driving pilot; with no word from the rover, the layout in use stays).
+     */
+    private boolean knownDisarmed(long now) {
+        de.droiddrone.rover.RoverWire.State s = drive.freshState(now);
+        return !drive.armOn() && s != null && !s.has(de.droiddrone.rover.RoverWire.FLAG_ARMED);
+    }
+
+    /** The saved line last read for a pad, that pad, and what it gave (read again only when the line changes). */
+    private String layoutLine;
+    private Joystick.Info layoutPad;
+    private PadLayout layoutRead = PadLayout.DEFAULT;
+    /** What the log was told last: the layout in use, and the newer one waiting for a disarmed rover. */
+    private PadLayout layoutSaid = PadLayout.DEFAULT, waitingSaid;
+
+    /** Round 10: this PC's saved layout for that pad; none: the default; one not usable: the default, said once in the log. */
+    private PadLayout savedLayout(Joystick.Info p) {
+        String line = settings.other(PadLayout.key(p));
+        if (java.util.Objects.equals(line, layoutLine) && p.sameDevice(layoutPad)) return layoutRead;
+        layoutLine = line;
+        layoutPad = p;
+        PadLayout.Parsed parsed = PadLayout.parse(line, p);
+        layoutRead = parsed.layout();
+        if (parsed.problem() != null) port.event("Pad: its saved layout is not used (" + parsed.problem() + ") - the default layout drives.");
+        return layoutRead;
+    }
+
+    /** The log hears when another layout drives, and once when a newer one waits for the rover to be disarmed. */
+    private void sayLayout(long now) {
+        PadLayout inUse = pad.layout();
+        if (!inUse.equals(layoutSaid)) {
+            layoutSaid = inUse;
+            port.event(inUse.equals(PadLayout.DEFAULT) ? "Pad: the default layout drives." : "Pad: its saved layout drives (the calibration's).");
+        }
+        PadLayout waiting = layoutPad != null && !layoutRead.equals(inUse) ? layoutRead : null;
+        if (waiting != null && !waiting.equals(waitingSaid)) port.event("Pad: a new layout - it drives once the rover is disarmed.");
+        waitingSaid = waiting;
     }
 
     public Joystick.Info radioDevice() {
