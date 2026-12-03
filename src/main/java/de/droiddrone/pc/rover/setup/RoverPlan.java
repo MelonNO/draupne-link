@@ -227,7 +227,17 @@ public final class RoverPlan {
             put(all, "SERVO" + n + "_FUNCTION", FN_NONE, fn == FN_SCRIPT_3 ? "output " + n + ": off (the gear servo is removed)"
                     : "output " + n + ": off (" + what(fn) + " is on " + mapped(o, fn) + ")");
         }
-        return changes(all, now);
+        List<ArduPlan.Change> out = changes(all, now);
+        // round 8: the Pi keeps WP_SPEED at its share of the same limit (RoverDrive.CRUISE_SHARE) - that is already so,
+        // else SETTINGS would ask again on every rover whose Pi has run, and the Pi would undo it at its next start
+        Float wp = now.get("WP_SPEED");
+        if (wp != null && ArduPlan.same(wp, (float) piCruiseMs(c))) out.removeIf(x -> x.name().equals("WP_SPEED"));
+        return out;
+    }
+
+    /** The WP_SPEED the Pi keeps for this limit (m/s): {@link de.droiddrone.rover.pi.RoverDrive#CRUISE_SHARE} of it. */
+    public static double piCruiseMs(Choices c) {
+        return c.autoLimitKmh() / 3.6 * de.droiddrone.rover.pi.RoverDrive.CRUISE_SHARE;
     }
 
     /** A function that moves the rover or one of its switches: only the map's output may have it. */
