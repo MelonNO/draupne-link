@@ -90,7 +90,7 @@ class BaselineLinkTroubleScenario {
                         if (w.is(c("BAD"))) lostRed = true;
                     }
                     if (redFrame(o, video)) frameSamples++;
-                    if ("FC: NO DATA".equals(lineText(ui, "FC:"))) sawNoData = true;
+                    if ("NO DATA".equals(de.droiddrone.pc.gui.StickState.fc(rig.main()))) sawNoData = true; // round 10: the card's FC: NO DATA is gone
                 }
                 if (t > silentMs && backAt < 0 && p.says("LINK READY", "OK")) backAt = t;
                 if (backAt >= 0 && osdBackClear < 0) {
@@ -110,7 +110,7 @@ class BaselineLinkTroubleScenario {
             rig.check(lostRed, "the OSD says LINK LOST in red");
             rig.check(osdLostShown > 0 && osdLostShown < osdLostSamples, "LINK LOST on the OSD blinks: in " + osdLostShown + " of " + osdLostSamples + " paints");
             rig.check(frameSamples > 0 && frameSamples == osdLostSamples, "the OSD's red frame stands round the picture all the while (steady): " + frameSamples + " of " + osdLostSamples);
-            rig.check(sawNoData, "the controller card says FC: NO DATA while the link is lost");
+            rig.check(sawNoData, "the FC's state reads NO DATA while the link is lost");
             rig.check(backAt >= 0 && backAt <= silentMs + 8000, "the link back by itself: LINK READY in green " + (backAt - silentMs) + " ms after the phone spoke again");
             rig.check(osdBackClear >= 0, "the OSD is clear again (no LINK LOST, no LINK STALL, no red frame): at " + osdBackClear + " ms");
             rig.check(beepsWhileLost >= 2, "the warning beeps sounded while the link was down (fresh, then again): " + beepsWhileLost);
@@ -156,9 +156,8 @@ class BaselineLinkTroubleScenario {
             rig.check(title != null && title.is(c("BAD")), "the OSD says NO FLIGHT CONTROLLER in red: " + title);
             PaintedWords.Word why = o.find("DEVICE LOST USB TO THE FC");
             rig.check(why != null && why.is(c("WARN")), "and under it, steady and yellow, what it means: " + why);
-            ui.until("the card's FC line", 5000, () -> String.valueOf(lineText(ui, "FC:")).startsWith("FC: NOT ON THE DEVICE"));
-            JTextComponent fcLine = BaselineLinkStatusScenario.line(ui, "FC:");
-            rig.check(same(Ui.edt(fcLine::getForeground), c("BAD")), "the controller card says FC: NOT ON THE DEVICE - CHECK THE USB DATA CABLE in red");
+            // round 10: the controller card's red FC: NOT ON THE DEVICE - CHECK THE USB DATA CABLE is gone (the OSD above says it)
+            ui.until("the FC read as not on the device", 5000, () -> "NOT ON THE DEVICE".equals(de.droiddrone.pc.gui.StickState.fc(rig.main())));
             rig.check(beeps() > beeps0, "a warning beep for the lost board: " + (beeps() - beeps0));
             ui.shot("the phone lost its flight controller");
             drone.setFcLost(false);
@@ -166,7 +165,7 @@ class BaselineLinkTroubleScenario {
             rig.check(back >= 0, "the board back: LINK READY in green " + back + " ms after");
             long clear = osdGone(ui, "NO FLIGHT CONTROLLER", 5000);
             rig.check(clear >= 0 && osdWithout(ui, "DEVICE LOST USB", 300), "and the OSD's NO FLIGHT CONTROLLER and its lines are gone " + clear + " ms after");
-            ui.until("the card's FC line back", 5000, () -> !String.valueOf(lineText(ui, "FC:")).startsWith("FC: NOT ON THE DEVICE"));
+            ui.until("the FC back", 5000, () -> !"NOT ON THE DEVICE".equals(de.droiddrone.pc.gui.StickState.fc(rig.main())));
             ui.shot("the board back");
             pilot.standby();
         });

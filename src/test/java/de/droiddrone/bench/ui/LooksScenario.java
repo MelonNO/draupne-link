@@ -33,11 +33,11 @@ class LooksScenario {
             ui.shot(at + ": the " + menu + " menu");
         }
         ui.key(java.awt.event.KeyEvent.VK_ESCAPE);
-        if (ui.has("EXPAND")) {
-            ui.click("EXPAND");
-            ui.shot(at + ": the controller card with sticks and channels");
-            if (ui.has("MINIMIZE")) ui.click("MINIMIZE");
-        }
+        // round 10: the controller card is gone - SETUP > Set up the controller has its sticks and channels
+        java.awt.Window setup = BaselineToolsCalibrationScenario.openSetup(ui);
+        fits(rig, setup, "Set up the controller");
+        ui.shot(at + ": SETUP > Set up the controller, its sticks and channels");
+        ui.closeWindow(setup);
         String name = String.valueOf(Ui.edt(() -> ui.all(javax.swing.JComboBox.class).get(0).getSelectedItem())).trim().split("\\s+")[0];
         VirtualDrone drone = rig.drone(name);
         pilot.connect();
@@ -103,7 +103,7 @@ class LooksScenario {
     }
 
     /** Buttons the presser leaves alone: they end the app, or start what the bench has no stand-in for. */
-    private static final List<String> NOT_FOR_THE_MONKEY = List.of("RESET SETUP", "VIRTUAL FLEET", "FIRST-TIME SETUP", "SET UP A NEW VEHICLE", "PC SETUP",
+    private static final List<String> NOT_FOR_THE_MONKEY = List.of("RESET SETUP", "VIRTUAL FLEET", "FIRST-TIME SETUP", "SET UP A NEW VEHICLE", "SET UP THE CONTROLLER", "PC SETUP",
             "DEMO MODE", "TOUR", "CALIBRATE", "UPDATE", "UPDATE DRONE APP");
 
     @Test

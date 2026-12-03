@@ -248,11 +248,8 @@ class BaselineWindowStartScenario {
             String other = rig.fleet.drones().stream().map(VirtualDrone::name).filter(n -> !n.equalsIgnoreCase(first)).findFirst().orElseThrow();
             choosePhone(ui, other);
             set.put("drone", other);
-            // the controller card expanded: sticks and channels showing
-            ui.click("EXPAND");
-            ui.until("MINIMIZE offered", 3000, () -> ui.has("MINIMIZE"));
-            rig.check(!ui.all(Component.class).stream().filter(c -> c.getClass().getSimpleName().equals("GimbalView")).toList().isEmpty(),
-                    "EXPAND shows the sticks");
+            // round 10: the controller card (EXPAND / MINIMIZE, the sticks) is gone - nothing of it to fold or keep
+            rig.check(!ui.has("EXPAND") && !ui.has("MINIMIZE"), "no controller card to fold: no EXPAND, no MINIMIZE");
             // CHECK EVERY (on the LINK card while nothing is connected, when it shows there)
             @SuppressWarnings("rawtypes")
             JComboBox every = everyOrNull(rig);
@@ -289,7 +286,7 @@ class BaselineWindowStartScenario {
             Ui ui = rig.ui;
             ui.until("the PHONE list filled", 30_000, () -> phoneList(ui).stream().anyMatch(l -> l.contains("online")));
             rig.check(chosen(ui).equalsIgnoreCase(set.get("drone")), "the PHONE list has the drone chosen before: " + chosen(ui) + " (was " + set.get("drone") + ")");
-            rig.check(ui.has("MINIMIZE") && !ui.has("EXPAND"), "the controller card is expanded as it was left");
+            rig.check(!ui.has("MINIMIZE") && !ui.has("EXPAND"), "no controller card after the restart either (round 10)");
             if (set.containsKey("every")) {
                 @SuppressWarnings("rawtypes")
                 JComboBox every = everyOrNull(rig);
