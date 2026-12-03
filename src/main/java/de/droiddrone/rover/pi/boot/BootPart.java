@@ -50,6 +50,12 @@ public final class BootPart implements PiPart {
 
     /** How long the pre-arm checks' words are gathered after RUN_PREARM_CHECKS. */
     private final long checkMs;
+    /**
+     * How long the checks are asked again after a request until its own complaint is gone: right after the simple
+     * accelerometer calibration ArduRover 4.7 says "Accels inconsistent" for a few seconds (the simulator, round 9) - its
+     * consistency checks want 10 s of agreement (SITL-FINDINGS, compass 4.).
+     */
+    private final long settleMs;
     private Host host;
     private FcPort fc;
     private volatile int count, running = RoverBootWire.JOB_NONE, levelResult, compassResult, headingX10, checkFlags;
@@ -81,7 +87,7 @@ public final class BootPart implements PiPart {
     };
 
     public BootPart() {
-        this(2500);
+        this(2500, 20_000);
     }
 
     /** Monotonic ms. */
@@ -89,9 +95,13 @@ public final class BootPart implements PiPart {
         return System.nanoTime() / 1_000_000;
     }
 
-    /** @param checkMs how long the pre-arm checks' words are gathered (tests: shorter) */
-    BootPart(long checkMs) {
+    /**
+     * @param checkMs  how long the pre-arm checks' words are gathered (tests: shorter)
+     * @param settleMs how long they are asked again until the request's own complaint is gone
+     */
+    BootPart(long checkMs, long settleMs) {
         this.checkMs = checkMs;
+        this.settleMs = settleMs;
     }
 
     @Override
@@ -177,7 +187,7 @@ public final class BootPart implements PiPart {
         int r = answer(ack);
         if (r != RoverBootWire.RESULT_DONE) return r;
         for (String n : ACCEL_OFFSETS) reread(n);
-        checks();
+        checks(true);
         return RoverBootWire.RESULT_DONE;
     }
 
@@ -200,7 +210,7 @@ public final class BootPart implements PiPart {
         }
         int r = calibrate(headingDeg);
         if (r != RoverBootWire.RESULT_DONE && switchedOn) write(COMPASS_USE, use == null ? 0f : use); // never left on uncalibrated
-        if (r == RoverBootWire.RESULT_DONE) checks();
+        if (r == RoverBootWire.RESULT_DONE) checks(false);
         return r;
     }
 
@@ -273,25 +283,37 @@ public final class BootPart implements PiPart {
         return otherwise;
     }
 
-    /** The pre-arm checks run once; their complaints read for the accelerometers and the compass. */
-    private void checks() throws InterruptedException {
-        heard.clear();
-        listening = true;
-        int ack = fc.command(CMD_RUN_PREARM_CHECKS, 0, 0, 0, 0, 0, 0, 0, CHECKS_TIMEOUT_MS);
-        if (ack == FcPort.RESULT_ACCEPTED) Thread.sleep(checkMs); // its words come after its answer
-        listening = false;
-        if (ack != FcPort.RESULT_ACCEPTED) return;
-        boolean accel = true, compass = true;
-        String first = null;
-        for (String t : heard) {
-            String l = t.toLowerCase(Locale.ROOT);
-            if (!l.startsWith("prearm:")) continue;
-            if (first == null) first = t;
-            if (l.contains("accel")) accel = false;
-            if (l.contains("compass") || l.contains("mag")) compass = false;
+    /**
+     * The pre-arm checks run, and asked again (up to {@link #settleMs}) while one is about what was just calibrated;
+     * their complaints read for the accelerometers and the compass. The first complaint left (that one first) is said.
+     */
+    private void checks(boolean accelerometers) throws InterruptedException {
+        long end = now() + settleMs;
+        while (true) {
+            heard.clear();
+            listening = true;
+            int ack = fc.command(CMD_RUN_PREARM_CHECKS, 0, 0, 0, 0, 0, 0, 0, CHECKS_TIMEOUT_MS);
+            if (ack == FcPort.RESULT_ACCEPTED) Thread.sleep(checkMs); // its words come after its answer
+            listening = false;
+            if (ack != FcPort.RESULT_ACCEPTED) return;
+            boolean accel = true, compass = true;
+            String first = null, own = null;
+            for (String t : heard) {
+                String l = t.toLowerCase(Locale.ROOT);
+                if (!l.startsWith("prearm:")) continue;
+                if (first == null) first = t;
+                boolean a = l.contains("accel"), c = l.contains("compass") || l.contains("mag");
+                if (a) accel = false;
+                if (c) compass = false;
+                if (own == null && (accelerometers ? a : c)) own = t;
+            }
+            checkFlags = RoverBootWire.CHECKED | (accel ? RoverBootWire.ACCEL_OK : 0) | (compass ? RoverBootWire.COMPASS_OK : 0);
+            if (own == null || now() >= end) {
+                String left = own != null ? own : first;
+                if (left != null && said.isEmpty()) said = left;
+                return;
+            }
         }
-        if (first != null && said.isEmpty()) said = first;
-        checkFlags = RoverBootWire.CHECKED | (accel ? RoverBootWire.ACCEL_OK : 0) | (compass ? RoverBootWire.COMPASS_OK : 0);
     }
 
     /** A parameter asked of the Pixhawk again and waited for (its new value in the FcPort's and this part's cache). */

@@ -28,7 +28,7 @@ class BootCompassTest {
     BootPart part;
 
     BootPart part() {
-        part = new BootPart(300);
+        part = new BootPart(300, 3000);
         part.start(new BootLevelTest.Host(board, slow, log));
         board.stream(); // the GPS and the pre-arm bit as the Pixhawk streams them
         return part;

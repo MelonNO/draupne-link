@@ -70,7 +70,7 @@ class BootLevelTest {
     }
 
     BootPart part() {
-        part = new BootPart(300);
+        part = new BootPart(300, 3000);
         part.start(new Host(board, slow, log));
         return part;
     }
@@ -176,6 +176,32 @@ class BootLevelTest {
         done(part);
         RoverBootWire.Boot b = boot(part);
         assertEquals(RoverBootWire.RESULT_FAILED, b.levelResult());
+    }
+
+    @Test
+    void afterTheCalibration_theChecksAreAskedAgainUntilTheAccelerometersAgree() throws Exception {
+        board.inconsistentAfterCal = 2; // the simulator: "PreArm: Accels inconsistent" for a few seconds after it
+        part();
+        part.set(RoverBootWire.SET_LEVEL, 0, 0);
+        done(part);
+        RoverBootWire.Boot b = boot(part);
+        assertEquals(RoverBootWire.RESULT_DONE, b.levelResult());
+        assertTrue(b.has(RoverBootWire.ACCEL_OK), "agreed on the third check");
+        assertEquals(3, board.commands(401).size());
+        assertEquals("", b.said(), "nothing left to say");
+    }
+
+    @Test
+    void accelerometersThatNeverAgree_said() throws Exception {
+        board.inconsistentAfterCal = 1000;
+        part = new BootPart(100, 600);
+        part.start(new Host(board, slow, log));
+        part.set(RoverBootWire.SET_LEVEL, 0, 0);
+        done(part);
+        RoverBootWire.Boot b = boot(part);
+        assertEquals(RoverBootWire.RESULT_DONE, b.levelResult(), "the Pixhawk took it");
+        assertFalse(b.has(RoverBootWire.ACCEL_OK));
+        assertEquals("PreArm: Accels inconsistent", b.said(), "its words, for the row");
     }
 
     @Test

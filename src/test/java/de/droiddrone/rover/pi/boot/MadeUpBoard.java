@@ -26,6 +26,9 @@ import java.util.function.Consumer;
  */
 final class MadeUpBoard implements FcPort {
     volatile boolean alive = true, armed, gpsFix = true, answer = true;
+    /** After an accelerometer calibration this many pre-arm checks say "Accels inconsistent" (the simulator: one, ~3 s). */
+    volatile int inconsistentAfterCal;
+    private volatile int inconsistentLeft;
     /** FIXED_MAG_CAL_YAW stores offsets (false: taken, nothing changed - as with a compass it does not use). */
     volatile boolean calibrates = true;
     /** The next PREFLIGHT_CALIBRATION / FIXED_MAG_CAL_YAW answers this when set (else as ArduRover would). */
@@ -153,6 +156,7 @@ final class MadeUpBoard implements FcPort {
                 if (forceResult != null) return forceResult;
                 if (armed) return RESULT_FAILED;
                 if (Math.round(p5) == 4) {
+                    inconsistentLeft = inconsistentAfterCal;
                     params.put("INS_ACCOFFS_X", 0.012f);
                     params.put("INS_ACCOFFS_Y", -0.034f);
                     params.put("INS_ACCOFFS_Z", 0.21f);
@@ -180,6 +184,10 @@ final class MadeUpBoard implements FcPort {
                 return RESULT_ACCEPTED;
             }
             case 401 -> {
+                if (inconsistentLeft > 0) {
+                    inconsistentLeft--;
+                    say(2, "PreArm: Accels inconsistent");
+                }
                 for (String f : preArmFailures()) say(2, "PreArm: " + f);
                 return RESULT_ACCEPTED;
             }
