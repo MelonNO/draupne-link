@@ -134,7 +134,9 @@ class RoverFactoryToDrivesSitlTest {
     }
 
     private long timeUntil(long from, BooleanSupplier ok, long ms, String what, FactoryRoverSitl sitl) throws InterruptedException {
-        if (!Waits.until(ok, Math.max(0, from + ms - now()), 10)) fail("waited " + ms + " ms for: " + what + " - ArduRover said: " + sitl.lastTexts(12));
+        if (!Waits.until(ok, Math.max(0, from + ms - now()), 10)) {
+            fail("waited " + ms + " ms for: " + what + " - ArduRover said: " + sitl.lastTexts(12) + (pumpError == null ? "" : " - the pad's thread died: " + pumpError));
+        }
         return now() - from;
     }
 
@@ -264,6 +266,7 @@ class RoverFactoryToDrivesSitlTest {
 
     private volatile PadState pad = PadState.rest();
     private volatile boolean pumping = true;
+    private volatile RuntimeException pumpError;
 
     private void drive(FactoryRoverSitl sitl, RoverPlan.Choices choices) throws Exception {
         PcConfig config = PcConfig.defaults();
@@ -294,8 +297,13 @@ class RoverFactoryToDrivesSitlTest {
             pump = new Thread(() -> {
                 while (true) {
                     if (pumping) {
-                        short[] f = input.tick(mapper.next(pad, MonoClock.ms()));
-                        if (f != null) c.sendRc(f);
+                        try {
+                            short[] f = input.tick(mapper.next(pad, MonoClock.ms()));
+                            if (f != null) c.sendRc(f);
+                        } catch (RuntimeException e) { // said, not hidden: a throw here stops the pad as in the app
+                            pumpError = e;
+                            throw e;
+                        }
                     }
                     try {
                         Thread.sleep(4);

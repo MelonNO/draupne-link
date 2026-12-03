@@ -205,7 +205,9 @@ public final class RoverTracking {
 
     /** Reads fields only, never waits: the joystick thread's stick frame goes on at once. */
     int[] mergeAim(Object drive, RoverWire.State fresh, int yaw, int pitch, boolean look, long now) {
-        if (fresh != null && fresh.zoomX10 >= 10) zoomX = RoverCamView.aim(fresh).zoomX();
+        // round 8: a zoom without the gimbal's flag (aim() is null then) threw here and stopped the pad's frames
+        RoverCamView.Aim aim = fresh != null && fresh.zoomX10 >= 10 ? RoverCamView.aim(fresh) : null;
+        if (aim != null) zoomX = aim.zoomX();
         if (drive != boundTo) {
             Object was = boundTo;
             boundTo = drive;
