@@ -323,9 +323,9 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "Over the mobile network, as you will drive it, WHEELS OFF THE GROUND: connect, arm, steer and drive, cut the "
-                    + "mobile network (the wheels stop), "
-                    + "stop the Pi (the wheels stop). Then the router's Wi-Fi goes off.";
+            return "WHEELS OFF THE GROUND. This PC drives the rover over its link, as you will: connect, arm, steer and drive a "
+                    + "little, cut the link (the wheels stop), stop the Pi (the wheels stop), disarm. A failed step centres the "
+                    + "sticks and disarms; so does closing this page.";
         }
 
         @Override
@@ -340,10 +340,46 @@ final class RoverSetupPiPages {
                 buttons.add(b);
             }
             p.add(buttons, BorderLayout.SOUTH);
+            state.steps.link.pilot(this::ask); // a step's question to the pilot (STOP THE PI: did the wheels stop?)
             return p;
         }
 
+        /** A step's yes / no question, on Swing's thread whoever asks (the steps run on the wizard's worker). */
+        private boolean ask(String question) {
+            if (javax.swing.SwingUtilities.isEventDispatchThread()) return confirm(question);
+            boolean[] yes = {false};
+            try {
+                javax.swing.SwingUtilities.invokeAndWait(() -> yes[0] = confirm(question));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                return false;
+            }
+            return yes[0];
+        }
+
+        private boolean confirm(String question) {
+            return Dialogs.confirm(out, question, "Link check", javax.swing.JOptionPane.YES_NO_OPTION) == javax.swing.JOptionPane.YES_OPTION;
+        }
+
+        /** The guide closes (any way, mid-step too): the sticks centred, the rover disarmed, the link let go - off Swing's thread. */
+        @Override
+        void closed() {
+            RoverSetupSteps.Link l = state.steps.link;
+            Thread t = new Thread(l::close, "roverSetupLinkClose");
+            t.setDaemon(true);
+            t.start();
+        }
+
         private void step(RoverSetupSteps.LinkStep s) {
+            if (s == RoverSetupSteps.LinkStep.DISARM && busy) { // DISARM wins over a step that runs
+                RoverSetupPages.append(out, "DISARM now.");
+                RoverSetupSteps.Link l = state.steps.link;
+                Thread t = new Thread(l::abort, "roverSetupDisarm");
+                t.setDaemon(true);
+                t.start();
+                return;
+            }
             if (s.moves && !RoverSetupPages.wheelsOff(out, s.words)) {
                 RoverSetupPages.append(out, s.words + ": not started.");
                 return;

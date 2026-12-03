@@ -38,6 +38,7 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
     @Override
     public RoverSetupSteps.Outcome run(RoverSetupSteps.LinkStep step, Consumer<String> log) {
         Consumer<String> say = log == null ? l -> { } : log;
+        stopNow = false;
         try {
             return switch (step) {
                 case CONNECT -> connect();
@@ -71,9 +72,9 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
             return RoverSetupSteps.Outcome.no("Not armed: the rover is in " + RoverRules.modeName(bench.mode()) + ", it arms in MANUAL or HOLD only.");
         }
         say.accept("Menu held " + MENU_HOLD_MS / 100 / 10.0 + " s, sticks centred ...");
-        bench.pad(PadState.rest().press(PadState.MENU, true));
+        pad(PadState.rest().press(PadState.MENU, true));
         Thread.sleep(MENU_HOLD_MS);
-        bench.pad(PadState.rest());
+        pad(PadState.rest());
         if (!until(this::armed, ARMED_WAIT_MS)) return safe("ARM refused: the rover did not arm in " + ARMED_WAIT_MS / 1000 + " s.");
         if (!until(() -> RoverRules.isStickMode(bench.mode()), MODE_WAIT_MS)) {
             return safe("Armed, but not in MANUAL (" + RoverRules.modeName(bench.mode()) + "): disarmed.");
@@ -102,7 +103,7 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
 
     /** Holds the pad for ms while the rover's output n is read: {lowest, highest} seen (0, 0: none read). */
     private int[] hold(PadState p, long ms, int n) throws InterruptedException {
-        bench.pad(p);
+        pad(p);
         int lo = Integer.MAX_VALUE, hi = 0;
         long end = System.nanoTime() + ms * 1_000_000L;
         while (System.nanoTime() < end) {
@@ -136,17 +137,17 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
         int[] steer = {Integer.MAX_VALUE, 0};
         int right = untilMoved(PadState.rest().with(PadState.LEFT_X, STEER), st, st0, 0, steer);
         int left = right == 0 ? 0 : untilMoved(PadState.rest().with(PadState.LEFT_X, -STEER), st, st0, -right, steer);
-        bench.pad(PadState.rest());
+        pad(PadState.rest());
         if (left == 0) return safe("STEERING: output " + st + " did not move both ways (" + range(steer) + "): disarmed.");
         if (!until(() -> Math.abs(output(st) - st0) <= BACK_US, MOVE_MAX_MS)) return safe("STEERING did not come back to the centre: disarmed.");
         say.accept("Forward, reverse, a little ...");
         int[] drive = {Integer.MAX_VALUE, 0};
         int fwd = untilMoved(trigger(1, TRIGGER), th, th0, 0, drive);
-        bench.pad(PadState.rest());
+        pad(PadState.rest());
         if (fwd == 0) return safe("THROTTLE: output " + th + " did not move forward (" + range(drive) + "): disarmed.");
         if (!until(() -> Math.abs(output(th) - th0) <= BACK_US, NEUTRAL_WAIT_MS)) return safe(notNeutral(th));
         int rev = untilMoved(trigger(-1, TRIGGER), th, th0, -fwd, drive);
-        bench.pad(PadState.rest());
+        pad(PadState.rest());
         if (rev == 0) return safe("THROTTLE: output " + th + " did not move in reverse (" + range(drive) + "): disarmed.");
         if (!until(() -> Math.abs(output(th) - th0) <= BACK_US, NEUTRAL_WAIT_MS)) return safe(notNeutral(th));
         return RoverSetupSteps.Outcome.ok("Steered both ways (output " + st + " " + range(steer) + "), drove both ways (output " + th + " "
@@ -177,7 +178,7 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
             return safe("THROTTLE: output " + th + " did not move (" + range(seen) + "): disarmed.");
         }
         bench.frames(false); // the cut first: no centred frame may slip out and stop it for the rule
-        bench.pad(PadState.rest());
+        pad(PadState.rest());
         long cutAt = System.nanoTime();
         boolean stopped = until(() -> bench.mode() == RoverRules.MODE_HOLD && Math.abs(output(th) - th0) <= BACK_US, CUT_STOP_MS);
         long tookMs = (System.nanoTime() - cutAt) / 1_000_000L;
@@ -197,7 +198,7 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
         if (!bench.connected()) {
             return RoverSetupSteps.Outcome.no("No link: nothing sent. Left in HOLD without a driver, the rover disarms itself after 30 s.");
         }
-        bench.pad(PadState.rest());
+        pad(PadState.rest());
         bench.frames(true);
         if (!armed()) return RoverSetupSteps.Outcome.ok("Disarmed.");
         bench.disarm();
@@ -233,7 +234,7 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
         boolean silent = until(() -> !bench.connected(), stopPiWaitMs);
         if (!silent) return safe("Not done: the Pi was not stopped within " + stopPiWaitMs / 1000 + " s. Disarmed.");
         bench.frames(false); // nothing more for a Pi that comes back: its first word is DISARM
-        bench.pad(PadState.rest());
+        pad(PadState.rest());
         bench.disarm(); // the ARM channel low and SET_DISARM, asked again once the rover answers again
         bench.frames(true);
         say.accept("The link went silent: this PC's sticks centred, DISARM waits for the rover's return.");
@@ -257,7 +258,7 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
      * most MOVE_MAX_MS; what it read goes into seen {lowest, highest}. @return the side it moved to, 0: it did not
      */
     private int untilMoved(PadState p, int n, int at, int side, int[] seen) throws InterruptedException {
-        bench.pad(p);
+        pad(p);
         long end = System.nanoTime() + MOVE_MAX_MS * 1_000_000L;
         while (System.nanoTime() < end) {
             int us = output(n);
@@ -296,6 +297,23 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
         return RoverRules.isStickMode(mode) || mode == RoverRules.MODE_HOLD;
     }
 
+    /** DISARM pressed during a step, or the page closing: every pad from now on is at rest until the next step starts. */
+    private volatile boolean stopNow;
+
+    /** The pad the check holds; at rest whatever is asked once DISARM was pressed or the page is closing. */
+    private void pad(PadState p) {
+        bench.pad(stopNow || p == null ? PadState.rest() : p);
+    }
+
+    /** DISARM pressed while a step runs (the page's): the sticks centred and DISARM now; the step then ends as failed. */
+    @Override
+    public void abort() {
+        stopNow = true;
+        pad(PadState.rest());
+        bench.frames(true);
+        bench.disarm();
+    }
+
     /** The rover says ARMED (a fresh state). */
     private boolean armed() {
         RoverWire.State s = bench.state();
@@ -304,7 +322,7 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
 
     /** A failed step: the sticks centred, frames going, DISARM asked (and waited for a little); its words. */
     private RoverSetupSteps.Outcome safe(String why) {
-        bench.pad(PadState.rest());
+        pad(PadState.rest());
         bench.frames(true);
         bench.disarm();
         try {
@@ -328,9 +346,10 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
     /** The page goes (any way, mid-way too): the sticks centred and the rover disarmed before the link is let go. */
     @Override
     public void close() {
+        stopNow = true; // a step still running holds nothing but rest from here on
         try {
             if (bench.connected()) {
-                bench.pad(PadState.rest());
+                pad(PadState.rest());
                 bench.frames(true);
                 if (armed()) {
                     bench.disarm();

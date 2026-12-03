@@ -87,6 +87,10 @@ public final class RoverSetupSteps {
         /** Round 8: the page is closed (any way): the wheels neutral, the rover disarmed, the link let go. */
         default void close() {
         }
+
+        /** Round 8: DISARM pressed while a step runs: the sticks centred and DISARM now; the step ends as failed. */
+        default void abort() {
+        }
     }
 
     /**
