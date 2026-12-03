@@ -110,8 +110,8 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "The RUTX50 from its factory state: your one admin password, the rover's network, fixed addresses, the "
-                    + "mobile data. CONFIRM writes it; its Wi-Fi goes off after the link check.";
+            return "The rover's router, set up: CHECK asks the rover's Pi (on the router's network) whether the router, the "
+                    + "internet, the camera and the Pixhawk answer - one line each, OK or what to do.";
         }
 
         @Override
@@ -124,17 +124,31 @@ final class RoverSetupPiPages {
             form.add(password);
             form.add(Theme.label("APN (empty: the SIM's own)", Theme.headingFont(13f), Theme.MUTED));
             form.add(apn);
-            p.add(form, BorderLayout.NORTH);
+            JButton check = Theme.primaryButton("CHECK"), confirm = Theme.secondaryButton("CONFIRM");
+            // round 8: a router this PC does not set up - its fields and CONFIRM greyed, the reason said, never pretended
+            String refused = state.steps.router.setUpRefused();
+            JPanel top = new JPanel(new BorderLayout(0, 6));
+            Theme.transparent(top);
+            top.add(form, BorderLayout.CENTER);
+            if (refused != null) {
+                password.setEnabled(false);
+                apn.setEnabled(false);
+                confirm.setEnabled(false);
+                confirm.setToolTipText(refused);
+                RoverSetupPages.append(out, refused); // the page's first line
+            }
+            p.add(top, BorderLayout.NORTH);
             p.add(new JScrollPane(out), BorderLayout.CENTER);
-            JButton find = Theme.secondaryButton("FIND ROUTER"), confirm = Theme.primaryButton("CONFIRM");
-            find.addActionListener(e -> run("Router", () -> state.steps.router.reachable(), o -> { }));
+            check.addActionListener(e -> run("Router check", () -> state.steps.router.check(l -> RoverSetupPages.append(out, l)),
+                    o -> done = o.done()));
             confirm.addActionListener(e -> confirm());
-            p.add(RoverSetupPages.row(find, confirm), BorderLayout.SOUTH);
+            p.add(RoverSetupPages.row(check, confirm), BorderLayout.SOUTH);
             for (String l : state.steps.router.plan("")) RoverSetupPages.append(out, l);
             return p;
         }
 
         private void confirm() {
+            if (state.steps.router.setUpRefused() != null) return; // greyed: never applied
             char[] pw = password.getPassword();
             if (pw.length < 8) {
                 RoverSetupPages.append(out, "The admin password: 8 characters or more.");
@@ -278,7 +292,8 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "Through the Pi: the picture, the gimbal moving, zoom, recording. How it is mounted and how high.";
+            return "Over the rover's link, nothing armed: the picture arriving here, the gimbal moving a little and back, zoom in "
+                    + "and back. How it is mounted and how high.";
         }
 
         @Override
