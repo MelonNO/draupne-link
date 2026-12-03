@@ -1,5 +1,9 @@
 package de.droiddrone.pc.gui;
 
+import de.droiddrone.pc.rover.DriveInput;
+import de.droiddrone.pc.rover.GamepadInput;
+import de.droiddrone.pc.rover.RoverDriving;
+import de.droiddrone.pc.rover.RoverLinkPort;
 import de.droiddrone.rover.RoverDriveWire;
 import de.droiddrone.rover.RoverWire;
 import org.junit.jupiter.api.Test;
@@ -64,5 +68,62 @@ class RoverLinkDownDisconnectTest {
         noFlyingWords(why);
         assertTrue(why.contains("a rover here may still be moving"), why);
         assertEquals("x; a drone here may be flying", MainWindow.groundWords("x; a drone here may be flying", false), "a drone's as before");
+    }
+
+    /** The window builds the pad's driving for EVERY link it pilots (a drone's too: it only acts on a ground vehicle). */
+    static RoverDriving drivingAsTheWindowBuildsIt(boolean ground) {
+        RoverLinkPort port = new RoverLinkPort() {
+            public boolean send(byte packetId, byte[] payload) {
+                return ground;
+            }
+
+            public boolean stop() {
+                return ground;
+            }
+
+            public boolean go() {
+                return ground;
+            }
+
+            public int mode() {
+                return 0;
+            }
+
+            public boolean isGroundVehicle() {
+                return ground;
+            }
+        };
+        return new RoverDriving(port, new DriveInput(port, DriveInput.Layout.DEFAULT, () -> 50_000L),
+                new GamepadInput(new GamepadInput.Source() {
+                    public List<de.droiddrone.pc.Joystick.Info> pads() {
+                        return List.of();
+                    }
+
+                    public de.droiddrone.pc.rover.PadState read(de.droiddrone.pc.Joystick.Info pad) {
+                        return de.droiddrone.pc.rover.PadState.rest();
+                    }
+
+                    public boolean isPad(de.droiddrone.pc.Joystick.Info device) {
+                        return false;
+                    }
+                }), () -> RoverDriving.Pick.AUTO, () -> 50_000L);
+    }
+
+    /**
+     * 3 Dec, review of the fix above: "this PC drives it" was taken as "the window has a pad driving for the link" - it
+     * has one for every piloted link, so DISCONNECT on an armed DRONE would have skipped "Standby mode while possibly
+     * flying?" and gone the rover's way (DISARM asked, standby). A drone keeps its question: only a link that has sent a
+     * rover's state counts as driven.
+     */
+    @Test
+    void aPilotedDroneKeepsItsQuestionAtDisconnect() {
+        RoverDriving drone = drivingAsTheWindowBuildsIt(false);
+        assertFalse(MainWindow.roverConnection(false, MainWindow.roverHeard(drone), "MobileAlpha"), "a drone with its link up");
+        assertFalse(MainWindow.roverConnection(false, MainWindow.roverHeard(drone), null), "a drone not named yet");
+        assertFalse(MainWindow.roverConnection(false, MainWindow.roverHeard(null), "MobileAlpha"), "a watcher's link");
+        RoverDriving rover = drivingAsTheWindowBuildsIt(true);
+        assertFalse(MainWindow.roverHeard(rover), "nothing heard yet");
+        rover.drive().onRoverState(last(RoverDriveWire.WAIT_NEVER));
+        assertTrue(MainWindow.roverConnection(false, MainWindow.roverHeard(rover), null), "a rover's state came on this link: a rover with its link down");
     }
 }

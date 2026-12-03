@@ -3858,7 +3858,7 @@ public class MainWindow extends JFrame {
     /**
      * Whether the link being ended is a rover's (the pilot's session, 3 Dec: the rover off the network 7 minutes, its link
      * no longer said "ground vehicle" - DISCONNECT asked the drone's question and said the drone's words): its link says
-     * so, or this PC drives it, or its name is a rover's.
+     * so, or a rover's state came in on this link (roverHeard), or its name is a rover's.
      */
     static boolean roverConnection(boolean linkSaysGround, boolean roverDriving, String target) {
         return linkSaysGround || roverDriving || isRoverName(target);
@@ -3866,7 +3866,16 @@ public class MainWindow extends JFrame {
 
     /** A rover's connection now (see roverConnection). */
     private boolean roverConnected(Connection c) {
-        return c != null && roverConnection(c.getLink().isGroundVehicle(), roverDriving != null, config.getString(Names.PHONE_NAME_KEY));
+        return c != null && roverConnection(c.getLink().isGroundVehicle(), roverHeard(roverDriving), config.getString(Names.PHONE_NAME_KEY));
+    }
+
+    /**
+     * This PC drives a rover on this link: a rover's state (ROVER_STATE, only a rover's Pi sends one) came in on it. Not
+     * "there is a pad driving": the window builds one for every link it pilots, a drone's too - and a drone keeps its
+     * armed question at DISCONNECT.
+     */
+    static boolean roverHeard(de.droiddrone.pc.rover.RoverDriving d) {
+        return d != null && d.drive().lastState() != null;
     }
 
     /**
