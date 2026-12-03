@@ -113,7 +113,7 @@ class BoardChainScenario {
                     rig.check(Boolean.FALSE.equals(rest.armed()) && Boolean.TRUE.equals(rest.locked()) && rest.windowMs() == 0, "the board is disarmed and locked, no window open: " + rest);
                     rig.check(rest.number("findings") == atStart.number("findings"), "the keeper dropped nothing of what the phone app sent (strict mode's findings: "
                             + rest.number("findings") + ")");
-                    rig.check(!ui.sees("FC: ARMED"), "the app shows nothing armed");
+                    rig.check(!"ARMED".equals(de.droiddrone.pc.gui.StickState.fc(rig.main())), "the app shows nothing armed"); // round 10: the card that said FC: ARMED is gone
                     rig.film.remark("The board's arming blocks at rest, by Betaflight's names: " + rest.get("blocks") + " (MSP is the keeper's lock).");
                     // (second round) what holds the board beside the lock is the board's own word and no failure of this run: with the
                     // battery out and bidirectional DShot on, no ESC answers the flight controller, and Betaflight says RPMFILTER
@@ -168,7 +168,7 @@ class BoardChainScenario {
             if (armed) {
                 rig.ui.shot("armed in the keeper's window: the board says so");
                 Ui.pause(2000);
-                rig.check(rig.ui.sees("FC: ARMED"), "the app shows the board armed");
+                rig.check("ARMED".equals(de.droiddrone.pc.gui.StickState.fc(rig.main())), "the app shows the board armed"); // round 10: the card that said FC: ARMED is gone
                 rig.check(state(keeper).number("throttle") <= Hardware.THROTTLE_CEILING, "the throttle the board was sent stayed at its minimum");
             }
             rig.radio.aux(arm, -1);

@@ -128,7 +128,7 @@ class DiskFullScenario {
 
         // the link, the sticks and the picture, the disk full
         rig.check(pilot.linkUp(), "the header says LINK READY with the disk full");
-        rig.check(ui.sees("RC OUTPUT: LIVE"), "RC OUTPUT: LIVE with the disk full");
+        rig.check(de.droiddrone.pc.gui.StickState.live(rig.main()), "RC OUTPUT: LIVE with the disk full (round 10: StickState, the card is gone)");
         double alt0 = drone.readout().altM();
         pilot.throttle(-0.35);
         Ui.pause(3000);

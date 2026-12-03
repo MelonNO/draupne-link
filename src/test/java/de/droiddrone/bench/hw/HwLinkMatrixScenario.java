@@ -247,7 +247,7 @@ class HwLinkMatrixScenario {
                 c.check(fig.number("frames") > 0, "stick frames reach the board all along: " + fig.number("frames") + " in " + s.measureMs() / 1000 + " s, "
                         + one(fig.real("perSecond")) + " a second, the largest gap " + one(fig.real("maxGapMs")) + " ms, the 99th percentile " + one(fig.real("p99GapMs")) + " ms");
                 c.check(app.pictureRows() > 0, "the picture flows: in " + app.picturePercent() + " % of the app's rows, " + one(app.videoFpsMean()) + " frames a second in the mean");
-                c.check(!armed && app.appArmed() == 0 && !ui.sees("FC: ARMED"), "nothing armed: the board says disarmed at every look, the app too"
+                c.check(!armed && app.appArmed() == 0 && !"ARMED".equals(de.droiddrone.pc.gui.StickState.fc(rig.main())), "nothing armed: the board says disarmed at every look, the app too"
                         + (armed ? " - THE BOARD SAID ARMED" : "") + (app.appArmed() > 0 ? " - the app's log has ARMED in " + app.appArmed() + " row(s)" : ""));
                 if (app.rows() == 0) c.note("the app's link log had no rows for the stretch (" + asked + " on): its figures are not known");
 

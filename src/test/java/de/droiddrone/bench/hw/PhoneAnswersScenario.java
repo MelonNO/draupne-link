@@ -60,9 +60,9 @@ class PhoneAnswersScenario {
                 rig.check(picture, "the phone's camera picture arrives");
                 Ui.pause(3000);
                 ui.shot("connected to the real phone: its picture" + (board ? " and its flight controller's word" : ""));
-                List<String> rc = ui.texts().stream().filter(t -> t.contains("RC OUTPUT") || t.contains("FC:")).toList();
+                String rc = "sticks " + (de.droiddrone.pc.gui.StickState.live(rig.main()) ? "live" : "waiting for " + de.droiddrone.pc.gui.StickState.waiting(rig.main())) + ", FC " + de.droiddrone.pc.gui.StickState.fc(rig.main()); // round 10: the card is gone
                 rig.film.remark("The controller card: " + rc);
-                rig.check(!ui.sees("FC: ARMED"), "nothing is armed");
+                rig.check(!"ARMED".equals(de.droiddrone.pc.gui.StickState.fc(rig.main())), "nothing is armed");
 
                 // the link ended as a pilot ends it; the phone rests until the next PILOT UAV
                 pilot.standby();

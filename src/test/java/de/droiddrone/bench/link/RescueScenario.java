@@ -62,7 +62,7 @@ class RescueScenario {
             rig.check(BenchFleetAccess.armed(drone), "with the link back the drone is still ARMED");
             rig.check("RESCUE".equals(BenchFleetAccess.failsafe(drone)), "no stick moved: the rescue flies on (" + BenchFleetAccess.failsafe(drone) + ")");
             rig.check(idleFeeds(rig) == idleBefore, "the phone fed no resting (ARM off) sticks to the armed flight controller");
-            rig.check(ui.sees("FC: ARMED"), "the controller card says FC: ARMED");
+            rig.check("ARMED".equals(de.droiddrone.pc.gui.StickState.fc(rig.main())), "the FC says ARMED (round 10: the controller card that showed it is gone)");
             rig.check(BenchFleetAccess.altitudeM(drone) > 10, "it has climbed for the way home: " + Math.round(BenchFleetAccess.altitudeM(drone)) + " m");
 
             // a stick moved: the drone is the pilot's again, armed

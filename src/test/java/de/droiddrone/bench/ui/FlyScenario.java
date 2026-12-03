@@ -25,7 +25,7 @@ class FlyScenario {
             Pilot pilot = new Pilot(rig);
             ui.shot("started: two made-up drones, nothing connected");
             rig.check(ui.has("OFFLINE"), "the header says OFFLINE before connecting");
-            rig.check(ui.sees("RC OUTPUT: NOT CONNECTED"), "the controller card says RC OUTPUT: NOT CONNECTED");
+            rig.check(!de.droiddrone.pc.gui.StickState.connected(rig.main()), "not connected (round 10: the controller card that said RC OUTPUT: NOT CONNECTED is gone)");
             String phone = String.valueOf(Ui.edt(() -> ui.all(javax.swing.JComboBox.class).get(0).getSelectedItem()));
             String name = phone.trim().split("\\s+")[0];
             VirtualDrone drone = rig.drone(name);
@@ -40,19 +40,21 @@ class FlyScenario {
             rig.check(!drone.readout().armed(), "connecting did not arm the drone");
 
             pilot.arm(drone);
-            ui.until("FC: ARMED on the controller card", 5000, () -> ui.sees("FC: ARMED"));
+            ui.until("FC: ARMED", 5000, () -> "ARMED".equals(de.droiddrone.pc.gui.StickState.fc(rig.main()))); // round 10: the card is gone
             ui.shot("armed");
             pilot.throttle(0.15);
             pilot.until("the drone to climb", 15_000, () -> drone.readout().altM() > 2);
             ui.shot("flying");
-            rig.check(!Ui.edt(() -> ui.find("CALIBRATE").isEnabled()), "CALIBRATE is locked while connected");
+            java.awt.Window setup = BaselineToolsCalibrationScenario.openSetup(ui); // round 10: CALIBRATE is in SETUP > Set up the controller
+            rig.check(!Ui.edt(() -> BaselineToolsKit.in(ui, setup, "CALIBRATE FOR A DRONE").isEnabled()) && ui.sees("CALIBRATE IS LOCKED"),
+                    "CALIBRATE FOR A DRONE is locked while connected");
+            ui.closeWindow(setup);
 
             pilot.throttle(-1);
             pilot.until("the drone to come down", 30_000, () -> drone.readout().altM() < 0.5);
             pilot.disarm(drone);
-            // I-003: with the arm switch not read (this scenario's pilot has not run Drone setup) the card says
-            // FC: READY TO ARM - ARM SWITCH NOT READ where it said FC: DISARMED - READY TO ARM
-            ui.until("FC: DISARMED on the controller card", 5000, () -> ui.sees("FC: DISARMED") || ui.sees("FC: READY TO ARM"));
+            // round 10: the card's FC line (I-003's FC: READY TO ARM - ARM SWITCH NOT READ) is gone - the OSD says ARM SWITCH NOT READ
+            ui.until("FC: DISARMED", 5000, () -> "DISARMED".equals(de.droiddrone.pc.gui.StickState.fc(rig.main())));
             ui.shot("landed and disarmed");
 
             pilot.standby();
@@ -92,17 +94,17 @@ class FlyScenario {
             pilot.waitForVideo();
             Ui.pause(4000);
             ui.shot("connected with the ARM switch on");
-            List<String> said = ui.texts().stream().filter(t -> t.contains("RC OUTPUT")).toList();
+            String said = de.droiddrone.pc.gui.StickState.waiting(rig.main()); // round 10: what the sticks wait for (the card said it, the OSD says RC OFF - ...)
             rig.check(!drone.readout().armed(), "a switch left on at PILOT UAV does not arm the drone");
-            rig.check(!ui.sees("RC OUTPUT: LIVE"), "the sticks are not sent while the ARM switch is on from before: " + said);
-            rig.check(said.stream().anyMatch(t -> t.contains("ARM")), "the controller card says it waits for the ARM switch: " + said);
+            rig.check(!de.droiddrone.pc.gui.StickState.live(rig.main()), "the sticks are not sent while the ARM switch is on from before: " + said);
+            rig.check(said != null && said.contains("ARM"), "the sticks wait for the ARM switch: " + said);
 
             rig.radio.aux(1, -1);
-            ui.until("RC OUTPUT: LIVE once the switch is off", 10_000, () -> ui.sees("RC OUTPUT: LIVE"));
+            ui.until("RC OUTPUT: LIVE once the switch is off", 10_000, () -> de.droiddrone.pc.gui.StickState.live(rig.main()));
             ui.shot("the switch off: sticks live");
             rig.check(!drone.readout().armed(), "still disarmed");
             pilot.arm(drone);
-            ui.until("FC: ARMED on the controller card", 5000, () -> ui.sees("FC: ARMED"));
+            ui.until("FC: ARMED", 5000, () -> "ARMED".equals(de.droiddrone.pc.gui.StickState.fc(rig.main()))); // round 10: the card is gone
             pilot.throttle(0.15);
             pilot.until("the drone to climb", 15_000, () -> drone.readout().altM() > 2);
             ui.shot("armed and flying, the ARM switch known");

@@ -352,7 +352,7 @@ class HwNetworkSwitchScenario {
                         + one(w.maxGapMs()) + " ms");
                 if (sound) c.check(!w.sound().notBack(), w.sound().words("the phone's sound", w.lastOrderAt()));
                 else c.note("the phone's sound is not measured in this cell: none came in the 8 s before the switch");
-                c.check(!w.armed() && !ui.sees("FC: ARMED"), "nothing armed: the board says disarmed at every look, the app too");
+                c.check(!w.armed() && !"ARMED".equals(de.droiddrone.pc.gui.StickState.fc(rig.main())), "nothing armed: the board says disarmed at every look, the app too");
                 if (cell.orders().size() == 2 && cell.holdMs() < HwNetworkSwitch.FLAP_MAX_MS) {
                     long off = w.lastOrderAt() - w.start();
                     c.note((off <= HwNetworkSwitch.FLAP_MAX_MS ? "" : "NOT A QUICK FLAP: ") + "Wi-Fi was off for " + off + " ms (from its order to the end of the order "

@@ -343,9 +343,9 @@ class DemoScenario {
         notFlyingForReal(rig);
         ui.front(s.main);
         ui.shot("2 " + s.lead + " taken off: the link, the OSD, its picture");
-        List<String> osd = ui.texts().stream().filter(t -> t.contains("RC OUTPUT") || t.contains("FC:")).toList();
-        rig.film.remark("The controller card: " + osd);
-        rig.check(osd.stream().anyMatch(t -> t.contains("RC OUTPUT: LIVE")), "the keys' sticks are sent (RC OUTPUT: LIVE): " + osd);
+        String fc = de.droiddrone.pc.gui.StickState.fc(s.main); // round 10: the controller card whose lines were read here is gone
+        rig.film.remark("The sticks: " + (de.droiddrone.pc.gui.StickState.live(s.main) ? "live" : "waiting for " + de.droiddrone.pc.gui.StickState.waiting(s.main)) + ", FC " + fc);
+        rig.check(de.droiddrone.pc.gui.StickState.live(s.main), "the keys' sticks are sent (RC OUTPUT: LIVE), FC " + fc);
         ui.front(s.map);
         ui.shot("2 the map: " + s.lead + " up over the row");
     }
