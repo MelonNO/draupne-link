@@ -61,7 +61,10 @@ class GuidesScenario {
     void theVeryFirstStartOpensTheSetupGuideAndItsPagesFollow() throws Exception {
         AppRig.scenario("guide-first-start").firstStart().run(rig -> {
             Ui ui = rig.ui;
-            ui.until("the setup guide opens by itself", 15_000, () -> ui.window("DRAUPNE Link setup") != null);
+            ui.until("the vehicle choice opens by itself", 15_000, () -> ui.window("Set up a new vehicle") != null); // round 6: ROVER or DRONE first
+            ui.click("DRONE");
+            ui.click("BETAFLIGHT");
+            ui.until("the setup guide opens", 15_000, () -> ui.window("DRAUPNE Link setup") != null);
             Window wizard = ui.window("DRAUPNE Link setup");
             rig.check(ui.sees("STEP 1 OF"), "it starts at step 1");
             Set<String> pages = new LinkedHashSet<>();

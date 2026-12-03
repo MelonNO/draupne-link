@@ -156,7 +156,10 @@ class BaselineToolsGuidesScenario {
     void theFirstTimeSetupCountsItsStepsAndSectionsAndEscAsks() throws Exception {
         AppRig.scenario("baseline-tools-guides-first").firstStart().run(rig -> {
             Ui ui = rig.ui;
-            ui.until("the setup guide opens by itself", 15_000, () -> ui.window("DRAUPNE Link setup") != null);
+            ui.until("the vehicle choice opens by itself", 15_000, () -> ui.window("Set up a new vehicle") != null); // round 6: ROVER or DRONE first
+            ui.click("DRONE");
+            ui.click("BETAFLIGHT");
+            ui.until("the setup guide opens", 15_000, () -> ui.window("DRAUPNE Link setup") != null);
             Window w = ui.window("DRAUPNE Link setup");
             rig.check(within(10_000, () -> counter(ui, w).matches("STEP 1 OF \\d+.*")), "the count: " + counter(ui, w));
             String c1 = counter(ui, w);

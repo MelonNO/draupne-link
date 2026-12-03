@@ -32,8 +32,38 @@ final class SetupWizard {
     }
 
     static void open(MainWindow main) {
+        open(main, firstTimePages(PcSetupWizard.pages(main), DroneSetup.pages(main), PhoneGuideWizard.pages(main), new WelcomePage(true)), null);
+    }
+
+    /**
+     * Round 6 (builder I, the pilot: "Make sure the first time setup has set selector of what type of vehicle is to be
+     * used. the same selector as the set up a new vehicle"): the first-time setup begins with VehicleSetupChooser's
+     * ROVER / DRONE (a drone: ARDUPILOT / BETAFLIGHT); BETAFLIGHT is the setup as before, ARDUPILOT has the ArduPilot
+     * guide's steps in the drone's place, ROVER the rover guide's (no phone part: the rover is its own device).
+     */
+    static void choose(MainWindow main) {
+        VehicleSetupChooser.open(main, () -> {
+            RoverSetupPages.State st = new RoverSetupPages.State();
+            open(main, roverFirstTimePages(PcSetupWizard.pages(main), RoverSetupPages.pages(st), new WelcomePage(false)), st::close);
+        }, () -> {
+            ArduSetupPages.State st = new ArduSetupPages.State();
+            st.radioFrom(main.config());
+            st.save = main::save;
+            open(main, firstTimePages(PcSetupWizard.pages(main), ArduSetupPages.pages(st), PhoneGuideWizard.pages(main), new WelcomePage(true)), st::close);
+        }, () -> open(main));
+    }
+
+    /** A rover's first-time setup: the welcome, this PC (the rover guide calibrates its own controls), the rover. */
+    static List<Page> roverFirstTimePages(List<Page> pc, List<Page> rover, Page welcome) {
+        List<Page> pages = new java.util.ArrayList<>();
+        pages.add(welcome);
+        for (Page p : pc) if (!(p instanceof PcSetupWizard.RadioPage)) pages.add(p.in("THIS PC"));
+        for (Page p : rover) pages.add(p.in("ROVER"));
+        return pages;
+    }
+
+    private static void open(MainWindow main, List<Page> pages, Runnable closed) {
         boolean firstTime = !"true".equalsIgnoreCase(main.config().getString(DONE_KEY));
-        List<Page> pages = firstTimePages(PcSetupWizard.pages(main), DroneSetup.pages(main), PhoneGuideWizard.pages(main), new WelcomePage());
         boolean[] finished = {false};
         new WizardDialog(main, "DRAUPNE Link setup", pages, () -> {
             // it covered every part: PC, drone and phone setup count as done too
@@ -41,6 +71,7 @@ final class SetupWizard {
             main.logLine("Setup finished.");
             finished[0] = true;
         }).setVisible(true);
+        if (closed != null) closed.run();
         main.reloadSettings();
         if (finished[0]) SetupFinale.play(main, firstTime ? () -> Tour.offer(main) : null);
     }
@@ -65,9 +96,15 @@ final class SetupWizard {
     }
 
     private static final class WelcomePage extends Page {
+        private final boolean drone;
+
+        WelcomePage(boolean drone) {
+            this.drone = drone;
+        }
+
         @Override
         String title() {
-            return "Fly your drone over 5G and mobile";
+            return drone ? "Fly your drone over 5G and mobile" : "Drive your rover over 5G and mobile";
         }
 
         @Override
@@ -79,12 +116,16 @@ final class SetupWizard {
         JComponent build() {
             JPanel col = WizardDialog.column();
             WizardDialog.addRow(col, WizardDialog.subheading("Have ready"));
+            WizardDialog.addRow(col, WizardDialog.paragraph(drone
+                    ? "&bull; Radio + USB cable<br>"
+                            + "&bull; Drone, battery + USB data cable<br>"
+                            + "&bull; Android phone with mobile data + USB cable to the drone"
+                    : "&bull; Radio or game pad<br>"
+                            + "&bull; Rover, battery + USB data cable to its Pixhawk<br>"
+                            + "&bull; Its Raspberry Pi, memory card and router"));
             WizardDialog.addRow(col, WizardDialog.paragraph(
-                    "&bull; Radio + USB cable<br>"
-                            + "&bull; Drone (Betaflight), battery + USB data cable<br>"
-                            + "&bull; Android phone with mobile data + USB cable to the drone"));
-            WizardDialog.addRow(col, WizardDialog.paragraph(
-                    "<b style='color:" + Theme.BAD_HEX + "'>Propellers OFF</b> during setup."));
+                    drone ? "<b style='color:" + Theme.BAD_HEX + "'>Propellers OFF</b> during setup."
+                            : "<b style='color:" + Theme.BAD_HEX + "'>Wheels OFF the ground</b> during setup."));
             return col;
         }
     }

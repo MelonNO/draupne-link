@@ -1547,7 +1547,7 @@ public class MainWindow extends JFrame {
         if (firstStart) {
             // the very first start only: walk through the whole setup; after that it opens from SETUP
             window.save(Map.of(SetupWizard.OFFERED_KEY, "true"));
-            SwingUtilities.invokeLater(() -> SetupWizard.open(window));
+            SwingUtilities.invokeLater(() -> SetupWizard.choose(window)); // round 6 (I): ROVER or DRONE first
         } else if (!"true".equalsIgnoreCase(config.getString(Tour.OFFERED_KEY))) {
             // a PC set up before there was a tour (an update brought it): offered once, after the boot animation;
             // a PC still in its first-time setup gets the offer when that finishes
@@ -1779,7 +1779,7 @@ public class MainWindow extends JFrame {
         JPopupMenu menu = TacticalCombo.menu();
         menu.setBackground(Theme.PANEL_2);
         menu.setBorder(BorderFactory.createLineBorder(Theme.ACCENT, 1));
-        addMenuItem(menu, "First-time setup", SetupWizard.menuLine(SetupWizard.finishedOnce(config)), () -> SetupWizard.open(this));
+        addMenuItem(menu, "First-time setup", SetupWizard.menuLine(SetupWizard.finishedOnce(config)), () -> SetupWizard.choose(this)); // round 6 (I)
         // round 4 (I, the pilot): one entry - ROVER or DRONE, a drone then ARDUPILOT or BETAFLIGHT, each into its own guide;
         // controller calibration is CALIBRATE under the video, the rover's keys are in ROVER > DRIVING (round 6)
         addMenuItem(menu, "Set up a new vehicle", "Rover or drone (ArduPilot or Betaflight), step by step", () -> VehicleSetupChooser.open(this,
