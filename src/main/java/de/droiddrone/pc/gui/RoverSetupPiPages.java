@@ -302,6 +302,7 @@ final class RoverSetupPiPages {
                         () -> state.steps.pi.install(login, s, l -> RoverSetupPages.append(out, l)), o -> {
                             login.wipe();
                             done = o.done();
+                            if (o.done()) state.installedRover = s.name(); // the router, camera and link checks talk to this rover
                             if (done) password.setText("");
                         });
             });

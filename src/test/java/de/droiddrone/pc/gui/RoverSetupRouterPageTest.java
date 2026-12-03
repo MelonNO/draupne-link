@@ -110,7 +110,8 @@ class RoverSetupRouterPageTest {
         assertTrue(text().contains("this PC only checks it"), "the reason on the page: " + text());
         assertEquals(0, checks, "nothing asked when the page opens");
         SwingUtilities.invokeAndWait(check::doClick);
-        waitForOnSwing(() -> page.done, 3000, "checked: " + text());
+        // the outcome line reaches the page a moment after the step is done (seen under load): wait for the line itself
+        waitForOnSwing(() -> page.done && text().contains("The router is ready for the rover."), 5000, "checked, with its outcome line");
         assertTrue(text().contains("OK: gateway 192.168.144.1 answers."), text());
         assertTrue(text().contains("The router is ready for the rover."), text());
         SwingUtilities.invokeAndWait(confirm::doClick);

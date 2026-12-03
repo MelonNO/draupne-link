@@ -216,6 +216,8 @@ public final class RoverSets {
             case de.droiddrone.rover.RoverDriveWire.SET_SPEED_LIMIT_AUTO -> "Self limit";
             case de.droiddrone.rover.RoverDriveWire.SET_LINKLOSS_WAIT -> "Drive back";
             case de.droiddrone.rover.RoverDriveWire.SET_CONTINUE_WITHOUT_LINK -> "Without link";
+            case de.droiddrone.rover.RoverParkWire.SET_ZONES -> "Zones"; // round 9 (R3)
+            case de.droiddrone.rover.RoverParkWire.SET_ZONE_TAKE -> "Zone";
             default -> "Item " + item;
         };
     }

@@ -125,6 +125,21 @@ public final class ParkJoin {
             public boolean aim(double yawDeg, double pitchDeg) {
                 return g.lookAt(yawDeg, pitchDeg);
             }
+
+            @Override
+            public double zoomPct() { // round 9: a zone's zoom
+                return g.hasGimbal() ? g.getZoomPct() : Double.NaN;
+            }
+
+            @Override
+            public boolean zoom(double pct) {
+                return g.zoomTo(pct);
+            }
+
+            @Override
+            public void handOver() {
+                g.handOver();
+            }
         };
     }
 }
