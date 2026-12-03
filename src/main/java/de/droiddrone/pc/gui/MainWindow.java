@@ -2226,7 +2226,7 @@ public class MainWindow extends JFrame {
             else if (connection == null && asleepChosen() != null) wakeAsleep(); // back at its next check
             else if (connection == null) connect();
             // round 5 (the pilot): a rover - no pop-up; an armed one is disarmed first (up to 3 s), then standby, then the end
-            else if (connection.getLink().isGroundVehicle()) {
+            else if (roverConnected(connection)) { // 3 Dec: also a rover whose link is down (no drone question)
                 roverDisconnect();
             } else if (confirmEndWhileArmed("Standby mode")) disconnectToStandby();
             refreshConnectText();
@@ -3425,7 +3425,8 @@ public class MainWindow extends JFrame {
                 connection == null ? null : fleetOps.reportsDown(leaving), connection == null ? null : phoneSaysArmed(leaving));
         // 2026-12-01 (F-246): STOP WATCHING said "No more sticks: Betaflight fails safe." - a spectator sends none
         boolean watching = connection != null && (connection.getLink().isSpectator() || connection.getLink().isWatchOnly());
-        boolean ground = connection != null && connection.getLink().isGroundVehicle(); // round 3: a rover's words
+        boolean ground = roverConnected(connection); // round 3: a rover's words (3 Dec: also with its link down)
+        de.droiddrone.rover.RoverWire.State roverLast = roverDriving == null ? null : roverDriving.drive().lastState();
         if (connection != null) {
             if (fleets != null) fleets.pilotLeft(); // before connection goes: which phone, and that it was the pilot's link
             PossiblyFlying.pc().detach(connection.getLink()); // armed at the end: the flag stays for the lost-drone window
@@ -3448,7 +3449,7 @@ public class MainWindow extends JFrame {
         closeVideo(ended);
         videoView.setStatsSource(null);
         videoView.clear();
-        logLine(disconnectWords(watching, ground, wasArdu, heard, disarmed));
+        logLine(disconnectWords(watching, ground, wasArdu, heard, disarmed, roverLast));
         endFlightRecord();
         if (backToGrid) {
             backToGrid = false;
@@ -3854,6 +3855,49 @@ public class MainWindow extends JFrame {
      * ground vehicle (its link's FC drives) what its Pi does - HOLD at once when it hears the disconnect, HOLD after 1 s
      * of silence when the link is down; a route ticked "Continue without link" (and DRIVE BACK, when on) drives on.
      */
+    /**
+     * Whether the link being ended is a rover's (the pilot's session, 3 Dec: the rover off the network 7 minutes, its link
+     * no longer said "ground vehicle" - DISCONNECT asked the drone's question and said the drone's words): its link says
+     * so, or this PC drives it, or its name is a rover's.
+     */
+    static boolean roverConnection(boolean linkSaysGround, boolean roverDriving, String target) {
+        return linkSaysGround || roverDriving || isRoverName(target);
+    }
+
+    /** A rover's connection now (see roverConnection). */
+    private boolean roverConnected(Connection c) {
+        return c != null && roverConnection(c.getLink().isGroundVehicle(), roverDriving != null, config.getString(Names.PHONE_NAME_KEY));
+    }
+
+    /**
+     * The "it's down" resume's words for these vehicles: {the button / title, the log's line} - for rovers only (their
+     * names) "Stopped - resume" and "... stopped"; else the drone's as before.
+     */
+    static String[] resumeWords(List<String> names) {
+        boolean rovers = !names.isEmpty() && names.stream().allMatch(MainWindow::isRoverName);
+        if (rovers) return new String[]{"Stopped - resume", "STOPPED - RESUME: " + String.join(", ", names) + " stopped; downloads resume."};
+        return new String[]{"It's down - resume", "IT'S DOWN - RESUME: " + (names.isEmpty() ? "the lost drone" : String.join(", ", names))
+                + " down; downloads resume."};
+    }
+
+    /**
+     * The rover's words when its link is down at DISCONNECT, by the Pi's own rule (RoverPi / RoverLinkLoss): HOLD 1 s
+     * (RoverRules.LINK_LOST_MS) after the loss; drives back after its wait only when DRIVE BACK is on (its last state's
+     * driving entry); standing still in HOLD with no pilot it disarms after RoverPi's leftDisarmMs (30 s); a route ticked
+     * "continue without link" drives on. Else as below.
+     * @param last the rover's last state (null: not known - DRIVE BACK's words then "if on")
+     */
+    static String disconnectWords(boolean watching, boolean ground, boolean wasArdu, boolean heard, boolean disarmed,
+                                  de.droiddrone.rover.RoverWire.State last) {
+        if (watching || !ground || disarmed || heard) return disconnectWords(watching, ground, wasArdu, heard, disarmed);
+        de.droiddrone.rover.RoverDriveWire.State d = de.droiddrone.rover.RoverDriveWire.State.of(last);
+        String back = d == null ? "; it drives back after its wait if DRIVE BACK is on"
+                : de.droiddrone.pc.rover.DriveSettings.driveBackOn(d) ? "; it drives back after "
+                + de.droiddrone.pc.rover.DriveSettings.waitWords(d.waitS) + " (DRIVE BACK is on)" : " and stays there (DRIVE BACK is off)";
+        return "Disconnected, link down: the rover stops in HOLD " + de.droiddrone.rover.RoverRules.LINK_LOST_MS / 1000 + " s after the loss"
+                + back + "; standing still with no pilot it disarms after 30 s. A route ticked 'continue without link' drives on.";
+    }
+
     static String disconnectWords(boolean watching, boolean ground, boolean wasArdu, boolean heard, boolean disarmed) {
         if (watching || !ground || disarmed) return disconnectWords(watching, wasArdu, heard, disarmed);
         return heard ? "Disconnected. The rover holds: stopped in HOLD (a route ticked 'continue without link' drives on)."
@@ -4093,12 +4137,27 @@ public class MainWindow extends JFrame {
         PossiblyFlying flag = PossiblyFlying.pc();
         boolean show = flag.resumable();
         String why = show ? flag.reason() : null;
-        if (why != null) itsDownLine.setText("<html><div style='width:220px'>Downloads slowed: " + why + ".</div></html>");
+        boolean rover = heldIsRover(flag); // 3 Dec: a rover lost armed in ground words
+        if (why != null) itsDownLine.setText("<html><div style='width:220px'>Downloads slowed: " + groundWords(why, rover) + ".</div></html>");
+        itsDownButton.setText(rover ? "Stopped - resume" : "It's down - resume");
         if (shown(itsDownButton) != show) {
             show(itsDownButton, show);
             show(itsDownLine, show);
             itsDownButton.getParent().revalidate();
         }
+    }
+
+    /** 3 Dec: the vehicle this PC's lost-armed flag holds for is a rover (by its name). */
+    private static boolean heldIsRover(PossiblyFlying flag) {
+        PossiblyFlying.Hold h = flag.why();
+        return h != null && isRoverName(h.drone());
+    }
+
+    /** 3 Dec: the flag's reason in ground words for a rover ("a drone here may be flying" is no rover's). */
+    static String groundWords(String why, boolean rover) {
+        if (why == null || !rover) return why;
+        return why.replace("a drone here may be flying", "a rover here may still be moving")
+                .replace("a drone here is flying", "a rover here is moving");
     }
 
     /**
@@ -4108,22 +4167,22 @@ public class MainWindow extends JFrame {
      */
     void itsDownResume(Component parent) {
         PossiblyFlying flag = PossiblyFlying.pc();
-        String why = flag.reason();
+        boolean rover = heldIsRover(flag); // 3 Dec: a rover lost armed in ground words
+        String why = groundWords(flag.reason(), rover), title = resumeWords(rover ? List.of(flag.why().drone()) : List.of())[0];
         if (!flag.resumable()) {
             PossiblyFlying.Hold hold = flag.why();
             boolean notKnown = hold != null && hold.notKnown(); // F-062: a link that hasn't read it yet doesn't "say armed"
             if (why != null) Dialogs.message(parent, why + (notKnown ? ".\nA link here doesn't know yet: waits until DISARMED."
-                    : ".\nA link here says armed: waits until DISARMED."), "It's down - resume", JOptionPane.INFORMATION_MESSAGE);
+                    : ".\nA link here says armed: waits until DISARMED."), title, JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        String[] options = {"It's down - resume", "Cancel"};
-        int choice = Dialogs.option(parent, why + ".\n\nIs that drone on the ground (disarmed or found)?\n"
-                        + "Downloads resume. Nothing is sent to any drone.",
-                "It's down - resume", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
+        String[] options = {title, "Cancel"};
+        int choice = Dialogs.option(parent, why + (rover ? ".\n\nIs that rover stopped (disarmed or found)?\nDownloads resume. Nothing is sent to it."
+                        : ".\n\nIs that drone on the ground (disarmed or found)?\nDownloads resume. Nothing is sent to any drone."),
+                title, JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
         if (choice != 0) return;
         List<String> drones = flag.resume();
-        logLine("IT'S DOWN - RESUME: " + (drones.isEmpty() ? "the lost drone" : String.join(", ", drones))
-                + " down; downloads resume.");
+        logLine(resumeWords(drones)[1]); // 3 Dec: a rover's in ground words
         itsDownCheckedAt = 0;
         refreshItsDown();
     }
