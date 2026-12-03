@@ -43,6 +43,8 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
                 case CONNECT -> connect();
                 case ARM -> arm(say);
                 case DRIVE -> drive(say);
+                case CUT -> cut(say);
+                case DISARM -> disarm();
                 default -> RoverSetupSteps.Outcome.no(RoverSetupSteps.LATER);
             };
         } catch (InterruptedException e) {
@@ -150,6 +152,58 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
                 + range(drive) + "), back at neutral.");
     }
 
+    /** After the cut the rover's own rule stops it (RoverRules.LINK_LOST_MS); HOLD and neutral waited for this long. */
+    static final long CUT_STOP_MS = RoverRules.LINK_LOST_MS + 2000;
+
+    /**
+     * CUT: a little throttle forward, then this PC sends no stick frames at all (as a link lost); the rover's own rule
+     * must put it in HOLD with the throttle at neutral within CUT_STOP_MS. Then frames again, centred: the Pi gives it
+     * back to the driver (MANUAL). Refused while DRIVE BACK is on: the rover would drive back by itself.
+     */
+    private RoverSetupSteps.Outcome cut(Consumer<String> say) throws InterruptedException {
+        String no = mayDrive();
+        if (no != null) return RoverSetupSteps.Outcome.no(no);
+        de.droiddrone.rover.RoverDriveWire.State d = de.droiddrone.rover.RoverDriveWire.State.of(bench.state());
+        if (d != null && d.waitS != de.droiddrone.rover.RoverDriveWire.WAIT_NEVER) {
+            return RoverSetupSteps.Outcome.no("DRIVE BACK is on for this rover: after the cut it would drive back by itself. "
+                    + "Switch it off (ROVER > DRIVING), then CUT.");
+        }
+        int th = outputs.throttle(), th0 = output(th);
+        if (th0 == 0) return RoverSetupSteps.Outcome.no("The rover reports no outputs: nothing driven.");
+        say.accept("A little throttle, then this PC's frames stop ...");
+        int[] seen = {Integer.MAX_VALUE, 0};
+        if (untilMoved(trigger(1, TRIGGER), th, th0, 0, seen) == 0) {
+            return safe("THROTTLE: output " + th + " did not move (" + range(seen) + "): disarmed.");
+        }
+        bench.frames(false); // the cut first: no centred frame may slip out and stop it for the rule
+        bench.pad(PadState.rest());
+        long cutAt = System.nanoTime();
+        boolean stopped = until(() -> bench.mode() == RoverRules.MODE_HOLD && Math.abs(output(th) - th0) <= BACK_US, CUT_STOP_MS);
+        long tookMs = (System.nanoTime() - cutAt) / 1_000_000L;
+        if (!stopped) {
+            return safe("STOP: the rover did not stop " + CUT_STOP_MS / 1000 + " s after this PC's frames stopped ("
+                    + RoverRules.modeName(bench.mode()) + ", output " + th + " " + output(th) + " us). Pull its battery if the wheels turn. "
+                    + "Its link-loss rule is not working: do not drive it.");
+        }
+        bench.frames(true); // centred: the Pi gives it back to the driver after 0.5 s of them
+        boolean back = until(() -> RoverRules.isStickMode(bench.mode()), MODE_WAIT_MS);
+        return RoverSetupSteps.Outcome.ok("Stopped by itself " + String.format(java.util.Locale.ROOT, "%.1f", tookMs / 1000.0)
+                + " s after the cut: HOLD, throttle neutral." + (back ? " Frames back: " + RoverRules.modeName(bench.mode()) + "." : ""));
+    }
+
+    /** DISARM: always offered; the sticks centred, frames going, DISARM asked until the rover says so. */
+    private RoverSetupSteps.Outcome disarm() throws InterruptedException {
+        if (!bench.connected()) {
+            return RoverSetupSteps.Outcome.no("No link: nothing sent. Left in HOLD without a driver, the rover disarms itself after 30 s.");
+        }
+        bench.pad(PadState.rest());
+        bench.frames(true);
+        if (!armed()) return RoverSetupSteps.Outcome.ok("Disarmed.");
+        bench.disarm();
+        if (until(() -> !armed(), ARMED_WAIT_MS)) return RoverSetupSteps.Outcome.ok("Disarmed.");
+        return RoverSetupSteps.Outcome.no("STILL ARMED after " + ARMED_WAIT_MS / 1000 + " s: pull the rover's battery.");
+    }
+
     /** A move is held this long at most for its output to show it. */
     static final long MOVE_MAX_MS = 2500;
 
@@ -230,8 +284,24 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
         }
     }
 
+    /** The page goes (any way, mid-way too): the sticks centred and the rover disarmed before the link is let go. */
     @Override
     public void close() {
-        bench.close();
+        try {
+            if (bench.connected()) {
+                bench.pad(PadState.rest());
+                bench.frames(true);
+                if (armed()) {
+                    bench.disarm();
+                    until(() -> !armed(), ARMED_WAIT_MS);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException ignored) {
+            // let go of the link all the same
+        } finally {
+            bench.close();
+        }
     }
 }
