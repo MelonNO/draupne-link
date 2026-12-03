@@ -37,6 +37,28 @@ public final class RoverParkWire {
     public static final int SET_DETECTION = 116;
     public static final int OVERWATCH_OFF = 0, OVERWATCH_HOLD = 1, OVERWATCH_SWEEP = 2;
     public static final int MAX_VIEWS = 8, MIN_SWEEP_VIEWS = 2, DEFAULT_SWEEP_S = 20;
+    /*
+     * Round 9 (the pilot: OVERWATCH asks STATIC or SWEEP; SWEEP: how many zones, the time in each, CONFIRM, then "select
+     * zone 1 by pressing A" ...): the zones chosen on the picture, one A each. Ids from the TOP of the parked range down
+     * (round 8 may take health ids from its bottom).
+     */
+    /**
+     * Zones: value 0 gives the choosing up (nothing starts, the zones there were stay); else {@link #zonesValue}(n, s):
+     * n zones (1..8), s seconds in each ({@link #MIN_ZONE_S}..{@link #MAX_ZONE_S}) - the choosing begins (a watch that
+     * runs stops: the camera is the pilot's to aim). Only DISARMED, with a gimbal.
+     */
+    public static final int SET_ZONES = 127;
+    /** Value k: where the camera looks now, and its zoom, is zone k + 1 (the one asked; the last one ends the choosing). */
+    public static final int SET_ZONE_TAKE = 126;
+    /** Seconds in each zone: at least the camera's settling (3 s, detection paused) and some watching; at most 10 min. */
+    public static final int MIN_ZONE_S = 10, MAX_ZONE_S = 600;
+    /** Why the last choosing ended (Park.ended): not yet, all zones taken, the pilot gave up, armed, the pilot's link gone. */
+    public static final int ENDED_NONE = 0, ENDED_DONE = 1, ENDED_PILOT = 2, ENDED_ARMED = 3, ENDED_LINK = 4;
+
+    /** SET_ZONES' value for n zones of s seconds each: n in the low 4 bits, s above (600 s fits in 16 bits). */
+    public static int zonesValue(int n, int seconds) {
+        return (n & 0x0F) | seconds << 4;
+    }
 
     // ------------------------------------------------------------------ the records
 
@@ -126,13 +148,23 @@ public final class RoverParkWire {
      * round 3 appends {@code chosen}: the mode the next watch takes (HOLD / SWEEP, as last set) - an older reader stops
      * before it, an older Pi's entry reads 0 there.
      */
-    public record Park(int power, int watchers, int overwatch, int view, int views, int alerts, int sweepS, int chosen) {
+    public record Park(int power, int watchers, int overwatch, int view, int views, int alerts, int sweepS, int chosen,
+                       int choosing, int zonesAsked, int ended, int round) {
         /** NORMAL (somebody watches), STANDBY (nobody: the picture closed), OVERWATCH, SLEEP_SOON (deep sleep asked, counting down). */
         public static final int NORMAL = 0, STANDBY = 1, OVERWATCH = 2, SLEEP_SOON = 3;
 
         /** Without the chosen mode (round 2's entry). */
         public Park(int power, int watchers, int overwatch, int view, int views, int alerts, int sweepS) {
             this(power, watchers, overwatch, view, views, alerts, sweepS, 0);
+        }
+
+        /**
+         * Without the zones' choosing (round 3's entry). Round 9 appends: {@code choosing} - the zone A takes now (1..n), 0
+         * while no zones are being chosen; {@code zonesAsked} - n while choosing; {@code ended} - why the last choosing
+         * ended (ENDED_*); {@code round} - counts the choosings begun (0..255), so a PC tells a new end from an old one.
+         */
+        public Park(int power, int watchers, int overwatch, int view, int views, int alerts, int sweepS, int chosen) {
+            this(power, watchers, overwatch, view, views, alerts, sweepS, chosen, 0, 0, ENDED_NONE, 0);
         }
 
         public byte[] encode() {
@@ -146,12 +178,26 @@ public final class RoverParkWire {
                 o.writeShort(Math.min(65535, alerts));
                 o.writeShort(Math.min(65535, sweepS));
                 o.writeByte(chosen);
+                o.writeByte(choosing);
+                o.writeByte(zonesAsked);
+                o.writeByte(ended);
+                o.writeByte(round & 0xFF);
             });
         }
 
         public static Park decode(byte[] b) {
             return read(b, i -> new Park(i.readUnsignedByte(), i.readUnsignedByte(), i.readUnsignedByte(), i.readUnsignedByte(),
-                    i.readUnsignedByte(), i.readUnsignedShort(), i.readUnsignedShort(), i.available() > 0 ? i.readUnsignedByte() : 0));
+                    i.readUnsignedByte(), i.readUnsignedShort(), i.readUnsignedShort(), more(i), more(i), more(i), more(i), more(i)));
+        }
+
+        /** Zones are being chosen now (A takes zone {@link #choosing} of {@link #zonesAsked}). */
+        public boolean choosingZones() {
+            return choosing > 0 && zonesAsked > 0;
+        }
+
+        /** An older Pi's entry stops early: what it does not say reads 0. */
+        private static int more(DataInputStream i) throws IOException {
+            return i.available() > 0 ? i.readUnsignedByte() : 0;
         }
     }
 

@@ -258,6 +258,42 @@ public final class GimbalControl implements AutoCloseable {
         return !(f.isDone() && Integer.valueOf(-1).equals(f.getNow(0)));
     }
 
+    /**
+     * Round 9 (R3, the overwatch's zones): the pilot handed the camera over - his last move no longer holds {@link #lookAt}
+     * back ({@link #PILOT_HOLDS_LOOK_AT_MS}); a new move of his holds it again. His stick turning now still wins.
+     */
+    public synchronized void handOver() {
+        pilotMovedAtMs = Long.MIN_VALUE / 2;
+    }
+
+    /**
+     * Round 9 (R3, a zone's own zoom): the zoom to this percent of its range (0..100, as CAMERA_SETTINGS reads it) - the
+     * same MAV_CMD_SET_CAMERA_ZOOM as the pilot's zoom, in its range form (2); the level is asked again once it has moved.
+     * @return false: not sent (not a number, or the pilot zooms now: his wins)
+     */
+    public boolean zoomTo(double pct) {
+        return zoomTo(pct, clock.getAsLong());
+    }
+
+    public synchronized boolean zoomTo(double pct, long nowMs) {
+        if (!Double.isFinite(pct) || zoomDir != 0) return false;
+        float p = (float) Math.max(0, Math.min(100, pct));
+        port.command(commandLong(MAV_CMD.MAV_CMD_SET_CAMERA_ZOOM, CAMERA_ZOOM_TYPE.ZOOM_TYPE_RANGE, p, 0, 0, 0, 0, 0))
+                .thenAccept(r -> lastZoomResult = r == null ? -1 : r);
+        zoomPollDueMs = nowMs + ZONE_ZOOM_POLL_MS;
+        return true;
+    }
+
+    /** After a zone's zoom the level is asked this long later (the lens has travelled). */
+    static final long ZONE_ZOOM_POLL_MS = 3000;
+
+    /** Round 9: the zoom as the Pixhawk last said it, percent of its range (CAMERA_SETTINGS.zoomLevel); NaN: not yet. */
+    public double getZoomPct() {
+        return zoomPct;
+    }
+
+    private volatile double zoomPct = Double.NaN;
+
     /** The reversing rule's looks sent so far (diagnostics). */
     public synchronized int autoLooks() {
         return autoLooks;
@@ -575,6 +611,7 @@ public final class GimbalControl implements AutoCloseable {
         double max = zoomMaxX;
         int x10 = zoomX10FromPercent(m.zoomLevel, Double.isNaN(max) ? o.zoomMaxX : max);
         if (x10 > 0) zoomX10 = x10;
+        if (Float.isFinite(m.zoomLevel) && m.zoomLevel >= 0) zoomPct = Math.min(100, m.zoomLevel); // round 9: a zone's zoom
     }
 
     /** An attitude came within {@link #ATTITUDE_STALE_MS}, and it does not look dead ({@link #gimbalDead}). */
