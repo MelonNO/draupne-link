@@ -4531,7 +4531,7 @@ public class MainWindow extends JFrame {
         public StanagFeed.Osd liveOsd() {
             return new StanagFeed.Osd() {
                 public OsdRenderer.Data data() { return videoView.lastOsdData(); }
-                public OsdLayout layout() { return videoView.getOsdLayout(); }
+                public OsdLayout layout() { return videoView.shownLayout(); } // round 7: a rover's stream as its picture - no mAh/km, no flying elements
                 public boolean flipX() { return videoView.isMirror() != videoView.isUpsideDown(); }
                 public boolean flipY() { return videoView.isUpsideDown(); }
                 public double displayMs() { return videoView.displayMs(); }
