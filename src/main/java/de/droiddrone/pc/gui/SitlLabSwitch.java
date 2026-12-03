@@ -30,9 +30,19 @@ final class SitlLabSwitch {
     private final Consumer<String> log;
     private volatile Process process;
     private volatile boolean starting;
+    /** The processes are read at most this often. */
+    static final long SCAN_EVERY_MS = 2000;
+
+    /** Whether a lab's SITL drone runs on this PC: every process's command is read (40 - 50 ms here, far more under load). */
+    private final java.util.function.BooleanSupplier scan;
 
     SitlLabSwitch(Consumer<String> log) {
+        this(log, () -> ProcessHandle.allProcesses().anyMatch(h -> h.info().command().map(c -> c.endsWith("ArduCopter.elf")).orElse(false)));
+    }
+
+    SitlLabSwitch(Consumer<String> log, java.util.function.BooleanSupplier scan) {
         this.log = log;
+        this.scan = scan;
     }
 
     /** The lab's script beside this program's working folder, or null. */
@@ -51,7 +61,46 @@ final class SitlLabSwitch {
         Process p = process;
         if (starting || p != null && p.isAlive()) return true;
         if (de.droiddrone.pc.SitlLabLock.livePid() > 0) return true; // a lab started elsewhere (a script, another window)
-        return ProcessHandle.allProcesses().anyMatch(h -> h.info().command().map(c -> c.endsWith("ArduCopter.elf")).orElse(false));
+        return sitlSeen();
+    }
+
+    private volatile boolean sitlSeen;
+    private volatile long scannedAt; // System.nanoTime of the last reading's end, 0: none yet
+    private final java.util.concurrent.atomic.AtomicBoolean scanning = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * A lab's SITL drone runs, by the last reading of the processes. 3 Dec (the bench's freeze dumps): the window asks
+     * every 160 ms on its own thread and the reading was done there - 40 to 50 ms each, over 500 ms under load. Now a
+     * thread of its own reads, at most every {@link #SCAN_EVERY_MS}, one at a time; the asker gets the last answer at
+     * once (false before the first). A reading that fails keeps the last answer and is tried again.
+     */
+    private boolean sitlSeen() {
+        long at = scannedAt;
+        if ((at == 0 || System.nanoTime() - at >= SCAN_EVERY_MS * 1_000_000L) && scanning.compareAndSet(false, true)) {
+            Thread t = new Thread(() -> {
+                try {
+                    sitlSeen = scan.getAsBoolean();
+                    scannedAt = Math.max(1, System.nanoTime());
+                } catch (RuntimeException e) {
+                    // the last answer stands; the next question tries again
+                } finally {
+                    scanning.set(false);
+                }
+            }, "sitlLabScan");
+            t.setDaemon(true);
+            t.start();
+        }
+        return sitlSeen;
+    }
+
+    /** As {@link #running}, read now on this thread: for START (a click), which must not start a second lab. */
+    private boolean runningNow() {
+        if (running()) return true;
+        try {
+            return scan.getAsBoolean();
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     void set(boolean on) {
@@ -61,7 +110,7 @@ final class SitlLabSwitch {
 
     private void start() {
         Path script = script();
-        if (script == null || running()) {
+        if (script == null || runningNow()) {
             log.accept(script == null ? "SITL lab: no sitl-fleet.ps1 here." : "SITL lab already runs.");
             return;
         }
