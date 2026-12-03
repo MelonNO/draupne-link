@@ -105,6 +105,51 @@ public final class RoverWalkAccess {
         return OsdRenderer.timerWord(v.shownLayout());
     }
 
+    // ------------------------------------------------------------------ round 7 night: the walk as the pilot drives today
+
+    /** The video with its OSD (what the walk paints through the bench's PaintedWords). Any thread. */
+    public static Component video(Window main) {
+        return field(MainWindow.class, "videoView", main);
+    }
+
+    /** A picture has come from the rover's camera. */
+    public static boolean hasPicture(Window main) {
+        VideoView v = field(MainWindow.class, "videoView", main);
+        return v.hasPicture();
+    }
+
+    /** The tracking's mode now: OFF, LOCKED, LOST ("-": no rover driven). */
+    public static String trackMode(Window main) {
+        RoverDriving d = driving(main);
+        return d == null ? "-" : de.droiddrone.pc.rover.track.RoverTracking.of(d.drive()).mode().name();
+    }
+
+    /** The diff light's colour (warning amber) and the lamp's (Theme.OK), as the OSD strokes them. */
+    public static java.awt.Color diffColour() {
+        return RoverDriveOsd.AMBER;
+    }
+
+    public static java.awt.Color lampColour() {
+        return Theme.OK;
+    }
+
+    /** The OSD's red (NOT ARMED, LINK LOST) and warning colours. */
+    public static java.awt.Color osdRed() {
+        return OsdRenderer.RED;
+    }
+
+    /**
+     * A menu's opening or closing picture still lying on this window (TacticalCombo's wipe, its Ghost on the layered
+     * pane): the "menu ghosts". Swing thread.
+     */
+    public static int menuPictures(Window w) {
+        javax.swing.JRootPane root = w instanceof javax.swing.RootPaneContainer c ? c.getRootPane() : null;
+        if (root == null) return 0;
+        int n = 0;
+        for (Component c : root.getLayeredPane().getComponents()) if (c.getClass().getName().endsWith("TacticalCombo$Ghost")) n++;
+        return n;
+    }
+
     /** The FLEET row of this name is a ground vehicle's (wheels under its sign); null: no such row. */
     public static Boolean fleetRowGround(Window mapWindow, String name) {
         if (!(mapWindow instanceof MapWindow w)) return null;
