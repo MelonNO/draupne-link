@@ -113,8 +113,11 @@ class BaselineFleetGroupScenario {
                 rig.check(within(10_000, () -> edt(() -> BaselineFleetAccess.groupTexts(map)).get(0).equals("NO GROUP - NEXT LEAD " + shown)),
                         "GROUP FLIGHT: NO GROUP - NEXT LEAD " + shown + ": " + edt(() -> BaselineFleetAccess.groupTexts(map)).get(0));
                 rig.check(edt(() -> BaselineFleetAccess.groupTexts(map)).contains("FOLLOWERS"), "the FOLLOWERS to ADD are listed");
+                // 2026-12-03 (S2, run 1203-0414-ui): Q-105 (the pilot, 1 Dec: "Offer only drones awake and in the air") - the
+                // others stand on the ground, marked: no ADD yet, and it says why (ADD with one in the air: step 11)
                 JButton add = edt(() -> BaselineFleetAccess.groupButton(map, "ADD"));
-                rig.check(add != null && edt(add::isEnabled), "ADD is live");
+                rig.check(add == null && edt(() -> BaselineFleetAccess.groupTexts(map)).contains("No other drones in the air."),
+                        "no ADD while no other drone is in the air (Q-105), and it says so: " + edt(() -> BaselineFleetAccess.groupTexts(map)));
                 JButton start = edt(() -> BaselineFleetAccess.groupButton(map, "START"));
                 rig.check(start != null && edt(start::getText).equalsIgnoreCase("START: 0 FOLLOW " + shown) && !edt(start::isEnabled),
                         "START says it would lead with none added, greyed: " + (start == null ? "-" : edt(start::getText)));

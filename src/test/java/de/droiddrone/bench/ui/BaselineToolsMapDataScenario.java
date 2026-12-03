@@ -139,7 +139,10 @@ class BaselineToolsMapDataScenario {
             ui.click(in(ui, sure, "OK"));
             rig.check(within(5000, () -> !read(pins).contains("Ridge")), "OK: the pin gone from pins.txt");
             rig.check(within(3000, () -> BaselineToolsAccess.pins(map).isEmpty()), "and from the map");
-            rig.check(within(3000, () -> ui.sees("No pins. Right-click the map.")), "PINS says: No pins. Right-click the map.");
+            // 2026-12-03 (S2, run 1203-0414-ui): the list in EDIT LIST shows its + ADD PIN row, not "No pins" (so since
+            // 8 Nov, PinManagerDialog.refresh) - EDIT LIST off first, as a pilot done editing
+            ui.click(in(ui, list, "Add, rename, remove pins"));
+            rig.check(within(3000, () -> ui.sees("No pins. Right-click the map.")), "EDIT LIST off: PINS says: No pins. Right-click the map.");
             ui.shot("every pin removed");
             ui.closeWindow(list);
         });
