@@ -25,7 +25,8 @@ import java.util.function.Consumer;
  * Round 9, section B (the pilot: "In the Rover menu include a boot section where the user can autolevel the rover and
  * calibrate the compass"): ROVER > BOOT's two requests, run by the Pi itself on the Pixhawk (the PC's MAVLink tunnel
  * refuses calibrations by design). For a rover standing still, DISARMED, asked from the pilot's session only (RoverPi
- * gives a part no watcher's SET). One at a time, each with a timeout; the end and what the Pixhawk says now go to
+ * gives a part no watcher's SET). One at a time, each with a timeout, on a thread of its own (not the Pi's slow one);
+ * the end and what the Pixhawk says now go to
  * ROVER_STATE's extra {@link RoverBootWire#EXTRA_ID}.
  * <ul>
  *   <li>LEVEL ({@link RoverBootWire#SET_LEVEL}): MAV_CMD_PREFLIGHT_CALIBRATION - param5 = 4, the simple accelerometer
@@ -67,6 +68,15 @@ public final class BootPart implements PiPart {
     /** The Pixhawk's words while a request runs (STATUSTEXT). */
     private final List<String> heard = new CopyOnWriteArrayList<>();
     private volatile boolean listening;
+    /**
+     * The requests' own thread: a LEVEL waits up to ~45 s for the Pixhawk and its checks, which would hold the Pi's one
+     * slow thread (a DISARM's answer, the throttle limit's file) that long. One at a time anyway.
+     */
+    private final java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "roverBoot");
+        t.setDaemon(true);
+        return t;
+    });
     /** A parameter's value as the Pixhawk said it, and when (monotonic ms - a long: a float lost tens of ms). */
     private record Heard(float value, long at) {}
 
@@ -122,6 +132,7 @@ public final class BootPart implements PiPart {
 
     @Override
     public void close() {
+        worker.shutdownNow();
         if (fc == null) return;
         fc.removeListener(msg_statustext.MAVLINK_MSG_ID_STATUSTEXT, text);
         fc.removeListener(msg_gps_raw_int.MAVLINK_MSG_ID_GPS_RAW_INT, gps);
@@ -155,7 +166,7 @@ public final class BootPart implements PiPart {
             said = "";
             checkFlags = 0;
         }
-        host.slow(() -> {
+        worker.execute(() -> {
             int r;
             try {
                 r = level ? level() : compass(value / 10f);
