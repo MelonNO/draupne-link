@@ -213,7 +213,8 @@ public final class RoverTracking {
         }
         if (releaseWanted != null || mode == Mode.OFF && !lockWanted) return new int[]{yaw, pitch};
         if (look || Math.abs(yaw) >= STICK_LETS_GO || Math.abs(pitch) >= STICK_LETS_GO) {
-            releaseWanted = look ? "LOOK" : "camera stick";
+            // 3 Dec: how far the stick was, so a log answers "my thumb or by itself?" (A and this stick share a thumb)
+            releaseWanted = look ? "LOOK" : "camera stick " + Math.max(Math.abs(yaw), Math.abs(pitch)) + " %";
             return new int[]{yaw, pitch};
         }
         if (mode != Mode.LOCKED || now - ratesAt > STALE_MS) return new int[]{0, 0}; // LOST, or no fresh word: it stands

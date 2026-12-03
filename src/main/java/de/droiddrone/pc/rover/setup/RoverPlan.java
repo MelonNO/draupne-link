@@ -150,7 +150,8 @@ public final class RoverPlan {
         put(w, "RC" + RC_REAR_DIFF + "_OPTION", 0, "channel " + RC_REAR_DIFF + ": rear diff switch only");
         put(w, "RC" + RC_LIGHTS + "_OPTION", 0, "channel " + RC_LIGHTS + ": lights only");
         put(w, "RC" + RC_UNUSED + "_OPTION", 0, "channel " + RC_UNUSED + ": unused (no gear any more)");
-        // outputs
+        // outputs. The steering's and the throttle's SERVOn_REVERSED (and their ends) are never written here: the rover's
+        // own direction, set on the OUTPUTS page or by the pilot, is kept (round 7; RoverPlanKeepsDirectionTest)
         put(w, "SERVO" + o.steering() + "_FUNCTION", FN_STEERING, "output " + o.steering() + ": steering servo");
         put(w, "SERVO" + o.throttle() + "_FUNCTION", FN_THROTTLE, "output " + o.throttle() + ": both ESCs, forward and reverse");
         put(w, "SERVO" + o.frontDiff() + "_FUNCTION", FN_SCRIPT_1, "output " + o.frontDiff() + ": front diff (switch script)");
