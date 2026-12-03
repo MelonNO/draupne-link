@@ -95,8 +95,12 @@ class DemoScenario {
             double jumpM = 12 * de.droiddrone.pc.air.GroupController.DEMO_JOIN_SPEED;
             rig.check(s.maxStep.values().stream().allMatch(m -> m < jumpM), "no wedge drone jumped (over " + Math.round(jumpM) + " m in 0.5 s): " + jumps);
             // 2026-11-27 B9 (demo-2357: 48-69 m, the signs went by the 5 s name scan): each sign goes with its drone's
-            // group reports - twice a second, so a step of two of the drone's own at most
-            rig.check(s.maxSignStep.values().stream().allMatch(m -> m < 25), "no wedge drone's sign jumped on the map (over 25 m in 0.5 s): " + signJumps);
+            // group reports - twice a second, so a step of two of the drone's own at most. 2026-12-03 (S2): Q-101 as above -
+            // MobileOscar's sign (the first lead, a follower after DISCARD LEAD) read 36 and 41 m in 2 of 6 runs, under two
+            // of a reserve's own sped-up steps (2 x 24 m); the 5 s name scan's jumps of B9 (5 s of flight) stay over it
+            double signJumpM = 25 * de.droiddrone.pc.air.GroupController.DEMO_JOIN_SPEED;
+            rig.check(s.maxSignStep.values().stream().allMatch(m -> m < signJumpM), "no wedge drone's sign jumped on the map (over "
+                    + Math.round(signJumpM) + " m in 0.5 s): " + signJumps);
             rig.check(s.framesCompared == 0 || s.frozenWhileMoving * 4 <= s.framesCompared, "the video picture moves while the flown drone moves");
             rig.check(rig.log().stream().noneMatch(l -> l.contains("no drone flown here")),
                     "never \"no drone flown here\" while a DEMO drone was flown: " + LabWedgeScenario.logLines(rig, "no drone flown here"));
