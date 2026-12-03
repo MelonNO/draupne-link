@@ -213,12 +213,18 @@ class RoverMenusScenario {
             JPopupMenu rover = openRover(ui);
             Rectangle roverStood = onScreen(rover);
             ui.click(LabSceneKit.menuRow(ui, "CALIBRATION"));
+            // round 10: CALIBRATION... opens SETUP > Set up the controller; its CALIBRATE FOR A ROVER the rover's calibration
+            ui.until("SETUP > Set up the controller", 10_000, () -> dialog(ui, "Set up the controller") != null);
+            Window setup = dialog(ui, "Set up the controller");
+            ui.click(in(ui, setup, "CALIBRATE FOR A ROVER"));
             ui.until("the rover's calibration window", 10_000, () -> dialog(ui, "Rover calibration") != null);
             Window cal = dialog(ui, "Rover calibration");
             ui.shot("ROVER > CALIBRATION...: the rover's calibration");
             rig.check(within(3000, () -> popups(ui).isEmpty()) && within(3000, () -> ghostsOn(main) == 0), "CALIBRATION...: the menu closed, nothing of it left on the window");
             ui.closeWindow(cal);
             ui.until("the rover's calibration closed by its X", 5000, () -> !cal.isShowing());
+            ui.closeWindow(setup);
+            ui.until("the controller's setup closed by its X", 5000, () -> !setup.isShowing());
             ui.front(main);
             nothingLeft(rig, main, window, before, List.of(roverStood), "CALIBRATION... closed");
         });

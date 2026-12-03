@@ -43,11 +43,13 @@ import java.util.regex.Pattern;
  * read through PaintedWords; the window's controls) and on what the rover itself does (its Pixhawk's state):
  * <ol>
  * <li>found by name: the PHONE list, a FLEET row with wheels; CONTROL ROVER: LINK READY, DISCONNECT (no STANDBY MODE);
- * the controller card: FC: DISARMED - HOLD MENU TO ARM (no drone's ARM SWITCH NOT READ);</li>
+ * SETUP > Set up the controller names the pad driving (round 10: the controller card that did is gone), no drone's ARM
+ * SWITCH NOT READ;</li>
  * <li>the rover's picture; its OSD: volts per cell and battery %, no mAh/km; a trigger on the disarmed rover: NOT ARMED,
  * HOLD [Menu] TO ARM in the warnings box, nothing moves;</li>
  * <li>the ROVER menu: each section opens and closes, nothing of it left on the window; WARNINGS &gt; Battery cells
- * changes the per-cell figure; CALIBRATION... opens "Rover calibration", its 3D pad drawn and following the left stick,
+ * changes the per-cell figure; CALIBRATION... opens SETUP > Set up the controller, whose CALIBRATE FOR A ROVER opens
+ * "Rover calibration", its 3D pad drawn and following the left stick,
  * the window answering within the bench's freeze limit all the while (it froze 0.6 - 0.7 s until 3 Dec);</li>
  * <li>Menu tapped: not armed; Menu held with a trigger in: refused; Menu held 1 s: ARMED, MANUAL;</li>
  * <li>trigger and steering: the rover drives and turns right; D-pad left / right: the throttle limit; X / B / Y: the
@@ -184,13 +186,14 @@ class RoverWalkScenario {
                 rig.check("DRIVE".equals(Ui.edt(() -> RoverWalkAccess.timerWord(main))), "the OSD's timer says DRIVE");
                 List<String> bar = Ui.edt(() -> RoverWalkAccess.modeButtons(main));
                 rig.check(!bar.contains("STP") && !bar.contains("GO") && !bar.contains("LAND"), "no STOP / GO / LAND for a rover on the mode bar: " + bar);
-                rig.check(ui.sees("Xbox Controller (pad)"), "the controller card names the pad");
-                // 3 Dec (run W-defects): a disarmed rover's controller card said the drone's "FC: READY TO ARM - ARM SWITCH NOT
-                // READ" (amber; the Drone setup's arm switch) - a rover is armed by the pad's Menu held, and its card says so
-                ui.until("the controller card's FC line for a disarmed rover", 8000, () -> ui.sees("FC: DISARMED - HOLD MENU TO ARM"));
-                rig.check(!ui.sees("ARM SWITCH NOT READ"), "no drone arm-switch words on a rover's controller card");
+                // round 10: the controller card is gone - SETUP > Set up the controller names the pad that drives; how a
+                // rover arms is the OSD's NOT ARMED / HOLD [Menu] TO ARM (step 2), never the drone's ARM SWITCH NOT READ
+                Window setup = BaselineToolsCalibrationScenario.openSetup(ui);
+                ui.until("the controller's setup names the pad", 8000, () -> ui.sees("IN USE NOW: Xbox Controller (pad)"));
+                rig.check(!ui.sees("ARM SWITCH NOT READ"), "no drone arm-switch words");
+                ui.closeWindow(setup);
                 step(rig, "CONTROL ROVER: LINK READY, DISCONNECT (no STANDBY MODE, no DEEP SLEEP), no horizon, DRIVE timer, mode bar " + bar
-                        + "; the card: FC: DISARMED - HOLD MENU TO ARM (no ARM SWITCH NOT READ)");
+                        + "; SETUP > Set up the controller: IN USE NOW: Xbox Controller (pad) (no ARM SWITCH NOT READ)");
 
                 // ---------------------------------------------------------- 2. the picture and the OSD, disarmed
                 ui.until("the rover's picture", 30_000, () -> Ui.edt(() -> RoverWalkAccess.hasPicture(main)));
@@ -497,6 +500,10 @@ class RoverWalkScenario {
         try {
             clicked = System.nanoTime();
             ui.click("CALIBRATION...");
+            // round 10: CALIBRATION... opens SETUP > Set up the controller, CALIBRATE FOR A ROVER the rover's calibration
+            ui.until("SETUP > Set up the controller", 6000, () -> ui.window("Set up the controller") != null);
+            Window setupScreen = ui.window("Set up the controller");
+            ui.click(BaselineToolsKit.in(ui, setupScreen, "CALIBRATE FOR A ROVER"));
             ui.until("the rover calibration's window", 6000, () -> ui.window("Rover calibration") != null);
             cal = ui.window("Rover calibration");
             ui.until("the calibration's 3D pad drawn", 10_000, () -> Ui.edt(() -> RoverCalibrationWalkAccess.padPictureShown(cal)));
@@ -509,6 +516,8 @@ class RoverWalkScenario {
             ui.shot("ROVER > CALIBRATION...");
             ui.closeWindow(cal);
             ui.until("the calibration's window closed", 6000, () -> ui.window("Rover calibration") == null);
+            ui.closeWindow(setupScreen);
+            ui.until("the controller's setup closed", 6000, () -> ui.window("Set up the controller") == null);
         } finally {
             probing.set(false);
         }
