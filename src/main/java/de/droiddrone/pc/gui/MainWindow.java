@@ -5358,9 +5358,9 @@ public class MainWindow extends JFrame {
     private static String phoneProblem(Tailscale.PhoneState s) {
         return switch (s) {
             case OFFLINE -> "Device not on Tailscale. Switch Tailscale on there; check mobile data.";
-            case NOT_FOUND -> "Device address not on your Tailscale network. Run SETUP > Set up a new drone.";
+            case NOT_FOUND -> "Device address not on your Tailscale network. Run SETUP > Set up a new vehicle.";
             case PC_OFF -> "Tailscale on this PC is off or signed out: connect it.";
-            case NOT_INSTALLED -> "Tailscale not installed. Run SETUP > PC setup.";
+            case NOT_INSTALLED -> "Tailscale not installed. Run SETUP > PC setup (TOOLS > Advanced on).";
             case ONLINE -> "";
         };
     }
@@ -8386,7 +8386,7 @@ public class MainWindow extends JFrame {
             phoneAppWarning.setHtml(phoneUpdateSaid);
         } else if (old) {
             phoneAppWarning.setHtml("Old drone app" + (version == null ? "" : " (" + AsText.html(version) + ")")
-                    + "; newest is " + newest + ". Update: UPDATE DRONE APP or SETUP &gt; Set up a new drone.");
+                    + "; newest is " + newest + ". Update: UPDATE DRONE APP or SETUP &gt; Set up a new vehicle.");
             if (!phoneAppWarned) {
                 phoneAppWarned = true;
                 logLine("Warning: old drone app" + (version == null ? " (older than 2.3.0-pc.5)" : " " + version)
@@ -8435,7 +8435,7 @@ public class MainWindow extends JFrame {
         }
         if (version == null || UpdateCheck.isNewer(REMOTE_UPDATE_MIN_PHONE, version)) {
             Dialogs.message(this, "The drone runs " + (version == null ? "an old drone app" : version) + ": can't update it from here.\n"
-                    + "Update once on the drone (SETUP > Set up a new drone).\n"
+                    + "Update once on the drone (SETUP > Set up a new vehicle).\n"
                     + "From " + REMOTE_UPDATE_MIN_PHONE + " on, UPDATE DRONE APP works.", "Update drone app", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
