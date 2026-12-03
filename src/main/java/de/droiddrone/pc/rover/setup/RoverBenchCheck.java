@@ -44,6 +44,7 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
                 case ARM -> arm(say);
                 case DRIVE -> drive(say);
                 case CUT -> cut(say);
+                case STOP_PI -> stopPi(say);
                 case DISARM -> disarm();
                 default -> RoverSetupSteps.Outcome.no(RoverSetupSteps.LATER);
             };
@@ -207,6 +208,42 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
     /** STOP THE PI: the wheels turn slowly this long at most for the pilot to stop the Pi (tests: shorter). */
     static final long STOP_PI_WAIT_MS = 20_000;
     static volatile long stopPiWaitMs = STOP_PI_WAIT_MS;
+
+    /** The pilot's question after the Pi stopped (the PC cannot see the wheels any more). */
+    static final String WHEELS_STOPPED = "Did the wheels stop within about a second of the Pi stopping?";
+
+    /**
+     * STOP THE PI: this PC cannot stop the Pi's program (that is SSH, the Pi install's) and cannot see the wheels once the
+     * Pi is gone - so it is the pilot's: the wheels turn slowly (a little throttle, held), the pilot pulls the Pi's power
+     * (or its USB cable to the Pixhawk); the link goes silent; this PC's frames stop, DISARM is asked for the link's
+     * return; the pilot says whether the wheels stopped (the Pixhawk's own failsafe: RC_FS_TIMEOUT, FS_ACTION HOLD).
+     */
+    private RoverSetupSteps.Outcome stopPi(Consumer<String> say) throws InterruptedException {
+        String no = mayDrive();
+        if (no != null) return RoverSetupSteps.Outcome.no(no);
+        int th = outputs.throttle(), th0 = output(th);
+        if (th0 == 0) return RoverSetupSteps.Outcome.no("The rover reports no outputs: nothing driven.");
+        if (!ask.test("STOP THE PI: the wheels will turn slowly. Then pull the Pi's power (or its USB cable to the Pixhawk) within "
+                + stopPiWaitMs / 1000 + " s.\nStart?")) return RoverSetupSteps.Outcome.no("Not started.");
+        int[] seen = {Integer.MAX_VALUE, 0};
+        if (untilMoved(trigger(1, TRIGGER), th, th0, 0, seen) == 0) {
+            return safe("THROTTLE: output " + th + " did not move (" + range(seen) + "): disarmed.");
+        }
+        say.accept("The wheels turn: pull the Pi's power now.");
+        boolean silent = until(() -> !bench.connected(), stopPiWaitMs);
+        if (!silent) return safe("Not done: the Pi was not stopped within " + stopPiWaitMs / 1000 + " s. Disarmed.");
+        bench.frames(false); // nothing more for a Pi that comes back: its first word is DISARM
+        bench.pad(PadState.rest());
+        bench.disarm(); // the ARM channel low and SET_DISARM, asked again once the rover answers again
+        bench.frames(true);
+        say.accept("The link went silent: this PC's sticks centred, DISARM waits for the rover's return.");
+        if (!ask.test(WHEELS_STOPPED)) {
+            return RoverSetupSteps.Outcome.no("STOP: the wheels did not stop without the Pi. Pull the rover's battery. The Pixhawk's own "
+                    + "failsafe (RC_FS_TIMEOUT, FS_ACTION HOLD) is not working: do not drive it.");
+        }
+        return RoverSetupSteps.Outcome.ok("The wheels stopped with the Pi (your word). Power the Pi again: the rover disarms by itself "
+                + "10 s after its start; then CONNECT and DISARM here.");
+    }
 
     /** A move is held this long at most for its output to show it. */
     static final long MOVE_MAX_MS = 2500;

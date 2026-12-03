@@ -138,6 +138,35 @@ class RoverBenchVirtualTest {
     }
 
     @Test
+    void stopThePiTheWheelsStopByThePixhawksOwnFailsafe() {
+        assertTrue(run(RoverSetupSteps.LinkStep.CONNECT).done(), lines.toString());
+        assertTrue(run(RoverSetupSteps.LinkStep.ARM).done(), lines.toString());
+        List<String> asked = new CopyOnWriteArrayList<>();
+        long[] pulledAt = {0}, askedAt = {0};
+        // the virtual rover's Pixhawk stops with its Pi (the Pi's wire is the made-up Pixhawk): the wheels' stop by the
+        // Pixhawk's own failsafe is not seen here - the pilot's word is made up; what is proven is the check's side
+        check.pilot(q -> {
+            asked.add(q);
+            if (q.equals(RoverBenchCheck.WHEELS_STOPPED)) askedAt[0] = System.nanoTime();
+            return true;
+        });
+        throttleMax = 0;
+        RoverSetupSteps.Outcome s = check.run(RoverSetupSteps.LinkStep.STOP_PI, line -> {
+            lines.add(line);
+            if (line.contains("pull the Pi's power now")) {
+                pulledAt[0] = System.nanoTime();
+                new Thread(() -> rover.pi().close(), "testPiPulled").start();
+            }
+        });
+        assertTrue(s.done(), s + " " + lines + " asked " + asked);
+        assertTrue(throttleMax > 1515, "the wheels turned when the Pi was stopped: " + throttleMax);
+        assertTrue(askedAt[0] > pulledAt[0] && askedAt[0] - pulledAt[0] < 4_000_000_000L,
+                "the silence seen and the pilot asked within 4 s: " + (askedAt[0] - pulledAt[0]) / 1_000_000 + " ms");
+        assertTrue(lines.stream().anyMatch(l -> l.contains("DISARM")), "DISARM asked for the link's return: " + lines);
+        neverSelfDriving();
+    }
+
+    @Test
     void closingThePageMidWayDisarms() throws Exception {
         assertTrue(run(RoverSetupSteps.LinkStep.CONNECT).done(), lines.toString());
         assertTrue(run(RoverSetupSteps.LinkStep.ARM).done(), lines.toString());
