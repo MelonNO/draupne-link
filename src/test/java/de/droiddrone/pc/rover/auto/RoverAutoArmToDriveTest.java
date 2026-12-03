@@ -220,6 +220,22 @@ class RoverAutoArmToDriveTest {
         assertTrue(rover.places.isEmpty());
     }
 
+    /** Any trigger press ends it: pressed while the Pi arms the rover, the place never goes (the Pi's own rule ends a drive). */
+    @Test
+    void aTriggerPressedWhileItArmsKeepsThePlaceFromGoing() {
+        assertNull(auto.start(auto.planGoTo(LAT, LON)));
+        rover.sticksWhy = "release the trigger";
+        rover.answer = new AutoPort.SetAnswer(RoverWire.RESULT_DONE, now + 1);
+        rover.nowArmed();
+        tick(200);
+        assertTrue(rover.places.isEmpty(), "no place with the trigger pressed");
+        assertEquals("CANCELLED: release the trigger", auto.status());
+        assertFalse(auto.busy());
+        rover.sticksWhy = null;
+        for (int i = 0; i < 20; i++) tick(200);
+        assertTrue(rover.places.isEmpty(), "nothing goes on by itself");
+    }
+
     @Test
     void aDisarmAfterTheArmEndsItAndNothingResumes() {
         assertNull(auto.start(auto.planGoTo(LAT, LON)));

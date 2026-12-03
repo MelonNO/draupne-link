@@ -536,6 +536,14 @@ public final class RoverAuto {
                     say("ENDED: link changed");
                     return;
                 }
+                String sticks = f.stateFresh() && f.armed() && s != null && s.has(RoverWire.FLAG_ARMED) ? port.sticksWhy() : null;
+                if (sticks != null) { // any trigger press ends it - also while it arms: the place never goes
+                    job = null;
+                    stoppedAt = now;
+                    say("CANCELLED: " + sticks);
+                    port.log(j.plan.kind().word + " cancelled: " + sticks + " while " + j.plan.rover() + " armed.");
+                    return;
+                }
                 if (f.stateFresh() && f.armed() && s != null && s.has(RoverWire.FLAG_ARMED)) {
                     j.arming = false;
                     j.armedHere = true;
