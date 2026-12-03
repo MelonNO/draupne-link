@@ -984,23 +984,6 @@ public final class DriveInput {
         return hintSource;
     }
 
-    /**
-     * LOCK or UNLOCK (only a rover known disarmed). Round 6 (the pilot: "Remove the rover lock functions compleetly"):
-     * no pad, key or OSD asks it any more; kept only for the old rover settings' LOCK rows (builder I's, going with the
-     * ROVER menu) while the Pi still has its lock (builder H's removal) - then it goes. @return true if asked
-     */
-    @Deprecated
-    public boolean setLock(boolean lock) {
-        long now = clock.getAsLong();
-        RoverWire.State s = freshState(now);
-        if (!lock && (s == null || s.has(RoverWire.FLAG_ARMED))) {
-            note(s == null ? "Unlock: no rover state" : "Unlock: disarm first");
-            return false;
-        }
-        sets.request(RoverWire.SET_LOCK, lock ? 1 : 0, now);
-        return true;
-    }
-
     /** LOOK FORWARD: in the next ROVER_AIM. */
     public void lookForward() {
         synchronized (aimLock) {

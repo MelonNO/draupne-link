@@ -89,7 +89,6 @@ public final class AutoCheck {
         if (f == null || !f.pilotOfRover()) return "No rover flown from here";
         RoverWire.State s = f.state();
         if (s == null || !f.stateFresh()) return "No word from the rover";
-        if (s.has(RoverWire.FLAG_LOCKED)) return "LOCKED: press UNLOCK first";
         if (!s.has(RoverWire.FLAG_FC_LINK)) return "The Pi has no link to the Pixhawk";
         // armed by both words (telemetry and the Pi's own): ArduRover 4.7.3 asked for RTL while disarmed raises an internal
         // error and then refuses to arm until restarted - nothing self-driving is ever asked of a disarmed rover

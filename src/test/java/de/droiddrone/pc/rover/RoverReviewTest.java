@@ -285,7 +285,6 @@ class RoverReviewTest {
         hold(PadState.rest(), 20);
         port.sent.clear();
         drive.setThrottleLimit(60);
-        drive.setLock(true);
         drive.disarm("Panel");
         hold(PadState.rest(), DriveInput.STATE_FRESH_MS + 500); // no rover state for 2.5 s: the link is out
         port.sent.clear();

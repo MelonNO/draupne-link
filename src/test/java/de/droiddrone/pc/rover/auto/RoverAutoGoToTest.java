@@ -37,8 +37,8 @@ class RoverAutoGoToTest {
 
     @Test
     void refusalsInPlainWords() {
-        rover.state.flags |= RoverWire.FLAG_LOCKED;
-        assertEquals("LOCKED: press UNLOCK first", auto.planGoTo(LAT, LON).refusal());
+        rover.state.flags &= ~RoverWire.FLAG_FC_LINK; // round 6: the lock is gone - the next refusal in line
+        assertEquals("The Pi has no link to the Pixhawk", auto.planGoTo(LAT, LON).refusal());
         rover.state = FakeAutoPort.ready();
         rover.state.aux[RoverWire.REAR_DIFF] = RoverWire.POS_BETWEEN;
         assertEquals("Rear diff still moving: not at an end", auto.planGoTo(LAT, LON).refusal());
@@ -181,7 +181,7 @@ class RoverAutoGoToTest {
         assertEquals("Not the rover this was planned for", auto.start(p));
         assertTrue(rover.sent.isEmpty());
         RoverAuto.Plan refused = new RoverAuto(rover, () -> now).planGoTo(LAT, LON);
-        rover.state.flags |= RoverWire.FLAG_LOCKED;
+        rover.state.flags &= ~RoverWire.FLAG_FC_LINK;
         assertNotNull(auto.start(refused));
         assertTrue(rover.sent.isEmpty());
         assertTrue(rover.places.isEmpty());

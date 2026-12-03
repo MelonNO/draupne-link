@@ -297,21 +297,10 @@ class DriveInputTest {
     }
 
     @Test
-    void limitAndLockGoAsSets() {
+    void limitGoesAsASet() { // round 6 (the pilot's order): the lock is gone, its half of this test with it
         drive.onRoverState(state(false, true));
         drive.setThrottleLimit(3);
         assertEquals(5, port.sets.get(port.sets.size() - 1).value, "5 % at least");
-        RoverWire.State ack = state(false, true);
-        ack.lastSetSeq = port.sets.get(port.sets.size() - 1).seq;
-        ack.lastSetResult = RoverWire.RESULT_DONE;
-        drive.onRoverState(ack);
-        assertTrue(drive.setLock(false));
-        RoverWire.Set unlock = port.sets.get(port.sets.size() - 1);
-        assertEquals(RoverWire.SET_LOCK, unlock.item);
-        assertEquals(0, unlock.value);
-        DriveInput fresh = new DriveInput(port, DriveInput.Layout.DEFAULT, () -> now, 1);
-        fresh.onRoverState(state(true, false));
-        assertFalse(fresh.setLock(false), "never unlocked armed");
     }
 
     @Test

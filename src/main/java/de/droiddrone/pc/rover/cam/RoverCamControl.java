@@ -99,15 +99,6 @@ public final class RoverCamControl {
 
     // ---- round 6: gone from the rover; kept only while another builder's line on rover-int still calls it
 
-    /**
-     * @deprecated round 6: the app's own "Record video" covers a rover (the Pi answers "unknown"); deleted once builder
-     * I's rover settings no longer show REC WHEN ARMED
-     */
-    @Deprecated
-    public void recordWhenArmed(boolean on) {
-        sets.request(RoverCamWire.SET_RECORD_WHEN_ARMED, on ? 1 : 0, clock.getAsLong());
-    }
-
     // ------------------------------------------------------------------ what the rover says
 
     /**

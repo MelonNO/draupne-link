@@ -73,8 +73,8 @@ class RoverRouteTest {
         assertEquals("Speed held to the self-driving limit.", p.lines().get(1));
         assertEquals(59.901, p.lat(), 1e-9, "its first point");
         assertEquals("No points: draw the route on the map", auto.planRoute(new RoverRoute("x", List.of(), 5, false)).refusal());
-        rover.state.flags |= RoverWire.FLAG_LOCKED;
-        assertEquals("LOCKED: press UNLOCK first", auto.planRoute(new RoverRoute("Track", PTS, 5, false)).refusal());
+        rover.state.flags &= ~RoverWire.FLAG_FC_LINK; // round 6: the lock is gone - the next refusal in line
+        assertEquals("The Pi has no link to the Pixhawk", auto.planRoute(new RoverRoute("Track", PTS, 5, false)).refusal());
         assertTrue(rover.uploads.isEmpty());
     }
 

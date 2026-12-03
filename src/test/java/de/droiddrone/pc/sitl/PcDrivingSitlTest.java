@@ -132,7 +132,6 @@ class PcDrivingSitlTest {
                 pump.setDaemon(true);
                 pump.start();
                 until(() -> drive.freshState() != null, 5000, "the rover's state at the PC");
-                assertTrue(drive.setLock(false), "UNLOCK from the screen");
                 assertTrue(sitl.awaitPreArm(90_000), "pre-arm: " + texts);
                 sitl.awaitReady(90_000);
                 until(() -> {
