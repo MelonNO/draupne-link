@@ -70,6 +70,11 @@ final class RoverControlsDialog extends JDialog {
 
         /** The pad's reading for its picture (null: no pad). */
         PadState padState();
+
+        /** Round 10: the pad itself (its name and id: its layout is kept under them); null: not known. */
+        default Joystick.Info padDevice() {
+            return null;
+        }
     }
 
     /** A connected rover's driving as the source: every rule of RoverDriving (R4-5 disarmed, learning stops frames). */
@@ -986,6 +991,15 @@ final class RoverControlsDialog extends JDialog {
     /** Tests: what the 3D pad shows now (null: the model could not be read). */
     PadRender.Act padActShown() {
         return padPicture == null ? null : padPicture.shown();
+    }
+
+    /** Round 10 (stub): DEFAULT LAYOUT. */
+    void defaultLayout() {
+    }
+
+    /** Tests (stub): the check's rows as shown. */
+    List<String> padCheckTexts() {
+        return List.of();
     }
 
     /** Tests: the checklist's lines as shown ("RT  FORWARD: DONE"). */
