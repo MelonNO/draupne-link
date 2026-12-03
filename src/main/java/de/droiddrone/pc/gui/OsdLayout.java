@@ -100,11 +100,38 @@ final class OsdLayout {
         return map;
     }
 
+    /**
+     * Round 11 (the pilot: "Age sticks from OSD", for rovers and drones): PICTURE AGE and STICKS AGE are off by default
+     * now. A file saved before has their lines "on" (every element's line is saved), so while this mark is missing a
+     * saved "on" of theirs is read as off. The window writes the mark at its first start ({@link #agesOffDue},
+     * {@link #agesOff}), so what the pilot chooses after that is kept.
+     */
+    static final String AGES_OFF_KEY = KEY_PREFIX + "agesOff";
+    static final java.util.Set<OsdElement> AGES = java.util.EnumSet.of(OsdElement.PICTURE_AGE, OsdElement.STICKS_AGE);
+
+    /** The settings file has not had the change yet (no mark). */
+    static boolean agesOffDue(Function<String, String> settings) {
+        return !"done".equals(settings.apply(AGES_OFF_KEY));
+    }
+
+    /** The lines the change writes once: an age saved on, now off where it stands; and the mark. */
+    static Map<String, String> agesOff(Function<String, String> settings) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (OsdElement e : AGES) {
+            Placement p = parse(settings.apply(KEY_PREFIX + e.key), e);
+            if (p != null && p.on()) out.put(KEY_PREFIX + e.key, format(new Placement(false, p.x(), p.y())));
+        }
+        out.put(AGES_OFF_KEY, "done");
+        return out;
+    }
+
     /** @param settings the settings file's value for a key, "" or null when it has none */
     static OsdLayout load(Function<String, String> settings) {
         Map<OsdElement, Placement> map = defaultPlacements();
+        boolean agesOff = agesOffDue(settings);
         for (OsdElement e : OsdElement.values()) {
             Placement p = parse(settings.apply(KEY_PREFIX + e.key), e);
+            if (p != null && agesOff && AGES.contains(e)) p = new Placement(false, p.x(), p.y()); // once: where he put it kept
             if (p != null) map.put(e, p);
         }
         Map<String, Placement> extras = new LinkedHashMap<>();
