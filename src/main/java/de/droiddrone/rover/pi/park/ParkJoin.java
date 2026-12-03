@@ -3,6 +3,7 @@ package de.droiddrone.rover.pi.park;
 import de.droiddrone.rover.pi.RoverPi;
 import de.droiddrone.rover.pi.cam.GimbalControl;
 import de.droiddrone.rover.pi.health.CommandRunner;
+import de.droiddrone.rover.pi.health.MadeUpHealth;
 import de.droiddrone.rover.pi.health.PiHealth;
 import de.droiddrone.rover.pi.health.RouterWatch;
 import de.droiddrone.rover.pi.video.ObserverTiles;
@@ -40,7 +41,8 @@ public final class ParkJoin {
      */
     public static ParkPart join(RoverPi pi, PiVideo video, GimbalControl gimbal, ObserverTiles tiles, CommandRunner runner, boolean router) {
         CommandRunner system = runner == null ? CommandRunner.NONE : runner;
-        pi.add(new PiHealth(system, Path.of("/")));
+        // round 7 night: a virtual rover (NONE) gets a healthy Pi's made-up figures - no vcgencmd, nothing of the PC read
+        pi.add(system == CommandRunner.NONE ? new MadeUpHealth() : new PiHealth(system, Path.of("/")));
         if (router) pi.add(new RouterWatch());
         if (video == null) return null;
         video.log(line -> System.out.println("RoverPi: " + line));

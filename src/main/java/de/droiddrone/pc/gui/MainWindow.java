@@ -5345,7 +5345,7 @@ public class MainWindow extends JFrame {
             // RADIO (USB) in red the whole time the keys flew it
             setLabel(rcStateLabel, DEMO_KEYS_LIVE, Theme.OK);
         } else if (snap.selected() == null) {
-            setLabel(rcStateLabel, "NO CONTROLLER - PLUG IN THE RADIO (USB)", Theme.alpha(Theme.BAD, Math.round(110 + 145 * pulse())));
+            setLabel(rcStateLabel, RoverCardWords.noController(roverChosen()), Theme.alpha(Theme.BAD, Math.round(110 + 145 * pulse()))); // round 7 night: a rover's pad or radio
         } else if (session == null) {
             setLabel(rcStateLabel, "RC OUTPUT: NOT CONNECTED", Theme.MUTED);
         } else if (session.isRcEnabled()) {
@@ -5366,7 +5366,7 @@ public class MainWindow extends JFrame {
             setLabel(fcStateLabel, "FC: ARMED" + (fc.activeModes().size() > 1 ? "  ·  " + String.join(" ", fc.activeModes()) : ""), Theme.BAD);
         } else if (fc.blockers().isEmpty()) {
             boolean unread = session != null && session.isArmSwitchUnknown(); // I-003: as the OSD's ARM SWITCH NOT READ
-            setLabel(fcStateLabel, readyToArmText(unread), unread ? Theme.WARN : Theme.OK);
+            setLabel(fcStateLabel, RoverCardWords.readyToArm(unread, roverConnected(), padDrives == null ? null : padDrives.using()), RoverCardWords.readyToArmColour(unread, roverConnected())); // round 7 night: a rover's own (no drone arm switch)
         } else {
             setLabel(fcStateLabel, "FC: ARMING BLOCKED BY " + fc.blockers().stream().map(FcTelemetry.Blocker::osdName)
                     .reduce((a, b) -> a + ", " + b).orElse("") + "  (DEVELOPER > RC CHECK)", Theme.WARN); // F-043: all in capitals

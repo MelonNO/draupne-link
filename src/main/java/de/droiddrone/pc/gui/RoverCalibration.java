@@ -69,6 +69,7 @@ final class RoverCalibration {
         JoystickService.Snapshot snap = service == null ? null : service.getSnapshot();
         String controller = snap == null || snap.selected() == null ? null : snap.selected().name();
         boolean linked = connected.getAsBoolean();
+        PadRender.preload(); // round 7 night: the pad's model read meanwhile, not on the window's thread when ROVER opens
         Kind k = ask(owner, preselect(linked, rover != null, controller));
         if (k == null) return null;
         if (k == Kind.DRONE) {
@@ -96,6 +97,7 @@ final class RoverCalibration {
      * link coming up closes one opened with no link.
      */
     void follow(RoverDriving d, boolean connected) {
+        if (d != null && d.port().isGroundVehicle()) PadRender.preload(); // round 7 night: read before CALIBRATION... asks for it
         RoverControlsDialog c = open;
         if (c == null) return;
         if (!c.isDisplayable()) {

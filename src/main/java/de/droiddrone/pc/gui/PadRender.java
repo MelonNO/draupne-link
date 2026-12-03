@@ -32,7 +32,15 @@ import java.util.zip.GZIPInputStream;
  * and VIEW / MENU / the Xbox button press in, the D-pad rocks towards the arm pressed.
  * <p>
  * The render passes are ControllerRender's own, taken over here (a shared engine for both is the next step); only the
- * model, the materials and the motion are the pad's. Window thread; the passes run on all cores.
+ * model, the materials and the motion are the pad's. The passes run on all cores.
+ * <p>
+ * Round 7 night (the rover walk: ROVER > CALIBRATION... held the window 0.6 - 0.7 s, and every paint while the pilot
+ * moved a control rendered again): the window's thread never renders. Its paint takes the view as it stands now (a
+ * {@link Scene}: cheap), hands it to the render thread ({@link #RENDERER}: one slot, the newest view wins, nothing
+ * queues) and draws the last finished picture with the view it was made from (its arrows on it). The first picture is
+ * asked for as soon as the window lays the pad out, before it shows. The easing goes by the clock, not by the paints,
+ * and stops at its target (no endless renders of a picture that no longer changes). A picture for a person (frame,
+ * still, view, a print of the window) is still made on the caller's thread at once.
  */
 final class PadRender extends JComponent {
     /** One control the pad shows (what a wizard step asks for, or every one live). */
@@ -104,6 +112,20 @@ final class PadRender extends JComponent {
             }
         }
         return model;
+    }
+
+    private static volatile boolean preloadAsked;
+
+    /**
+     * Round 7 night (the walk: opening the rover calibration still held the window 0.3 s reading this model, after the
+     * render had left the window's thread): the model read on the render thread ahead of the window that needs it - once
+     * a rover is connected, or CALIBRATE asks DRONE or ROVER. Returns at once; a window asking meanwhile waits only for
+     * the rest of the reading.
+     */
+    static void preload() {
+        if (preloadAsked) return;
+        preloadAsked = true;
+        RENDERER.execute(PadRender::available);
     }
 
     /** The model reads (a test, and the window's fall-back to the drawn pad when it does not). */
@@ -250,6 +272,7 @@ final class PadRender extends JComponent {
 
     private final double[][] group = new double[GROUPS][];
     private double focal, centreX, centreY;
+    // the render passes' own (the render thread's, or a picture's caller; one render at a time: engine)
     private final float[] vx, vy, vz, nx, ny, nz, sx, sy, iz, lu, lv, ld;
     private int bufW, bufH;
     private float[] zbuf = new float[0], gb0 = new float[0], gb1 = new float[0];
@@ -258,11 +281,44 @@ final class PadRender extends JComponent {
     private final float[] smap = new float[SM * SM];
     private double[] lightU, lightV;
     private double smMinU, smMinV, smScale;
-    private BufferedImage frameImage;
-    private double[] lastPose;
-    private final Timer timer = new Timer(33, e -> {
+    private final Object engine = new Object();
+    /** The frame time the easing was written for (the window's 30 frames a second). */
+    private static final double FRAME_MS = 33;
+    private final Timer timer = new Timer((int) FRAME_MS, e -> {
         if (isShowing()) repaint();
     });
+
+    /** What one picture is made from: its size, each group's matrix, the lens, the step it shows, and what tells two apart. */
+    private record Scene(int w, int h, double[][] group, double focal, double cx, double cy, int active, Act act, double[] key) {}
+
+    /** A finished picture and the view it was made from (its arrows are drawn with that view). */
+    private record Frame(Scene scene, BufferedImage image) {}
+
+    /** The one thread the pads are rendered on (a daemon: it never keeps the app open). */
+    private static final java.util.concurrent.ExecutorService RENDERER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "pad-render");
+        t.setDaemon(true);
+        return t;
+    });
+    /** Not more than about one render a frame: a view newer than this after the last one waits for the next paint. */
+    private static final long MIN_GAP_NS = 25_000_000L;
+    /** A picture for a person (frame, still, view): made on the caller's thread at once. */
+    private boolean picture;
+    /** The window's thread's: the last easing step (System.nanoTime; -1: none yet), the view last handed over and when. */
+    private long stepAt = -1, postedAt;
+    private double[] postedKey;
+    /** The view to render next (one slot: a newer one takes the older one's place); a render is under way or asked for. */
+    private final java.util.concurrent.atomic.AtomicReference<Scene> wanted = new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicBoolean rendering = new java.util.concurrent.atomic.AtomicBoolean();
+    /** Guards shown, drawing and spare. */
+    private final Object frames = new Object();
+    /** The last finished picture; the picture the window's thread draws this moment (never rendered into meanwhile). */
+    private Frame shown;
+    private BufferedImage drawing;
+    /** Pictures shown before, to render into again. */
+    private final List<BufferedImage> spare = new ArrayList<>();
+    /** The window's thread's: the view the arrows and the shadow are drawn with now. */
+    private Scene drawn;
 
     PadRender() {
         m = model();
@@ -313,9 +369,19 @@ final class PadRender extends JComponent {
         repaint();
     }
 
-    /** LIVE: the pad as it reads now (null: none). */
+    /** LIVE: the pad as it reads now (null: none). A new reading of a pad shown live is drawn at the next paint. */
     void setLive(PadState s) {
+        PadState was = live;
         live = s;
+        if (s != was && act.live() && !picture) repaint();
+    }
+
+    /** Laid out at a new size (the window packed, before it shows): its first picture asked for at once. */
+    @Override
+    public void setBounds(int x, int y, int w, int h) {
+        boolean resized = w != getWidth() || h != getHeight();
+        super.setBounds(x, y, w, h);
+        if (resized && !picture && isDisplayable() && w >= 20 && h >= 20) want(step(w, h, (now() - shownAt) / 1000.0));
     }
 
     private long now() {
@@ -335,7 +401,38 @@ final class PadRender extends JComponent {
         return 1 - ease((c - 2.1) / 0.7);
     }
 
-    private void animate(double t) {
+    /** An easing step of k per frame over this many frames of time (a picture's clock held: at its target at once). */
+    private double eased(double k, double frames) {
+        return fixedNow >= 0 ? 1 : 1 - Math.pow(1 - k, frames);
+    }
+
+    /** Closer than this to its target: at it (no picture rendered again for a change nobody can see). */
+    private static final double SNAP = 1e-4;
+
+    private static double toward(double x, double target, double k) {
+        double v = x + (target - x) * k;
+        return Math.abs(target - v) < SNAP ? target : v;
+    }
+
+    /** The easing's frames since its last step, by the clock (1 at the first; a paint right after another: hardly any). */
+    private double framesSinceStep() {
+        long now = System.nanoTime();
+        double f = stepAt < 0 ? 1 : Math.min(6, Math.max(0, (now - stepAt) / 1e6 / FRAME_MS));
+        stepAt = now;
+        return f;
+    }
+
+    /** The window's thread: the easing a step on and the view as it stands now. */
+    private Scene step(int w, int h, double t) {
+        double f = framesSinceStep();
+        animate(t, f);
+        setUpView(w, h, f);
+        double[][] gr = new double[GROUPS][];
+        for (int i = 0; i < GROUPS; i++) gr[i] = group[i] == null ? null : group[i].clone();
+        return new Scene(w, h, gr, focal, centreX, centreY, activeRole(), act, pose(w, h));
+    }
+
+    private void animate(double t, double frames) {
         double tlx = 0, tly = 0, trx = 0, try_ = 0, tlt = 0, trt = 0;
         double[] tp = new double[press.length];
         PadState s = live;
@@ -371,15 +468,15 @@ final class PadRender extends JComponent {
                 default -> tp[act.control().ordinal()] = k > 0.5 ? 1 : 0; // a press: in, held, out
             }
         }
-        double k = fixedNow >= 0 ? 1 : act.live() ? 0.55 : 0.35;
-        lx += (tlx - lx) * k;
-        ly += (tly - ly) * k;
-        rx += (trx - rx) * k;
-        ry += (try_ - ry) * k;
-        lt += (tlt - lt) * k;
-        rt += (trt - rt) * k;
-        double kp = fixedNow >= 0 ? 1 : 0.6;
-        for (int i = 0; i < press.length; i++) press[i] += (tp[i] - press[i]) * kp;
+        double k = eased(act.live() ? 0.55 : 0.35, frames);
+        lx = toward(lx, tlx, k);
+        ly = toward(ly, tly, k);
+        rx = toward(rx, trx, k);
+        ry = toward(ry, try_, k);
+        lt = toward(lt, tlt, k);
+        rt = toward(rt, trt, k);
+        double kp = eased(0.6, frames);
+        for (int i = 0; i < press.length; i++) press[i] = toward(press[i], tp[i], kp);
     }
 
     // ------------------------------------------------------------------ the view
@@ -391,17 +488,94 @@ final class PadRender extends JComponent {
         Graphics2D g = Theme.smooth((Graphics2D) graphics.create());
         try {
             double t = (now() - shownAt) / 1000.0;
-            animate(t);
-            setUpView(w, h);
-            Point2D shadow = project(new double[]{0, m.minY - 0.5, -3.5}, BODY);
-            float sr = (float) (h * 0.55);
-            g.setPaint(new RadialGradientPaint(shadow, sr, new float[]{0f, 1f}, new Color[]{new Color(0, 0, 0, 170), new Color(0, 0, 0, 0)}));
-            g.fill(new java.awt.geom.Ellipse2D.Double(shadow.getX() - sr, shadow.getY() - sr * 0.2, 2 * sr, sr * 0.4));
-            g.drawImage(render(w, h), 0, 0, null);
-            paintHints(g, t);
+            Scene s = step(w, h, t);
+            if (picture || isPaintingForPrint()) { // a picture for a person: made here and now
+                BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+                renderScene(s, img);
+                draw(g, new Frame(s, img), t);
+                return;
+            }
+            want(s);
+            Frame f;
+            synchronized (frames) {
+                f = shown;
+                drawing = f == null ? null : f.image();
+            }
+            try {
+                if (f != null) draw(g, f, t);
+                else label(g, act.label()); // the words at once, the pad as soon as its first picture is there
+            } finally {
+                synchronized (frames) {
+                    drawing = null;
+                }
+            }
         } finally {
             g.dispose();
         }
+    }
+
+    /** A finished picture: its shadow, the pad, its arrows (by the view it was made from), the step's words. */
+    private void draw(Graphics2D g, Frame f, double t) {
+        drawn = f.scene();
+        Point2D shadow = project(new double[]{0, m.minY - 0.5, -3.5}, BODY);
+        float sr = (float) (f.scene().h() * 0.55);
+        g.setPaint(new RadialGradientPaint(shadow, sr, new float[]{0f, 1f}, new Color[]{new Color(0, 0, 0, 170), new Color(0, 0, 0, 0)}));
+        g.fill(new java.awt.geom.Ellipse2D.Double(shadow.getX() - sr, shadow.getY() - sr * 0.2, 2 * sr, sr * 0.4));
+        g.drawImage(f.image(), 0, 0, null);
+        paintHints(g, f.scene().act(), act.label(), t);
+    }
+
+    /**
+     * The window's thread: this view to the render thread, unless it is the one handed over last; a newer view takes
+     * the place of one not started yet. About one a frame: sooner after the last only for another step or size.
+     */
+    private void want(Scene s) {
+        double[] k = s.key();
+        if (java.util.Arrays.equals(k, postedKey)) return;
+        long now = System.nanoTime();
+        boolean sameStep = postedKey != null && k[0] == postedKey[0] && k[1] == postedKey[1] && k[15] == postedKey[15];
+        if (sameStep && now - postedAt < MIN_GAP_NS) return; // the window's timer paints again within a frame
+        postedKey = k;
+        postedAt = now;
+        wanted.set(s);
+        if (rendering.compareAndSet(false, true)) RENDERER.execute(this::drain);
+    }
+
+    /** The render thread: the newest view wanted, rendered, shown; again while a newer one came meanwhile. */
+    private void drain() {
+        try {
+            Scene s;
+            while ((s = wanted.getAndSet(null)) != null) {
+                BufferedImage img = target(s.w(), s.h());
+                renderScene(s, img);
+                synchronized (frames) {
+                    if (shown != null && spare.size() < 2) spare.add(shown.image());
+                    shown = new Frame(s, img);
+                }
+                repaint();
+            }
+        } catch (RuntimeException | Error e) {
+            System.err.println("The pad's picture could not be rendered: " + e);
+        } finally {
+            rendering.set(false);
+        }
+        if (wanted.get() != null && rendering.compareAndSet(false, true)) RENDERER.execute(this::drain); // came as it ended
+    }
+
+    /** A picture to render into: one shown before that the window's thread is not drawing now, else a new one. */
+    private BufferedImage target(int w, int h) {
+        synchronized (frames) {
+            for (java.util.Iterator<BufferedImage> it = spare.iterator(); it.hasNext(); ) {
+                BufferedImage b = it.next();
+                if (b.getWidth() != w || b.getHeight() != h) {
+                    it.remove();
+                } else if (b != drawing) {
+                    it.remove();
+                    return b;
+                }
+            }
+        }
+        return new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
     }
 
     private boolean shoulder() {
@@ -409,7 +583,7 @@ final class PadRender extends JComponent {
         return c == Control.LT || c == Control.RT || c == Control.LB || c == Control.RB;
     }
 
-    private void setUpView(int w, int h) {
+    private void setUpView(int w, int h, double frames) {
         double tiltTo, yawTo = 0, zoomTo = 1, fxTo = 0, fyTo = 0, fzTo = 0;
         if (cameraOverride != null) {
             camTilt = cameraOverride[0];
@@ -435,13 +609,13 @@ final class PadRender extends JComponent {
         } else {
             tiltTo = act == Act.REST || act == Act.LIVE ? REST_TILT : FACE_TILT;
         }
-        double k = fixedNow >= 0 ? 1 : 0.12;
-        camTilt += (tiltTo - camTilt) * k;
-        camYaw += (yawTo - camYaw) * k;
-        camZoom += (zoomTo - camZoom) * k;
-        camFx += (fxTo - camFx) * k;
-        camFy += (fyTo - camFy) * k;
-        camFz += (fzTo - camFz) * k;
+        double k = eased(0.12, frames);
+        camTilt = toward(camTilt, tiltTo, k);
+        camYaw = toward(camYaw, yawTo, k);
+        camZoom = toward(camZoom, zoomTo, k);
+        camFx = toward(camFx, fxTo, k);
+        camFy = toward(camFy, fyTo, k);
+        camFz = toward(camFz, fzTo, k);
         buildView(w, h);
     }
 
@@ -482,12 +656,14 @@ final class PadRender extends JComponent {
         return Mat.translate(p[0], p[1], p[2]).mul(Mat.rotX(-pulled * TRIGGER_SWING)).mul(Mat.translate(-p[0], -p[1], -p[2]));
     }
 
+    /** A point of a group onto the picture being drawn (by the view that picture was made from). */
     private Point2D project(double[] p, int g) {
-        double[] mm = group[g];
+        Scene v = drawn;
+        double[] mm = v.group()[g];
         double x = mm[0] * p[0] + mm[1] * p[1] + mm[2] * p[2] + mm[3];
         double y = mm[4] * p[0] + mm[5] * p[1] + mm[6] * p[2] + mm[7];
         double z = mm[8] * p[0] + mm[9] * p[1] + mm[10] * p[2] + mm[11];
-        return new Point2D.Double(centreX + focal * x / -z, centreY - focal * y / -z);
+        return new Point2D.Double(v.cx() + v.focal() * x / -z, v.cy() - v.focal() * y / -z);
     }
 
     /** The control that glows: the one asked for (a click lights its stick); none at rest or live. */
@@ -505,10 +681,6 @@ final class PadRender extends JComponent {
         return k;
     }
 
-    private BufferedImage render(int w, int h) {
-        return render(w, h, 0);
-    }
-
     // lights in view space (towards the light), linear colours: a warm key from the upper left, a cool fill, a rim from behind
     private static final double[] KEY = norm(-0.38, 0.55, 0.75), FILL = norm(0.75, 0.1, 0.55), RIM = norm(0.35, 0.55, -0.75);
     private static final double[] KEY_C = {2.7, 2.6, 2.45}, FILL_C = {0.42, 0.46, 0.55}, RIM_C = {0.9, 0.95, 1.05};
@@ -521,29 +693,41 @@ final class PadRender extends JComponent {
         return new double[]{x / l, y / l, z / l};
     }
 
-    private BufferedImage render(int w, int h, double t) {
-        double[] pose = pose(w, h);
-        if (frameImage != null && java.util.Arrays.equals(pose, lastPose)) return frameImage;
-        lastPose = pose;
-        int bw = w * SS, bh = h * SS;
-        if (bw != bufW || bh != bufH) {
-            bufW = bw;
-            bufH = bh;
-            zbuf = new float[bw * bh];
-            gb0 = new float[bw * bh];
-            gb1 = new float[bw * bh];
-            gtri = new int[bw * bh];
-            frameImage = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+    /** Tests: told the thread of each render as it starts (null: nobody asks). */
+    volatile java.util.function.Consumer<Thread> renderWatch;
+
+    /** Tests: a picture of the pad is there to draw. */
+    boolean pictureReady() {
+        synchronized (frames) {
+            return shown != null;
         }
-        transform();
-        shadowPass();
-        geometryPass();
-        return shadePass(w, h, t);
+    }
+
+    /** One picture of this view into this image (its size): the render thread's, or a picture's caller's. */
+    private void renderScene(Scene s, BufferedImage into) {
+        synchronized (engine) {
+            java.util.function.Consumer<Thread> watch = renderWatch;
+            if (watch != null) watch.accept(Thread.currentThread());
+            int bw = s.w() * SS, bh = s.h() * SS;
+            if (bw != bufW || bh != bufH) {
+                bufW = bw;
+                bufH = bh;
+                zbuf = new float[bw * bh];
+                gb0 = new float[bw * bh];
+                gb1 = new float[bw * bh];
+                gtri = new int[bw * bh];
+            }
+            transform(s);
+            shadowPass();
+            geometryPass();
+            shadePass(s, into);
+        }
     }
 
     /** Every vertex into view space, onto the screen and into the light's view. */
-    private void transform() {
-        double f = focal * SS, ox = centreX * SS, oy = centreY * SS;
+    private void transform(Scene s) {
+        double[][] group = s.group();
+        double f = s.focal() * SS, ox = s.cx() * SS, oy = s.cy() * SS;
         lightU = norm(KEY[2], 0, -KEY[0]); // across the key light (up x it), then up it
         lightV = new double[]{KEY[1] * lightU[2] - KEY[2] * lightU[1], KEY[2] * lightU[0] - KEY[0] * lightU[2], KEY[0] * lightU[1] - KEY[1] * lightU[0]};
         double minU = Double.MAX_VALUE, maxU = -Double.MAX_VALUE, minV = Double.MAX_VALUE, maxV = -Double.MAX_VALUE;
@@ -668,9 +852,9 @@ final class PadRender extends JComponent {
      * The light, then 2 x 2 down to the view; coverage becomes the edge's alpha. Where the four sub-pixels show the
      * same triangle, it is lit once (at their middle); only edges are lit four times - most of the radio is inside.
      */
-    private BufferedImage shadePass(int w, int h, double time) {
-        int[] out = ((DataBufferInt) frameImage.getRaster().getDataBuffer()).getData();
-        int active = activeRole();
+    private void shadePass(Scene s, BufferedImage into) {
+        int[] out = ((DataBufferInt) into.getRaster().getDataBuffer()).getData();
+        int active = s.active(), w = s.w(), h = s.h();
         inBands(h, (from, to) -> {
             double[] rgb = new double[3];
             for (int y = from; y < to; y++) {
@@ -703,7 +887,6 @@ final class PadRender extends JComponent {
                 }
             }
         });
-        return frameImage;
     }
 
     /** Filmic (ACES) tone mapping and gamma, as a table: linear light (0..TONE_MAX) to an sRGB byte. */
@@ -856,13 +1039,14 @@ final class PadRender extends JComponent {
 
     // ------------------------------------------------------------------ the arrows, on the pad's face
 
-    private void paintHints(Graphics2D g, double t) {
+    /** The arrows of the step a picture shows (act: the picture's, drawn with its view), then the step's words now. */
+    private void paintHints(Graphics2D g, Act act, String words, double t) {
         g.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         g.setColor(Theme.ACCENT);
         double z = m.faceZ + 0.3, off = 2.2;
         double[] ls = m.pivot[LSTICK], rs = m.pivot[RSTICK];
         if (act.follow()) { // the pilot is moving it: lit, no arrows
-            label(g, act.label());
+            label(g, words);
             return;
         }
         switch (act.control()) {
@@ -892,7 +1076,7 @@ final class PadRender extends JComponent {
                 if (b != null) ring(g, (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, b[5] + 0.2, Math.max(b[3] - b[0], b[4] - b[1]) * 0.75, gi);
             }
         }
-        label(g, act.label());
+        label(g, words);
     }
 
     private static int groupOf(Control c) {
@@ -977,6 +1161,13 @@ final class PadRender extends JComponent {
 
     // ------------------------------------------------------------------ pictures and tests
 
+    /** A pad that makes its picture on the caller's thread, at once (frame, still, view). */
+    private static PadRender forPicture() {
+        PadRender r = new PadRender();
+        r.picture = true;
+        return r;
+    }
+
     /** A frame of a step this far into it (ms), as the window draws it. */
     static BufferedImage frame(Act a, long atMs, int w, int h) {
         return frame(a, null, atMs, w, h);
@@ -984,7 +1175,7 @@ final class PadRender extends JComponent {
 
     /** The same with the pad reading this (a LIVE or a followed control's picture). */
     static BufferedImage frame(Act a, PadState reading, long atMs, int w, int h) {
-        PadRender r = new PadRender();
+        PadRender r = forPicture();
         r.setSize(w, h);
         r.fixedNow = 1_000_000 + atMs;
         r.shownAt = 1_000_000;
@@ -999,7 +1190,7 @@ final class PadRender extends JComponent {
 
     /** The pad as a reading has it, from a camera of its own (tilt, yaw in degrees, zoom; null: the step's). */
     static BufferedImage still(PadState s, double[] camera, int w, int h) {
-        PadRender r = new PadRender();
+        PadRender r = forPicture();
         r.setSize(w, h);
         r.fixedNow = 1_000_000;
         r.shownAt = 1_000_000;
@@ -1015,7 +1206,7 @@ final class PadRender extends JComponent {
 
     /** A step's frame from a camera of its own (tilt, yaw in degrees, zoom, the point looked at in cm), for pictures. */
     static BufferedImage view(Act a, long atMs, double[] camera, int w, int h) {
-        PadRender r = new PadRender();
+        PadRender r = forPicture();
         r.setSize(w, h);
         r.fixedNow = 1_000_000 + atMs;
         r.shownAt = 1_000_000;

@@ -61,6 +61,8 @@ public final class PiHealth implements PiPart {
         host.slow(() -> {
             try {
                 last = readNow(host.stateDir());
+            } catch (RuntimeException e) { // a reading that fails keeps the last one; the slow thread goes on
+                host.log("Pi health: reading failed (" + e + ")");
             } finally {
                 reading = false;
             }
@@ -92,7 +94,13 @@ public final class PiHealth implements PiPart {
             }
         }
         if (vcgencmdMissing) return RoverParkWire.Health.THROTTLED_UNKNOWN;
-        CommandRunner.Result r = runner.run(List.of("vcgencmd", "get_throttled"), 2000);
+        CommandRunner.Result r;
+        try {
+            r = runner.run(List.of("vcgencmd", "get_throttled"), 2000);
+        } catch (RuntimeException e) { // round 7 night: never out of the slow thread; a program that cannot be run is not asked again
+            vcgencmdMissing = true;
+            return RoverParkWire.Health.THROTTLED_UNKNOWN;
+        }
         if (r.exit() == -1 && r.out().startsWith("did not start")) vcgencmdMissing = true; // not a Pi: not asked again
         if (!r.ok()) return RoverParkWire.Health.THROTTLED_UNKNOWN;
         // "throttled=0x50005"
