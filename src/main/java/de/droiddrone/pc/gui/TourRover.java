@@ -252,7 +252,7 @@ class TourRover implements AutoCloseable {
                 .waitFor(() -> screen.controlling(name()), "Press it", true).of(FEATURE));
         s.add(new Tour.Step("ROVER", "Its settings: driving, camera, home, parked, warnings, boot, calibration.", this::roverTab)
                 .before(screen::openMenu).live(screen::header).skip(none).of(FEATURE));
-        s.add(new Tour.Step("THE PICTURE", "Its camera and OSD. VIDEO > OSD layout places or hides each part.", screen::video)
+        s.add(new Tour.Step("THE PICTURE", "Its camera and OSD. Each part can be moved or hidden.", screen::video)
                 .before(screen::closeMenus).live(screen::video).skip(none).of(FEATURE));
         s.add(osdStep(S_ARM, none).waitFor(this::armed, "Hold Menu", true));
         s.add(osdStep(S_DRIVE, none));

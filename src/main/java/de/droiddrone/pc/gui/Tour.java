@@ -2244,7 +2244,8 @@ final class Tour {
             /** The wrong press's animation at t (0..1 of NUDGE_MS) on the lit area a (hole: its outline). */
             private void paintNudge(Graphics2D g, Rectangle a, RoundRectangle2D hole, float t) {
                 float flash = (float) Math.abs(Math.sin(2 * Math.PI * t)); // two flashes
-                g.setColor(Theme.alpha(Theme.ACCENT, Math.round(110 * flash * (1 - t * 0.5f))));
+                // white, not the accent: the lit control is red already, and a red flash on it could hardly be seen
+                g.setColor(Theme.alpha(java.awt.Color.WHITE, Math.round(150 * flash * (1 - t * 0.5f))));
                 g.fill(hole);
                 if (t < NUDGE_CLOSE) { // the ring closing in, as the step came up, from twice as far
                     float c = t / NUDGE_CLOSE, d = (1 - c) * (1 - c) * NUDGE_FROM + 6;

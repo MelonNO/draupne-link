@@ -26,6 +26,14 @@ import org.junit.jupiter.api.Test;
  * window, the app's mouse events made up; pictures to round11\shots\t1-wrong-press-*.png.
  */
 class TourWrongPressTest {
+    static { // the app's own look, whatever ran before in this JVM: the flash is judged on the app's controls
+        try {
+            javax.swing.SwingUtilities.invokeAndWait(Theme::install);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private final JRootPane root = new JRootPane();
     private final JButton follow = new JButton("FOLLOW"), other = new JButton("POP OUT VIDEO"), inMap = new JButton("pin");
     private final JPanel map = new JPanel(null), header = new JPanel(null);
@@ -119,7 +127,8 @@ class TourWrongPressTest {
         int ringX = (int) Math.round(a.x - (Math.pow(1 - 150.0 / (0.4 * 1200), 2) * 90 + 6));
         assertTrue(redNear(closing, ringX, cy) > redNear(still, ringX, cy) + 60, "the ring round the control: " + redNear(closing, ringX, cy)
                 + " / " + redNear(still, ringX, cy));
-        assertTrue(red(flash, cx, cy) > red(still, cx, cy) + 40, "the control's area flashes: " + red(flash, cx, cy) + " / " + red(still, cx, cy));
+        // the flash is white (the lit control is red already): the area gets clearly lighter, whatever the look in force
+        assertTrue(light(flash, cx, cy) > light(still, cx, cy) + 90, "the control's area flashes: " + light(flash, cx, cy) + " / " + light(still, cx, cy));
         int farX = 300, farY = 650;
         for (BufferedImage img : new BufferedImage[]{closing, flash, out}) {
             assertEquals(still.getRGB(farX, farY), img.getRGB(farX, farY), "nothing drawn far from the control");
@@ -135,12 +144,13 @@ class TourWrongPressTest {
     }
 
     private BufferedImage picture(Tour.TourNotice n, long nudgedAgoMs) {
-        if (nudgedAgoMs >= 0) n.nudgedAgoForTest(nudgedAgoMs);
         BufferedImage img = new BufferedImage(1366, 768, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         g.setColor(new Color(90, 110, 120));
         g.fillRect(0, 0, 1366, 768);
         root.getContentPane().printAll(g);
+        // the animation goes by the clock: its moment is set right before its paint, after the window's own (slow under load)
+        if (nudgedAgoMs >= 0) n.nudgedAgoForTest(nudgedAgoMs);
         n.paintForTest(g);
         g.dispose();
         return img;
@@ -151,6 +161,12 @@ class TourWrongPressTest {
         int best = Integer.MIN_VALUE;
         for (int dx = -4; dx <= 4; dx++) best = Math.max(best, red(img, x + dx, y));
         return best;
+    }
+
+    /** How light a pixel is: its three colours added. */
+    private static int light(BufferedImage img, int x, int y) {
+        int rgb = img.getRGB(x, y);
+        return ((rgb >> 16) & 0xff) + ((rgb >> 8) & 0xff) + (rgb & 0xff);
     }
 
     private static int red(BufferedImage img, int x, int y) {
