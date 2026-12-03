@@ -119,6 +119,18 @@ class BootCompassTest {
     }
 
     @Test
+    void switchingOnNotConfirmed_undone() throws Exception {
+        board.refuseCompassUse = true; // the simulator, run 2: the answer not seen as taken - the compass must not stay on uncalibrated
+        part();
+        part.set(RoverBootWire.SET_COMPASS, 900, 0);
+        done(part);
+        assertEquals(RoverBootWire.RESULT_FAILED, boot(part).compassResult());
+        assertEquals("COMPASS_USE not taken", boot(part).said());
+        assertEquals(List.of("COMPASS_USE 1.0", "COMPASS_USE 0.0"), board.paramsSet, "asked on, so asked back to what it was");
+        assertTrue(board.commands(42006).isEmpty(), "no calibration with the compass not on");
+    }
+
+    @Test
     void alreadyOn_notWrittenAgain() throws Exception {
         board.params.put("COMPASS_USE", 1f);
         part();

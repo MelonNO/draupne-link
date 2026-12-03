@@ -67,8 +67,11 @@ public final class BootPart implements PiPart {
     /** The Pixhawk's words while a request runs (STATUSTEXT). */
     private final List<String> heard = new CopyOnWriteArrayList<>();
     private volatile boolean listening;
-    /** Parameters read back by this part (PARAM_VALUE), with when. */
-    private final Map<String, float[]> read = new ConcurrentHashMap<>();
+    /** A parameter's value as the Pixhawk said it, and when (monotonic ms - a long: a float lost tens of ms). */
+    private record Heard(float value, long at) {}
+
+    /** Parameters heard by this part (PARAM_VALUE). */
+    private final Map<String, Heard> read = new ConcurrentHashMap<>();
     private final Consumer<MAVLinkPacket> text = p -> {
         if (listening) heard.add(new msg_statustext(p).getText().trim());
     };
@@ -83,7 +86,7 @@ public final class BootPart implements PiPart {
     private final Consumer<MAVLinkPacket> param = p -> {
         msg_param_value v = new msg_param_value(p);
         String id = v.getParam_Id();
-        if (id != null) read.put(id.trim(), new float[]{v.param_value, now()});
+        if (id != null) read.put(id.trim(), new Heard(v.param_value, now()));
     };
 
     public BootPart() {
@@ -200,15 +203,15 @@ public final class BootPart implements PiPart {
         }
         Float use = reread(COMPASS_USE);
         boolean switchedOn = false;
+        int r;
         if (use == null || use != 1f) { // with the compass off ArduRover takes the calibration and changes nothing
+            switchedOn = true; // asked: whatever is heard, undone below unless the calibration is DONE
             Float now = write(COMPASS_USE, 1f);
             if (now == null || now != 1f) {
                 said = "COMPASS_USE not taken";
-                return RoverBootWire.RESULT_FAILED;
-            }
-            switchedOn = true;
-        }
-        int r = calibrate(headingDeg);
+                r = RoverBootWire.RESULT_FAILED;
+            } else r = calibrate(headingDeg);
+        } else r = calibrate(headingDeg);
         if (r != RoverBootWire.RESULT_DONE && switchedOn) write(COMPASS_USE, use == null ? 0f : use); // never left on uncalibrated
         if (r == RoverBootWire.RESULT_DONE) checks(false);
         return r;
@@ -248,8 +251,8 @@ public final class BootPart implements PiPart {
     private Float heardSince(String name, long asked) throws InterruptedException {
         long end = asked + PARAM_TIMEOUT_MS;
         while (now() < end) {
-            float[] v = read.get(name);
-            if (v != null && v[1] >= asked) return v[0];
+            Heard v = read.get(name);
+            if (v != null && v.at() >= asked) return v.value();
             Thread.sleep(20);
         }
         return null;
@@ -328,9 +331,8 @@ public final class BootPart implements PiPart {
 
     /** A parameter as last heard (by this part or by the FcPort); null: not known. */
     private Float value(String name) {
-        float[] v = read.get(name);
-        Float f = fc.param(name);
-        return v != null ? Float.valueOf(v[0]) : f;
+        Heard v = read.get(name);
+        return v != null ? Float.valueOf(v.value()) : fc.param(name);
     }
 
     /** All known and all 0 (ArduPilot's "never calibrated"); unknown counts as not 0. */

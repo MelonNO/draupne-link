@@ -29,6 +29,8 @@ final class MadeUpBoard implements FcPort {
     /** After an accelerometer calibration this many pre-arm checks say "Accels inconsistent" (the simulator: one, ~3 s). */
     volatile int inconsistentAfterCal;
     private volatile int inconsistentLeft;
+    /** PARAM_SET of COMPASS_USE answered with the value it had (not taken). */
+    volatile boolean refuseCompassUse;
     /** FIXED_MAG_CAL_YAW stores offsets (false: taken, nothing changed - as with a compass it does not use). */
     volatile boolean calibrates = true;
     /** The next PREFLIGHT_CALIBRATION / FIXED_MAG_CAL_YAW answers this when set (else as ArduRover would). */
@@ -136,7 +138,8 @@ final class MadeUpBoard implements FcPort {
             msg_param_set s = new msg_param_set(p);
             String name = s.getParam_Id().trim();
             paramsSet.add(name + " " + s.param_value);
-            if (params.containsKey(name)) params.put(name, s.param_value);
+            boolean refused = refuseCompassUse && name.equals("COMPASS_USE") && s.param_value == 1f;
+            if (params.containsKey(name) && !refused) params.put(name, s.param_value);
             if (answer) paramValue(name);
         } else if (p.msgid == msg_param_request_read.MAVLINK_MSG_ID_PARAM_REQUEST_READ) {
             if (answer) paramValue(new msg_param_request_read(p).getParam_Id().trim());
