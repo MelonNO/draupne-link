@@ -67,8 +67,6 @@ class RoverTrackSquareOnScreenTest {
             bound.attach(null, null, null);
             RoverTracking.bind(boundTo, null);
         }
-        RoverTracking.app().release("test");
-        RoverTracking.app().attach(null, null, null);
         if (pc != null) pc.close();
         if (video != null) video.close();
         if (rover != null) rover.close();
@@ -264,7 +262,7 @@ class RoverTrackSquareOnScreenTest {
     /**
      * DEMO's rover end to end as the window has it: the virtual rover's own camera (H.264 through its Pi's video sender)
      * -> the PC's link -> the window's pipeline (on the GPU, as the pilot's setting) -> the view; the rover's driving on
-     * that link, its stick path running (drive.service: the tracker's merge); the app's tracker and MainWindow's two calls.
+     * that link, its stick path running (drive.service: the tracker's merge); MainWindow's two calls.
      */
     @Test
     void aDemoRoversCameraEndToEnd() throws Exception {
@@ -313,10 +311,14 @@ class RoverTrackSquareOnScreenTest {
             }
         }, "testJoystick");
         camera.start();
-        // MainWindow l.3078, word for word but for the names
-        RoverTracking.app().attach(video, view::pictureFlipX, view::isUpsideDown);
+        // MainWindow l.3078 (app() there is of(drive): nothing is bound in the app). A tracker of this test's own: the
+        // app's one lets go when another connection's stick path asks it (another test's DriveInput in this JVM did)
+        bound = new RoverTracking(MonoClock::ms);
+        boundTo = drive;
+        RoverTracking.bind(drive, bound);
+        RoverTracking.of(d.drive()).attach(video, view::pictureFlipX, view::isUpsideDown);
         RoverTracking.of(d.drive()).toggle();
-        Waits.waitFor(() -> RoverTracking.app().mode() == RoverTracking.Mode.LOCKED, 5000, "TRACK on");
+        Waits.waitFor(() -> bound.mode() == RoverTracking.Mode.LOCKED, 5000, "TRACK on");
         Thread.sleep(400);
         System.out.println("DEMO rover: decoded on the GPU " + video.stats().hardware() + ", " + video.stats().width() + "x" + video.stats().height());
         assertSquareOnScreen(view, d, "D1-square-demo-rover.png");
