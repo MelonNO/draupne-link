@@ -2,7 +2,6 @@ package de.droiddrone.pc.rover;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.LinkedHashMap;
@@ -10,24 +9,26 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
  * The rover's Xbox pad calibration (round 4, the pilot: "the end results should be almost identical to the drone
- * calibration with the TX16 only with the XBOX controller and set to the rover setup"): the steering stick to both ends
- * and its centre, each trigger fully in and released, the camera stick four ways, each button once with what it does on
- * the rover, then "Check and save" with the ranges and centres learnt, the dead zones, and pass or fail for every
- * control. The pad's controls are fixed (the Xbox layout), so the steps check each one works and learn how far it goes
- * and where it rests; nothing is reassigned.
+ * calibration with the TX16 only with the XBOX controller and set to the rover setup"): steering, the centre, accelerate
+ * and brake, the camera, then every button's function, then "Check and save" with the ranges and centres learnt, the
+ * dead zones, and pass or fail for every function.
  * <p>
- * Round 7 (the pilot, 3 Dec: "Calibration must follow the button inputs. and not say the user pressed the wrong
- * button."): the steps are a checklist in any order. Whatever control the pilot moves is the one being calibrated now -
- * its step becomes the current one, its ends, rest or press are taken from what he does (a stick: its circle - an end
- * counts once reached; a trigger: fully in, then let go; a button: one press), and it is ticked when it has what it
- * needs. Two moved at once are both followed. A ticked control is redone by moving it again. Nothing is ever "the wrong
- * one". With nothing moved, the current step is the first not done (only a hint; the list's order). The centre is taken
- * with hands off and Next, as before. Done - "Check and save" - when every step is done or skipped (SKIP only where it
- * may; it leaves out the current step's whole control).
+ * Round 10 (the pilot: "the rover controler calibration needs to make it possible to remap buttons or joystickdirections.
+ * if the user is prompted to stick right and they stick left. left is now right."; it replaces round 7's "any order"):
+ * each step asks for a FUNCTION, in a fixed order, and whatever the pilot moves or presses that can serve it BECOMES it
+ * ({@link #layout}): asked STEER RIGHT, the left stick pushed left - that axis reversed; the other stick - the steering is
+ * there; asked TRACK, B pressed - B is TRACK. What cannot serve the function (a button for steering, a trigger for the
+ * camera) is waited past in silence; the hint names what fits ("A STICK"). A control taken from another function leaves
+ * that one without - it is asked again (the first step not done comes next). A control still held from the step before
+ * is not taken until it has been let go. The second end of an axis and the letting go of a trigger are the same
+ * control's. Ranges and rests are learnt as before: a stick's ends (reached, or held still short), the centre with hands
+ * off and NEXT, a trigger's rest when let go. SKIP leaves a function out (no control), BACK takes the last step back,
+ * DEFAULT LAYOUT puts today's Xbox layout back (a function whose control changes is asked again). Nothing is ever "wrong".
  * <p>
  * Pure: the window feeds it the pad's states and the time. Stick Y as GLFW reads it (+ down); a trigger -1 out .. 1 in.
  */
@@ -35,16 +36,20 @@ public final class PadCalibrationWizard {
     public enum Kind { END, CENTRE, TRIGGER_IN, TRIGGER_OUT, BUTTON, CHECK }
 
     /**
-     * One step: its kind, the control the picture shows (PadRender's names: STEER, RT, CAMERA, A ...), the title and the
-     * hint (the drone's style: short, the control in capitals), the axis or button, the way (+1 / -1, an END), whether
-     * SKIP may leave it out, and its row on "Check and save" (null: none of its own).
+     * One step as shown now: its kind, the control the picture shows (PadRender's names: STEER, RT, CAMERA, A ...; the one
+     * being moved, else the function's own, else today's as a suggestion), the title and the hint, the axis or button, the
+     * way (+1 / -1, an END), whether SKIP may leave it out, its row on "Check and save" (null: none of its own) and the
+     * function it asks (null: the centre and the check).
      */
-    public record Step(Kind kind, String control, String title, String hint, int index, int way, boolean optional, String row) {}
+    public record Step(Kind kind, String control, String title, String hint, int index, int way, boolean optional, String row,
+                       PadLayout.Fn fn) {}
 
     /** A stick or trigger counts as at its end this far (once reached); one that stops short is taken where it rests still. */
     public static final float FULL = 0.9f, SHORT = 0.6f;
-    /** A stick this far out that way, a trigger this far in, a button down: the pilot is moving it - it is followed. */
+    /** A stick this far out, a trigger this far in, a button down: the pilot is moving it. */
     public static final float ENGAGE = 0.3f;
+    /** A control held from the step before is free again once it reads nearer its rest than this. */
+    public static final float AT_REST = 0.15f;
     public static final long SHORT_HOLD_MS = 1200, STILL_MS = 500, RELEASE_MS = 250;
     public static final float STILL_TOLERANCE = 0.01f;
     /** On "Check and save": a range this far counts as full, a rest within the dead zone as centred. */
@@ -57,78 +62,86 @@ public final class PadCalibrationWizard {
     private static final int LX = PadState.LEFT_X, LY = PadState.LEFT_Y, RX = PadState.RIGHT_X, RY = PadState.RIGHT_Y,
             LT = PadState.LEFT_TRIGGER, RT = PadState.RIGHT_TRIGGER;
 
-    public static final List<Step> STEPS = List.of(
-            new Step(Kind.END, "STEER", "Steer right", "LEFT STICK fully RIGHT.", LX, 1, false, null),
-            new Step(Kind.END, "STEER", "Steer left", "LEFT STICK fully LEFT.", LX, -1, false, "STEERING"),
-            new Step(Kind.CENTRE, "NONE", "Centre the sticks", "Both sticks to the centre, triggers out. Thumbs off. Then press Next.", -1, 0, false, null),
-            new Step(Kind.TRIGGER_IN, "RT", "Throttle: RT in", "RT fully IN. RT drives forward.", RT, 1, false, null),
-            new Step(Kind.TRIGGER_OUT, "RT", "Release RT", "Let RT go, fully out.", RT, 0, false, "RT  FORWARD"),
-            new Step(Kind.TRIGGER_IN, "LT", "Brake: LT in", "LT fully IN. LT brakes, then reverses.", LT, 1, false, null),
-            new Step(Kind.TRIGGER_OUT, "LT", "Release LT", "Let LT go, fully out.", LT, 0, false, "LT  BRAKE / REVERSE"),
-            new Step(Kind.END, "CAMERA", "Camera right", "RIGHT STICK fully RIGHT.", RX, 1, true, null),
-            new Step(Kind.END, "CAMERA", "Camera left", "RIGHT STICK fully LEFT.", RX, -1, true, "CAMERA  LEFT / RIGHT"),
-            new Step(Kind.END, "CAMERA", "Camera up", "RIGHT STICK fully UP.", RY, -1, true, null),
-            new Step(Kind.END, "CAMERA", "Camera down", "RIGHT STICK fully DOWN.", RY, 1, true, "CAMERA  UP / DOWN"),
-            new Step(Kind.BUTTON, "LB", "Press LB", "Zoom out (held).", PadState.LB, 0, true, "LB  ZOOM OUT"),
-            new Step(Kind.BUTTON, "RB", "Press RB", "Zoom in (held).", PadState.RB, 0, true, "RB  ZOOM IN"),
-            new Step(Kind.BUTTON, "A", "Press A", "TRACK: the camera locks onto what is at the centre.", PadState.A, 0, true, "A  TRACK"),
-            new Step(Kind.BUTTON, "X", "Press X", "Front diff.", PadState.X, 0, true, "X  FRONT DIFF"),
-            new Step(Kind.BUTTON, "B", "Press B", "Rear diff.", PadState.B, 0, true, "B  REAR DIFF"),
-            new Step(Kind.BUTTON, "Y", "Press Y", "Lights on / off.", PadState.Y, 0, true, "Y  LIGHTS"),
-            new Step(Kind.BUTTON, "DUP", "Press D-pad UP", "Camera forward.", PadState.DPAD_UP, 0, true, "D-PAD UP  CAMERA FORWARD"),
-            new Step(Kind.BUTTON, "DDOWN", "Press D-pad DOWN", "Camera back.", PadState.DPAD_DOWN, 0, true, "D-PAD DOWN  CAMERA BACK"),
-            new Step(Kind.BUTTON, "DLEFT", "Press D-pad LEFT", "Throttle limit down.", PadState.DPAD_LEFT, 0, true, "D-PAD LEFT  LIMIT DOWN"),
-            new Step(Kind.BUTTON, "DRIGHT", "Press D-pad RIGHT", "Throttle limit up.", PadState.DPAD_RIGHT, 0, true, "D-PAD RIGHT  LIMIT UP"),
-            new Step(Kind.BUTTON, "LS_CLICK", "Click the LEFT STICK", "Press it in: MANUAL / SPEED.", PadState.LEFT_THUMB, 0, true, "LEFT STICK CLICK  MANUAL / SPEED"),
-            new Step(Kind.BUTTON, "RS_CLICK", "Click the RIGHT STICK", "Press it in: autofocus.", PadState.RIGHT_THUMB, 0, true, "RIGHT STICK CLICK  AUTOFOCUS"),
-            new Step(Kind.BUTTON, "MENU", "Press MENU", "Driving: hold 1 s to arm / disarm.", PadState.MENU, 0, true, "MENU  ARM / DISARM (HOLD 1 S)"),
-            new Step(Kind.BUTTON, "VIEW", "Press VIEW", "Driving: a tap cancels a self-driving action.", PadState.VIEW, 0, true, "VIEW  CANCEL SELF-DRIVING"),
-            new Step(Kind.CHECK, "NONE", "Check and save", "Move every stick, trigger and button: each must follow. Then FINISH.", -1, 0, false, null));
+    /** A step of the walk: its kind, function, whether it is the function's second step, title, job, SKIP, row. */
+    private record T(Kind kind, PadLayout.Fn fn, boolean second, String title, String job, boolean optional, String row) {}
 
-    private static final int N = STEPS.size(), CHECK = N - 1;
+    private static final List<T> WALK = List.of(
+            new T(Kind.END, PadLayout.Fn.STEER, false, "Steer right", null, false, null),
+            new T(Kind.END, PadLayout.Fn.STEER, true, "Steer left", null, false, "STEERING"),
+            new T(Kind.CENTRE, null, false, "Centre the sticks", null, false, null),
+            new T(Kind.TRIGGER_IN, PadLayout.Fn.ACCELERATE, false, "Accelerate", null, false, null),
+            new T(Kind.TRIGGER_OUT, PadLayout.Fn.ACCELERATE, true, "Let it go", null, false, "RT  FORWARD"),
+            new T(Kind.TRIGGER_IN, PadLayout.Fn.BRAKE, false, "Brake / reverse", null, false, null),
+            new T(Kind.TRIGGER_OUT, PadLayout.Fn.BRAKE, true, "Let it go", null, false, "LT  BRAKE / REVERSE"),
+            new T(Kind.END, PadLayout.Fn.CAM_YAW, false, "Camera right", null, true, null),
+            new T(Kind.END, PadLayout.Fn.CAM_YAW, true, "Camera left", null, true, "CAMERA  LEFT / RIGHT"),
+            new T(Kind.END, PadLayout.Fn.CAM_PITCH, false, "Camera up", null, true, null),
+            new T(Kind.END, PadLayout.Fn.CAM_PITCH, true, "Camera down", null, true, "CAMERA  UP / DOWN"),
+            new T(Kind.BUTTON, PadLayout.Fn.ZOOM_IN, false, "Zoom in", "Zoom in (held).", true, "RB  ZOOM IN"),
+            new T(Kind.BUTTON, PadLayout.Fn.ZOOM_OUT, false, "Zoom out", "Zoom out (held).", true, "LB  ZOOM OUT"),
+            new T(Kind.BUTTON, PadLayout.Fn.ARM, false, "Arm / disarm", "Driving: hold 1 s to arm / disarm.", false, "MENU  ARM / DISARM (HOLD 1 S)"),
+            new T(Kind.BUTTON, PadLayout.Fn.CANCEL, false, "Cancel", "Driving: a tap cancels a self-driving action.", true, "VIEW  CANCEL SELF-DRIVING"),
+            new T(Kind.BUTTON, PadLayout.Fn.TRACK, false, "Track", "The camera locks onto what is at the centre.", true, "A  TRACK"),
+            new T(Kind.BUTTON, PadLayout.Fn.FRONT_DIFF, false, "Front diff", "Front diff.", true, "X  FRONT DIFF"),
+            new T(Kind.BUTTON, PadLayout.Fn.REAR_DIFF, false, "Rear diff", "Rear diff.", true, "B  REAR DIFF"),
+            new T(Kind.BUTTON, PadLayout.Fn.LIGHTS, false, "Lights", "Lights on / off.", true, "Y  LIGHTS"),
+            new T(Kind.BUTTON, PadLayout.Fn.THROTTLE_UP, false, "Throttle limit up", "Throttle limit up.", true, "D-PAD RIGHT  LIMIT UP"),
+            new T(Kind.BUTTON, PadLayout.Fn.THROTTLE_DOWN, false, "Throttle limit down", "Throttle limit down.", true, "D-PAD LEFT  LIMIT DOWN"),
+            new T(Kind.BUTTON, PadLayout.Fn.CAM_FORWARD, false, "Camera forward", "Camera forward.", true, "D-PAD UP  CAMERA FORWARD"),
+            new T(Kind.BUTTON, PadLayout.Fn.CAM_BACK, false, "Camera back", "Camera back.", true, "D-PAD DOWN  CAMERA BACK"),
+            new T(Kind.BUTTON, PadLayout.Fn.DRIVE_MODE, false, "Manual / speed", "MANUAL / SPEED.", true, "LEFT STICK CLICK  MANUAL / SPEED"),
+            new T(Kind.BUTTON, PadLayout.Fn.AUTOFOCUS, false, "Focus", "Autofocus at the centre.", true, "RIGHT STICK CLICK  AUTOFOCUS"),
+            new T(Kind.CHECK, null, false, "Check and save", "Move every stick, trigger and button: each must follow. Then FINISH.", false, null));
+
+    private static final int N = WALK.size(), CHECK = N - 1;
     private static final long NONE = Long.MIN_VALUE;
-    /** Each step's line in the checklist: its row, its pair's row (a stick's first end, a trigger's IN), or the centre's. */
+    /** Each step's line in the checklist: its function's row (on its last step), or the centre's. */
     private static final String[] ITEM = new String[N];
     private static final List<String> ITEMS;
+    /** Every step as it reads with today's layout (nothing moved). */
+    public static final List<Step> STEPS;
 
     static {
         Set<String> items = new LinkedHashSet<>();
         for (int i = 0; i < CHECK; i++) {
-            Step st = STEPS.get(i);
-            String item = st.kind() == Kind.CENTRE ? CENTRE_ITEM : st.row();
-            for (int j = i + 1; item == null && j < CHECK; j++) {
-                if (STEPS.get(j).control().equals(st.control()) && STEPS.get(j).row() != null) item = STEPS.get(j).row();
-            }
-            if (item == null) throw new IllegalStateException(st.title() + ": no line in the checklist");
+            T t = WALK.get(i);
+            String item = t.kind() == Kind.CENTRE ? CENTRE_ITEM : t.row();
+            for (int j = i + 1; item == null && j < CHECK; j++) if (WALK.get(j).fn() == t.fn() && WALK.get(j).row() != null) item = WALK.get(j).row();
+            if (item == null) throw new IllegalStateException(t.title() + ": no line in the checklist");
             ITEM[i] = item;
             items.add(item);
         }
         ITEMS = List.copyOf(items);
+        List<Step> steps = new ArrayList<>();
+        for (int i = 0; i < N; i++) steps.add(view(i, PadLayout.DEFAULT, null));
+        STEPS = List.copyOf(steps);
     }
 
     /** Each axis's smallest and largest reading seen, and its rest (the centre step; a trigger: released). */
     private final float[] min = new float[PadState.AXES], max = new float[PadState.AXES], rest = new float[PadState.AXES];
     private final boolean[] restKnown = new boolean[PadState.AXES];
-    /** The controls this wizard saw work (STEP controls by their rows), and those left out. */
+    /** The functions' rows whose steps were all done here (or as saved), and those left out. */
     private final Set<String> seen = new LinkedHashSet<>(), skipped = new LinkedHashSet<>();
-    /** The step shown now: the one being moved, else the first not done; CHECK when all are done or skipped. */
+    /** The layout learnt so far (the one it opened with, then what the pilot gave). */
+    private PadLayout working;
+    /** The step shown now: the first not done (BACK's first); CHECK when all are done or left out. */
     private int index;
     private boolean fromSaved;
     private PadState last;
     private long lastNow;
 
-    // each step's own: done or left out, when, and how far it is
-    private final boolean[] done = new boolean[N], left = new boolean[N], pressed = new boolean[N], heldFull = new boolean[N];
-    private final long[] settledAt = filled(), engagedSince = filled(), heldSince = filled(), releasedSince = filled();
-    /** The steps being moved now (followed), from the last update. */
-    private final boolean[] followed = new boolean[N];
-    private boolean following;
-    /** A trigger fully in and not yet let go: its release is asked for. */
-    private final boolean[] pulled = new boolean[PadState.AXES];
+    private final boolean[] done = new boolean[N], left = new boolean[N];
     /** The steps done or left out, the latest first (BACK takes the latest back). */
     private final Deque<Integer> history = new ArrayDeque<>();
-    /** The step BACK took back: the hint until it is done again (-1: none). */
+    /** The step BACK took back: shown until it is done again (-1: none). */
     private int focus = -1;
+
+    // the step shown: the control being moved (its first step: any that fits), since when it is held at its end or short
+    private PadLayout.Control moving;
+    private long heldSince = NONE, releasedSince = NONE;
+    private boolean heldFull, following;
+    /** Controls still held from the step before: not taken until they read at rest. */
+    private final boolean[] heldAxis = new boolean[PadState.AXES], heldButton = new boolean[PadState.BUTTONS];
 
     // the sticks at rest, shared by every step (the centre's average, a stick or trigger that stops short)
     private long stillSince = NONE;
@@ -136,23 +149,28 @@ public final class PadCalibrationWizard {
     private double[] stillSum;
     private int stillCount;
 
-    private static long[] filled() {
-        long[] a = new long[N];
-        Arrays.fill(a, NONE);
-        return a;
+    public PadCalibrationWizard() {
+        this(PadLayout.DEFAULT);
     }
 
-    public PadCalibrationWizard() {
+    /** From the first step, the functions on this layout's controls to start with (null: today's). */
+    public PadCalibrationWizard(PadLayout start) {
+        working = start == null ? PadLayout.DEFAULT : start;
         for (int i = 0; i < PadState.AXES; i++) {
             min[i] = Float.MAX_VALUE;
             max[i] = -Float.MAX_VALUE;
         }
     }
 
-    /** Opened on "Check and save" with what this PC saved (null or unreadable: from the first step). */
+    /** Opened on "Check and save" with what this PC saved (null or unreadable: from the first step), today's layout. */
     public static PadCalibrationWizard checking(String saved) {
-        PadCalibrationWizard w = new PadCalibrationWizard();
-        if (!w.decode(saved)) return new PadCalibrationWizard();
+        return checking(saved, PadLayout.DEFAULT);
+    }
+
+    /** Opened on "Check and save" with what this PC saved and the pad's layout (unreadable: from the first step). */
+    public static PadCalibrationWizard checking(String saved, PadLayout layout) {
+        PadCalibrationWizard w = new PadCalibrationWizard(layout);
+        if (!w.decode(saved)) return new PadCalibrationWizard(layout);
         w.index = CHECK;
         w.fromSaved = true;
         return w;
@@ -160,10 +178,46 @@ public final class PadCalibrationWizard {
 
     /** Nothing saved: "Check and save" with nothing learnt - every control NOT SEEN until CALIBRATE. */
     public static PadCalibrationWizard notCalibrated() {
-        PadCalibrationWizard w = new PadCalibrationWizard();
+        return notCalibrated(PadLayout.DEFAULT);
+    }
+
+    public static PadCalibrationWizard notCalibrated(PadLayout layout) {
+        PadCalibrationWizard w = new PadCalibrationWizard(layout);
         w.index = CHECK;
         w.fromSaved = true;
         return w;
+    }
+
+    /** The layout learnt so far: which control does which function. */
+    public PadLayout layout() {
+        return working;
+    }
+
+    /** Why SAVE may not keep this layout ("ARM / DISARM: no control yet"); null: it may. */
+    public String saveBlocked() {
+        List<PadLayout.Fn> m = working.missing();
+        return m.isEmpty() ? null : m.get(0).words + ": no control yet";
+    }
+
+    /**
+     * DEFAULT LAYOUT: today's Xbox layout back. During the steps a function whose control changes is asked again; on
+     * "Check and save" its row reads NOT SEEN until it is calibrated.
+     */
+    public void defaultLayout() {
+        PadLayout old = working;
+        working = PadLayout.DEFAULT;
+        for (PadLayout.Fn f : PadLayout.Fn.values()) {
+            if (Objects.equals(old.get(f), working.get(f))) continue;
+            undo(f);
+            for (int j = 0; j < CHECK; j++) if (WALK.get(j).fn() == f) { // also what was saved for it
+                seen.remove(ITEM[j]);
+                skipped.remove(ITEM[j]);
+            }
+        }
+        if (index != CHECK) {
+            holdOver();
+            choose();
+        }
     }
 
     /** Learnt nothing (opened with nothing saved, no steps since). */
@@ -175,9 +229,9 @@ public final class PadCalibrationWizard {
         return fromSaved;
     }
 
-    /** The step shown now: the control being moved, else the first not done, else "Check and save". */
+    /** The step shown now: the first not done, else "Check and save". */
     public Step step() {
-        return STEPS.get(index);
+        return view(index, working, index != CHECK && !WALK.get(index).second() ? moving : null);
     }
 
     public int stepIndex() {
@@ -185,24 +239,24 @@ public final class PadCalibrationWizard {
     }
 
     public static int stepCount() {
-        return STEPS.size();
+        return N;
     }
 
-    /** The step shown is a control the pilot is moving now (not only the hint). */
+    /** The control of the step shown is being moved now. */
     public boolean following() {
         return following;
     }
 
-    /** The first step not done yet (the hint, "Next: ..."), or null when every one is done or left out. */
+    /** The step to do next (the one shown, while the steps run), or null when every one is done or left out. */
     public Step hintStep() {
         int h = hint();
-        return h == CHECK ? null : STEPS.get(h);
+        return h == CHECK ? null : view(h, working, null);
     }
 
-    /** 0..1: how far a stick or trigger that stops short has been held still (END, TRIGGER_IN), for the status line. */
+    /** 0..1: how far a stick or trigger that stops short has been held still, for the status line. */
     public double holdProgress(long now) {
-        if (index == CHECK || heldSince[index] == NONE || heldFull[index]) return 0;
-        return Math.min(1, (now - heldSince[index]) / (double) SHORT_HOLD_MS);
+        if (index == CHECK || heldSince == NONE || heldFull) return 0;
+        return Math.min(1, (now - heldSince) / (double) SHORT_HOLD_MS);
     }
 
     public void update(PadState s, long now) {
@@ -216,66 +270,140 @@ public final class PadCalibrationWizard {
             max[i] = Math.max(max[i], v);
         }
         stillTick(s, now);
-        for (int i = 0; i < CHECK; i++) track(i, s, now);
-        choose();
+        for (int i = 0; i < PadState.AXES; i++) if (heldAxis[i] && atRest(s, i)) heldAxis[i] = false;
+        for (int b = 0; b < PadState.BUTTONS; b++) if (heldButton[b] && !s.button(b)) heldButton[b] = false;
+        listen(index, s, now);
     }
 
-    /** One step against the reading: followed while moved, done when it has what it needs. */
-    private void track(int i, PadState s, long now) {
-        Step st = STEPS.get(i);
-        switch (st.kind()) {
+    private static boolean isTrigger(int axis) {
+        return axis == LT || axis == RT;
+    }
+
+    private static boolean atRest(PadState s, int axis) {
+        return isTrigger(axis) ? trigger(s.axis(axis)) < AT_REST : Math.abs(s.axis(axis)) < AT_REST;
+    }
+
+    /** How far this control is pushed the way it serves: a stick that way (0 the other way), a trigger in, a button 0 / 1. */
+    private static float amount(PadState s, PadLayout.Control c) {
+        return switch (c.type()) {
+            case STICK -> Math.max(0f, s.axis(c.index()) * c.sign());
+            case TRIGGER -> trigger(s.axis(c.index()));
+            case BUTTON -> s.button(c.index()) ? 1f : 0f;
+        };
+    }
+
+    /** The step shown against the reading: what is moved, and the step done when it has what it needs. */
+    private void listen(int i, PadState s, long now) {
+        T t = WALK.get(i);
+        switch (t.kind()) {
             case END, TRIGGER_IN -> {
-                float v = st.kind() == Kind.END ? s.axis(st.index()) * st.way() : trigger(s.axis(st.index()));
-                engage(i, v >= ENGAGE, now);
+                PadLayout.Control c;
+                if (t.second()) {
+                    PadLayout.Control own = working.get(t.fn());
+                    c = own == null ? null : PadLayout.Control.stick(own.index(), -own.sign());
+                    if (c != null && amount(s, c) < ENGAGE) c = null;
+                } else {
+                    c = pick(t.fn(), s);
+                }
+                if (!Objects.equals(c, moving)) heldSince = NONE;
+                moving = c;
+                following = c != null;
+                if (c == null) return;
+                float v = amount(s, c);
                 boolean full = v >= FULL, near = v >= SHORT && sticksStill(now);
                 if (!full && !near) {
-                    heldSince[i] = NONE;
+                    heldSince = NONE;
                     return;
                 }
-                if (heldSince[i] == NONE) heldSince[i] = now;
-                heldFull[i] = full;
-                if ((full || now - heldSince[i] >= SHORT_HOLD_MS) && (!done[i] || fresh(i))) {
-                    settle(i, now, true);
-                    if (st.kind() == Kind.TRIGGER_IN) pulled[st.index()] = true;
+                if (heldSince == NONE) heldSince = now;
+                heldFull = full;
+                if (full || now - heldSince >= SHORT_HOLD_MS) {
+                    if (!t.second()) give(t.fn(), c);
+                    complete(i, now);
                 }
             }
             case TRIGGER_OUT -> {
-                int ax = st.index();
-                engage(i, pulled[ax], now);
-                if (!pulled[ax] || trigger(s.axis(ax)) > 0.08f) {
-                    releasedSince[i] = NONE;
+                PadLayout.Control own = working.get(t.fn());
+                if (own == null) return;
+                boolean out = amount(s, own) <= 0.08f;
+                following = !out;
+                if (!out) {
+                    releasedSince = NONE;
                     return;
                 }
-                if (releasedSince[i] == NONE) releasedSince[i] = now;
-                if (now - releasedSince[i] >= RELEASE_MS) {
-                    rest[ax] = s.axis(ax);
-                    restKnown[ax] = true;
-                    pulled[ax] = false;
-                    settle(i, now, true);
+                if (releasedSince == NONE) releasedSince = now;
+                if (now - releasedSince >= RELEASE_MS) {
+                    if (own.type() == PadLayout.Control.Type.TRIGGER) {
+                        rest[own.index()] = s.axis(own.index());
+                        restKnown[own.index()] = true;
+                    }
+                    complete(i, now);
                 }
             }
             case BUTTON -> {
-                boolean down = s.button(st.index());
-                engage(i, down, now);
-                if (down) {
-                    pressed[i] = true;
-                } else if (pressed[i]) { // pressed and let go
-                    pressed[i] = false;
-                    if (!done[i]) settle(i, now, true);
+                if (moving == null) {
+                    for (int b = 0; b < PadState.BUTTONS && moving == null; b++) {
+                        PadLayout.Control c = PadLayout.Control.button(b);
+                        if (s.button(b) && !heldButton[b] && PadLayout.fits(t.fn(), c)) moving = c;
+                    }
+                }
+                following = moving != null;
+                if (moving != null && !s.button(moving.index())) { // pressed and let go: it is this function's
+                    give(t.fn(), moving);
+                    complete(i, now);
                 }
             }
-            case CENTRE, CHECK -> { }
+            case CENTRE, CHECK -> following = false;
         }
     }
 
-    private void engage(int i, boolean on, long now) {
-        if (!on) engagedSince[i] = NONE;
-        else if (engagedSince[i] == NONE) engagedSince[i] = now;
+    /** The control moved furthest now that can serve f and was not held from the step before (null: none). */
+    private PadLayout.Control pick(PadLayout.Fn f, PadState s) {
+        PadLayout.Control best = null;
+        float bestV = 0;
+        for (int a = 0; a < PadState.AXES; a++) {
+            if (heldAxis[a]) continue;
+            float v = s.axis(a);
+            PadLayout.Control c = isTrigger(a) ? PadLayout.Control.trigger(a) : PadLayout.Control.stick(a, v < 0 ? -1 : 1);
+            float m = amount(s, c);
+            if (m >= ENGAGE && m > bestV && PadLayout.fits(f, c)) {
+                best = c;
+                bestV = m;
+            }
+        }
+        return best;
     }
 
-    /** Moved again since it was done or left out: a redo. */
-    private boolean fresh(int i) {
-        return engagedSince[i] != NONE && engagedSince[i] > settledAt[i];
+    /** c is f's from now on; the functions that had it are asked again. */
+    private void give(PadLayout.Fn f, PadLayout.Control c) {
+        Set<PadLayout.Fn> losers = working.losers(f, c);
+        working = working.with(f, c);
+        for (PadLayout.Fn g : losers) undo(g);
+    }
+
+    /** f's steps not done (nor left out) any more: asked again. */
+    private void undo(PadLayout.Fn f) {
+        for (int j = 0; j < CHECK; j++) {
+            if (WALK.get(j).fn() != f) continue;
+            done[j] = false;
+            left[j] = false;
+            history.remove(j);
+            syncRow(ITEM[j]);
+        }
+    }
+
+    private void complete(int i, long now) {
+        settle(i, now, true);
+        holdOver();
+        choose();
+    }
+
+    /** What is not at rest now is held over: not taken by the next step until let go. */
+    private void holdOver() {
+        PadState s = last;
+        if (s == null) return;
+        for (int a = 0; a < PadState.AXES; a++) if (!atRest(s, a)) heldAxis[a] = true;
+        for (int b = 0; b < PadState.BUTTONS; b++) if (s.button(b)) heldButton[b] = true;
     }
 
     private boolean settledStep(int i) {
@@ -290,7 +418,6 @@ public final class PadCalibrationWizard {
         } else {
             left[i] = true;
         }
-        settledAt[i] = now;
         history.remove(i);
         history.push(i);
         if (focus == i) focus = -1;
@@ -315,21 +442,15 @@ public final class PadCalibrationWizard {
         }
     }
 
-    /** The step to show: of those moved now, one not done first, then the one moved last; else the hint. */
+    /** The step to show: the first not done (BACK's first); a new one starts with nothing moved. */
     private void choose() {
-        int best = -1;
-        boolean bestUndone = false;
-        for (int i = 0; i < CHECK; i++) {
-            followed[i] = engagedSince[i] != NONE && (!settledStep(i) || fresh(i));
-            if (!followed[i]) continue;
-            boolean undone = !done[i];
-            if (best < 0 || undone && !bestUndone || undone == bestUndone && engagedSince[i] > engagedSince[best]) {
-                best = i;
-                bestUndone = undone;
-            }
+        int h = hint();
+        if (h != index) {
+            index = h;
+            moving = null;
+            heldSince = releasedSince = NONE;
+            heldFull = following = false;
         }
-        following = best >= 0;
-        index = following ? best : hint();
     }
 
     /** The first step not done or left out (BACK's step first); CHECK when there is none. */
@@ -380,20 +501,20 @@ public final class PadCalibrationWizard {
             rest[sticks[k]] = (float) (stillSum[k] / Math.max(1, stillCount));
             restKnown[sticks[k]] = true;
         }
-        settle(index, now, true);
-        choose();
+        complete(index, now);
     }
 
     public boolean canSkip() {
-        return step().optional();
+        return index != CHECK && step().optional();
     }
 
-    /** SKIP: the current step's control left out (all its steps not done yet); moving it later still calibrates it. */
+    /** SKIP: the function shown left out - no control, all its steps not done yet. */
     public void skip() {
-        Step st = step();
-        if (!st.optional()) return;
-        String item = ITEM[index];
-        for (int j = 0; j < CHECK; j++) if (item.equals(ITEM[j]) && !settledStep(j)) settle(j, lastNow, false);
+        if (!canSkip()) return;
+        PadLayout.Fn f = WALK.get(index).fn();
+        for (int j = 0; j < CHECK; j++) if (WALK.get(j).fn() == f && !settledStep(j)) settle(j, lastNow, false);
+        working = working.without(f);
+        holdOver();
         choose();
     }
 
@@ -407,11 +528,12 @@ public final class PadCalibrationWizard {
         int i = history.pop();
         done[i] = false;
         left[i] = false;
-        settledAt[i] = engagedSince[i] = heldSince[i] = releasedSince[i] = NONE;
-        pressed[i] = false;
         syncRow(ITEM[i]);
         focus = i;
+        holdOver();
         choose();
+        moving = null;
+        heldSince = releasedSince = NONE;
     }
 
     /** A trigger as 0 (out) .. 1 (in). */
@@ -419,26 +541,83 @@ public final class PadCalibrationWizard {
         return Math.max(0, Math.min(1, (v + 1) / 2));
     }
 
+    // ------------------------------------------------------------------ how a step reads
+
+    /** PadRender's name of a control (the left stick is STEER, the right CAMERA, as the picture's parts are named). */
+    public static String pictureName(PadLayout.Control c) {
+        if (c == null) return "NONE";
+        return switch (c.type()) {
+            case STICK -> c.index() <= LY ? "STEER" : "CAMERA";
+            case TRIGGER -> c.index() == RT ? "RT" : "LT";
+            case BUTTON -> switch (c.index()) {
+                case PadState.A -> "A";
+                case PadState.B -> "B";
+                case PadState.X -> "X";
+                case PadState.Y -> "Y";
+                case PadState.LB -> "LB";
+                case PadState.RB -> "RB";
+                case PadState.VIEW -> "VIEW";
+                case PadState.MENU -> "MENU";
+                case PadState.LEFT_THUMB -> "LS_CLICK";
+                case PadState.RIGHT_THUMB -> "RS_CLICK";
+                case PadState.DPAD_UP -> "DUP";
+                case PadState.DPAD_RIGHT -> "DRIGHT";
+                case PadState.DPAD_DOWN -> "DDOWN";
+                case PadState.DPAD_LEFT -> "DLEFT";
+                default -> "GUIDE";
+            };
+        };
+    }
+
+    /** Step i as it reads with this layout, the control moved now (null: none) shown. */
+    private static Step view(int i, PadLayout l, PadLayout.Control moved) {
+        T t = WALK.get(i);
+        if (t.fn() == null) {
+            String hint = t.kind() == Kind.CENTRE ? "Both sticks to the centre, triggers out. Thumbs off. Then press Next." : t.job();
+            return new Step(t.kind(), "NONE", t.title(), hint, -1, 0, t.optional(), t.row(), null);
+        }
+        PadLayout.Control own = l.get(t.fn());
+        PadLayout.Control shown = moved != null ? moved : own != null ? own : PadLayout.DEFAULT.get(t.fn());
+        String now = "Now: " + PadLayout.words(own) + ".";
+        String hint = switch (t.kind()) {
+            case END -> t.second()
+                    ? "The same stick, fully: " + PadLayout.Control.stick(shown.index(), -shown.sign()).words() + "."
+                    : t.fn().kinds() + ", fully - the one you want. " + now;
+            case TRIGGER_IN -> t.fn().kinds() + ", fully - the one you want. " + now;
+            case TRIGGER_OUT -> shown.type() == PadLayout.Control.Type.TRIGGER ? "Let " + shown.words() + " go, fully out." : "Let the stick go.";
+            case BUTTON -> t.job() + " " + t.fn().kinds() + " - the one you want. " + now;
+            default -> "";
+        };
+        int way = t.kind() == Kind.END ? (t.second() ? -shown.sign() : shown.sign())
+                : t.kind() == Kind.TRIGGER_IN || t.kind() == Kind.TRIGGER_OUT ? shown.sign() : 0; // a stick half: its way
+        return new Step(t.kind(), pictureName(shown), t.title(), hint, shown.index(), way, t.optional(), t.row(), t.fn());
+    }
+
+    /** The function a checklist line or "Check and save" row is (null: the centre's, or none). */
+    public static PadLayout.Fn fnOf(String row) {
+        for (int i = 0; i < CHECK; i++) if (ITEM[i].equals(row)) return WALK.get(i).fn();
+        return null;
+    }
+
     // ------------------------------------------------------------------ the checklist
 
-    /** A line of the checklist: DONE, NOW (being moved), NEXT (the hint, nothing moved), SKIPPED, or TODO. */
+    /** A line of the checklist: DONE, NOW (being moved), NEXT (asked, nothing moved), SKIPPED, or TODO. */
     public enum Mark { TODO, NEXT, NOW, DONE, SKIPPED }
 
     public record Item(String name, Mark mark) {}
 
-    /** Every control's line (the centre's too), in the list's order. */
+    /** Every function's line (the centre's too), in the walk's order. */
     public List<Item> checklist() {
         Map<String, Mark> marks = new LinkedHashMap<>();
         for (String item : ITEMS) {
-            boolean all = true, anyLeft = false, now = false;
+            boolean all = true, anyLeft = false;
             for (int j = 0; j < CHECK; j++) {
                 if (!item.equals(ITEM[j])) continue;
                 all &= done[j];
                 anyLeft |= left[j];
-                now |= followed[j] && index != CHECK;
             }
-            boolean next = !following && index != CHECK && item.equals(ITEM[index]);
-            marks.put(item, now ? Mark.NOW : next ? Mark.NEXT : all ? Mark.DONE : anyLeft ? Mark.SKIPPED : Mark.TODO);
+            boolean current = index != CHECK && item.equals(ITEM[index]);
+            marks.put(item, current ? (following ? Mark.NOW : Mark.NEXT) : all ? Mark.DONE : anyLeft ? Mark.SKIPPED : Mark.TODO);
         }
         List<Item> out = new ArrayList<>();
         marks.forEach((k, v) -> out.add(new Item(k, v)));
@@ -462,7 +641,7 @@ public final class PadCalibrationWizard {
 
     // ------------------------------------------------------------------ what was learnt, and the check
 
-    /** The control's verdict on "Check and save": PASS, or why not. */
+    /** The function's verdict on "Check and save": PASS, or why not. */
     public record Verdict(String row, boolean pass, String words) {}
 
     public float min(int axis) {
@@ -478,37 +657,55 @@ public final class PadCalibrationWizard {
         return restKnown[axis] ? rest[axis] : Float.NaN;
     }
 
-    /** Every control's row with PASS, or what is wrong (a stick that rests off its centre steers by itself). */
+    /** Every function's row with PASS, or what is wrong with its control (a stick resting off centre steers by itself). */
     public List<Verdict> verdicts() {
         List<Verdict> out = new ArrayList<>();
-        out.add(stick("STEERING", LX, PadMapper.STEER_DEAD, false));
-        out.add(trig("RT  FORWARD", RT));
-        out.add(trig("LT  BRAKE / REVERSE", LT));
-        out.add(stick("CAMERA  LEFT / RIGHT", RX, PadMapper.AIM_DEAD, true));
-        out.add(stick("CAMERA  UP / DOWN", RY, PadMapper.AIM_DEAD, true));
-        for (Step st : STEPS) {
-            if (st.kind() != Kind.BUTTON) continue;
-            boolean ok = seen.contains(st.row());
-            out.add(new Verdict(st.row(), ok, ok ? "PASS" : skipped.contains(st.row()) ? "SKIPPED" : "NOT SEEN"));
+        out.add(axis("STEERING", PadLayout.Fn.STEER, PadMapper.STEER_DEAD));
+        out.add(half("RT  FORWARD", PadLayout.Fn.ACCELERATE));
+        out.add(half("LT  BRAKE / REVERSE", PadLayout.Fn.BRAKE));
+        out.add(axis("CAMERA  LEFT / RIGHT", PadLayout.Fn.CAM_YAW, PadMapper.AIM_DEAD));
+        out.add(axis("CAMERA  UP / DOWN", PadLayout.Fn.CAM_PITCH, PadMapper.AIM_DEAD));
+        for (T t : WALK) {
+            if (t.kind() != Kind.BUTTON) continue;
+            boolean ok = seen.contains(t.row()) && working.get(t.fn()) != null;
+            out.add(new Verdict(t.row(), ok, ok ? "PASS" : skipped.contains(t.row()) ? "SKIPPED"
+                    : working.get(t.fn()) == null ? "NO CONTROL" : "NOT SEEN"));
         }
         return out;
     }
 
-    private Verdict stick(String row, int axis, float dead, boolean optional) {
-        float lo = min(axis), hi = max(axis), c = rest(axis);
+    private Verdict axis(String row, PadLayout.Fn f, float dead) {
+        PadLayout.Control c = working.get(f);
         if (skipped.contains(row)) return new Verdict(row, false, "SKIPPED");
+        if (c == null) return new Verdict(row, false, "NO CONTROL");
+        int a = c.index();
+        float lo = min(a), hi = max(a), r = rest(a);
         if (Float.isNaN(lo) || !seen.contains(row) && !fromSaved) return new Verdict(row, false, "NOT SEEN");
-        if (-lo < PASS_RANGE || hi < PASS_RANGE) return new Verdict(row, false, String.format(Locale.ROOT, "SHORT: %d %% / %d %%", pct(-lo), pct(hi)));
-        if (!Float.isNaN(c) && Math.abs(c) >= dead) return new Verdict(row, false, String.format(Locale.ROOT, "RESTS AT %d %%: OUTSIDE ITS DEAD ZONE", pct(c)));
+        if (-lo < PASS_RANGE || hi < PASS_RANGE) {
+            float pos = c.sign() > 0 ? hi : -lo, neg = c.sign() > 0 ? -lo : hi; // the function's way first: right, up
+            return new Verdict(row, false, String.format(Locale.ROOT, "SHORT: %d %% / %d %%", pct(neg), pct(pos)));
+        }
+        if (!Float.isNaN(r) && Math.abs(r) >= dead) return new Verdict(row, false, String.format(Locale.ROOT, "RESTS AT %d %%: OUTSIDE ITS DEAD ZONE", pct(r)));
         return new Verdict(row, true, "PASS");
     }
 
-    private Verdict trig(String row, int axis) {
-        float hi = max(axis), r = rest(axis);
-        if (Float.isNaN(hi) || !seen.contains(row) && !fromSaved) return new Verdict(row, false, "NOT SEEN");
-        if (trigger(hi) < PASS_RANGE) return new Verdict(row, false, String.format(Locale.ROOT, "SHORT: %d %%", pct(trigger(hi))));
-        if (!Float.isNaN(r) && trigger(r) >= PadMapper.TRIGGER_DEAD) return new Verdict(row, false,
-                String.format(Locale.ROOT, "RESTS AT %d %%: OUTSIDE ITS DEAD ZONE", pct(trigger(r))));
+    private Verdict half(String row, PadLayout.Fn f) {
+        PadLayout.Control c = working.get(f);
+        if (c == null) return new Verdict(row, false, "NO CONTROL");
+        int a = c.index();
+        if (c.type() == PadLayout.Control.Type.TRIGGER) {
+            float hi = max(a), r = rest(a);
+            if (Float.isNaN(hi) || !seen.contains(row) && !fromSaved) return new Verdict(row, false, "NOT SEEN");
+            if (trigger(hi) < PASS_RANGE) return new Verdict(row, false, String.format(Locale.ROOT, "SHORT: %d %%", pct(trigger(hi))));
+            if (!Float.isNaN(r) && trigger(r) >= PadMapper.TRIGGER_DEAD) return new Verdict(row, false,
+                    String.format(Locale.ROOT, "RESTS AT %d %%: OUTSIDE ITS DEAD ZONE", pct(trigger(r))));
+            return new Verdict(row, true, "PASS");
+        }
+        float far = c.sign() > 0 ? max(a) : -min(a), r = rest(a);
+        if (Float.isNaN(far) || !seen.contains(row) && !fromSaved) return new Verdict(row, false, "NOT SEEN");
+        if (far < PASS_RANGE) return new Verdict(row, false, String.format(Locale.ROOT, "SHORT: %d %%", pct(far)));
+        if (!Float.isNaN(r) && Math.abs(r) >= PadMapper.STEER_DEAD) return new Verdict(row, false,
+                String.format(Locale.ROOT, "RESTS AT %d %%: OUTSIDE ITS DEAD ZONE", pct(r)));
         return new Verdict(row, true, "PASS");
     }
 
@@ -516,7 +713,7 @@ public final class PadCalibrationWizard {
         return Math.round(v * 100);
     }
 
-    /** Every control passed (a skipped one does not). */
+    /** Every function passed (a skipped one does not). */
     public boolean allPass() {
         for (Verdict v : verdicts()) if (!v.pass()) return false;
         return true;
@@ -543,17 +740,18 @@ public final class PadCalibrationWizard {
     }
 
     /**
-     * A row as saved, in today's words: a row is known by its control (the words before the job), so a calibration saved
-     * before the pad's jobs changed (rounds 5 and 6: "A  LIGHTS" is now "A  TRACK") still shows its controls seen.
+     * A row as saved, in today's words: a row is known by its control's words before the job (the row's id since round
+     * 10), so a calibration saved before the pad's jobs changed (rounds 5 and 6: "A  LIGHTS" is now "A  TRACK") still
+     * shows its functions seen.
      */
     static String currentRow(String saved) {
-        for (Step st : STEPS) if (saved.equals(st.row())) return saved; // today's words already
+        for (T t : WALK) if (saved.equals(t.row())) return saved; // today's words already
         int cut = saved.indexOf("  ");
         String control = cut < 0 ? saved : saved.substring(0, cut);
-        for (Step st : STEPS) {
-            if (st.row() == null) continue;
-            int c = st.row().indexOf("  ");
-            if ((c < 0 ? st.row() : st.row().substring(0, c)).equals(control)) return st.row();
+        for (T t : WALK) {
+            if (t.row() == null) continue;
+            int c = t.row().indexOf("  ");
+            if ((c < 0 ? t.row() : t.row().substring(0, c)).equals(control)) return t.row();
         }
         return saved;
     }

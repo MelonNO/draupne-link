@@ -177,6 +177,11 @@ final class RoverCalibration {
                 JoystickService.Snapshot s = snap();
                 return s == null || s.selected() == null || !PadView.looksLikePad(s.selected().name()) ? null : PadView.fromRaw(s.state());
             }
+
+            public Joystick.Info padDevice() { // round 10: the pad's layout is kept under its name and id
+                JoystickService.Snapshot s = snap();
+                return s == null || s.selected() == null || !PadView.looksLikePad(s.selected().name()) ? null : s.selected();
+            }
         };
     }
 }

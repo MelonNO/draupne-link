@@ -4,6 +4,8 @@ import de.droiddrone.rover.RoverRules;
 
 /**
  * The pad layout (the pilot's decision) as numbers, one poll at a time. No GLFW: GamepadInput feeds it what GLFW read.
+ * Round 10: every control is read through the pad's {@link PadLayout} (what the rover calibration learnt); the list below
+ * is its default, today's Xbox layout, which reads exactly as before (PadLayoutSameAsTodayTest).
  * <ul>
  * <li>right trigger forward, left trigger reverse: throttle = 1500 + 500 * (RT - LT), exactly 1500 with both out;</li>
  * <li>left stick X steers: 1500 +/- 500, a small dead zone, exactly 1500 at rest;</li>
@@ -25,8 +27,8 @@ public final class PadMapper {
     /** A trigger reads released (out) at or below this: seen once, it is trusted (A2). */
     public static final float TRIGGER_SEEN_OUT = -0.9f;
     private boolean[] last = new boolean[PadState.BUTTONS];
-    /** A2: each trigger has read released since the pad (re)appeared (left, right). */
-    private boolean leftSeenOut, rightSeenOut;
+    /** A2: the throttle's two controls (accelerate, brake / reverse) have read released since the pad (re)appeared. */
+    private boolean accSeenOut, brakeSeenOut;
     private long menuDownAt = -1, viewDownAt = -1;
 
     /**
@@ -56,6 +58,54 @@ public final class PadMapper {
         return curves;
     }
 
+    /** Written on the joystick thread; the screen reads it (the OSD's words). */
+    private volatile PadLayout layout = PadLayout.DEFAULT;
+    /** Each act's function, PadButtons.Act's order. */
+    private static final PadLayout.Fn[] ACT_FN = new PadLayout.Fn[PadButtons.Act.values().length];
+
+    static {
+        for (PadButtons.Act a : PadButtons.Act.values()) ACT_FN[a.ordinal()] = PadLayout.Fn.of(a);
+    }
+
+    /**
+     * Round 10: the layout from the next poll on (null, or one without steering, accelerate, brake or ARM: the default).
+     * Another layout than the one in use starts over as a lost pad does ({@link #lost}): a button held across the change is
+     * no press, no hold counts on, and the throttle's controls give nothing until each has read released once. The same
+     * layout again changes nothing. Whether a layout may change now (the rover disarmed) is the caller's rule.
+     */
+    public void layout(PadLayout l) {
+        PadLayout use = l == null || !l.usable() ? PadLayout.DEFAULT : l;
+        if (use.equals(layout)) return;
+        layout = use;
+        lost();
+    }
+
+    /** The layout read now. */
+    public PadLayout layout() {
+        return layout;
+    }
+
+    /** A stick axis as its function wants it (sign -1: reversed); 0 for none. */
+    private static float axis(PadState s, PadLayout.Control c) {
+        if (c == null) return 0f;
+        float v = s.axis(c.index());
+        return c.sign() < 0 ? -v : v;
+    }
+
+    /** Accelerate's or brake's amount 0..1 before the curve: a trigger's travel, or a stick half (its other side 0). */
+    private static float amount(PadState s, PadLayout.Control c) {
+        if (c == null) return 0f;
+        if (c.type() == PadLayout.Control.Type.TRIGGER) return trigger(s.axis(c.index()));
+        return dead(Math.max(0f, axis(s, c)), STEER_DEAD);
+    }
+
+    /** A2: this throttle control reads released now (a trigger fully out; a stick half inside its dead zone). */
+    private static boolean seenOut(PadState s, PadLayout.Control c) {
+        if (c == null) return true;
+        if (c.type() == PadLayout.Control.Type.TRIGGER) return s.axis(c.index()) <= TRIGGER_SEEN_OUT;
+        return axis(s, c) <= STEER_DEAD;
+    }
+
     /** in (-1..1) through the curve k: unchanged at 0. */
     static float curve(float in, double k) {
         if (k <= 0) return in;
@@ -66,29 +116,33 @@ public final class PadMapper {
     public PadReading next(PadState s, long now) {
         if (s == null) s = PadState.rest();
         Curves c = curves;
-        float steer = curve(dead(s.axis(PadState.LEFT_X), STEER_DEAD), c.steer());
+        PadLayout l = layout;
+        PadLayout.Control acc = l.get(PadLayout.Fn.ACCELERATE), brake = l.get(PadLayout.Fn.BRAKE);
+        float steer = curve(dead(axis(s, l.get(PadLayout.Fn.STEER)), STEER_DEAD), c.steer());
         int steeringUs = toUs(steer);
-        if (s.axis(PadState.LEFT_TRIGGER) <= TRIGGER_SEEN_OUT) leftSeenOut = true;
-        if (s.axis(PadState.RIGHT_TRIGGER) <= TRIGGER_SEEN_OUT) rightSeenOut = true;
-        boolean usable = leftSeenOut && rightSeenOut;
-        float lt = curve(trigger(s.axis(PadState.LEFT_TRIGGER)), c.trigger()), rt = curve(trigger(s.axis(PadState.RIGHT_TRIGGER)), c.trigger());
-        // A2 (round 3: per trigger, silently): a trigger not yet seen released may be a driver's 0 for "no data" (47 %) -
-        // it counts as released (no throttle from it) until it has read fully released once; no step asked of the pilot
-        float ltUsed = leftSeenOut ? lt : 0f, rtUsed = rightSeenOut ? rt : 0f;
-        int throttleUs = toUs(rtUsed - ltUsed);
-        boolean released = ltUsed == 0f && rtUsed == 0f;
-        int yaw = rate(s.axis(PadState.RIGHT_X));
-        int pitch = rate(-s.axis(PadState.RIGHT_Y)); // GLFW: stick up is -1; the camera's + is up
-        boolean in = s.button(PadState.RB), out = s.button(PadState.LB);
+        if (seenOut(s, brake)) brakeSeenOut = true;
+        if (seenOut(s, acc)) accSeenOut = true;
+        boolean usable = brakeSeenOut && accSeenOut;
+        float back = curve(amount(s, brake), c.trigger()), fwd = curve(amount(s, acc), c.trigger());
+        // A2 (round 3: per trigger, silently; round 10: per control of the throttle, whatever it is): one not yet seen
+        // released may be a driver's 0 for "no data" (47 %) - it counts as released (no throttle from it) until it has
+        // read fully released once; no step asked of the pilot
+        float backUsed = brakeSeenOut ? back : 0f, fwdUsed = accSeenOut ? fwd : 0f;
+        int throttleUs = toUs(fwdUsed - backUsed);
+        boolean released = backUsed == 0f && fwdUsed == 0f;
+        int yaw = rate(axis(s, l.get(PadLayout.Fn.CAM_YAW)));
+        int pitch = rate(axis(s, l.get(PadLayout.Fn.CAM_PITCH))); // default: the right stick reversed (GLFW: up is -1)
+        boolean in = s.button(l.button(PadLayout.Fn.ZOOM_IN)), out = s.button(l.button(PadLayout.Fn.ZOOM_OUT));
         int zoom = in == out ? 0 : in ? 100 : -100;
-        boolean menu = s.button(PadState.MENU), view = s.button(PadState.VIEW);
-        boolean menuPressed = menu && !last[PadState.MENU], viewPressed = view && !last[PadState.VIEW];
+        int armButton = l.button(PadLayout.Fn.ARM), cancelButton = l.button(PadLayout.Fn.CANCEL);
+        boolean menu = s.button(armButton), view = s.button(cancelButton); // ARM / DISARM's control, CANCEL's
+        boolean menuPressed = menu && !last[armButton], viewPressed = view && !last[cancelButton];
         if (menuPressed) menuDownAt = now;
         if (!menu) menuDownAt = -1;
         if (viewPressed) viewDownAt = now;
         if (!view) viewDownAt = -1;
         java.util.EnumSet<PadButtons.Act> acts = java.util.EnumSet.noneOf(PadButtons.Act.class);
-        for (PadButtons.Act a : PadButtons.Act.values()) if (pressed(s, PadButtons.button(a))) acts.add(a);
+        for (PadButtons.Act a : PadButtons.Act.values()) if (pressed(s, l.button(ACT_FN[a.ordinal()]))) acts.add(a);
         PadReading r = new PadReading(steeringUs, throttleUs, released, yaw, pitch, zoom, acts, menuPressed, menu,
                 menuDownAt < 0 ? 0 : Math.max(0, now - menuDownAt), viewPressed, view,
                 viewDownAt < 0 ? 0 : Math.max(0, now - viewDownAt), usable);
@@ -108,8 +162,8 @@ public final class PadMapper {
         last = b;
         menuDownAt = -1;
         viewDownAt = -1;
-        leftSeenOut = false; // A2: trusted again only once each reads released
-        rightSeenOut = false;
+        brakeSeenOut = false; // A2: trusted again only once each reads released
+        accSeenOut = false;
     }
 
     private boolean pressed(PadState s, int button) {

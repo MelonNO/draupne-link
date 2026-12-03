@@ -3,6 +3,7 @@ package de.droiddrone.pc.gui;
 import de.droiddrone.pc.Joystick;
 import de.droiddrone.pc.rover.ControlsLearner;
 import de.droiddrone.pc.rover.PadCalibrationWizard;
+import de.droiddrone.pc.rover.PadLayout;
 import de.droiddrone.pc.rover.PadMapper;
 import de.droiddrone.pc.rover.PadState;
 import de.droiddrone.pc.rover.RadioControls;
@@ -43,8 +44,10 @@ import java.util.Map;
  * driving a rover (ControllerRender, ControlsLearner's steps: steering, throttle - centre is stop -, ARM, MANUAL / SPEED,
  * camera, zoom, then the front diff, rear diff and lights switches and STOP, which cancels self-driving). It opens on
  * Check and save showing what this PC has, live; CALIBRATE starts the steps; FINISH with nothing recalibrated writes
- * back what was there. Round 7: the pad's steps follow the pilot's hands - any order, the control he moves shown lit and
- * calibrated, a checklist beside it; nothing says a control is the wrong one.
+ * back what was there. Round 10 (replaces round 7's any order): the pad's steps ask each function and what the pilot
+ * moves becomes it (PadCalibrationWizard); the list beside the pad shows each function with its control; DEFAULT LAYOUT
+ * puts today's back; FINISH keeps the layout for this pad (PadLayout.key: its name and id) - RoverDriving drives by it.
+ * Nothing says a control is the wrong one.
  * <p>
  * Its controllers come from a {@link Source}: a connected rover's driving (the steps only while that rover says it is
  * disarmed; meanwhile no controller's frames go, the first a centred one - RoverDriving.learning; the window ends with
@@ -70,6 +73,11 @@ final class RoverControlsDialog extends JDialog {
 
         /** The pad's reading for its picture (null: no pad). */
         PadState padState();
+
+        /** Round 10: the pad itself (its name and id: its layout is kept under them); null: not known. */
+        default Joystick.Info padDevice() {
+            return null;
+        }
     }
 
     /** A connected rover's driving as the source: every rule of RoverDriving (R4-5 disarmed, learning stops frames). */
@@ -97,6 +105,10 @@ final class RoverControlsDialog extends JDialog {
 
             public PadState padState() {
                 return d.padState();
+            }
+
+            public Joystick.Info padDevice() {
+                return d.padDevice();
             }
         };
     }
@@ -152,6 +164,9 @@ final class RoverControlsDialog extends JDialog {
     private boolean padSteps;
     /** This window took the pad through its steps: FINISH keeps what it learnt. */
     private boolean padLearnt;
+    /** Round 10: the pad whose saved layout the check shows (null: none known yet), and DEFAULT LAYOUT pressed since. */
+    private Joystick.Info layoutPad;
+    private boolean layoutTouched;
     /** The pilot's pick when both are there (null: by what is plugged in). */
     private Mode chosen;
     private Mode shownMode;
@@ -184,6 +199,9 @@ final class RoverControlsDialog extends JDialog {
     private final JPanel padList = new JPanel(new java.awt.GridBagLayout());
     private final RawAxesView padRaw = new RawAxesView();
     private List<PadCalibrationWizard.Item> listShown;
+    private PadLayout listLayout;
+    /** The check's rows as shown (tests). */
+    private List<String> checkShown = List.of();
     // the pad's Check and save
     private final JPanel padVerdicts = new JPanel(new java.awt.GridBagLayout());
     private final JPanel padRanges = new JPanel(new GridLayout(0, 5, 10, 3));
@@ -198,6 +216,7 @@ final class RoverControlsDialog extends JDialog {
     private final JButton back = Theme.secondaryButton("Back");
     private final JButton skip = Theme.secondaryButton("Skip");
     private final JButton next = Theme.primaryButton("Next");
+    private final JButton defaults = Theme.secondaryButton("DEFAULT LAYOUT");
     private final Timer timer = new Timer(33, e -> tick());
 
     RoverControlsDialog(Window owner, RoverDriving driving) {
@@ -210,8 +229,8 @@ final class RoverControlsDialog extends JDialog {
         this.driving = driving;
         this.settings = source.settings();
         this.working = settings.radio();
-        this.padWizard = PadCalibrationWizard.checking(settings.other(PadCalibrationWizard.KEY));
-        if (!padWizard.isCheckingSaved()) padWizard = PadCalibrationWizard.notCalibrated(); // nothing saved: the check, empty
+        this.layoutPad = source.padDevice();
+        this.padWizard = checkingSaved();
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         JPanel root = new JPanel(new BorderLayout(0, 18));
         root.setBackground(Theme.BG);
@@ -304,12 +323,15 @@ final class RoverControlsDialog extends JDialog {
         calibrate.addActionListener(e -> onCalibrate());
         back.addActionListener(e -> onBack());
         skip.addActionListener(e -> onSkip());
+        defaults.addActionListener(e -> defaultLayout());
+        defaults.setToolTipText("Every function back on today's Xbox control");
         next.addActionListener(e -> onNext());
         JPanel footer = new JPanel(new BorderLayout(16, 0));
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         left.add(cancel);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         right.add(other);
+        right.add(defaults);
         right.add(calibrate);
         right.add(back);
         right.add(skip);
@@ -398,7 +420,7 @@ final class RoverControlsDialog extends JDialog {
         JPanel body = new JPanel();
         body.setOpaque(false);
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-        body.add(heading("CONTROLS - ANY ORDER"));
+        body.add(heading("FUNCTIONS"));
         padList.setOpaque(false);
         body.add(left(padList));
         body.add(heading("LIVE"));
@@ -591,7 +613,7 @@ final class RoverControlsDialog extends JDialog {
         if (!mayLearn()) return;
         source.learning(true);
         step = -1;
-        padWizard = new PadCalibrationWizard();
+        padWizard = new PadCalibrationWizard(padWizard.layout()); // from the layout shown: what is suggested confirms it
         padSteps = true;
         showStep();
     }
@@ -625,12 +647,15 @@ final class RoverControlsDialog extends JDialog {
                 boolean x = st.index() == PadState.LEFT_X || st.index() == PadState.RIGHT_X;
                 yield new PadRender.Act(PadRender.Control.valueOf(st.control()), x ? st.way() : 0, x ? 0 : -st.way(), st.title().toUpperCase(Locale.ROOT));
             }
-            case TRIGGER_IN -> new PadRender.Act(PadRender.Control.valueOf(st.control()), 1, 0, st.control() + "  FULLY IN");
-            case TRIGGER_OUT -> new PadRender.Act(PadRender.Control.valueOf(st.control()), 0, 0, "LET " + st.control() + " GO");
-            case BUTTON -> {
-                String r = st.row(), what = r.substring(r.lastIndexOf("  ") + 2);
-                yield new PadRender.Act(PadRender.Control.valueOf(st.control()), 1, 0, st.title().toUpperCase(Locale.ROOT) + "  (" + what + ")");
+            case TRIGGER_IN, TRIGGER_OUT -> {
+                boolean in = st.kind() == PadCalibrationWizard.Kind.TRIGGER_IN;
+                String label = in ? st.title().toUpperCase(Locale.ROOT) + "  FULLY" : "LET IT GO";
+                if (st.control().equals("RT") || st.control().equals("LT")) yield new PadRender.Act(PadRender.Control.valueOf(st.control()), in ? 1 : 0, 0, label);
+                boolean x = st.index() == PadState.LEFT_X || st.index() == PadState.RIGHT_X; // a stick half (round 10)
+                int w = in ? st.way() : 0;
+                yield new PadRender.Act(PadRender.Control.valueOf(st.control()), x ? w : 0, x ? 0 : -w, label);
             }
+            case BUTTON -> new PadRender.Act(PadRender.Control.valueOf(st.control()), 1, 0, st.title().toUpperCase(Locale.ROOT));
         };
     }
 
@@ -640,6 +665,8 @@ final class RoverControlsDialog extends JDialog {
         verdictsFor = padWizard;
         padVerdicts.removeAll();
         List<PadCalibrationWizard.Verdict> vs = padWizard.verdicts();
+        checkShown = new java.util.ArrayList<>();
+        for (PadCalibrationWizard.Verdict v : vs) checkShown.add(label(v.row()) + ": " + v.words());
         int half = (vs.size() + 1) / 2; // two columns: the sticks and triggers, then the buttons
         for (int k = 0; k < vs.size(); k++) {
             PadCalibrationWizard.Verdict v = vs.get(k);
@@ -648,7 +675,7 @@ final class RoverControlsDialog extends JDialog {
             c.gridx = k < half ? 0 : 2;
             c.anchor = java.awt.GridBagConstraints.WEST;
             c.insets = new java.awt.Insets(2, 0, 2, 12);
-            padVerdicts.add(Theme.label(v.row(), Theme.headingFont(12f), Theme.TEXT), c);
+            padVerdicts.add(Theme.label(label(v.row()), Theme.headingFont(12f), Theme.TEXT), c);
             c.gridx++;
             c.insets = new java.awt.Insets(2, 0, 2, 28);
             padVerdicts.add(Theme.label(v.words(), Theme.font(Font.BOLD, 13f), v.pass() ? Theme.OK : padWizard.isEmpty() ? Theme.MUTED : Theme.WARN), c);
@@ -659,9 +686,8 @@ final class RoverControlsDialog extends JDialog {
         padVerdicts.add(Box.createHorizontalGlue(), glue);
         padRanges.removeAll();
         for (String h : new String[]{"", "LOW", "REST", "HIGH", "DEAD ZONE"}) padRanges.add(Theme.label(h, Theme.headingFont(11.5f), Theme.MUTED));
-        Object[][] axes = {{"STEERING", PadState.LEFT_X, PadMapper.STEER_DEAD}, {"CAMERA X", PadState.RIGHT_X, PadMapper.AIM_DEAD},
-                {"CAMERA Y", PadState.RIGHT_Y, PadMapper.AIM_DEAD}, {"LT", PadState.LEFT_TRIGGER, PadMapper.TRIGGER_DEAD},
-                {"RT", PadState.RIGHT_TRIGGER, PadMapper.TRIGGER_DEAD}};
+        Object[][] axes = {{"LEFT STICK X", PadState.LEFT_X}, {"LEFT STICK Y", PadState.LEFT_Y}, {"RIGHT STICK X", PadState.RIGHT_X},
+                {"RIGHT STICK Y", PadState.RIGHT_Y}, {"LT", PadState.LEFT_TRIGGER}, {"RT", PadState.RIGHT_TRIGGER}};
         for (Object[] a : axes) {
             int i = (Integer) a[1];
             boolean trig = i == PadState.LEFT_TRIGGER || i == PadState.RIGHT_TRIGGER;
@@ -669,7 +695,8 @@ final class RoverControlsDialog extends JDialog {
             padRanges.add(Theme.label(pct(trig ? PadCalibrationWizard.trigger(padWizard.min(i)) : padWizard.min(i)), Theme.font(Font.PLAIN, 13f), Theme.TEXT));
             padRanges.add(Theme.label(pct(trig ? PadCalibrationWizard.trigger(padWizard.rest(i)) : padWizard.rest(i)), Theme.font(Font.PLAIN, 13f), Theme.TEXT));
             padRanges.add(Theme.label(pct(trig ? PadCalibrationWizard.trigger(padWizard.max(i)) : padWizard.max(i)), Theme.font(Font.PLAIN, 13f), Theme.TEXT));
-            padRanges.add(Theme.label(Math.round((Float) a[2] * 100) + " %", Theme.font(Font.PLAIN, 13f), Theme.MUTED));
+            float dead = deadZone(i);
+            padRanges.add(Theme.label(Float.isNaN(dead) ? "-" : Math.round(dead * 100) + " %", Theme.font(Font.PLAIN, 13f), Theme.MUTED));
         }
         padVerdicts.revalidate();
         padRanges.revalidate();
@@ -680,11 +707,30 @@ final class RoverControlsDialog extends JDialog {
         return Float.isNaN(v) ? "-" : Math.round(v * 100) + " %";
     }
 
+    /** The dead zone this axis is read with by the function that has it (NaN: no function has it). */
+    private float deadZone(int axis) {
+        for (java.util.Map.Entry<PadLayout.Fn, PadLayout.Control> e : padWizard.layout().all().entrySet()) {
+            PadLayout.Control c = e.getValue();
+            if (c == null || c.type() == PadLayout.Control.Type.BUTTON || c.index() != axis) continue;
+            if (c.type() == PadLayout.Control.Type.TRIGGER) return PadMapper.TRIGGER_DEAD;
+            return e.getKey() == PadLayout.Fn.CAM_YAW || e.getKey() == PadLayout.Fn.CAM_PITCH ? PadMapper.AIM_DEAD : PadMapper.STEER_DEAD;
+        }
+        return Float.NaN;
+    }
+
+    /** A checklist line or check row as the pilot reads it: the function and the control it has now ("TRACK  A"). */
+    private String label(String row) {
+        PadLayout.Fn f = PadCalibrationWizard.fnOf(row);
+        if (f == null) return row;
+        return f.words + "  " + PadLayout.words(padWizard.layout().get(f));
+    }
+
     /** The pad's checklist, two columns (redrawn when a line changes). */
     private void padListRows() {
         List<PadCalibrationWizard.Item> items = padWizard.checklist();
-        if (items.equals(listShown)) return;
+        if (items.equals(listShown) && padWizard.layout().equals(listLayout)) return;
         listShown = items;
+        listLayout = padWizard.layout();
         padList.removeAll();
         int half = (items.size() + 1) / 2;
         for (int k = 0; k < items.size(); k++) {
@@ -695,7 +741,7 @@ final class RoverControlsDialog extends JDialog {
             c.gridx = k < half ? 0 : 2;
             c.anchor = java.awt.GridBagConstraints.WEST;
             c.insets = new java.awt.Insets(2, 0, 2, 12);
-            padList.add(Theme.label(it.name(), Theme.headingFont(12f), current ? Theme.ACCENT : Theme.TEXT), c);
+            padList.add(Theme.label(label(it.name()), Theme.headingFont(12f), current ? Theme.ACCENT : Theme.TEXT), c);
             c.gridx++;
             c.insets = new java.awt.Insets(2, 0, 2, 28);
             padList.add(Theme.label(markWords(it.mark()), Theme.font(Font.BOLD, 13f), switch (it.mark()) {
@@ -737,6 +783,7 @@ final class RoverControlsDialog extends JDialog {
 
     private void tick() {
         long now = System.currentTimeMillis();
+        followPad();
         PadState pad = source.padState();
         padView.setState(pad);
         if (padPicture != null) padPicture.setLive(pad);
@@ -755,7 +802,8 @@ final class RoverControlsDialog extends JDialog {
         shownMode = mode;
         boolean radio = source.radioDevice() != null, pad = source.padState() != null;
         Joystick.Info d = source.radioDevice();
-        device.setText(mode == Mode.PAD ? (pad ? "Xbox pad" : "No pad: plug in the Xbox pad")
+        Joystick.Info pd = source.padDevice();
+        device.setText(mode == Mode.PAD ? (pad ? (pd != null && pd.name() != null ? pd.name() : "Xbox pad") : "No pad: plug in the Xbox pad")
                 : d == null ? "No radio: plug in the TX16S (USB joystick)" : d.name()
                 + (working.device() != null && !working.device().equalsIgnoreCase(d.name()) ? " (assigned for " + working.device() + ")" : ""));
         boolean checking = mode == Mode.RADIO ? step < 0 : !padSteps;
@@ -803,20 +851,21 @@ final class RoverControlsDialog extends JDialog {
         skip.setVisible(!checking);
         skip.setEnabled(padWizard.canSkip());
         next.setText(checking ? "FINISH" : "NEXT");
-        next.setEnabled(checking ? !padWizard.isEmpty() || padLearnt : padWizard.canNext(now));
-        status.setForeground(Theme.MUTED);
-        status.setText(checking ? (padWizard.isEmpty() ? " " : padWizard.allPass() ? "Every control passes." : "Not every control passes.")
+        String blocked = padWizard.saveBlocked();
+        next.setEnabled(checking ? (!padWizard.isEmpty() || padLearnt || layoutTouched) && blocked == null : padWizard.canNext(now));
+        defaults.setVisible(true);
+        defaults.setEnabled(!padWizard.layout().equals(PadLayout.DEFAULT));
+        status.setForeground(checking && blocked != null ? Theme.WARN : Theme.MUTED);
+        status.setText(checking ? (blocked != null ? blocked + "." : padWizard.isEmpty() ? " " : padWizard.allPass() ? "Every control passes." : "Not every control passes.")
                 : padStatus(st, now));
     }
 
-    /** The footer during the pad's steps: the centre's, a stick held short, the next not done, or "Any order." */
+    /** The footer during the pad's steps: the centre's, or a stick held short. */
     private String padStatus(PadCalibrationWizard.Step st, long now) {
         if (st.kind() == PadCalibrationWizard.Kind.CENTRE) return padWizard.centreReady(now) ? "Sticks at rest - press Next." : "Hands off ...";
         double p = padWizard.holdProgress(now);
         if (p > 0 && p < 1) return "Hold ... " + Math.round(p * 100) + " %";
-        if (!padWizard.following()) return "Any order.";
-        PadCalibrationWizard.Step h = padWizard.hintStep();
-        return h == null || h == st ? " " : "Next: " + h.title().toUpperCase(Locale.ROOT);
+        return " ";
     }
 
     /** The pad's axes and buttons for the bars beside it (the drone's raw view). */
@@ -855,6 +904,7 @@ final class RoverControlsDialog extends JDialog {
             prompt.setText(current().prompt());
         }
         radioPicture();
+        defaults.setVisible(false);
         pictureCards.show(pictures, "radio");
         if (checking) {
             valueCards.show(values, "radiocheck");
@@ -910,6 +960,7 @@ final class RoverControlsDialog extends JDialog {
             return;
         }
         if (shownMode == Mode.RADIO && !saveEnabled()) return;
+        if (shownMode == Mode.PAD && padWizard.saveBlocked() != null) return;
         saveAll();
         dispose();
     }
@@ -921,6 +972,37 @@ final class RoverControlsDialog extends JDialog {
         else if (working.equals(RadioControls.NONE)) settings.radio(RadioControls.NONE);
         settings.curves(new PadMapper.Curves(triggerCurve.getValue() / 100.0, steerExpo.getValue() / 100.0));
         if (padLearnt) settings.saveOther(Map.of(PadCalibrationWizard.KEY, padWizard.encode()));
+        saveLayout();
+    }
+
+    /**
+     * Round 10: the pad's layout kept for this pad (its name and id) when it changed - RoverDriving drives by it from the
+     * next connection's first reading, or, connected, once the rover is known disarmed. Today's layout with nothing saved:
+     * nothing written (the pad drives exactly as before). Not without the pad known, nor without steering, accelerate,
+     * brake or ARM.
+     */
+    private void saveLayout() {
+        Joystick.Info dev = source.padDevice();
+        PadLayout l = padWizard.layout();
+        if (dev == null || padWizard.saveBlocked() != null) return;
+        String key = PadLayout.key(dev), was = settings.other(key), now = l.format(dev);
+        if (was == null ? !l.equals(PadLayout.DEFAULT) : !was.equals(now)) settings.saveOther(Map.of(key, now));
+    }
+
+    /** "Check and save" with what this PC has: the ranges, and the layout saved for the pad (today's when none). */
+    private PadCalibrationWizard checkingSaved() {
+        Joystick.Info dev = layoutPad;
+        PadLayout l = dev == null ? PadLayout.DEFAULT : PadLayout.parse(settings.other(PadLayout.key(dev)), dev).layout();
+        PadCalibrationWizard w = PadCalibrationWizard.checking(settings.other(PadCalibrationWizard.KEY), l);
+        return w.isCheckingSaved() ? w : PadCalibrationWizard.notCalibrated(l); // nothing saved: the check, empty
+    }
+
+    /** DEFAULT LAYOUT: every function back on today's control (during the steps: those that change are asked again). */
+    void defaultLayout() {
+        padWizard.defaultLayout();
+        layoutTouched = true;
+        verdictsFor = null;
+        showStep();
     }
 
     /** Its learning ended now (the window closing for another connection, or none: R4-6). */
@@ -988,10 +1070,16 @@ final class RoverControlsDialog extends JDialog {
         return padPicture == null ? null : padPicture.shown();
     }
 
+    /** Tests: the check's rows as shown ("TRACK  A: PASS"). */
+    List<String> padCheckTexts() {
+        padCheckRows();
+        return checkShown;
+    }
+
     /** Tests: the checklist's lines as shown ("RT  FORWARD: DONE"). */
     List<String> padListTexts() {
         List<String> out = new java.util.ArrayList<>();
-        if (listShown != null) for (PadCalibrationWizard.Item it : listShown) out.add(it.name() + ": " + markWords(it.mark()));
+        if (listShown != null) for (PadCalibrationWizard.Item it : listShown) out.add(label(it.name()) + ": " + markWords(it.mark()));
         return out;
     }
 
@@ -1008,8 +1096,17 @@ final class RoverControlsDialog extends JDialog {
         tick();
     }
 
+    /** The pad named later than the window opened: the check shows its saved layout (nothing started or changed here). */
+    private void followPad() {
+        Joystick.Info dev = source.padDevice();
+        if (dev == null || dev.sameDevice(layoutPad) || padSteps || padLearnt || layoutTouched) return;
+        layoutPad = dev;
+        padWizard = checkingSaved();
+    }
+
     /** Tests: the pad's step done this way now (its clock). */
     void padTickForTests(long now) {
+        followPad();
         if (padPicture != null) padPicture.setLive(source.padState());
         padView.setState(source.padState());
         padTick(now);
