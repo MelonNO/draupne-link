@@ -120,6 +120,17 @@ final class RoverWatchSetup {
      * @return true: no NORMAL now (the window's refresh stops there)
      */
     boolean keepsWatch(boolean rover, int wanted, long nowMs) {
+        return keepsWatch(rover, wanted, false, nowMs);
+    }
+
+    /**
+     * As above. Round 11 (O1, the pilot: "Overwatch must disconnect on rover"): a watching rover is no longer connected
+     * to, so a PC that connects to one either knows it watches or not. takingBack: it does - PILOT UAV / CONNECT on a
+     * rover this PC lists as overwatching (the window's awaitingWake, set by its connect for a sleeper it knows): this
+     * connection's NORMAL is the pilot's own and goes, as a drone's wake (the watch ends). Not knowing: R3's rule as
+     * before - nothing is stopped by a first NORMAL, the watch is taken on (and its link then ends, as at any watch's start).
+     */
+    boolean keepsWatch(boolean rover, int wanted, boolean takingBack, long nowMs) {
         RoverDriving d = host.driving();
         if (!rover || d == null) return false;
         if (d != keptFor) {
@@ -128,6 +139,7 @@ final class RoverWatchSetup {
             askedHere = adopted = false;
             follow();
         }
+        if (takingBack && !adopted) askedHere = true;
         if (wanted != de.droiddrone.pc.ControlLink.POWER_NORMAL) askedHere = true;
         if (askedHere || adopted) return false;
         RoverParkWire.Park p = park(d.drive().freshState());
@@ -141,6 +153,64 @@ final class RoverWatchSetup {
             host.start();
         });
         return true;
+    }
+
+    /**
+     * Round 11 (O1): the window's power refresh asks this where it asks whether a sleeping vehicle's link went quiet. A
+     * phone closes its end of the link when its watch begins (the PC then hears nothing); a rover's Pi keeps its end up,
+     * so for a rover its own word that it watches (PHONE_POWER 3, the mode asked) is that moment. From there on the
+     * drone's one way: dormant (no Connects), filed as overwatching, the link ended (autoDisconnect).
+     * @param connected     the link hears its far end (ControlLink.isConnected)
+     * @param groundVehicle the far end drives (a rover's Pi)
+     */
+    static boolean linkGone(boolean connected, boolean groundVehicle) {
+        return !connected || groundVehicle;
+    }
+
+    /**
+     * Round 11 (O1): the window's "it is awake" for a vehicle filed asleep: a phone's link that hears it again. A rover's
+     * link hears it all along, so only a new connection to it (not the one just made dormant, being ended) is its wake.
+     */
+    static boolean awake(boolean connected, boolean groundVehicle, boolean dormant) {
+        return connected && !(groundVehicle && dormant);
+    }
+
+    /**
+     * Round 11 (O1, the pilot's log of 3 Dec 15:21: "RoverAlpha: OVERWATCH refused - The drone is changing mode."): the
+     * window's power words, written for a drone, as a rover's - it has no sleep (it watches, always listening), its
+     * CONNECT is CONTROL ROVER and takes it back. Longest first; a drone's words stay as they are.
+     */
+    private static final String[][] WATCH_WORDS = {
+            {"OVERWATCH asked: sleeps with the camera watching; motion calls the map window. Always listening: PILOT UAV reaches it at once.",
+                    "OVERWATCH asked: the camera watches, always listening; motion calls the map window."},
+            {"Drone overwatches: motion shows in the map window. Always listening: PILOT UAV reaches it at once; PILOT UAV brings it back.",
+                    "Rover overwatches: motion shows in the map window; CONTROL ROVER takes it back."},
+            {"Disconnected: the drone sleeps (PILOT UAV brings it back).", "Disconnected: the rover watches on its own (CONTROL ROVER takes it back)."},
+            {"PILOT UAV brings it back", "CONTROL ROVER takes it back"},
+            {"PILOT UAV wakes the drone", "CONTROL ROVER wakes it"},
+            {"No sleep while the drone is armed", "No overwatch while the rover is armed"},
+            {"No standby while the drone is armed", "No standby while the rover is armed"},
+            {"The drone is changing mode.", "The rover is changing mode."},
+            {"Drone awake.", "Rover back: its watch has ended."},
+    };
+
+    /** A power line or refusal written for a drone, for the vehicle: a rover's own words (a drone's unchanged). */
+    static String words(String droneText, boolean rover) {
+        if (!rover || droneText == null) return droneText;
+        String out = droneText;
+        for (String[] w : WATCH_WORDS) out = out.replace(w[0], w[1]);
+        return de.droiddrone.pc.Words.forVehicle(out, true);
+    }
+
+    /**
+     * A power press's refusal (MainWindow.powerRefusal: {title, words}, null none) for the vehicle: a rover's words; and a
+     * rover still connecting is told so (it was "changing mode" - the pilot's 15:21 press while its link was not up).
+     * @param linkReady the link to it is READY
+     */
+    static String[] refusal(String[] droneNo, boolean rover, boolean linkReady) {
+        if (!rover || droneNo == null) return droneNo;
+        if ("WAIT".equals(droneNo[0]) && !linkReady) return new String[]{"WAIT", "The rover is not connected yet."};
+        return new String[]{droneNo[0], words(droneNo[1], true)};
     }
 
     /** The watch set on the rover in a few words: "STATIC", "SWEEP 3 zones x 20 s". */

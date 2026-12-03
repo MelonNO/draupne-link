@@ -40,8 +40,9 @@ import java.util.function.Consumer;
  * {@link RoverParkWire#DEFAULT_SWEEP_S} s each), the detection paused while it moves and settles. The views are kept
  * in the state folder.
  *
- * <p>Not built (the phone has them): the live preview (CMD_PREVIEW) and the pre-roll JPEGs (CMD_PREROLL) - the card
- * shows the alert and gets the clip. No battery floor here (the rover's battery is the pilot's to watch).
+ * <p>Not built (the phone has them): the live preview (CMD_PREVIEW) and the pictures before the alert - round 11: one
+ * picture instead, the moment of the alert (sent as the phone's pre-roll unit), so the card shows what moved before the
+ * clip comes. No battery floor here (the rover's battery is the pilot's to watch).
  *
  * <p>No socket of its own: its packets leave from the Pi's link port (PiLink.sendTo) and the PC's answers come back
  * there - PiLink hands them to {@link #onPacket}, past its Tailscale-only filter, and only the PC that asked for the
@@ -121,6 +122,21 @@ public final class Overwatch implements AutoCloseable {
     private volatile long picturesSeen, lastPictureAt;
 
     // the event
+    /** Round 11 (O1): where this event's motion has been, per view (an "again" only for somewhere new), and the PC's DISMISS (-1 none). */
+    private final MotionPlaces places = new MotionPlaces();
+    private long dismissedAt = -1;
+    /**
+     * Round 11 (O1: the alert card stayed empty until a clip came - the rover sent no picture): the newest analysis
+     * picture (the motion feed's), and the alert's picture made of it - a small JPEG (ffmpeg, off every busy thread),
+     * sent as the event's one picture before the alert (the phone's pre-roll unit) once the PC has the alert, again on
+     * its CMD_PREROLL. Under lock but lastY (the feed's thread hands it over).
+     */
+    private volatile byte[] lastY;
+    private volatile int lastW, lastH;
+    private byte[] alertJpeg;
+    private long alertJpegAt;
+    private int alertJpegEvent = -1, unit;
+    private boolean alertJpegSent;
     private OverwatchProtocol.Alert alert;
     private boolean alertAcked;
     private long alertSentAt;
@@ -134,10 +150,25 @@ public final class Overwatch implements AutoCloseable {
     private List<AnnexB.AccessUnit> recording;
     private long recordingBytes, recordingStartWall;
     private volatile boolean recordingFull;
-    private Clip waiting;
+    /**
+     * Round 11 (O1, the pilot's DEMO session: a new alert every 2 min for one cart that kept moving): the clip's cap
+     * ended the EVENT - the next detection was a new event with its own alert. Now, as the phone's (pc.38), an event
+     * records in segments: at the cap the segment closes at the next key frame and goes to the PC as part n of the same
+     * event (its alert's start), and the next one records on. The event ends by its own rules (30 s quiet, 15 min).
+     */
+    long segmentMs = CLIP_MAX_MS;
+    /** The segment being recorded (1 the first), its event and the event's start (the alert's, wall ms): under clipLock. */
+    private int part, recEvent;
+    private long recEventStart;
+    /** After a cut forced without a key frame: nothing recorded until the next one (a segment starts with one). */
+    private boolean segmentWaitsKey;
+    /** The clips (segments) waiting for the PC, oldest first; at most {@link #MAX_WAITING} (the oldest goes). */
+    private final ArrayDeque<Clip> waiting = new ArrayDeque<>();
+    static final int MAX_WAITING = 8;
     private long infoSentAt = Long.MIN_VALUE / 2;
 
-    record Clip(Path file, int event, long size, byte[] sha256, long durationMs, long startedAt, int width, int height) {}
+    record Clip(Path file, int event, long size, byte[] sha256, long durationMs, long startedAt, int width, int height,
+                int part, long eventStartedAt) {}
 
     public Overwatch(Env env, ViewAim aim, CommandRunner runner) {
         this.env = env;
@@ -430,10 +461,7 @@ public final class Overwatch implements AutoCloseable {
                     settleUntil = now + SETTLE_MS;
                     if (detector != null) detector.reset();
                 }
-                if (event.tick(now) == OverwatchEvent.Action.ENDED || recordingFull && event.isActive()) {
-                    if (recordingFull) event.abandon();
-                    endEvent();
-                }
+                if (event.tick(now) == OverwatchEvent.Action.ENDED) endEvent(); // round 11: the clip's cap cuts a segment, not the event
                 if (event.isActive() && !event.isSilenced(now) && !alertAcked && now - alertSentAt >= OverwatchProtocol.ALERT_RESEND_MS) sendAlert(now);
                 // the check-in, as a sleeping phone's: every check interval (always listening: every minute). Round 5:
                 // only once the pilot's session is quiet - its PC's link answers its own far end's hello "wake"
@@ -451,12 +479,12 @@ public final class Overwatch implements AutoCloseable {
             }
             Clip c;
             synchronized (clipLock) {
-                c = waiting;
+                c = waiting.peekFirst();
             }
             if (c != null && now - infoSentAt >= OverwatchProtocol.INFO_EVERY_MS) {
                 infoSentAt = now;
                 send(OverwatchProtocol.clipInfo(new OverwatchProtocol.ClipInfo(token, c.event, c.size, c.sha256, c.durationMs, c.startedAt,
-                        false, c.width, c.height, 1, c.startedAt)));
+                        false, c.width, c.height, c.part, c.eventStartedAt)));
             }
         }
     }
@@ -471,10 +499,13 @@ public final class Overwatch implements AutoCloseable {
     // ------------------------------------------------------------------ pictures and detections
 
     /** An analysis picture (the motion feed's thread). */
-    private void picture(byte[] y, int w, int h, long t) {
+    void picture(byte[] y, int w, int h, long t) {
         MotionDetector d;
         synchronized (lock) {
             if (!running || detector == null) return;
+            lastY = y;
+            lastW = w;
+            lastH = h;
             picturesSeen++;
             lastPictureAt = t;
             if (t < settleUntil) {
@@ -491,15 +522,29 @@ public final class Overwatch implements AutoCloseable {
     private void onDetection(MotionDetector.Detection b, boolean night, long now) {
         synchronized (lock) {
             if (!running) return;
-            OverwatchEvent.Action a = event.onDetection(now);
+            OverwatchEvent.Action a = event.onDetection(now, b.x + b.w / 2, b.y + b.h / 2); // round 11: where, as the phone's
+            if (a == OverwatchEvent.Action.START) places.clear();
+            places.note(view < 0 ? 0 : view, b.x, b.y, b.w, b.h);
             if (a == OverwatchEvent.Action.START) {
+                dismissedAt = -1;
                 alert = makeAlert(b, night, System.currentTimeMillis());
                 alertAcked = false;
                 alerts++;
                 sendAlert(now);
                 startRecording();
+                byte[] y = lastY;
+                int ev = event.event(), pw = lastW, ph = lastH;
+                long at = System.currentTimeMillis();
+                alertJpeg = null;
+                alertJpegEvent = -1;
+                if (y != null) work(() -> makePicture(ev, y, pw, ph, at));
                 log("OVERWATCH: MOTION - event " + event.event() + (pc == null ? "" : ", calling the PC"));
             } else if (a == OverwatchEvent.Action.ALERT_AGAIN) {
+                // round 11 (O1): the same movement where it was (a cart turning, the detector's pause) rings no more; motion
+                // somewhere new does, and a scene still moving 10 min after a DISMISS (the phone's rule) does
+                boolean capRing = dismissedAt >= 0 && now - dismissedAt >= OverwatchEvent.DISMISS_CAP_MS;
+                if (!places.takeElsewhere() && !capRing) return;
+                if (capRing) dismissedAt = -1;
                 alert = makeAlert(b, night, alert == null ? System.currentTimeMillis() : alert.startedAt);
                 alertAcked = false;
                 alerts++;
@@ -535,17 +580,35 @@ public final class Overwatch implements AutoCloseable {
             }
             gops.peekLast().addLast(au);
             if (recording != null) {
-                recording.add(au);
-                recordingBytes += au.data.length;
-                if (System.currentTimeMillis() - recordingStartWall > CLIP_MAX_MS || recordingBytes > 64L << 20) {
-                    recordingFull = true; // the tick ends the event (never the event's lock under this one)
+                // round 11 (O1): a full segment closes at the next key frame (or, far over, at once) and goes as part n of
+                // the same event; the next one records on - the event and its one alert go on
+                if (recordingFull && (au.keyFrame || recordingBytes > SEGMENT_HARD_BYTES) && !recording.isEmpty()) {
+                    long nowWall = System.currentTimeMillis();
+                    makeClipLater(recording, recEvent, recordingStartWall, part, recEventStart);
+                    recording = new ArrayList<>();
+                    recordingBytes = 0;
+                    recordingStartWall = nowWall;
+                    recordingFull = false;
+                    part++;
+                    segmentWaitsKey = !au.keyFrame;
                 }
+                if (segmentWaitsKey && au.keyFrame) segmentWaitsKey = false;
+                if (!segmentWaitsKey) {
+                    recording.add(au);
+                    recordingBytes += au.data.length;
+                }
+                if (System.currentTimeMillis() - recordingStartWall > segmentMs || recordingBytes > SEGMENT_BYTES) recordingFull = true;
             }
         }
     }
 
-    /** Under lock: the clip from the pre-roll on. */
+    /** A segment's size cap, and the size past which it closes without waiting for a key frame. */
+    static final long SEGMENT_BYTES = 64L << 20, SEGMENT_HARD_BYTES = 96L << 20;
+
+    /** Under lock: the clip from the pre-roll on - the event's first segment (its alert's start names the event). */
     private void startRecording() {
+        int ev = event.event();
+        long evStart = alert == null ? System.currentTimeMillis() : alert.startedAt;
         synchronized (clipLock) {
             List<AnnexB.AccessUnit> r = new ArrayList<>();
             // from the oldest whole group of pictures kept (it starts at a key frame)
@@ -560,21 +623,30 @@ public final class Overwatch implements AutoCloseable {
             }
             recording = r;
             recordingFull = false;
+            segmentWaitsKey = false;
             recordingBytes = 0;
             for (AnnexB.AccessUnit a : r) recordingBytes += a.data.length;
             recordingStartWall = System.currentTimeMillis();
+            part = 1;
+            recEvent = ev;
+            recEventStart = evStart;
         }
     }
 
-    /** Under lock: the event is over - ENDED to the PC, the clip made on a thread of its own. */
+    /** Under lock: the event is over - ENDED to the PC, its last segment made into a clip on a thread of its own. */
     private void endEvent() {
         List<AnnexB.AccessUnit> r;
-        long startedWall;
+        long startedWall, evStart;
+        int n;
+        boolean earlier;
         synchronized (clipLock) {
             r = recording;
             recording = null;
             recordingFull = false;
             startedWall = recordingStartWall;
+            n = part;
+            evStart = recEventStart;
+            earlier = part > 1;
         }
         int ev = event.event();
         endedEvent = ev;
@@ -582,18 +654,23 @@ public final class Overwatch implements AutoCloseable {
         endedAcked = false;
         endedSends = 0;
         endedSentAt = Long.MIN_VALUE / 2;
-        endedClip = r != null && !r.isEmpty();
-        if (!endedClip) return;
+        endedClip = r != null && !r.isEmpty() || earlier;
+        if (r == null || r.isEmpty()) return;
+        makeClipLater(r, ev, startedWall, n, evStart);
+    }
+
+    /** A segment's pictures to an MP4 on a thread of its own (any thread; never blocks). */
+    private void makeClipLater(List<AnnexB.AccessUnit> r, int ev, long startedWall, int n, long evStart) {
         int fps = cameraFps();
         long durationMs = r.size() * 1000L / fps;
-        Thread t = new Thread(() -> makeClip(r, ev, startedWall, durationMs, fps), "overwatchClip");
+        Thread t = new Thread(() -> makeClip(r, ev, startedWall, durationMs, fps, n, evStart), "overwatchClip");
         t.setDaemon(true);
         t.setPriority(Thread.MIN_PRIORITY);
         t.start();
     }
 
-    /** The recorded pictures to an MP4 (copied by ffmpeg), its SHA-256: waiting for the PC. */
-    private void makeClip(List<AnnexB.AccessUnit> r, int ev, long startedWall, long durationMs, int fps) {
+    /** The recorded pictures to an MP4 (copied by ffmpeg), its SHA-256: waiting for the PC (part n of its event). */
+    private void makeClip(List<AnnexB.AccessUnit> r, int ev, long startedWall, long durationMs, int fps, int n, long evStart) {
         Path dir = clipDir();
         Path raw = null, mp4 = null;
         try {
@@ -603,22 +680,25 @@ public final class Overwatch implements AutoCloseable {
             try (OutputStream o = Files.newOutputStream(raw)) {
                 for (AnnexB.AccessUnit a : r) o.write(a.data);
             }
-            mp4 = dir.resolve(String.format(Locale.ROOT, "event-%d-%d.mp4", ev, startedWall));
+            mp4 = dir.resolve(String.format(Locale.ROOT, "event-%d-%d-%d.mp4", ev, startedWall, n));
             CommandRunner.Result res = runner.run(List.of(env.ffmpeg(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
                     "-f", codec == AnnexB.Codec.H265 ? "hevc" : "h264", "-framerate", String.valueOf(fps), "-i", raw.toString(),
                     "-c", "copy", "-movflags", "+faststart", mp4.toString()), 60_000);
             if (!res.ok() || !Files.exists(mp4)) throw new IOException("ffmpeg: " + res.out().trim());
             byte[] sha = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(mp4));
             int[] size = sizeOf(r);
-            Clip c = new Clip(mp4, ev, Files.size(mp4), sha, durationMs, startedWall, size[0], size[1]);
-            Clip old;
+            Clip c = new Clip(mp4, ev, Files.size(mp4), sha, durationMs, startedWall, size[0], size[1], n, evStart);
+            Clip old = null;
             synchronized (clipLock) {
-                old = waiting;
-                waiting = c;
-                infoSentAt = Long.MIN_VALUE / 2;
+                waiting.addLast(c);
+                if (waiting.size() > MAX_WAITING) old = waiting.pollFirst();
+                if (waiting.peekFirst() == c) infoSentAt = Long.MIN_VALUE / 2;
             }
-            if (old != null) Files.deleteIfExists(old.file);
-            log("OVERWATCH: clip of event " + ev + " ready (" + c.size / 1024 + " KB, " + durationMs / 1000 + " s)");
+            if (old != null) {
+                Files.deleteIfExists(old.file);
+                log("OVERWATCH: clip of event " + old.event + " (part " + old.part + ") dropped: " + MAX_WAITING + " wait for the PC");
+            }
+            log("OVERWATCH: clip of event " + ev + (n > 1 ? " (part " + n + ")" : "") + " ready (" + c.size / 1024 + " KB, " + durationMs / 1000 + " s)");
         } catch (Exception e) {
             log("OVERWATCH: no clip of event " + ev + ": " + e.getMessage());
             send(OverwatchProtocol.clipNone(token, ev, "no clip: " + e.getMessage()));
@@ -717,12 +797,24 @@ public final class Overwatch implements AutoCloseable {
         switch (c.cmd) {
             case OverwatchProtocol.CMD_ACK -> {
                 synchronized (lock) {
-                    if (c.event == event.event()) alertAcked = true;
+                    if (c.event == event.event()) {
+                        alertAcked = true;
+                        if (!alertJpegSent) sendPicture(); // round 11: the PC has the alert - now its picture
+                    }
+                }
+            }
+            case OverwatchProtocol.CMD_PREROLL -> {
+                synchronized (lock) {
+                    if (c.event == alertJpegEvent) sendPicture();
                 }
             }
             case OverwatchProtocol.CMD_DISMISS -> {
                 synchronized (lock) {
-                    if (c.event == event.event()) event.dismiss(now);
+                    if (c.event == event.event() && event.isActive()) {
+                        event.dismiss(now);
+                        dismissedAt = now;
+                        places.takeElsewhere(); // the pilot saw what there is
+                    }
                 }
             }
             case OverwatchProtocol.CMD_CONNECT -> stop("the PC connects");
@@ -733,11 +825,19 @@ public final class Overwatch implements AutoCloseable {
             }
             case OverwatchProtocol.CMD_CLIP_GET -> sendChunks(c);
             case OverwatchProtocol.CMD_CLIP_DONE -> {
+                // round 11: the clip the PC names (an event's segments share its number: their startedAt tells them apart);
+                // ok - it has it; not ok - it won't take it (too big, given up on): either way the next one is announced
                 Clip w;
                 synchronized (clipLock) {
-                    w = waiting;
-                    if (w != null && w.event == c.event && c.offset == 1) waiting = null;
-                    else w = null;
+                    w = waiting.peekFirst();
+                    boolean named = w != null && w.event == c.event
+                            && (c.clipStartedAt == OverwatchProtocol.NO_CLIP_START || c.clipStartedAt == w.startedAt);
+                    if (named && (c.offset == 1 || c.clipStartedAt != OverwatchProtocol.NO_CLIP_START)) {
+                        waiting.pollFirst();
+                        infoSentAt = Long.MIN_VALUE / 2;
+                    } else {
+                        w = null;
+                    }
                 }
                 if (w != null) {
                     try {
@@ -745,19 +845,67 @@ public final class Overwatch implements AutoCloseable {
                     } catch (IOException ignored) {
                         // left
                     }
-                    log("OVERWATCH: the PC has the clip of event " + c.event);
+                    log(c.offset == 1 ? "OVERWATCH: the PC has the clip of event " + c.event + (w.part > 1 ? " (part " + w.part + ")" : "")
+                            : "OVERWATCH: the PC does not take the clip of event " + c.event + (w.part > 1 ? " (part " + w.part + ")" : ""));
                 }
             }
             default -> {
-                // CMD_PREVIEW, CMD_PREROLL: not built here (no live preview, no pre-roll pictures); CMD_STATUS_ACK: no STATUS sent
+                // CMD_PREVIEW: not built here (no live preview; round 11: the alert's one picture instead); CMD_STATUS_ACK: no STATUS sent
             }
         }
+    }
+
+    /** The alert's picture: the analysis picture to a small JPEG (ffmpeg), kept for its event (the worker's thread). */
+    private void makePicture(int ev, byte[] y, int w, int h, long atWall) {
+        Path raw = null, jpg = null;
+        try {
+            Path dir = clipDir();
+            Files.createDirectories(dir);
+            raw = Files.createTempFile(dir, "alert-", ".gray");
+            jpg = dir.resolve("alert-" + ev + "-" + atWall + ".jpg");
+            Files.write(raw, y);
+            CommandRunner.Result res = runner.run(List.of(env.ffmpeg(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+                    "-f", "rawvideo", "-pix_fmt", "gray", "-s", w + "x" + h, "-i", raw.toString(), "-frames:v", "1", "-q:v", "5",
+                    jpg.toString()), 10_000);
+            if (!res.ok() || !Files.exists(jpg)) throw new IOException("ffmpeg: " + res.out().trim());
+            byte[] jpeg = Files.readAllBytes(jpg);
+            synchronized (lock) {
+                if (!event.isActive() || event.event() != ev) return; // over already: the clip is its picture
+                alertJpeg = jpeg;
+                alertJpegAt = atWall;
+                alertJpegEvent = ev;
+                alertJpegSent = false;
+                if (alertAcked) sendPicture();
+            }
+        } catch (Exception e) {
+            log("OVERWATCH: no picture of event " + ev + ": " + e.getMessage());
+        } finally {
+            for (Path f : new Path[]{raw, jpg}) {
+                try {
+                    if (f != null) Files.deleteIfExists(f);
+                } catch (IOException ignored) {
+                    // left
+                }
+            }
+        }
+    }
+
+    /** Under lock: the alert's picture as the event's picture before the alert ([capturedAt i64][jpeg], the phone's unit). */
+    private void sendPicture() {
+        byte[] j = alertJpeg;
+        if (j == null || alertJpegEvent != event.event()) return;
+        byte[] data = new byte[8 + j.length];
+        for (int i = 0; i < 8; i++) data[i] = (byte) (alertJpegAt >>> (56 - 8 * i));
+        System.arraycopy(j, 0, data, 8, j.length);
+        unit = (unit + 1) & 0xffff;
+        for (byte[] p : OverwatchProtocol.fragments(token, alertJpegEvent, unit, OverwatchProtocol.UNIT_PREROLL, data)) send(p);
+        alertJpegSent = true;
     }
 
     private void sendChunks(OverwatchProtocol.Command c) {
         Clip w;
         synchronized (clipLock) {
-            w = waiting;
+            w = waiting.peekFirst(); // round 11: the one announced (the oldest waiting)
             infoSentAt = System.nanoTime() / 1_000_000L; // the PC is fetching: the INFO waits
         }
         if (w == null || w.event != c.event) return;

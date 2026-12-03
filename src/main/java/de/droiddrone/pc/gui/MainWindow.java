@@ -3312,7 +3312,7 @@ public class MainWindow extends JFrame {
             if (!ip.isEmpty()) {
                 long since = System.currentTimeMillis() - (MonoClock.ms() - power.sleepStartAt);
                 power.remember(new Asleep(name, ip, since, power.sentIntervalMin, power.phoneOverwatching));
-                logLine(name + (power.phoneOverwatching ? " overwatches on: alerts still come to the map." : " sleeps on.")
+                watchLine(name + (power.phoneOverwatching ? " overwatches on: alerts still come to the map." : " sleeps on.")
                         + " PILOT UAV brings it back.");
             }
         }
@@ -5649,6 +5649,7 @@ public class MainWindow extends JFrame {
         boolean spectator = linked != null && linked.getLink().isSpectator();
         String[] no = powerRefusal(mode, chosenPowerMode(), phone, linked != null, spectator, power.phoneAsleep,
                 linked == null || powerIdle(linked.getLink()), fcArmedNow());
+        no = RoverWatchSetup.refusal(no, roverChosen(), linked != null && linked.getLink().getState() == ControlLink.State.READY); // round 11: a rover's words
         if (no != null) {
             refused(pressed, mode, no[0], no[1]);
             return;
@@ -5686,7 +5687,7 @@ public class MainWindow extends JFrame {
                     + " (it has " + (build < 0 ? "an older one" : "pc." + build) + "): " + power.sentIntervalMin + " min instead.");
         }
         String listens = PowerController.listensText(power.sentIntervalMin);
-        logLine(mode == ControlLink.POWER_STANDBY ? "STANDBY asked: camera off; PILOT UAV brings it back."
+        watchLine(mode == ControlLink.POWER_STANDBY ? "STANDBY asked: camera off; PILOT UAV brings it back."
                 : mode == ControlLink.POWER_OVERWATCH ? "OVERWATCH asked: sleeps with the camera watching; motion calls the map window. "
                 + listens + "."
                 : "DEEP SLEEP asked: drops the link and sleeps. " + listens + ".");
@@ -7860,6 +7861,11 @@ public class MainWindow extends JFrame {
         }
     }
 
+    /** Round 11 (O1): a power line in the chosen vehicle's words (a rover's: RoverWatchSetup.words). */
+    private void watchLine(String droneText) {
+        logLine(RoverWatchSetup.words(droneText, roverChosen()));
+    }
+
     /** Connected and settled: in NORMAL, nothing asked, the link ready (a mode can be asked for). */
     private boolean powerIdle(ControlLink link) {
         FcTelemetry.PhonePower pp = link.getTelemetry().getPhonePower();
@@ -7943,24 +7949,24 @@ public class MainWindow extends JFrame {
             logLine("Drone armed: sleep cancelled, drone woken.");
         }
         refreshModeAsked(reported, now); // 1.0.64: a mode asked and not taken in 15 s is taken back
-        if (ready && roverWatch.keepsWatch(roverChosen(), power.wanted, now)) return; // round 9 (R3): a PC that connects keeps a rover's watch
+        if (ready && roverWatch.keepsWatch(roverChosen(), power.wanted, power.awaitingWake, now)) return; // round 9 (R3): a PC that connects keeps a rover's watch (round 11: unless it comes to take it back)
         // the phone said DEEP SLEEP (or OVERWATCH, 1.0.47), then the link went: it sleeps now, and this PC must not wake
         // it until WAKE
         boolean sleepMode = power.wanted == ControlLink.POWER_DEEP_SLEEP || power.wanted == ControlLink.POWER_OVERWATCH;
-        if (sleepMode && reported == power.wanted && !power.phoneAsleep && !link.isConnected()) {
+        if (sleepMode && reported == power.wanted && !power.phoneAsleep && RoverWatchSetup.linkGone(link.isConnected(), link.isGroundVehicle())) { // round 11: a rover's word ends it
             power.phoneAsleep = true;
             power.awaitingWake = true;
             power.phoneOverwatching = power.wanted == ControlLink.POWER_OVERWATCH;
             power.sleepStartAt = pp.receivedAt() + pp.sleepInS() * 1000L;
             power.awaitedIp = config.getString(IP_KEY);
             link.setDormant(true, power.phoneOverwatching); // F-200: OVERWATCH said when it overwatches
-            logLine(power.phoneOverwatching ? "Drone overwatches: motion shows in the map window. "
+            watchLine(power.phoneOverwatching ? "Drone overwatches: motion shows in the map window. "
                     + PowerController.listensText(power.sentIntervalMin) + "; PILOT UAV brings it back."
                     : "Drone in deep sleep. " + PowerController.listensText(power.sentIntervalMin) + "; PILOT UAV brings it back.");
             autoDisconnect(link, "asleep"); // 1.0.50, the pilot: the sleep buttons end the connection by themselves
         }
         if (power.phoneAsleep) {
-            if (link.isConnected()) {
+            if (RoverWatchSetup.awake(link.isConnected(), link.isGroundVehicle(), link.isDormant())) { // round 11: a rover's link being ended is no wake
                 power.phoneAsleep = false;
                 power.phoneOverwatching = false;
                 power.wanted = ControlLink.POWER_NORMAL;
@@ -7968,7 +7974,7 @@ public class MainWindow extends JFrame {
                 link.setDormant(false);
                 link.setHoldConnects(false);
                 link.restartVideo();
-                logLine("Drone awake.");
+                watchLine("Drone awake.");
                 power.clear(config.getString(IP_KEY));
             } else {
                 boolean always = SleepCheck.isAlways(power.sentIntervalMin);
@@ -8113,7 +8119,7 @@ public class MainWindow extends JFrame {
             autoDisconnecting = false;
             Connection c = connection;
             if (c == null || c.getLink() != link || fcArmedNow()) return;
-            logLine(why.equals("standby") ? "STANDBY: disconnected; PILOT UAV wakes the drone (~2 s)."
+            watchLine(why.equals("standby") ? "STANDBY: disconnected; PILOT UAV wakes the drone (~2 s)."
                     : "Disconnected: the drone sleeps (PILOT UAV brings it back).");
             disconnect();
         });
