@@ -24,7 +24,9 @@ import static de.droiddrone.bench.ui.BaselineToolsKit.*;
  * live line counts the sticks swept; NEXT waits for the sticks at rest; a held stick is taken; BACK goes back a step
  * and takes it again; SKIP passes an AUX step; at the summary a skipped AUX has no INVERT, a stick's INVERT ticks;
  * the radio pulled out mid-way is said and the step kept; CANCEL and the window's X leave the settings file as it was.
- * CALIBRATE with no radio says to plug it in; while a drone is connected CALIBRATE is greyed.
+ * CALIBRATE with no radio says to plug it in; while a drone is connected CALIBRATE is greyed. Since the rover rounds:
+ * CALIBRATE asks DRONE or ROVER first (round 3), and the drone's window opens on CHECK AND SAVE with what this PC has
+ * and a CALIBRATE button that starts the steps (round 4).
  */
 @Tag("ui")
 class BaselineToolsCalibrationScenario {
@@ -78,10 +80,26 @@ class BaselineToolsCalibrationScenario {
 
             Map<String, String> atStart = rig.settingsOnDisk();
             ui.click(in(ui, main, "CALIBRATE"));
+            // round 3 (the pilot: "when calibrate is pressed, the user must get a option for rovers or drones"): DRONE or
+            // ROVER first, DRONE chosen beforehand for a radio with no link
+            Window ask = waitDialog(ui, "Calibrate", 10_000);
+            rig.check(ui.sees("Calibrate the controller for a drone or for a rover?") && has(ui, ask, "DRONE") && has(ui, ask, "ROVER"),
+                    "CALIBRATE asks DRONE or ROVER first: " + LabMoreScenario.saysIn(ui, ask));
+            ui.shot("CALIBRATE asks DRONE or ROVER");
+            ui.click(in(ui, ask, "DRONE"));
             ui.until("the calibration window", 10_000, () -> ui.window("Controller calibration") != null);
             Window w = ui.window("Controller calibration");
-            int[] first = step(ui, w);
-            rig.check(first != null && first[0] == 1, "it opens on STEP 1: " + (first == null ? "none" : first[0] + " of " + first[1]));
+            // round 4 (the pilot, 2 Dec 18:20: both calibrations open on "Check and save" with a CALIBRATE button): the
+            // last step with what this PC has; CALIBRATE starts the steps from the first
+            rig.check(within(5000, () -> {
+                int[] s = step(ui, w);
+                return s != null && s[0] == s[1];
+            }) && ui.sees("CHECK AND SAVE") && has(ui, w, "CALIBRATE"), "it opens on its last step, CHECK AND SAVE, with CALIBRATE: "
+                    + java.util.Arrays.toString(step(ui, w)));
+            rig.check(!enabled(in(ui, w, "BACK")), "BACK is greyed on the saved calibration's check");
+            ui.shot("the calibration opens on CHECK AND SAVE");
+            ui.click(in(ui, w, "CALIBRATE"));
+            rig.check(reaches(ui, w, 1, 5000), "CALIBRATE: STEP 1: " + java.util.Arrays.toString(step(ui, w)));
             rig.check(!enabled(in(ui, w, "BACK")), "BACK is greyed on step 1");
 
             // step 1: the right stick only, then both
@@ -150,6 +168,7 @@ class BaselineToolsCalibrationScenario {
 
             // the window's X: nothing kept either
             ui.click(in(ui, main, "CALIBRATE"));
+            ui.click(in(ui, waitDialog(ui, "Calibrate", 10_000), "DRONE"));
             ui.until("the calibration window again", 10_000, () -> ui.window("Controller calibration") != null);
             Window again = ui.window("Controller calibration");
             circles(radio, true, true, 2000);
@@ -165,6 +184,13 @@ class BaselineToolsCalibrationScenario {
             int from2 = rig.log().size();
             ui.click(in(ui, main, "CALIBRATE"));
             Ui.pause(800);
+            // the notice under the button says it; with no room for it, DRONE or ROVER is asked and DRONE then says it
+            Window ask3 = dialog(ui, "Calibrate");
+            if (ask3 != null) {
+                rig.film.remark("No room for the notice: DRONE or ROVER asked, DRONE pressed.");
+                ui.click(in(ui, ask3, "DRONE"));
+                Ui.pause(800);
+            }
             rig.check(ui.window("Controller calibration") == null, "CALIBRATE with no radio opens no calibration");
             rig.check(!logSince(rig, from2, "CALIBRATE: plug the radio in by USB").isEmpty(), "the log says to plug the radio in");
             ui.shot("CALIBRATE with no radio");
