@@ -3147,6 +3147,7 @@ public class MainWindow extends JFrame {
         roverDriving = rover;
         if (rover != null) connection.getLink().setRoverStateSink(rover.drive()::onRoverState);
         if (rover != null) rover.settings(new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)); // Rover: CONTROLS, the pad's feel, tilt
+        if (rover != null) rover.name(target.name()); // Rover round 7: its name - its battery cells are kept per rover
         if (rover != null) rover.focusAction(rover.cam()::focus); // Rover round 5 (L): the right-stick click focuses the camera at the picture's centre
         if (rover != null) { VideoPipeline tv = video; rover.trackAction(() -> { de.droiddrone.pc.rover.track.RoverTracking.app().attach(tv, videoView::pictureFlipX, videoView::isUpsideDown); de.droiddrone.pc.rover.track.RoverTracking.of(rover.drive()).toggle(); }); } // Rover round 5 (T): A locks the camera onto the picture's centre / lets go
         ControlLink roverLink = connection.getLink();

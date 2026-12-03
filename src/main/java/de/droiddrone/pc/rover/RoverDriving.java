@@ -68,10 +68,28 @@ public final class RoverDriving {
     /** This connection's warnings (battery LOW / CRITICAL by its pack's count, TILT, NO GPS) - warn only. */
     public RoverWarnings warnings() {
         warnings.tilt(settings.tilt());
+        warnings.cellCount(cells()); // round 7: the rover's own count, as set now (never a guess)
         return warnings;
     }
 
     private final RoverWarnings warnings = new RoverWarnings();
+
+    /** Round 7: the connected vehicle's name (the window's, at connect); null: not known. */
+    private volatile String name;
+
+    public void name(String n) {
+        name = n == null || n.isBlank() ? null : n;
+    }
+
+    public String name() {
+        return name;
+    }
+
+    /** Round 7: this rover's battery cells, as set for it by its name in this PC's settings (1 - 14; 4 when not set). */
+    public int cells() {
+        RoverSettings s = settings;
+        return RoverBattery.cells(s::other, name);
+    }
 
     /** The camera's control of this connection (PHOTO, LOOK BACK, REC): the pad's buttons and the camera row share it. */
     public de.droiddrone.pc.rover.cam.RoverCamControl cam() {
