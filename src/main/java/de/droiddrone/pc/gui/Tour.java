@@ -88,6 +88,10 @@ final class Tour {
         boolean finish;
         /** Its window gone (closed, hidden): opened again instead of the tour ending - the map window's steps. */
         Runnable reopen;
+        /** Round 11: whose tour the step is in - DRONE, ROVER, or null for both. */
+        Vehicle vehicle;
+        /** Round 11: the welcome's choice (DRONE or ROVER pressed) instead of its START; null: no choice. */
+        Consumer<Vehicle> choose;
 
         Step(String title, String text, Supplier<JComponent> anchor) {
             this.title = title;
@@ -184,6 +188,22 @@ final class Tour {
             reopen = r;
             return this;
         }
+
+        /** In this vehicle's tour only. */
+        Step only(Vehicle v) {
+            vehicle = v;
+            return this;
+        }
+    }
+
+    /** Round 11 (the pilot: "In the tour have a start up a choice of drone or rover. And the tour only covers the relevant parts."). */
+    enum Vehicle { DRONE, ROVER }
+
+    /** The steps of this vehicle's tour (and both's), in their order: the other vehicle's taken out. */
+    static List<Step> forVehicle(List<Step> steps, Vehicle v) {
+        List<Step> out = new ArrayList<>();
+        for (Step s : steps) if (s.vehicle == null || s.vehicle == v) out.add(s);
+        return out;
     }
 
     /** The features whose steps came after the first tour: a PC that had the tour before them is offered them alone. */
@@ -323,7 +343,10 @@ final class Tour {
         roverPart = new TourRover(roverScreen()); // rover work (K); round 11: through its port
         retry.setRepeats(false);
         buildSteps();
-        if (only != null) steps.removeIf(s -> s.feature == null || !only.contains(s.feature));
+        if (only != null) {
+            keep(Vehicle.DRONE); // round 11: what is new is the drone's (the rover's steps are in no feature list)
+            steps.removeIf(s -> s.feature == null || !only.contains(s.feature));
+        }
     }
 
     /** Round 11: what the rover steps use of the window - MainWindow's tour methods, as the other steps use them. */
@@ -450,6 +473,7 @@ final class Tour {
         Step welcome = new Step("GUIDED TOUR", "A short walk through DRAUPNE, one part at a time. Animations show what each step "
                 + "is about.", centre);
         welcome.legend = true;
+        welcome.choose = this::choose; // round 11: DRONE or ROVER first; the other's steps go
         steps.add(welcome);
 
         // ---- the main window, top down
@@ -457,19 +481,26 @@ final class Tour {
         steps.add(new Step("THE MENUS", "SETUP: first-time setup, a new vehicle, the controller, this tour. VIDEO: picture, OSD, "
                 + "recording. LINK: sounds, spectators. TOOLS: find drone, tests, Reset setup. Press one.",
                 main::tourSetupButton).extra(main::tourToolsButton).before(openMenu).live(header)
-                .targets(() -> List.of(main.tourSetupButton(), main.tourVideoButton(), main.tourLinkButton(), main.tourToolsButton())));
+                .targets(() -> List.of(main.tourSetupButton(), main.tourVideoButton(), main.tourLinkButton(), main.tourToolsButton()))
+                .only(Vehicle.DRONE));
+        steps.add(new Step("THE MENUS", "SETUP: a new vehicle, the controller, this tour. VIDEO: picture, OSD, recording. LINK: "
+                + "sounds. TOOLS: tests, Reset setup. ROVER comes once a rover is chosen. Press one.",
+                main::tourSetupButton).extra(main::tourToolsButton).before(openMenu).live(header)
+                .targets(() -> List.of(main.tourSetupButton(), main.tourVideoButton(), main.tourLinkButton(), main.tourToolsButton()))
+                .only(Vehicle.ROVER));
         steps.add(new Step("UPDATE", "A newer version is ready: one press installs it. After the tour.",
                 main::tourUpdateButton).before(openMenu).live(header));
         // the video's buttons are explained, not pressed: pop-out and full screen would cover the tour
         steps.add(new Step("POP OUT VIDEO", "Video in its own window, for a second screen. Double-click the video to show it alone.",
                 main::tourPopOutButton).before(this::closeMenus)); // round 10: the menu closed here (MINIMIZE, gone with the card, did it)
         steps.add(new Step("FULL SCREEN", "Video fills the screen (F11). Esc to exit.", main::tourFullScreenButton));
-        steps.add(new Step("BEEPER", "Hold it: the drone beeps, to find it in the grass.", main::tourBeeperButton));
-        steps.add(new Step("MUTE", "The drone's microphone. M mutes. Arming mutes it.", main::tourMuteButton));
+        steps.add(new Step("BEEPER", "Hold it: the drone beeps, to find it in the grass.", main::tourBeeperButton).only(Vehicle.DRONE));
+        steps.add(new Step("MUTE", "The drone's microphone. M mutes. Arming mutes it.", main::tourMuteButton).only(Vehicle.DRONE));
 
         // ---- the LINK card (2026-11-09, the pilot): PILOT mode, a phone, PILOT UAV onto a drone team, STANDBY, the sleep
         // modes, then OBSERVER with six drones - the tour's own, each with something to see
         BooleanSupplier noShowcase = () -> !finale.showcaseStarted();
+        int droneLink = steps.size(); // round 11: the LINK card's steps to the spectator's are the drone's (marked below)
         // each mode is selected by the pilot, never by the tour (2026-11-09)
         steps.add(new Step("PILOT MODE", "PILOT: you fly the drone. Select it here.", main::tourRoleCombo)
                 .needsShowcase().live(main::tourRoleCombo).before(main::tourRoleAwayFromPilot)
@@ -518,27 +549,35 @@ final class Tour {
         steps.add(new Step("STOP OBSERVING", "Press it.", main::tourConnectButton).skip(noShowcase)
                 .waitFor(() -> !main.tourObserving(), "Press it", true).of(FEATURE_OBSERVATION));
         addSpectatorSteps(noShowcase);
-        steps.addAll(roverPart.steps()); // rover work (K): a virtual rover, driven with the window's own controls
+        only(droneLink, Vehicle.DRONE);
+        for (Step s : roverPart.steps()) steps.add(s.only(Vehicle.ROVER)); // rover work (K): a virtual rover, driven with the window's own controls
         steps.add(new Step("POP OUT MAP", "The map in its own window. Press it.", main::tourPopMapButton)
                 .before(main::tourHideMapWindow).press());
 
         // ---- the map window: the map itself first
         Supplier<JComponent> map = () -> main.mapWindow().map();
         steps.add(new Step("MOVING AROUND", "Drag to pan, wheel to zoom. FOLLOW keeps the drone in view. Press it.",
-                () -> main.mapWindow().tourFollow()).before(main::showMapWindow).press().live(map));
+                () -> main.mapWindow().tourFollow()).before(main::showMapWindow).press().live(map).only(Vehicle.DRONE));
+        steps.add(new Step("MOVING AROUND", "Drag to pan, wheel to zoom. FOLLOW keeps the rover in view. Press it.",
+                () -> main.mapWindow().tourFollow()).before(main::showMapWindow).press().live(map).only(Vehicle.ROVER));
         steps.add(new Step("FIND DRONE", "The drone's last position, to go and get it.",
-                () -> main.mapWindow().tourFindDrone()).live(map));
+                () -> main.mapWindow().tourFindDrone()).live(map).only(Vehicle.DRONE));
         // 2026-11-24, the pilot: "Add an explanation of the icons and the meaning behind them in the tour. Keep it as short
         // and concise as possible."
-        steps.add(new Step("SIGNS", "Each drone's sign, on the map and in FLEET.", map).signs().live(map));
+        steps.add(new Step("SIGNS", "Each drone's sign, on the map and in FLEET.", map).signs().live(map).only(Vehicle.DRONE));
         steps.add(new Step("MAP TYPE", "Topo, paper map, satellite or OpenStreetMap. Outside Norway, topo and paper show the world topo. Viewed areas are kept offline. Press it.",
                 () -> main.mapWindow().tourMapType()).press());
         steps.add(new Step("COORDINATES", "MGRS, UTM or degrees, for cursor, drone and pins. Press it.",
-                () -> main.mapWindow().tourFormat()).press());
+                () -> main.mapWindow().tourFormat()).press().only(Vehicle.DRONE));
+        steps.add(new Step("COORDINATES", "MGRS, UTM or degrees, for cursor, rover and pins. Press it.",
+                () -> main.mapWindow().tourFormat()).press().only(Vehicle.ROVER));
         steps.add(new Step("UNDER THE CURSOR", "Position and terrain height under the mouse. Right-click the map: Copy grid.",
                 () -> main.mapWindow().tourCursor()).extra(() -> main.mapWindow().tourTerrain()).live(map));
         steps.add(new Step("THE DRONE", "The arrow is the drone, with its track. L = launch point.",
-                () -> main.mapWindow().tourDrone()).live(map));
+                () -> main.mapWindow().tourDrone()).live(map).only(Vehicle.DRONE));
+        // round 11: GO HERE explained, not done (the rover is disconnected by now; the pilot: "GO arms and drives")
+        steps.add(new Step("GO HERE", "A rover connected: right-click the map, GO HERE, then GO. It drives there and holds. "
+                + "A trigger stops it.", map).live(map).only(Vehicle.ROVER));
 
         // ---- MAP TOOLS: DRAW, TOOLS, DATA, each list folding into the next before its step
         steps.add(new Step("MAP TOOLS", "Drawing, tools and data. Press it.", () -> main.mapWindow().tourTools())
@@ -570,18 +609,12 @@ final class Tour {
         // it possible so that the pop up is shown below or to the side"): the window moves over to make room, and a
         // stand-in for it in the map window is what the step lights
         steps.add(new Step("PREVIOUS FLIGHTS", "Each flight's video, track, height, speed, battery and link on one timeline. "
-                + "EXPORT or DELETE.", this::flightsStand).before(() -> {
-                    main.mapWindow().tourOpenPreviousFlights();
-                    Window d = PreviousFlightsDialog.tourWindow();
-                    if (d != null && d.getOwner() != null) {
-                        d.setBounds(roomBeside(d.getOwner().getBounds(), d.getSize(), d.getMinimumSize(), noticePlace.width));
-                    }
-                }).after(() -> {
-                    PreviousFlightsDialog.tourClose();
-                    if (flightsStand != null) flightsStand.leave();
-                    flightsStand = null;
-                }).of(FEATURE_FLIGHTS));
+                + "EXPORT or DELETE.", this::flightsStand).before(this::openFlights).after(this::closeFlights).of(FEATURE_FLIGHTS)
+                .only(Vehicle.DRONE));
+        steps.add(new Step("PREVIOUS FLIGHTS", "Each drive's video, track, speed, battery and link on one timeline. EXPORT or DELETE.",
+                this::flightsStand).before(this::openFlights).after(this::closeFlights).only(Vehicle.ROVER));
 
+        int droneRest = steps.size(); // round 11: the ArduPilot and fleet steps and the finale are the drone's
         addArduSteps(map);
 
         // ---- FLEET MANAGEMENT, with three drones of the tour's own, and the finale
@@ -609,6 +642,7 @@ final class Tour {
                     main.toFront();
                     main.tourSoundOn();
                 }).live(main::tourVideo).skip(noDrones).waitFor(finale::crashed, "Hit the BTR", true).of(FEATURE_FLEET));
+        only(droneRest, Vehicle.DRONE);
 
         Step finish = new Step("TOUR COMPLETE", "You've completed the tour. SETUP > Tour shows it again.", centre).before(() -> {
             main.toFront();
@@ -619,6 +653,47 @@ final class Tour {
         });
         finish.finish = true;
         steps.add(finish);
+    }
+
+    /** PREVIOUS FLIGHTS opened beside the box (its window moved over to make room). */
+    private void openFlights() {
+        main.mapWindow().tourOpenPreviousFlights();
+        Window d = PreviousFlightsDialog.tourWindow();
+        if (d != null && d.getOwner() != null) {
+            d.setBounds(roomBeside(d.getOwner().getBounds(), d.getSize(), d.getMinimumSize(), noticePlace.width));
+        }
+    }
+
+    private void closeFlights() {
+        PreviousFlightsDialog.tourClose();
+        if (flightsStand != null) flightsStand.leave();
+        flightsStand = null;
+    }
+
+    /** Round 11: the steps from this index on, so far, are this vehicle's only. */
+    private void only(int from, Vehicle v) {
+        for (int i = from; i < steps.size(); i++) steps.get(i).only(v);
+    }
+
+    /** Round 11: this vehicle's tour from here on - the other vehicle's steps taken out (the step showing stays where it is). */
+    void keep(Vehicle v) {
+        Step now = index >= 0 && index < steps.size() ? steps.get(index) : null;
+        steps.removeIf(s -> s.vehicle != null && s.vehicle != v);
+        if (now != null) index = steps.indexOf(now);
+    }
+
+    /** The welcome's DRONE or ROVER pressed: that vehicle's tour, on to its first step. */
+    private void choose(Vehicle v) {
+        keep(v);
+        main.logLine("Tour: " + (v == Vehicle.ROVER ? "the rover's tour." : "the drone's tour."));
+        next();
+    }
+
+    /** Tests: this vehicle's tour as it is built for this window (only its steps, in order; nothing shown, nothing started). */
+    static List<Step> stepsOf(MainWindow main, Vehicle v) {
+        Tour t = new Tour(main, null);
+        t.keep(v);
+        return t.steps;
     }
 
     /**
@@ -723,6 +798,7 @@ final class Tour {
         if (refusedInTheAir(main)) return; // 2026-12-01 (F-178)
         Tour t = new Tour(main, null);
         t.demo = true;
+        t.keep(Vehicle.DRONE); // round 11: the drones' demo
         run(t, Math.max(0, arduStepIndex(t.steps)));
     }
 
@@ -1003,6 +1079,7 @@ final class Tour {
         if (refusedInTheAir(main)) return; // 2026-12-01 (F-178)
         Tour t = new Tour(main, null);
         t.demo = true;
+        t.keep(Vehicle.DRONE); // round 11: the drones' demo
         run(t, Math.max(0, t.fleetStepIndex()));
     }
 
@@ -1250,6 +1327,13 @@ final class Tour {
         private final String counter;
         private final JButton next = Theme.primaryButton("Next");
         private final JButton exit = new CloseButton();
+        /**
+         * Round 11: the welcome's choice instead of START - ROVER and DRONE as the first-time setup's choice
+         * (VehicleSetupChooser: the app's main button, a muted line under it); null: no choice here.
+         */
+        private final JButton roverChoice, droneChoice;
+        /** The muted line under each choice. */
+        static final String ROVER_LINE = "Drive, camera, map, overwatch", DRONE_LINE = "Fly, observe, map, fleet";
         private final Runnable onEnd;
         private final Dim dim = new Dim();
         private final Timer timer = new Timer(TICK_MS, e -> tick());
@@ -1323,6 +1407,13 @@ final class Tour {
             exit.setVisible(step != of);
             add(next);
             add(exit);
+            if (s.choose != null) {
+                roverChoice = choice("ROVER", () -> s.choose.accept(Vehicle.ROVER));
+                droneChoice = choice("DRONE", () -> s.choose.accept(Vehicle.DRONE));
+                next.setVisible(false); // the choice starts the tour
+            } else {
+                roverChoice = droneChoice = null;
+            }
             if (!centred) {
                 MouseAdapter grab = new Grab();
                 addMouseListener(grab);
@@ -1337,6 +1428,31 @@ final class Tour {
                 next.setEnabled(false);
                 next.setText("Press it");
             }
+        }
+
+        private JButton choice(String word, Runnable chosen) {
+            JButton b = Theme.primaryButton(word);
+            b.setName(word);
+            b.addActionListener(e -> chosen.run());
+            add(b);
+            return b;
+        }
+
+        /** Tests: the welcome's choice pressed (ROVER or DRONE); false when this box has none. */
+        boolean chooseForTest(Vehicle v) {
+            JButton b = v == Vehicle.ROVER ? roverChoice : droneChoice;
+            if (b == null) return false;
+            b.doClick();
+            return true;
+        }
+
+        /** The choice's muted lines' height (0 without a choice). */
+        private int choiceLineHeight() {
+            return roverChoice == null ? 0 : 4 + getFontMetrics(choiceFont()).getHeight();
+        }
+
+        private static Font choiceFont() {
+            return Theme.font(Font.PLAIN, 12f);
         }
 
         /** An area the mouse still works over while this step shows (the map under the map steps); null = none. */
@@ -1677,7 +1793,8 @@ final class Tour {
 
         private int height() {
             int pointer = centred ? 0 : POINTER;
-            return pointer + 2 * PAD + titleHeight() + 6 + lines.size() * lineHeight() + tipHeight() + legendHeight() + 12 + 34 + 4;
+            return pointer + 2 * PAD + titleHeight() + 6 + lines.size() * lineHeight() + tipHeight() + legendHeight() + 12 + 34 + 4
+                    + choiceLineHeight();
         }
 
         /** Under the control, or above it when there is no room below; inside the window. Centred: the middle. */
@@ -1717,6 +1834,11 @@ final class Tour {
             int top = above || side || centred ? 0 : POINTER;
             int by = top + 2 * PAD + titleHeight() + 6 + lines.size() * lineHeight() + tipHeight() + legendHeight() + 8 - PAD;
             next.setBounds(PAD, by, width - 2 * PAD, 30); // across the box: the exit is the cross top right
+            if (roverChoice != null) { // side by side where NEXT would be: ROVER left, DRONE right (as the setup's choice)
+                int half = (width - 2 * PAD - 12) / 2;
+                roverChoice.setBounds(PAD, by, half, 30);
+                droneChoice.setBounds(width - PAD - half, by, half, 30);
+            }
             exit.setBounds(width - PAD - CLOSE + 6, top + PAD - 6, CLOSE, CLOSE);
             return true;
         }
@@ -1808,6 +1930,15 @@ final class Tour {
                 }
                 if (legend) paintLegend(g, y + 8);
                 if (signs) paintSigns(g, y + 8);
+                if (roverChoice != null) { // the muted line under each choice
+                    g.setFont(choiceFont());
+                    fm = g.getFontMetrics();
+                    g.setColor(Theme.MUTED);
+                    for (JButton b : new JButton[]{roverChoice, droneChoice}) {
+                        String line = b == roverChoice ? ROVER_LINE : DRONE_LINE;
+                        g.drawString(line, b.getX() + (b.getWidth() - fm.stringWidth(line)) / 2, b.getY() + b.getHeight() + 4 + fm.getAscent());
+                    }
+                }
                 if (!centred) { // the grip: drag the corner to make the box wider or narrower
                     g.setColor(Theme.MUTED);
                     g.setStroke(new BasicStroke(1.2f));
