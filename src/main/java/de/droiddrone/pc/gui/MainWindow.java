@@ -1673,6 +1673,7 @@ public class MainWindow extends JFrame {
 
         videoView.setOsdSource(this::osdData);
         videoView.setOsdLayout(OsdLayout.load(config::getString));
+        if (OsdLayout.agesOffDue(config::getString)) save(OsdLayout.agesOff(config::getString)); // Rover round 11 (D1): PICTURE AGE / STICKS AGE off once, the file marked (a later choice is kept)
         alertSound.setEnabled(!"false".equalsIgnoreCase(config.getString(AlertSound.KEY)));
         alertSound.setRingEnabled(!"false".equalsIgnoreCase(config.getString(AlertSound.RING_KEY))); // 1.0.64: its own setting
         // 1.0.71 (the pilot: "automatic with the switch set to on by default"): on unless switched off

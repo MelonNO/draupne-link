@@ -18,7 +18,7 @@ class OsdLayoutTest {
     /** The OSD as it was before it could be changed (plus 1.0.27's picture age, sticks age and status line): these on, the extras off. */
     private static final Set<OsdElement> STANDARD = Set.of(OsdElement.CROSSHAIR, OsdElement.HORIZON, OsdElement.PINS, OsdElement.HEADING,
             OsdElement.BATTERY, OsdElement.EFFICIENCY, OsdElement.PING, OsdElement.NETWORK, OsdElement.VIDEO, OsdElement.PHONE_BATTERY,
-            OsdElement.PICTURE_AGE, OsdElement.STICKS_AGE, OsdElement.BANNER,
+            OsdElement.BANNER, // round 11 (the pilot: "Age sticks from OSD"): PICTURE_AGE and STICKS_AGE off by default
             OsdElement.ARMED, OsdElement.FLIGHT_MODE, OsdElement.FLY_TIME, OsdElement.CORE_TEMP, OsdElement.GPS_SATS,
             OsdElement.SPEED, OsdElement.ALTITUDE, OsdElement.HOME, OsdElement.WARNINGS, OsdElement.DEBUG,
             // fleet GU-5 / GU-6: the critical ones and the launch views - drawn only while there is something to say
@@ -95,7 +95,8 @@ class OsdLayoutTest {
     /** The HUD's new lines at once, placed low: the whole block, arm switch line included, stays in the picture. */
     @Test
     void theWarningBlockWithEveryLineStaysInThePicture() {
-        OsdLayout low = OsdLayout.defaults().with(OsdElement.WARNINGS, new OsdLayout.Placement(true, 0.5, 0.97));
+        OsdLayout low = OsdLayout.defaults().with(OsdElement.WARNINGS, new OsdLayout.Placement(true, 0.5, 0.97))
+                .with(OsdElement.STICKS_AGE, new OsdLayout.Placement(true, OsdElement.STICKS_AGE.defaultX, OsdElement.STICKS_AGE.defaultY)); // round 11: off by default
         OsdRenderer.Data sample = new OsdPreview().data();
         OsdRenderer.Data d = new OsdRenderer.Data(true, true, 42, false, true, sample.telemetry(), sample.video(), false, null,
                 sample.channels(), false, false, true, false, null, false, null, false, 140, true, "LINK BACK - ARMED - STICKS LIVE", true);
