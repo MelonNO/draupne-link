@@ -1351,7 +1351,7 @@ final class OsdRenderer {
             ly += 24 * unit;
         } else if (d.fcLost()) { // under the blinking title: what it means and where to look
             put("DEVICE LOST USB TO THE FC - STICKS DON'T REACH THE DRONE", x, ly, YELLOW, a);
-            put("CHECK THE OTG CABLE. REPEATS? SETUP > DRONE SETUP", x, ly + 24 * unit, YELLOW, a);
+            put("CHECK THE OTG CABLE. REPEATS? SETUP > SET UP A NEW VEHICLE", x, ly + 24 * unit, YELLOW, a);
             ly += 48 * unit;
         } else if (rcGap) {
             g.setFont(Theme.headingFont(22 * unit));

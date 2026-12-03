@@ -267,7 +267,7 @@ public final class NameService {
 
     /** What the log says when a new phone can't be named: all 26 names are in the name map. */
     static String noNameLeft(String ip) {
-        return "Names: no name left for the drone at " + ip + " - all 26 are taken. Remove one no longer used: MENU > LINK > Name map.";
+        return "Names: no name left for the drone at " + ip + " - all 26 are taken. Remove one no longer used: MENU > LINK > Name map (TOOLS > Advanced on).";
     }
 
     private final java.util.Map<String, Integer> saidMode = new java.util.concurrent.ConcurrentHashMap<>();

@@ -357,7 +357,7 @@ class TierPolicyTest {
         assertEquals(new TierPolicy.Change(Tier.SURVIVAL, Tier.NORMAL, "VIDEO is SURVIVAL"), c, "taken at the session's start");
         assertEquals(Tier.SURVIVAL, run(10 * ROBUST_HOLD_MS, VideoMode.SURVIVAL, calm()));
         assertEquals(Tier.SHARP, run(TICK, VideoMode.SHARP, stalled()), "chosen while connected: at once");
-        assertEquals("VIDEO is SHARP", last.why());
+        assertEquals("VIDEO is HIGH", last.why()); // round 11: the shown name (was SHARP)
         assertEquals(Tier.SHARP, run(10 * SHARP_DROP_MS, VideoMode.SHARP, relayed()));
         assertEquals(Tier.NORMAL, run(TICK, VideoMode.NORMAL, calm()));
     }

@@ -180,7 +180,7 @@ final class PhoneGuideWizard {
         private void apply(Tailscale.Status s) {
             if (!s.signedIn()) {
                 pc.set(State.BAD, "Not signed in - " + (inFirstTimeGuide() ? "go Back to the Tailscale step."
-                        : "do SETUP > PC setup first."));
+                        : "do SETUP > PC setup first (TOOLS > Advanced on)."));
                 return;
             }
             pc.set(State.OK, AsText.html(s.selfName()) + " - " + AsText.html(s.selfIp()));
@@ -290,7 +290,7 @@ final class PhoneGuideWizard {
             background(() -> WindowsSetup.firewallRuleReady(WindowsSetup.APK_RULE), ok -> {
                 firewall.setVisible(!Boolean.TRUE.equals(ok)); // shown only when it's missing
                 firewall.set(State.WARN, "No firewall rule - Windows may block the device. "
-                        + (inFirstTimeGuide(this) ? "Go Back to the firewall step." : "SETUP > PC setup adds it."));
+                        + (inFirstTimeGuide(this) ? "Go Back to the firewall step." : "SETUP > PC setup adds it (TOOLS > Advanced on)."));
             });
             showing = true;
             if (share != null || preparing) return;

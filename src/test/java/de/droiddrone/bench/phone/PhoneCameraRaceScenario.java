@@ -45,7 +45,7 @@ import java.nio.file.Files;
 @Tag("emulator")
 @Tag("hwphone")
 class PhoneCameraRaceScenario {
-    private static final String[] VIDEO = {"AUTO", "SHARP", "NORMAL", "ROBUST", "SURVIVAL"};
+    private static final String[] VIDEO = de.droiddrone.pc.VideoNames.choices(); // round 11: AUTO, HIGH, MEDIUM, LOW, SURVIVAL
 
     private static String said(PhoneRig phone, String stamp) {
         try {
@@ -111,7 +111,7 @@ class PhoneCameraRaceScenario {
                 String pid0 = phone.pid();
                 rig.check(!pid0.isEmpty(), "the phone app runs (process " + pid0 + ")");
 
-                int[] sizes = {3, 1, 4, 2}; // ROBUST, SHARP, SURVIVAL, NORMAL: each a size of its own
+                int[] sizes = {3, 1, 4, 2}; // LOW, HIGH, SURVIVAL, MEDIUM: each a size of its own
                 int rounds = Integer.getInteger("bench.cameraRounds", 20), done = 0, ended = 0;
                 for (int round = 0; round < rounds; round++) {
                     long gap = (round % 5) * 40L; // at once to 0.16 s after the change: the stop is then asked for while the size is being changed

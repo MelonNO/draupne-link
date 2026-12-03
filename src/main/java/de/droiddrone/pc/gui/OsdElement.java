@@ -20,8 +20,9 @@ enum OsdElement implements OsdItem {
     NETWORK("network", "Mobile network", "The drone's mobile network (LTE, 5G ...) and signal.", true, (1280 - 24) / 1280.0, y(92), true, true),
     VIDEO("video", "Video", "Frames per second and bitrate.", true, right(), y(114), true, true),
     PHONE_BATTERY("phoneBattery", "Device battery", "The battery of the drone's device (its radio), not the flight pack.", true, right(), y(140), true, true),
-    PICTURE_AGE("pictureAge", "Picture age", "Frame arrival to screen. Rising means the PC falls behind.", true, right(), y(166), true, true),
-    STICKS_AGE("sticksAge", "Sticks age", "Since the drone app last wrote sticks to the FC. Red over 100 ms.", true, right(), y(192), true, true),
+    // round 11 (the pilot: "Age sticks from OSD", drones and rovers): off until switched on (OsdLayout.AGES_OFF_KEY)
+    PICTURE_AGE("pictureAge", "Picture age", "Frame arrival to screen. Rising means the PC falls behind.", false, right(), y(166), true, true),
+    STICKS_AGE("sticksAge", "Sticks age", "Since the drone app last wrote sticks to the FC. Red over 100 ms.", false, right(), y(192), true, true),
     BANNER("banner", "Status line", "What just happened, e.g. LINK BACK - ARMED - STICKS LIVE.", true, 0.5, y(190), true, true),
     ARMED("armed", "Arm state", "ARMED or DISARMED.", true, left(), y(628), true, true),
     FLIGHT_MODE("flightMode", "Flight mode", "ACRO, AIR, ANGLE ... as Betaflight names it, plus active switches.", true, left(), y(655), true, true),

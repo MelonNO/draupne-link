@@ -158,7 +158,7 @@ public final class ObservationSession {
         if (now - lastPacketAt > ObserverLink.SILENT_MS) return "NO SIGNAL for " + (now - lastPacketAt) / 1000 + " s";
         int[] p = picture.get();
         String status = p[0] > 0 ? p[0] + "x" + p[1] + "  " + p[2] + " FPS" : "Waiting for the picture...";
-        if (sharp) status += "  SHARP";
+        if (sharp) status += "  " + de.droiddrone.pc.VideoNames.of(de.droiddrone.pc.ControlLink.Tier.NORMAL); // round 11: MEDIUM - the PC's own size (TileFeed)
         return status;
     }
 

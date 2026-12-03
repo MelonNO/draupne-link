@@ -208,6 +208,7 @@ public class ControlLink {
     public enum VideoMode { AUTO, SHARP, NORMAL, ROBUST, SURVIVAL;
         public static VideoMode parse(String s) {
             for (VideoMode m : values()) if (m.name().equalsIgnoreCase(s == null ? "" : s.trim())) return m;
+            for (VideoMode m : values()) if (VideoNames.of(m).equalsIgnoreCase(s == null ? "" : s.trim())) return m; // round 11: "high" too
             return AUTO;
         }
 
@@ -1971,18 +1972,18 @@ public class ControlLink {
     /** What the log says when the tier changes. */
     private String tierMessage(Tier want, Tier was, String why) { // 1.0.64: the tiers by the VIDEO menu's names (the OSD's tag too)
         return switch (want) {
-            case SHARP -> "Video: SHARP (" + why + "): " + cameraWidth() + "x" + cameraHeight() + ", max "
+            case SHARP -> "Video: " + VideoNames.of(want) + " (" + why + "): " + cameraWidth() + "x" + cameraHeight() + ", max "
                     + config.getSharpBitrateLimitMbps() + " Mbit/s.";
             case ROBUST -> was.ordinal() < Tier.ROBUST.ordinal()
-                    ? "Video: ROBUST (" + why + "): " + cameraWidth() + "x" + cameraHeight()
+                    ? "Video: " + VideoNames.of(want) + " (" + why + "): " + cameraWidth() + "x" + cameraHeight()
                             + ", max 1 Mbit/s, key frames doubled."
-                    : "Video: ROBUST again (" + why + "): " + cameraWidth() + "x" + cameraHeight() + ".";
-            case SURVIVAL -> "Video: SURVIVAL (" + why + "): " + cameraWidth() + "x" + cameraHeight() + " at " + cameraFps()
+                    : "Video: " + VideoNames.of(want) + " again (" + why + "): " + cameraWidth() + "x" + cameraHeight() + ".";
+            case SURVIVAL -> "Video: " + VideoNames.of(want) + " (" + why + "): " + cameraWidth() + "x" + cameraHeight() + " at " + cameraFps()
                     + " fps, max 250 kbit/s.";
             case NORMAL -> was == Tier.SHARP
-                    ? "Video: NORMAL (" + why + "): " + cameraWidth() + "x" + cameraHeight() + ", max "
+                    ? "Video: " + VideoNames.of(want) + " (" + why + "): " + cameraWidth() + "x" + cameraHeight() + ", max "
                             + config.getBitrateLimitMbps() + " Mbit/s."
-                    : "Video: NORMAL again (" + why + "): " + cameraWidth() + "x" + cameraHeight() + ".";
+                    : "Video: " + VideoNames.of(want) + " again (" + why + "): " + cameraWidth() + "x" + cameraHeight() + ".";
         };
     }
 
