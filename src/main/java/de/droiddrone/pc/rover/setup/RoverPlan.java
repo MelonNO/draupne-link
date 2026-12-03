@@ -248,6 +248,20 @@ public final class RoverPlan {
         return out;
     }
 
+    /**
+     * CALIBRATE's COMPASS OFF FOR NOW (round 8): every compass out of use, not only the first. A Pixhawk 6X has its own
+     * compass beside the GPS's (the first rover: COMPASS_DEV_ID and COMPASS_DEV_ID2); with COMPASS_USE 0 alone ArduRover
+     * skips the compass checks but its EKF takes the heading from the next compass in use - the Pixhawk's own,
+     * uncalibrated (the simulator: "EKF3 IMU0 MAG1 initial yaw alignment complete").
+     */
+    public static Map<String, ArduPlan.Wanted> compassOff() {
+        Map<String, ArduPlan.Wanted> w = new LinkedHashMap<>();
+        w.put("COMPASS_USE", new ArduPlan.Wanted(0, "compass off until it is calibrated outdoors"));
+        w.put("COMPASS_USE2", new ArduPlan.Wanted(0, "the second compass (the Pixhawk's own) off too"));
+        w.put("COMPASS_USE3", new ArduPlan.Wanted(0, "the third off too"));
+        return w;
+    }
+
     /** The WP_SPEED the Pi keeps for this limit (m/s): {@link de.droiddrone.rover.pi.RoverDrive#CRUISE_SHARE} of it. */
     public static double piCruiseMs(Choices c) {
         return c.autoLimitKmh() / 3.6 * de.droiddrone.rover.pi.RoverDrive.CRUISE_SHARE;
