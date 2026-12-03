@@ -93,6 +93,77 @@ public final class DemoRovers implements AutoCloseable {
     }
 
     /**
+     * The lane DEMO's rovers are made and dropped in (the real-window suite of 3 Dec: made on the window's thread, each
+     * one's Pi program loading ffmpeg's natives for its camera froze the window 1.2 - 1.3 s). One thread: a start after a
+     * stop waits for the stop's close - never two sets on the same loopback addresses and names.
+     */
+    private static final java.util.concurrent.ExecutorService LANE = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "demoRovers");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** DEMO's rovers being made in the lane ({@link #startLater}); taken on the window's thread, or dropped. */
+    public static final class Starting {
+        private DemoRovers made;
+        private boolean dropped;
+        private volatile String failure;
+
+        /** The rovers, once (the window's thread, in done); null: dropped, already taken, or not made (failure). */
+        public synchronized DemoRovers take() {
+            if (dropped) return null;
+            DemoRovers r = made;
+            made = null;
+            return r;
+        }
+
+        /** Why they were not made; null: made (or not yet). */
+        public String failure() {
+            return failure;
+        }
+
+        /** Not wanted any more (End demo before they came back): closed in the lane as soon as they are made. */
+        public void drop() {
+            DemoRovers r;
+            synchronized (this) {
+                dropped = true;
+                r = made;
+                made = null;
+            }
+            if (r != null) LANE.execute(r::close);
+        }
+
+        /** In the lane, once made: kept for take(), or closed at once when dropped meanwhile. */
+        private void made(DemoRovers r) {
+            synchronized (this) {
+                if (!dropped) {
+                    made = r;
+                    return;
+                }
+            }
+            r.close();
+        }
+    }
+
+    /**
+     * As the constructor, but made in the lane: returns at once; done gets the Starting on the window's thread once they
+     * are up (or not: its failure says why).
+     */
+    public static Starting startLater(Fleet fleet, double lat, double lon, int count, boolean camera, double groundAmsl,
+                                      Consumer<String> log, Consumer<Starting> done) {
+        Starting s = new Starting();
+        LANE.execute(() -> {
+            try {
+                s.made(new DemoRovers(fleet, lat, lon, count, camera, groundAmsl, log));
+            } catch (IOException | RuntimeException e) {
+                s.failure = String.valueOf(e.getMessage());
+            }
+            javax.swing.SwingUtilities.invokeLater(() -> done.accept(s));
+        });
+        return s;
+    }
+
+    /**
      * Rover names DRAUPNE Link's name map doesn't have, from Zulu down - so a virtual rover never takes the name of one
      * of the pilot's rovers (a master PC names them from Alpha up).
      */
