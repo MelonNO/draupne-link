@@ -7,8 +7,8 @@ import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 /**
- * The parked rover's overwatch settings, for TOOLS > Rover settings (round 4: the pad menu is gone; builder M's
- * window shows these): how the next overwatch watches - HOLD (the camera stays) or SWEEP (between the saved views) -
+ * The parked rover's overwatch settings, for ROVER > PARKED (round 6; round 4: the pad menu is gone; the
+ * menu shows these): how the next overwatch watches - HOLD (the camera stays) or SWEEP (between the saved views) -
  * SAVE VIEW and CLEAR VIEWS. The overwatch itself is started where it is for a drone (the LINK card's OVERWATCH).
  * Everything shown is read from the rover's own park entry each time (the chosen mode, the views): this keeps nothing.
  * Enabled only while the rover reports its parked part and is DISARMED. Pure: no Swing; any thread.

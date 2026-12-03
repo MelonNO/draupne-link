@@ -934,6 +934,7 @@ public class MainWindow extends JFrame {
     private final RoverPanel roverPanel = new RoverPanel();
     /** Rover round 2: self-driving (GO HERE, HOME, routes, earlier drives, STOP) beside the video, for a rover flown here. */
     final RoverAutoUi roverAuto = new RoverAutoUi(this, this::flownLink, () -> this.flownName, () -> this.roverDriving, this::logLine);
+    RoverMenu roverMenu; // round 6 (I): ROVER in the menu bar
     private volatile de.droiddrone.pc.rover.RoverDriving roverDriving;
     static final String AUDIO_MUTED_KEY = "audio.muted";
     private boolean audioMuted;
@@ -1787,7 +1788,7 @@ public class MainWindow extends JFrame {
         menu.setBorder(BorderFactory.createLineBorder(Theme.ACCENT, 1));
         addMenuItem(menu, "First-time setup", SetupWizard.menuLine(SetupWizard.finishedOnce(config)), () -> SetupWizard.open(this));
         // round 4 (I, the pilot): one entry - ROVER or DRONE, a drone then ARDUPILOT or BETAFLIGHT, each into its own guide;
-        // controller calibration is CALIBRATE under the video, the rover's keys are in TOOLS > Rover settings
+        // controller calibration is CALIBRATE under the video, the rover's keys are in ROVER > DRIVING (round 6)
         addMenuItem(menu, "Set up a new vehicle", "Rover or drone (ArduPilot or Betaflight), step by step", () -> VehicleSetupChooser.open(this,
                 () -> RoverSetupPages.open(this), () -> ArduSetupPages.open(this), () -> DroneSetup.openNewDrone(this)));
         if (advanced) { // TOOLS > Advanced; phone and drone setup are in "Set up a new drone" (1.0.52)
@@ -1921,8 +1922,6 @@ public class MainWindow extends JFrame {
 
     private JPopupMenu toolsMenu() {
         JPopupMenu menu = styledMenu();
-        menu.add(new MenuRows.WindowRow("Rover settings", "Self-driving speed, drive back, keys, camera, overwatch, lock", // round 4 (I)
-                () -> RoverSettingsWindow.open(this, () -> roverDriving, roverAuto, config::getString, this::save)));
         if (!roverChosen()) menu.add(new MenuRows.ChoiceRow("Position from", "The drone's GPS or its device's", // round 4 (N): a rover's own GPS only
                 new String[]{"DRONE", "DEVICE"}, preferPhone ? 1 : 0, i -> {
                     preferPhone = i == 1;
@@ -2130,11 +2129,15 @@ public class MainWindow extends JFrame {
         developerButton.setToolTipText("Demos, labs and tests (TOOLS > Developer menu)"); // round 4
         dropdown(developerButton, this::developerMenu);
         developerButton.setVisible(developerShown(developer, demo != null, false));
+        roverMenu = new RoverMenu(() -> roverDriving, roverAuto, config::getString, this::save, () -> config.getString(Names.PHONE_NAME_KEY), // round 6 (I)
+                () -> RoverMenu.calibrate(this, roverCalibration, () -> connection != null, roverDriving, service,
+                        new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save)), () -> { headerMenu.revalidate(); headerMenu.repaint(); });
+        dropdown(roverMenu.button(), roverMenu::menu);
         updateButton.setVisible(false);
         updateButton.addActionListener(e -> startUpdate());
         popOutButton.addActionListener(e -> togglePopOut());
         // the first added sits nearest MENU: TOOLS, then the rest, SETUP at the far left
-        for (JButton b : new JButton[]{developerButton, toolsButton, linkButton, videoButton, setupButton}) headerMenu.addItem(b);
+        for (JButton b : new JButton[]{developerButton, roverMenu.button(), toolsButton, linkButton, videoButton, setupButton}) headerMenu.addItem(b);
         headerMenu.finishNow();
         right.add(headerMenu);
         // UPDATE next to MENU, outside the slide-out: an update must stay in sight with the menu folded

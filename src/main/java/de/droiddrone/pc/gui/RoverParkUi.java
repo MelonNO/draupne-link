@@ -15,7 +15,7 @@ import java.awt.Rectangle;
  * Builder N's part of the rover's screen (joined by META-INF/services): the parked rover's short OSD line ("watching",
  * "sweeping 2 of 4", "3 views saved" - {@link RoverParkText#osdLine}) in the health line's style, painted by G's
  * movable PARKED element. Round 4: no pad-menu items any more (the pad menu is gone) - the overwatch settings are in
- * TOOLS > Rover settings (builder M) through {@link de.droiddrone.pc.rover.park.RoverParkControls}.
+ * ROVER > PARKED (round 6) through {@link de.droiddrone.pc.rover.park.RoverParkControls}.
  */
 public final class RoverParkUi implements RoverUiPart {
     public RoverParkUi() {}

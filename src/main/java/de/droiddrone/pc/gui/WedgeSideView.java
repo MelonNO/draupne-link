@@ -84,6 +84,8 @@ final class WedgeSideView extends JComponent {
     void show(GroupLink.Picture p, List<Dot> drones, long nowMs) {
         picture = p;
         dots = p == null ? List.of() : List.copyOf(drones);
+        // round 6 (the pilot: "a big empty black bar at the bottom of the map"): shown only while there is a group to draw
+        if (isVisible() != (p != null)) setVisible(p != null);
         if (p == null) {
             trails.clear();
             return;

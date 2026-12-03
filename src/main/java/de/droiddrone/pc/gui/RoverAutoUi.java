@@ -25,7 +25,7 @@ import java.util.function.Supplier;
 /**
  * The rover's self-driving controls (rover round 2; round 3: no buttons under the video any more): GO HERE, ROUTE TO HERE,
  * HOME (where it was armed, the home point set on the map, or the way it came), SET HOME POINT HERE, DRIVES and CONTINUE
- * on the map's right-click ({@link #menuItems}), HOME also in TOOLS > Rover settings (round 4: no pad menu); what it
+ * on the map's right-click ({@link #menuItems}), HOME also in ROVER > HOME (round 6; round 4: no pad menu); what it
  * is doing and every refusal on the OSD ({@link RoverAutoOsd}). Round 4: the driver has no STOP / GO; while the rover
  * drives itself a tap of View, Space, or the map's STOP cancels it (HOLD; the Pi then hands the rover back to the
  * driver) - they reach {@link RoverAuto#pilotActed} or {@link #cancel}. Every start from a menu opens the approval box first;
@@ -169,7 +169,7 @@ final class RoverAutoUi {
     /**
      * HOME ROUTES (round 5): one box for the three ways home, the speed (up to the self-driving limit) and the diffs for
      * the drive (front and rear, open or locked), then the approval as before; its GO sets the diffs first (HomePrep) and
-     * says what it waits for. Also TOOLS > Rover settings' HOME... Armed only.
+     * says what it waits for. Also ROVER > HOME > Home routes... Armed only.
      */
     void openHome() {
         if (!port.pilotOfRover() || !armed()) return;
@@ -373,7 +373,7 @@ final class RoverAutoUi {
         return RoverAutoOsd.lines(auto.status(), auto.statusAt(), auto.busy(), note, noteAt, clock.getAsLong());
     }
 
-    /** Round 4: HOME left the pad menu (the map's right-click and TOOLS > Rover settings have it, with their box): no OSD approval. */
+    /** Round 4: HOME left the pad menu (the map's right-click and ROVER > HOME have it, with their box): no OSD approval. */
     RoverAutoOsd.Approval osdApproval() {
         return null;
     }
