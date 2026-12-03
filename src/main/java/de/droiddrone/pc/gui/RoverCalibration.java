@@ -69,7 +69,7 @@ final class RoverCalibration {
         JoystickService.Snapshot snap = service == null ? null : service.getSnapshot();
         String controller = snap == null || snap.selected() == null ? null : snap.selected().name();
         boolean linked = connected.getAsBoolean();
-        PadRender.preload(); // round 7 night: the pad's model read meanwhile, not on the window's thread when ROVER opens
+        readAhead(); // while DRONE or ROVER is asked (the TX16S is in both windows)
         Kind k = ask(owner, preselect(linked, rover != null, controller));
         if (k == null) return null;
         if (k == Kind.DRONE) {
@@ -82,6 +82,16 @@ final class RoverCalibration {
             return null;
         }
         return dialogFor(owner, rover, () -> standalone(settings, service == null ? () -> null : service::getSnapshot, connected));
+    }
+
+    /**
+     * Round 7 night (the walk and builder S1's runs: opening a calibration held the window reading its 3D models): the
+     * pad's and the TX16S's models read on their render threads, once, ahead of the window that shows them - when a rover
+     * is connected, when CALIBRATE asks DRONE or ROVER, when the ROVER menu opens. Returns at once.
+     */
+    static void readAhead() {
+        PadRender.preload();
+        ControllerRender.preload();
     }
 
     /** The ROVER window for this connection's driving - the same one while it lives - or, d null, one with no link. */
@@ -97,7 +107,7 @@ final class RoverCalibration {
      * link coming up closes one opened with no link.
      */
     void follow(RoverDriving d, boolean connected) {
-        if (d != null && d.port().isGroundVehicle()) PadRender.preload(); // round 7 night: read before CALIBRATION... asks for it
+        if (d != null && d.port().isGroundVehicle()) readAhead(); // a rover connected: before CALIBRATION... asks for them
         RoverControlsDialog c = open;
         if (c == null) return;
         if (!c.isDisplayable()) {
