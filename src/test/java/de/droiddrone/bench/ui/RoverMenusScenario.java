@@ -24,8 +24,9 @@ import static de.droiddrone.bench.ui.BaselineToolsKit.*;
 /**
  * What the rover rounds added to the menus, which MenusScenario was written before. The ROVER menu (round 6, the pilot:
  * "Make rover settings be a tab such as tools and video etc."), shown while the device chosen is a rover - here one
- * chosen and not connected, so its rows say "(no rover connected)" and are greyed: it opens, each of its sections
- * (DRIVING, CAMERA, HOME, PARKED, WARNINGS) opens its rows, CALIBRATION... opens the rover's calibration, and each,
+ * chosen and not connected, so its rows say "No rover connected" and are greyed: it opens, each of its sections
+ * (DRIVING, CAMERA, HOME, PARKED, WARNINGS) turns the menu to its page (round 9: one menu as TOOLS, no submenus) and
+ * BACK turns it back, CALIBRATION opens the rover's calibration, and each,
  * closed, leaves nothing behind - no menu showing, no closing picture left on the window, and on the screen no grey of
  * the menu where it stood (the menus are windows of their own, and their opening and closing are pictures played over
  * the window: a "menu ghost" is one left there). And a fresh install (round 6: "the first time setup has set selector
@@ -125,7 +126,7 @@ class RoverMenusScenario {
         });
     }
 
-    /** ROVER and each of its sections opened, looked at, closed (CALIBRATION...: the test after this). */
+    /** ROVER and each of its sections opened, looked at, closed (CALIBRATION: the test after this). */
     @Test
     void theRoverMenuAndEachOfItsSectionsOpenAndCloseLeavingNothing() throws Exception {
         AppRig.scenario("rover-menu").drones(0).setting(Names.PHONE_NAME_KEY, ROVER).run(rig -> {
@@ -135,14 +136,14 @@ class RoverMenusScenario {
             ui.until("ROVER in MENU's bar (a rover chosen)", 10_000, () -> MenusScenario.inTheBar(ui, "ROVER"));
             Rectangle window = onScreen(main);
 
-            // the menu itself: its sections in order, then CALIBRATION...
+            // the menu itself: its sections in order, then CALIBRATION
             BufferedImage before = screen(ui, window);
             JPopupMenu rover = openRover(ui);
             List<String> rows = rowsOf(rover);
             rig.film.remark("ROVER has the rows: " + rows);
             ui.shot("the ROVER menu, a rover chosen and not connected");
             List<String> want = new ArrayList<>(SECTIONS);
-            want.add("CALIBRATION...");
+            want.add("CALIBRATION");
             int at = -1;
             boolean inOrder = true;
             for (String w : want) {
@@ -153,41 +154,39 @@ class RoverMenusScenario {
                 at = Math.max(at, i);
             }
             rig.check(inOrder, "in the pilot's order: DRIVING, CAMERA, HOME, PARKED, WARNINGS, CALIBRATION: " + rows);
-            rig.check(rows.stream().anyMatch(r -> r.startsWith("WARNINGS: " + ROVER)), "WARNINGS are the chosen rover's own (round 6: per rover): " + rows);
+            rig.check(rows.stream().anyMatch(r -> r.startsWith("WARNINGS") && r.contains(ROVER)), "WARNINGS are the chosen rover's own (round 6: per rover): " + rows);
             Rectangle roverStood = onScreen(rover);
             ui.key(KeyEvent.VK_ESCAPE);
             nothingLeft(rig, main, window, before, List.of(roverStood), "ROVER closed");
             Ui.pause(400);
 
-            // each section: open, its rows, closed
+            // each section: its row turns the menu to its page (round 9: no submenus), BACK turns it back, closed
             for (String section : SECTIONS) {
                 before = screen(ui, window);
-                rover = openRover(ui);
-                roverStood = onScreen(rover);
+                JPopupMenu menu = openRover(ui);
+                roverStood = onScreen(menu);
                 JMenuItem row = LabSceneKit.menuRow(ui, section);
-                rig.check(row instanceof JMenu, section + " is a section of its own (a submenu)");
-                if (!(row instanceof JMenu menu)) {
+                rig.check(row != null && !(row instanceof JMenu), section + " is a row of the menu, no submenu");
+                if (row == null || !Ui.edt(row::isEnabled)) { // WARNINGS with no rover chosen; here one is
+                    rig.check(false, section + " can be opened: " + (row == null ? "no row" : "greyed"));
                     MenusScenario.closeAndWait(ui);
                     continue;
                 }
-                if (!Ui.edt(menu::isEnabled)) { // WARNINGS with no rover chosen; here one is
-                    rig.check(false, section + " can be opened: greyed");
-                    MenusScenario.closeAndWait(ui);
-                    continue;
-                }
-                ui.click(menu);
-                boolean opened = within(3000, () -> menu.getPopupMenu().isShowing());
-                rig.check(opened, section + " opens its rows");
-                if (opened) {
-                    List<String> its = rowsOf(Ui.edt(menu::getPopupMenu));
+                ui.click(row);
+                boolean turned = within(3000, () -> Ui.edt(menu::isShowing) && rowsOf(menu).stream().anyMatch(r -> r.startsWith(section + " Back to")));
+                rig.check(turned, section + " turns the menu to its page, the menu staying open: " + rowsOf(menu));
+                if (turned) {
+                    List<String> its = rowsOf(menu);
                     rig.film.remark(section + " has the rows: " + its);
-                    rig.check(!its.isEmpty(), section + " shows rows: " + its);
+                    rig.check(its.size() > 1, section + " shows rows: " + its);
                     ui.shot("ROVER > " + section);
-                    Rectangle sectionStood = onScreen(Ui.edt(menu::getPopupMenu));
+                    Rectangle sectionStood = onScreen(menu);
+                    ui.click(LabSceneKit.menuRow(ui, section + " Back to"));
+                    rig.check(within(3000, () -> rowsOf(menu).stream().anyMatch(r -> r.startsWith("CALIBRATION"))), section + ": BACK turns it back to the sections");
                     ui.key(KeyEvent.VK_ESCAPE);
                     nothingLeft(rig, main, window, before, List.of(roverStood, sectionStood), section + " closed");
                 } else {
-                    ui.shot("ROVER > " + section + " did not open");
+                    ui.shot("ROVER > " + section + " did not turn");
                     ui.key(KeyEvent.VK_ESCAPE);
                 }
                 Ui.pause(400);
@@ -196,7 +195,7 @@ class RoverMenusScenario {
     }
 
     /**
-     * ROVER > CALIBRATION...: the rover's calibration window (here with the bench's TX16S, no rover connected), the menu
+     * ROVER > CALIBRATION: the rover's calibration window (here with the bench's TX16S, no rover connected), the menu
      * gone behind it and nothing of it left. A test of its own: the window's first picture of the 3D radio is drawn on
      * the window's thread and took 565 and 577 ms in two of three runs on 3 Dec (the bench's freeze limit is 500 ms) -
      * when that fails, it is that, not the menu.
@@ -215,12 +214,12 @@ class RoverMenusScenario {
             ui.click(LabSceneKit.menuRow(ui, "CALIBRATION"));
             ui.until("the rover's calibration window", 10_000, () -> dialog(ui, "Rover calibration") != null);
             Window cal = dialog(ui, "Rover calibration");
-            ui.shot("ROVER > CALIBRATION...: the rover's calibration");
-            rig.check(within(3000, () -> popups(ui).isEmpty()) && within(3000, () -> ghostsOn(main) == 0), "CALIBRATION...: the menu closed, nothing of it left on the window");
+            ui.shot("ROVER > CALIBRATION: the rover's calibration");
+            rig.check(within(3000, () -> popups(ui).isEmpty()) && within(3000, () -> ghostsOn(main) == 0), "CALIBRATION: the menu closed, nothing of it left on the window");
             ui.closeWindow(cal);
             ui.until("the rover's calibration closed by its X", 5000, () -> !cal.isShowing());
             ui.front(main);
-            nothingLeft(rig, main, window, before, List.of(roverStood), "CALIBRATION... closed");
+            nothingLeft(rig, main, window, before, List.of(roverStood), "CALIBRATION closed");
         });
     }
 
