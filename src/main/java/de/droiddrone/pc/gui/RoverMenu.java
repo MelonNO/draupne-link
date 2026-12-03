@@ -174,7 +174,7 @@ final class RoverMenu {
 
     /** The menu as it is now (built at each opening: every value as the rover says it then). */
     JPopupMenu menu() {
-        RoverCalibration.readAhead(); // round 7 night: CALIBRATION...'s 3D models read meanwhile, not on the window's thread
+        RoverCalibration.warmAhead(); // round 7 night: CALIBRATION...'s 3D models read and rendered once meanwhile, off the window's thread
         JPopupMenu m = TacticalCombo.menu();
         m.setBackground(Theme.PANEL_2);
         m.setBorder(javax.swing.BorderFactory.createLineBorder(Theme.ACCENT, 1));

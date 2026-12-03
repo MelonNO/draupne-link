@@ -162,6 +162,32 @@ final class ControllerRender extends JComponent {
         });
     }
 
+    private static volatile boolean warmAsked;
+
+    /**
+     * Round 7 night: the model read and one picture rendered on the render thread, once, so a calibration window's first
+     * picture is quick (the render's first run is slow). Only when a calibration is about to be asked for (the ROVER menu,
+     * CALIBRATE's question), not at a connect. No fonts, no window: the passes only.
+     */
+    static void warm() {
+        preload();
+        if (warmAsked) return;
+        warmAsked = true;
+        RENDERER.execute(() -> {
+            try {
+                ControllerRender r = new ControllerRender();
+                r.picture = true;
+                r.fixedNow = r.shownAt;
+                r.renderScene(r.step(WARM_W, WARM_H, 0), new BufferedImage(WARM_W, WARM_H, BufferedImage.TYPE_INT_ARGB));
+            } catch (RuntimeException e) {
+                // the window renders its own picture anyway
+            }
+        });
+    }
+
+    /** The warm-up picture's size: the calibration windows' radio (their preferred size). */
+    private static final int WARM_W = 560, WARM_H = 600;
+
     private static synchronized Model model() {
         if (model == null) {
             screenTex = picture(SCREEN_W, SCREEN_H, ControllerRender::redOpsScreen);

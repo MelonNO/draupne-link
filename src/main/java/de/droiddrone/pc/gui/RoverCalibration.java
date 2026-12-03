@@ -69,7 +69,7 @@ final class RoverCalibration {
         JoystickService.Snapshot snap = service == null ? null : service.getSnapshot();
         String controller = snap == null || snap.selected() == null ? null : snap.selected().name();
         boolean linked = connected.getAsBoolean();
-        readAhead(); // while DRONE or ROVER is asked (the TX16S is in both windows)
+        warmAhead(); // while DRONE or ROVER is asked (the TX16S is in both windows)
         Kind k = ask(owner, preselect(linked, rover != null, controller));
         if (k == null) return null;
         if (k == Kind.DRONE) {
@@ -92,6 +92,16 @@ final class RoverCalibration {
     static void readAhead() {
         PadRender.preload();
         ControllerRender.preload();
+    }
+
+    /**
+     * As {@link #readAhead}, and one picture of each rendered on its render thread, once (the walk: the pad's first
+     * picture came 0.7 s after the click - a render's first run is slow): when a calibration is about to be asked for,
+     * the ROVER menu open or CALIBRATE's question. Not at a connect (no burst on every core while the link comes up).
+     */
+    static void warmAhead() {
+        PadRender.warm();
+        ControllerRender.warm();
     }
 
     /** The ROVER window for this connection's driving - the same one while it lives - or, d null, one with no link. */
