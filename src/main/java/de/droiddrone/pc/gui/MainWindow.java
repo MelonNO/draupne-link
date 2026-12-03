@@ -1803,22 +1803,15 @@ public class MainWindow extends JFrame {
         String normal = config.getCameraWidth() + "x" + config.getCameraHeight() + ", up to " + config.getBitrateLimitMbps() + " Mbit/s";
         // a short line (the long one made the menu half the screen wide, the pilot); what each one is, in the tooltip
         MenuRows.ChoiceRow videoRow = new MenuRows.ChoiceRow("Video", "AUTO picks by the link",
-                new String[]{"AUTO", "SHARP", "NORMAL", "ROBUST", "SURVIVAL"}, videoMode.ordinal(), i -> {
+                de.droiddrone.pc.VideoNames.choices(), videoMode.ordinal(), i -> { // round 11: HIGH, MEDIUM, LOW, SURVIVAL (saved as before)
                     ControlLink.VideoMode m = ControlLink.VideoMode.values()[i];
                     save(Map.of(ControlLink.VIDEO_MODE_KEY, m.name().toLowerCase(Locale.ROOT)));
                     Connection c = connection;
                     if (c != null) c.getLink().setVideoMode(m);
                     String when = c == null ? " Next connection." : "";
-                    logLine(switch (m) {
-                        case AUTO -> "Video: AUTO - SHARP after 20 s calm at top bitrate; ROBUST, then SURVIVAL, when the link is weak.";
-                        case SHARP -> "Video: always SHARP - " + sharp + ".";
-                        case NORMAL -> "Video: always NORMAL - " + normal + ".";
-                        case ROBUST -> "Video: always ROBUST - 640x360, up to 1 Mbit/s, key frames twice.";
-                        case SURVIVAL -> "Video: always SURVIVAL - 480x270, 15 fps, up to 250 kbit/s.";
-                    } + when);
+                    logLine(de.droiddrone.pc.VideoNames.chosen(m, sharp, normal) + when);
                 });
-        videoRow.setToolTipText("<html>AUTO picks by the link.<br>SHARP " + sharp + "<br>NORMAL " + normal
-                + "<br>ROBUST 640x360, up to 1 Mbit/s, key frames twice<br>SURVIVAL 480x270, 15 fps, up to 250 kbit/s<br>Takes effect at once.</html>");
+        videoRow.setToolTipText(de.droiddrone.pc.VideoNames.tip(sharp, normal));
         menu.add(videoRow);
         menu.add(new MenuRows.SwitchRow("Camera upside down", "Turns the picture 180&deg;",
                 videoView.isUpsideDown(), this::setUpsideDown));
@@ -1885,9 +1878,9 @@ public class MainWindow extends JFrame {
                     logLine(on ? "Spectators allowed: other PCs can watch through this one."
                             : "Spectators off.");
                 }));
+        if (!advanced) return menu; // Name map (round 11), STANAG 4609: TOOLS > Advanced
         menu.add(new MenuRows.WindowRow("Name map", "Every drone, rover and PC, the port and key",
                 this::openNameMap));
-        if (!advanced) return menu; // STANAG 4609: TOOLS > Advanced
         menu.addSeparator();
         menu.add(new MenuRows.SwitchRow("STANAG 4609 streams", "One per drone, for ATAK, QGIS, VLC. On a weak link it can delay the sticks",
                 stanagEnabled(), on -> {
@@ -1915,8 +1908,8 @@ public class MainWindow extends JFrame {
                     save(Map.of(GPS_SOURCE_KEY, preferPhone ? "phone" : "drone"));
                     if (mapWindow != null) mapWindow.setPreferPhone(preferPhone);
                 }));
-        menu.addSeparator();
-        menu.add(new MenuRows.SwitchRow("Latency test", "Measures the real video delay",
+        if (advanced) menu.addSeparator();
+        if (advanced) menu.add(new MenuRows.SwitchRow("Latency test", "Measures the real video delay", // round 11: Advanced only
                 latencyMeter != null, this::setLatencyTest));
         if (advanced) menu.add(new MenuRows.WindowRow("Reset setup", "Settings back to a fresh install", () -> ResetSetup.ask(this)));
         menu.addSeparator();
@@ -1924,6 +1917,7 @@ public class MainWindow extends JFrame {
                 advanced, on -> {
                     advanced = on;
                     if (!on && developer) setDeveloper(false); // round 4: the developer menu needs Advanced
+                    if (!on) setLatencyTest(false); // round 11: its row goes with Advanced - a running test ends, its result logged
                     save(Map.of(ADVANCED_KEY, Boolean.toString(on)));
                     logLine(on ? "Advanced settings shown."
                             : "Advanced settings hidden; their values stay.");
@@ -3223,7 +3217,7 @@ public class MainWindow extends JFrame {
         String text = "Two devices answer as " + target.name() + ": " + String.join(" and ", ips) + ".\n"
                 + press + " could reach the wrong " + (phone ? "drone" : "PC") + ": refused until one is renamed.";
         if (free == null || others.isEmpty()) {
-            Dialogs.message(this, text + "\nRename one in the NAME MAP.", "Cannot connect", JOptionPane.WARNING_MESSAGE);
+            Dialogs.message(this, text + "\nRename one in LINK > Name map (TOOLS > Advanced on).", "Cannot connect", JOptionPane.WARNING_MESSAGE);
             return true;
         }
         String other = others.get(0);
@@ -5365,9 +5359,9 @@ public class MainWindow extends JFrame {
     private static String phoneProblem(Tailscale.PhoneState s) {
         return switch (s) {
             case OFFLINE -> "Device not on Tailscale. Switch Tailscale on there; check mobile data.";
-            case NOT_FOUND -> "Device address not on your Tailscale network. Run SETUP > Set up a new drone.";
+            case NOT_FOUND -> "Device address not on your Tailscale network. Run SETUP > Set up a new vehicle.";
             case PC_OFF -> "Tailscale on this PC is off or signed out: connect it.";
-            case NOT_INSTALLED -> "Tailscale not installed. Run SETUP > PC setup.";
+            case NOT_INSTALLED -> "Tailscale not installed. Run SETUP > PC setup (TOOLS > Advanced on).";
             case ONLINE -> "";
         };
     }
@@ -8393,7 +8387,7 @@ public class MainWindow extends JFrame {
             phoneAppWarning.setHtml(phoneUpdateSaid);
         } else if (old) {
             phoneAppWarning.setHtml("Old drone app" + (version == null ? "" : " (" + AsText.html(version) + ")")
-                    + "; newest is " + newest + ". Update: UPDATE DRONE APP or SETUP &gt; Set up a new drone.");
+                    + "; newest is " + newest + ". Update: UPDATE DRONE APP or SETUP &gt; Set up a new vehicle.");
             if (!phoneAppWarned) {
                 phoneAppWarned = true;
                 logLine("Warning: old drone app" + (version == null ? " (older than 2.3.0-pc.5)" : " " + version)
@@ -8442,7 +8436,7 @@ public class MainWindow extends JFrame {
         }
         if (version == null || UpdateCheck.isNewer(REMOTE_UPDATE_MIN_PHONE, version)) {
             Dialogs.message(this, "The drone runs " + (version == null ? "an old drone app" : version) + ": can't update it from here.\n"
-                    + "Update once on the drone (SETUP > Set up a new drone).\n"
+                    + "Update once on the drone (SETUP > Set up a new vehicle).\n"
                     + "From " + REMOTE_UPDATE_MIN_PHONE + " on, UPDATE DRONE APP works.", "Update drone app", JOptionPane.INFORMATION_MESSAGE);
             return;
         }

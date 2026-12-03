@@ -28,7 +28,7 @@ Radio --USB--> Windows PC  == 5G / mobile / Tailscale ==>  Android phone on the 
 - **UPDATE DRONE APP** over the link (disarmed).
 
 **Video and sound**
-- AUTO picks SHARP (1080p) / NORMAL (720p) / ROBUST / SURVIVAL by link quality.
+- AUTO picks HIGH (1080p) / MEDIUM (720p) / LOW / SURVIVAL by link quality.
 - Record to MKV, plus a copy with the OSD burned in. Sound included.
 - Live sound from the drone's mic while disarmed. Arming mutes it. **M** mutes.
 - **Motion detection** (disarmed): boxes round people, cars and lights; ignores wind in trees.
@@ -56,7 +56,7 @@ Radio --USB--> Windows PC  == 5G / mobile / Tailscale ==>  Android phone on the 
 
 - **FLEET** (map's right edge): every drone in one row, mode, batteries, last heard, next check-in. Queue modes without connecting. 10 drones without scrolling.
 
-**Drone setup** (over USB, backup first, CONFIRM to write). **SETUP > Set up a new drone** for one more drone.
+**Drone setup** (over USB, backup first, CONFIRM to write). **SETUP > Set up a new vehicle** for one more drone.
 - Receiver to MSP, stick rate, cell count, GPS on one UART, compass and calibration. Failsafe GPS rescue by default.
 - Switches: ARM AUX1, flight modes AUX2, PREARM AUX3, GPS rescue AUX4. Failsafe.
 - Silent drone: beeps only on RX lost. **BEEPER** button (AUX12) beeps on demand.
@@ -78,7 +78,7 @@ Radio --USB--> Windows PC  == 5G / mobile / Tailscale ==>  Android phone on the 
 
 **TOOLS > Advanced** shows rarely needed settings, and **RESET SETUP** (settings only, like a fresh install). With Advanced on, **TOOLS > Developer menu** shows **DEVELOPER**: Fleet demo, Demo mode, Virtual fleet, SITL lab, BTR scenario, RC CHECK, hardware decoding.
 
-**Tour:** a guided walk through every part, ending with an overwatch alert you fly to. **SETUP > Overwatch demo** (Advanced) jumps to that part.
+**Tour:** a guided walk through every part, ending with an overwatch alert you fly to.
 
 ## Overwatch
 
@@ -103,7 +103,7 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
   route). The lit one is the mode it is in. A red one: the drone said no. The mode switch wins again when you move it.
 - RC CHECK shows ArduPilot's own reason it won't arm.
 - Link lost: it holds (LOITER) after 1 s and flies home after 20 s. Without GPS it holds its height and waits.
-- **SETUP > ArduPilot drone setup** (USB, battery off): a backup first, then the settings, calibrations, motors and an
+- **SETUP > Set up a new vehicle > DRONE > ARDUPILOT** (USB, battery off): a backup first, then the settings, calibrations, motors and an
   arm check. It puts ARM and the mode switch on the same switches as your Betaflight drones.
 - The battery never sends it home: a warning, then LAND at 3 %. Watch **LEFT m:ss** and **HOME NOW** on the OSD.
 
@@ -158,7 +158,7 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
 
 - The mobile network (typically 40–100 ms round trip) is the biggest delay. Tailscale should go direct; setup says if relayed.
 - PC side: about 3–4 ms per 720p frame from last packet to screen.
-- Bitrate drops the moment ping jumps. Measure it: TOOLS > *Latency test*.
+- Bitrate drops the moment ping jumps. Measure it: TOOLS > *Latency test* (TOOLS > Advanced on).
 - Betaflight must handle MSP fast enough. Drone setup sets it; by hand in the CLI:
   ```
   set serial_update_rate_hz = 2000
@@ -171,10 +171,10 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
 
 | Problem | Fix |
 |---|---|
-| Drone not in the DEVICE list | Open DRAUPNE Flight, check Tailscale and mobile data. Name map > *Ask again* |
+| Drone not in the DEVICE list | Open DRAUPNE Flight, check Tailscale and mobile data. LINK > Name map (TOOLS > Advanced on) > *Ask again* |
 | FC disconnected | USB-A data cable, OTG on, tap Allow. Tick *Always open* to stop the prompt |
 | RXLOSS / NO FLIGHT CONTROLLER | Run Drone setup (`serial_update_rate_hz`). Check the cable. The link log shows the cause |
-| Grey or green bands | Weak uplink. AUTO switches to ROBUST; or choose ROBUST |
+| Grey or green bands | Weak uplink. AUTO switches to LOW; or choose LOW |
 | ARMING BLOCKED: ANGLE | Level the drone, calibrate the accelerometer |
 | ARMING BLOCKED: NOPREARM | Flip PREARM (AUX3) before ARM |
 | ARMING BLOCKED: MSP | Power-cycle the FC |
