@@ -189,6 +189,20 @@ public final class PadLayout {
         return c != null && c.type() == Control.Type.BUTTON ? c.index() : -1;
     }
 
+    /**
+     * The function's control by its name on the pad, for words on the picture ("A", "Menu", "D-pad up", "left-stick
+     * click", "RT", "left stick up"); null when it has none.
+     */
+    public String name(Fn f) {
+        Control c = map.get(f);
+        if (c == null) return null;
+        return switch (c.type()) {
+            case BUTTON -> PadButtons.buttonName(c.index());
+            case TRIGGER -> c.words();
+            case STICK -> c.words().toLowerCase(Locale.ROOT);
+        };
+    }
+
     /** This control can serve this function (a button cannot steer; a trigger has one side; a stick is no button). */
     public static boolean fits(Fn f, Control c) {
         if (f == null || c == null || !c.valid()) return false;
