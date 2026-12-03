@@ -1317,8 +1317,15 @@ final class Tour {
         /** The lit area's ring closes in from this far over its first IN_FOCUS_MS: the eye goes to it. */
         private static final int FOCUS_FROM = 46;
         private static final long FOCUS_MS = 450;
-        /** A press outside the lit area: rings run out from it this long. */
-        private static final long NUDGE_MS = 750;
+        /**
+         * A press outside the lit area (round 11, the pilot: "when asked to press something and the user presses the wrong
+         * thing have them get an animation of the correct erea"): the lit area's ring closes in on it again from far,
+         * the area flashes twice, then rings run out from it - this long.
+         */
+        private static final long NUDGE_MS = 1200;
+        /** The nudge's ring closes in from this far, over this share of it. */
+        private static final int NUDGE_FROM = 90;
+        private static final float NUDGE_CLOSE = 0.4f;
         /** The pulse's frame time: the ring alone is repainted, not the window (1.0.52: the tour's lag). */
         private static final int TICK_MS = 40;
         /** The legend's rows (the welcome). */
@@ -1369,8 +1376,70 @@ final class Tour {
         int lastTickDirtyArea;
 
         private void watchPress(java.awt.AWTEvent event) {
-            if (event.getID() != MouseEvent.MOUSE_RELEASED || !(event.getSource() instanceof Component c)) return;
+            if (!(event.getSource() instanceof Component c)) return;
+            if (event.getID() == MouseEvent.MOUSE_PRESSED && wrongPress(c)) nudge(c);
+            if (event.getID() != MouseEvent.MOUSE_RELEASED) return;
             if (isTarget(c)) pressed();
+        }
+
+        /** The step asks for a press of its control (a press step, or one that waits for a button or a list to be used). */
+        private boolean asks() {
+            return !centred && (waitingForPress || waitingForEvent
+                    && (anchor instanceof javax.swing.AbstractButton || anchor instanceof javax.swing.JComboBox));
+        }
+
+        /**
+         * Round 11: a press the step did not ask for - anywhere in the app's windows, also where the dim isn't (the live
+         * area that holds the control: the menu bar; the other window) - and not the lit control, nor a menu or list that
+         * is open, nor the title bar, nor the box. The dim's own presses ring the control themselves.
+         */
+        boolean wrongPress(Component c) {
+            if (!asks() || c == null || isTarget(c) || c == anchor || SwingUtilities.isDescendingFrom(c, anchor)) return false;
+            JComponent e = extra;
+            if (e != null && (c == e || SwingUtilities.isDescendingFrom(c, e))) return false;
+            JRootPane root = SwingUtilities.getRootPane(c);
+            if (root == null || !SwingUtilities.isDescendingFrom(c, root.getContentPane())) return false; // popups, title bar, the box
+            Window w = SwingUtilities.getWindowAncestor(c);
+            boolean ours = w != null ? w == SwingUtilities.getWindowAncestor(anchor) || w instanceof MainWindow || w instanceof MapWindow
+                    : root == SwingUtilities.getRootPane(anchor); // no window (the tests): the lit control's own
+            if (!ours) return false; // a dialog of the step's own (the picker CHOOSE DRONES opens)
+            JComponent l = live;
+            if (l != null && (c == l || SwingUtilities.isDescendingFrom(c, l)) && !holdsTheControl(l)) return false; // the map to pan
+            return true;
+        }
+
+        /** The live area holds what is to be pressed (the menu bar on the menu steps): a press elsewhere in it is wrong. */
+        private boolean holdsTheControl(JComponent l) {
+            if (anchor == l || SwingUtilities.isDescendingFrom(anchor, l)) return true;
+            if (targets != null) for (JComponent t : targets) if (t != null && SwingUtilities.isDescendingFrom(t, l)) return true;
+            return false;
+        }
+
+        /** Wrong presses rung so far (the tests). */
+        int nudges;
+
+        /** The lit area drawn again, clearly; pressed in another window: the lit control's comes to the front. */
+        private void nudge(Component from) {
+            nudges++;
+            nudgeAt = System.currentTimeMillis();
+            Window mine = SwingUtilities.getWindowAncestor(anchor), there = from == null ? null : SwingUtilities.getWindowAncestor(from);
+            if (mine != null && there != null && mine != there && mine.isShowing()) mine.toFront();
+            dim.repaint();
+        }
+
+        /** Tests: a mouse event as the app's windows pass it on. */
+        void mouseForTest(java.awt.AWTEvent e) {
+            watchPress(e);
+        }
+
+        /** Tests and pictures: the last wrong press this long ago. */
+        void nudgedAgoForTest(long ms) {
+            nudgeAt = System.currentTimeMillis() - ms;
+        }
+
+        /** Tests: the dim, as it lies over the window. */
+        JComponent dimForTest() {
+            return dim;
         }
 
         private boolean isTarget(Component c) {
@@ -1562,8 +1631,10 @@ final class Tour {
         boolean pop() {
             JRootPane root = SwingUtilities.getRootPane(anchor);
             if (root == null || !anchor.isShowing()) return false;
-            if (waitingForPress) {
+            if (waitingForPress || asks()) { // round 11: also to ring the lit control at a wrong press elsewhere
                 java.awt.Toolkit.getDefaultToolkit().addAWTEventListener(pressWatch, java.awt.AWTEvent.MOUSE_EVENT_MASK);
+            }
+            if (waitingForPress) {
                 if (targets != null) {
                     for (JComponent t : targets) if (t instanceof javax.swing.AbstractButton b) b.addActionListener(firedWatch);
                 } else if (anchor instanceof javax.swing.AbstractButton b) b.addActionListener(firedWatch);
@@ -2065,7 +2136,7 @@ final class Tour {
                     @Override
                     public void mousePressed(MouseEvent e) {
                         if (centred) return;
-                        nudgeAt = System.currentTimeMillis();
+                        nudge(null); // nudges++ and the repaint
                         repaint();
                     }
                 };
@@ -2162,20 +2233,34 @@ final class Tour {
                     g.setStroke(new BasicStroke(2.5f));
                     g.draw(grow < 0.5f ? hole : new RoundRectangle2D.Float(a.x - 6 - grow, a.y - 6 - grow,
                             a.width + 12 + 2 * grow, a.height + 12 + 2 * grow, 10 + grow, 10 + grow));
-                    // a press elsewhere: three rings run out from the lit area - here
-                    if (nudgeAt >= 0 && now - nudgeAt < NUDGE_MS) {
-                        float t = (now - nudgeAt) / (float) NUDGE_MS;
-                        for (int i = 0; i < 3; i++) {
-                            float ti = t - i * 0.18f;
-                            if (ti <= 0 || ti >= 1) continue;
-                            float d = 6 + ti * 40;
-                            g.setColor(Theme.alpha(Theme.ACCENT, Math.round(230 * (1 - ti))));
-                            g.setStroke(new BasicStroke(3f * (1 - ti) + 1));
-                            g.draw(new RoundRectangle2D.Float(a.x - d, a.y - d, a.width + 2 * d, a.height + 2 * d, 10 + d, 10 + d));
-                        }
-                    }
+                    // a press elsewhere (round 11, clearer): the ring closes in on the lit area again from far, the area
+                    // flashes twice, then three rings run out from it - here
+                    if (nudgeAt >= 0 && now - nudgeAt < NUDGE_MS) paintNudge(g, a, hole, (now - nudgeAt) / (float) NUDGE_MS);
                 } finally {
                     g.dispose();
+                }
+            }
+
+            /** The wrong press's animation at t (0..1 of NUDGE_MS) on the lit area a (hole: its outline). */
+            private void paintNudge(Graphics2D g, Rectangle a, RoundRectangle2D hole, float t) {
+                float flash = (float) Math.abs(Math.sin(2 * Math.PI * t)); // two flashes
+                g.setColor(Theme.alpha(Theme.ACCENT, Math.round(110 * flash * (1 - t * 0.5f))));
+                g.fill(hole);
+                if (t < NUDGE_CLOSE) { // the ring closing in, as the step came up, from twice as far
+                    float c = t / NUDGE_CLOSE, d = (1 - c) * (1 - c) * NUDGE_FROM + 6;
+                    g.setColor(Theme.alpha(Theme.ACCENT, Math.round(255 * (0.6f + 0.4f * c))));
+                    g.setStroke(new BasicStroke(4f));
+                    g.draw(new RoundRectangle2D.Float(a.x - d, a.y - d, a.width + 2 * d, a.height + 2 * d, 10 + d, 10 + d));
+                    return;
+                }
+                float u = (t - NUDGE_CLOSE) / (1 - NUDGE_CLOSE);
+                for (int i = 0; i < 3; i++) {
+                    float ti = u - i * 0.18f;
+                    if (ti <= 0 || ti >= 1) continue;
+                    float d = 6 + ti * 40;
+                    g.setColor(Theme.alpha(Theme.ACCENT, Math.round(230 * (1 - ti))));
+                    g.setStroke(new BasicStroke(3f * (1 - ti) + 1));
+                    g.draw(new RoundRectangle2D.Float(a.x - d, a.y - d, a.width + 2 * d, a.height + 2 * d, 10 + d, 10 + d));
                 }
             }
 
