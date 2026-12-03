@@ -319,6 +319,85 @@ class RoverTabTest {
         assertTrue(sent.stream().anyMatch(x -> x.item == RoverDriveWire.SET_LINKLOSS_WAIT && x.value == RoverDriveWire.OFFERED_WAIT_S), "DriveSettings' own ON " + sent);
     }
 
+    // ------------------------------------------------------------------ CAMERA, HOME
+
+    @Test
+    void cameraLookBackAndCameraHeight() throws Exception {
+        d = rover();
+        d.drive().onRoverState(RoverMenuTest.state(false));
+        menu(null);
+        de.droiddrone.pc.rover.cam.RoverCamView.Settings before = de.droiddrone.pc.rover.cam.RoverCamView.settings();
+        try {
+            de.droiddrone.pc.rover.cam.RoverCamView.settings(new de.droiddrone.pc.rover.cam.RoverCamView.Settings(1.0, before.hfov1xDeg()));
+            SwingUtilities.invokeAndWait(() -> {
+                JPopupMenu m = menu.tab();
+                click(m, RoverMenu.CAMERA);
+                assertEquals(List.of("CAMERA", "LOOK BACK WHEN REVERSING", "CAMERA HEIGHT"), titles(m));
+                MenuRows.SwitchRow look = (MenuRows.SwitchRow) row(m, "LOOK BACK WHEN REVERSING");
+                assertTrue(look.isEnabled());
+                assertFalse(look.isOn(), "what the rover reports: off");
+                click(m, "LOOK BACK WHEN REVERSING");
+                assertEquals("Asking the rover ...", detail(look), "the rover's word until it answers");
+                MenuRows.StepRow height = (MenuRows.StepRow) row(m, "CAMERA HEIGHT");
+                assertEquals("For the view on the map", detail(height), "round 9: what it is for, in a few words");
+                assertEquals("1.0 m", height.value());
+                step(m, "CAMERA HEIGHT", 1);
+                assertEquals(1.5, de.droiddrone.pc.rover.cam.RoverCamView.settings().mastM(), 1e-9);
+                assertEquals("1.5", saved.get(de.droiddrone.pc.rover.cam.RoverCamView.MAST_KEY), "this PC's, kept");
+                assertEquals("1.5 m", height.value());
+                step(m, "CAMERA HEIGHT", -1);
+                step(m, "CAMERA HEIGHT", -1);
+                assertEquals("0.5 m", height.value());
+                step(m, "CAMERA HEIGHT", -1);
+                assertEquals("0.5 m", height.value(), "the lowest stays");
+            });
+            poll(4);
+            assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverCamWire.SET_BACK_WHEN_REVERSING && x.value == 1), "the camera's own set " + sent);
+        } finally {
+            de.droiddrone.pc.rover.cam.RoverCamView.settings(before);
+        }
+    }
+
+    @Test
+    void cameraWithNoRoverIsGreyedButTheHeightIsThisPcs() throws Exception {
+        menu(null);
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.tab();
+            menu.open(RoverMenu.CAMERA);
+            assertFalse(row(m, "LOOK BACK WHEN REVERSING").isEnabled());
+            assertEquals("No rover connected", detail(row(m, "LOOK BACK WHEN REVERSING")));
+            assertTrue(row(m, "CAMERA HEIGHT").isEnabled(), "this PC's own setting");
+        });
+    }
+
+    @Test
+    void homeRoutesOnlyWhileArmed() throws Exception {
+        d = rover();
+        d.drive().onRoverState(RoverMenuTest.state(true));
+        RoverAutoGoHereTest.Port port = new RoverAutoGoHereTest.Port();
+        RoverAutoUi[] u = {null};
+        SwingUtilities.invokeAndWait(() -> {
+            u[0] = new RoverAutoUi(null, port);
+            u[0].showBoxes = false;
+        });
+        menu(u[0]);
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.tab();
+            menu.open(RoverMenu.HOME);
+            JComponent home = row(m, "HOME ROUTES");
+            assertTrue(home instanceof MenuRows.WindowRow, "it opens a box: a window row");
+            assertTrue(home.isEnabled(), "armed: offered");
+            ((MenuRows.WindowRow) home).doClick();
+            assertNotNull(u[0].box(), "its HOME ROUTES box, nothing sent");
+            assertTrue(port.sent.isEmpty());
+            port.armed = false;
+            menu.followNow();
+            assertFalse(home.isEnabled());
+            assertEquals("Arm first", detail(home));
+            u[0].box().dispose();
+        });
+    }
+
     @Test
     void speedSteps() {
         assertEquals(8, RoverMenu.nextSpeed(60, 1));

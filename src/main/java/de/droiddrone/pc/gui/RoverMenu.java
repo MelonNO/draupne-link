@@ -493,6 +493,8 @@ final class RoverMenu {
             switch (name) {
                 case DRIVING -> drivingPage(m);
                 case KEYS_PAGE -> keysPage(m);
+                case CAMERA -> cameraPage(m);
+                case HOME -> homePage(m);
                 default -> { }
             }
         }
@@ -508,6 +510,71 @@ final class RoverMenu {
 
     private void sections(JPopupMenu m) {
         m.add(new MenuRows.PageRow(DRIVING, "Keyboard, drive back, speed limit", false, () -> turn(DRIVING)));
+        m.add(new MenuRows.PageRow(CAMERA, "Look back, camera height", false, () -> turn(CAMERA)));
+        m.add(new MenuRows.PageRow(HOME, "Home routes", false, () -> turn(HOME)));
+    }
+
+    /** The camera heights offered, m (round 6's list). */
+    static final double[] HEIGHTS_M = {0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0};
+
+    private void cameraPage(JPopupMenu m) {
+        MenuRows.SwitchRow look = new MenuRows.SwitchRow("Look back when reversing", "The camera turns round", false, on -> {
+            RoverDriving r = rover();
+            if (r != null) r.cam().backWhenReversing(on);
+            followNow();
+        });
+        follow.add(() -> {
+            RoverDriving d = rover();
+            RoverCamWire.State c = d == null ? null : RoverCamControl.cam(d.drive().freshState());
+            if (c == null) {
+                MenuRows.grey(look, "Look back when reversing", d == null ? "No rover connected" : "No camera reported");
+                look.follow(false);
+                return;
+            }
+            boolean asking = d.cam().pending(RoverCamWire.SET_BACK_WHEN_REVERSING);
+            look.setEnabled(true);
+            look.setForeground(Theme.TEXT);
+            if (!asking) look.follow(c.has(RoverCamWire.FLAG_BACK_WHEN_REVERSING));
+            look.setText(MenuRows.html("Look back when reversing", asking ? ASKING : "The camera turns round"));
+        });
+        m.add(look);
+        // round 9, the pilot: "What is mast height in rover settings used for?" - only this PC uses it, for the view on the map
+        MenuRows.StepRow height = new MenuRows.StepRow("Camera height", "For the view on the map", "-", "0.5 m", new int[]{-1, 1}, dir -> {
+            double h = nextHeight(RoverCamView.settings().mastM(), dir);
+            if (h > 0) {
+                RoverCamView.Settings st = RoverCamView.settings();
+                RoverCamView.settings(new RoverCamView.Settings(h, st.hfov1xDeg()));
+                save.accept(Map.of(RoverCamView.MAST_KEY, String.format(Locale.ROOT, "%.1f", h)));
+            }
+            followNow();
+        });
+        follow.add(() -> height.value(String.format(Locale.ROOT, "%.1f m", RoverCamView.settings().mastM())));
+        m.add(height);
+    }
+
+    /** The height after this one in HEIGHTS_M that way (one between steps: the next one that way); 0: none. */
+    static double nextHeight(double now, int dir) {
+        double found = 0;
+        for (double h : HEIGHTS_M) {
+            if (dir > 0 && h > now + 0.05) return h;
+            if (dir < 0 && h < now - 0.05) found = h;
+        }
+        return dir < 0 ? found : 0;
+    }
+
+    private void homePage(JPopupMenu m) {
+        MenuRows.WindowRow routes = new MenuRows.WindowRow("Home routes", "The way home, its speed and diffs", () -> {
+            if (auto != null) auto.openHome();
+        });
+        follow.add(() -> {
+            boolean armed = auto != null && auto.ground() && auto.armed();
+            if (armed) {
+                routes.setEnabled(true);
+                routes.setForeground(Theme.TEXT);
+                routes.setText(MenuRows.html("Home routes", "The way home, its speed and diffs"));
+            } else MenuRows.grey(routes, "Home routes", auto == null || !auto.ground() ? "No rover connected" : "Arm first");
+        });
+        m.add(routes);
     }
 
     private static final String ASKING = "Asking the rover ...";
