@@ -1,0 +1,35 @@
+package de.droiddrone.pc.rover.setup;
+
+import de.droiddrone.pc.rover.PadState;
+import de.droiddrone.rover.RoverWire;
+
+/**
+ * Round 8: what the setup's link check needs of a rover link - the app's ({@link AppBench}: ControlLink, RcSession,
+ * DriveInput, the pad's mapping) or a made-up one in the tests (a rover that refuses to arm, one that keeps driving
+ * after the cut). The check holds a pad as the pilot would; the link turns it into stick frames by the app's rules.
+ */
+public interface RoverBench {
+    /** Opens the link to the rover; null when it answers as a rover (link ready, hello answered, a fresh state), else why not. */
+    String connect(long timeoutMs) throws InterruptedException;
+
+    /** The link is open and the rover's state is fresh. */
+    boolean connected();
+
+    /** The rover's newest state if fresh, else null. */
+    RoverWire.State state();
+
+    /** ArduRover's mode from fresh telemetry, -1 not known. */
+    int mode();
+
+    /** The pad the check holds from the next tick on (sticks, triggers, buttons), as the pilot's pad would read. */
+    void pad(PadState p);
+
+    /** Stick frames go out (false: none at all - the cut, as a link lost). */
+    void frames(boolean on);
+
+    /** DISARM as the pad's Menu does it on an armed rover: the ARM channel low and SET_DISARM, asked again until taken. */
+    void disarm();
+
+    /** The link let go (after the check's own neutral and disarm). */
+    void close();
+}

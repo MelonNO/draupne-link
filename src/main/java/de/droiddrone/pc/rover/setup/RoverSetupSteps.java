@@ -55,11 +55,14 @@ public final class RoverSetupSteps {
         Outcome check(CameraCheck what, Consumer<String> log);
     }
 
-    /** Step 11's checks, in order; {@link #moves}: the wheels turn (wheels off the ground, asked first). */
+    /**
+     * Step 11's checks, in order; {@link #moves}: the wheels turn (wheels off the ground, asked first). Round 8: the cut
+     * is this PC's stick frames stopping (the router is not set up from here: no Wi-Fi step); DISARM ends it, always.
+     */
     public enum LinkStep {
-        CONNECT("Connect over the mobile network", false), ARM("Arm", true), DRIVE("Steer and drive", true),
-        CUT_MOBILE("Cut the mobile network: the wheels stop", true),
-        STOP_PI("Stop the Pi: the wheels stop", true), WIFI_OFF("Router Wi-Fi off", false);
+        CONNECT("Connect", false), ARM("Arm", true), DRIVE("Steer and drive", true),
+        CUT("Cut the link: the wheels stop", true),
+        STOP_PI("Stop the Pi: the wheels stop", true), DISARM("Disarm", false);
 
         public final String words;
         public final boolean moves;
@@ -76,6 +79,14 @@ public final class RoverSetupSteps {
      */
     public interface Link {
         Outcome run(LinkStep step, Consumer<String> log);
+
+        /** Round 8: how a step asks the pilot a yes / no question (the page's dialog); the default never asks. */
+        default void pilot(java.util.function.Predicate<String> ask) {
+        }
+
+        /** Round 8: the page is closed (any way): the wheels neutral, the rover disarmed, the link let go. */
+        default void close() {
+        }
     }
 
     /**
