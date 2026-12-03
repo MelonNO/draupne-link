@@ -40,6 +40,11 @@ public final class SshShell implements PiShell {
      * @param knownHosts this PC's known_hosts (~/.ssh/known_hosts; tests: a file of their own)
      */
     public static SshShell open(PiLogin login, Path knownHosts) throws PiFailure {
+        return open(login, knownHosts, CONNECT_MS);
+    }
+
+    /** As {@link #open(PiLogin, Path)}, giving up on a Pi that does not log in within connectMs. */
+    static SshShell open(PiLogin login, Path knownHosts, int connectMs) throws PiFailure {
         JSch jsch = new JSch();
         Session s;
         byte[] pw = null;
@@ -53,7 +58,7 @@ public final class SshShell implements PiShell {
             s.setConfig("PreferredAuthentications", "password,keyboard-interactive");
             s.setServerAliveInterval(ALIVE_MS);
             s.setServerAliveCountMax(ALIVE_COUNT);
-            s.connect(CONNECT_MS);
+            s.connect(connectMs);
         } catch (JSchException e) {
             throw new PiFailure(why(e, login));
         } finally {
