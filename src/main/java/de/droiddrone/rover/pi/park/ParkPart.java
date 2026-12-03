@@ -195,7 +195,8 @@ public final class ParkPart implements PiPart {
         Overwatch o = overwatch;
         state.extras.put(RoverParkWire.EXTRA_PARK, new RoverParkWire.Park(power, watchers, o == null ? 0 : o.mode(), o == null ? 0 : o.view(),
                 o == null ? 0 : o.views(), o == null ? 0 : o.alerts(), o == null ? RoverParkWire.DEFAULT_SWEEP_S : o.sweepS(),
-                o == null ? 0 : o.chosenMode()).encode());
+                o == null ? 0 : o.chosenMode(), o == null ? 0 : o.choosingZone(), o == null ? 0 : o.zonesAsked(),
+                o == null ? RoverParkWire.ENDED_NONE : o.zonesEnded(), o == null ? 0 : o.zoneRound()).encode()); // round 9: the zones' choosing
     }
 
     public boolean standby() {

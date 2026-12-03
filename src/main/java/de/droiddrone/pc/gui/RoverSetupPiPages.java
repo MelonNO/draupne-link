@@ -110,8 +110,8 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "The RUTX50 from its factory state: your one admin password, the rover's network, fixed addresses, the "
-                    + "mobile data. CONFIRM writes it; its Wi-Fi goes off after the link check.";
+            return "The rover's router, set up: CHECK asks the rover's Pi (on the router's network) whether the router, the "
+                    + "internet, the camera and the Pixhawk answer - one line each, OK or what to do.";
         }
 
         @Override
@@ -124,17 +124,31 @@ final class RoverSetupPiPages {
             form.add(password);
             form.add(Theme.label("APN (empty: the SIM's own)", Theme.headingFont(13f), Theme.MUTED));
             form.add(apn);
-            p.add(form, BorderLayout.NORTH);
+            JButton check = Theme.primaryButton("CHECK"), confirm = Theme.secondaryButton("CONFIRM");
+            // round 8: a router this PC does not set up - its fields and CONFIRM greyed, the reason said, never pretended
+            String refused = state.steps.router.setUpRefused();
+            JPanel top = new JPanel(new BorderLayout(0, 6));
+            Theme.transparent(top);
+            top.add(form, BorderLayout.CENTER);
+            if (refused != null) {
+                password.setEnabled(false);
+                apn.setEnabled(false);
+                confirm.setEnabled(false);
+                confirm.setToolTipText(refused);
+                RoverSetupPages.append(out, refused); // the page's first line
+            }
+            p.add(top, BorderLayout.NORTH);
             p.add(new JScrollPane(out), BorderLayout.CENTER);
-            JButton find = Theme.secondaryButton("FIND ROUTER"), confirm = Theme.primaryButton("CONFIRM");
-            find.addActionListener(e -> run("Router", () -> state.steps.router.reachable(), o -> { }));
+            check.addActionListener(e -> run("Router check", () -> state.steps.router.check(l -> RoverSetupPages.append(out, l)),
+                    o -> done = o.done()));
             confirm.addActionListener(e -> confirm());
-            p.add(RoverSetupPages.row(find, confirm), BorderLayout.SOUTH);
+            p.add(RoverSetupPages.row(check, confirm), BorderLayout.SOUTH);
             for (String l : state.steps.router.plan("")) RoverSetupPages.append(out, l);
             return p;
         }
 
         private void confirm() {
+            if (state.steps.router.setUpRefused() != null) return; // greyed: never applied
             char[] pw = password.getPassword();
             if (pw.length < 8) {
                 RoverSetupPages.append(out, "The admin password: 8 characters or more.");
@@ -288,6 +302,7 @@ final class RoverSetupPiPages {
                         () -> state.steps.pi.install(login, s, l -> RoverSetupPages.append(out, l)), o -> {
                             login.wipe();
                             done = o.done();
+                            if (o.done()) state.installedRover = s.name(); // the router, camera and link checks talk to this rover
                             if (done) password.setText("");
                         });
             });
@@ -338,7 +353,8 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "Through the Pi: the picture, the gimbal moving, zoom, recording. How it is mounted and how high.";
+            return "Over the rover's link, nothing armed: the picture arriving here, the gimbal moving a little and back, zoom in "
+                    + "and back. How it is mounted and how high.";
         }
 
         @Override
@@ -383,9 +399,9 @@ final class RoverSetupPiPages {
 
         @Override
         String hint() {
-            return "Over the mobile network, as you will drive it, WHEELS OFF THE GROUND: connect, arm, steer and drive, cut the "
-                    + "mobile network (the wheels stop), "
-                    + "stop the Pi (the wheels stop). Then the router's Wi-Fi goes off.";
+            return "WHEELS OFF THE GROUND. This PC drives the rover over its link, as you will: connect, arm, steer and drive a "
+                    + "little, cut the link (the wheels stop), stop the Pi (the wheels stop), disarm. A failed step centres the "
+                    + "sticks and disarms; so does closing this page.";
         }
 
         @Override
@@ -400,10 +416,46 @@ final class RoverSetupPiPages {
                 buttons.add(b);
             }
             p.add(buttons, BorderLayout.SOUTH);
+            state.steps.link.pilot(this::ask); // a step's question to the pilot (STOP THE PI: did the wheels stop?)
             return p;
         }
 
+        /** A step's yes / no question, on Swing's thread whoever asks (the steps run on the wizard's worker). */
+        private boolean ask(String question) {
+            if (javax.swing.SwingUtilities.isEventDispatchThread()) return confirm(question);
+            boolean[] yes = {false};
+            try {
+                javax.swing.SwingUtilities.invokeAndWait(() -> yes[0] = confirm(question));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                return false;
+            }
+            return yes[0];
+        }
+
+        private boolean confirm(String question) {
+            return Dialogs.confirm(out, question, "Link check", javax.swing.JOptionPane.YES_NO_OPTION) == javax.swing.JOptionPane.YES_OPTION;
+        }
+
+        /** The guide closes (any way, mid-step too): the sticks centred, the rover disarmed, the link let go - off Swing's thread. */
+        @Override
+        void closed() {
+            RoverSetupSteps.Link l = state.steps.link;
+            Thread t = new Thread(l::close, "roverSetupLinkClose");
+            t.setDaemon(true);
+            t.start();
+        }
+
         private void step(RoverSetupSteps.LinkStep s) {
+            if (s == RoverSetupSteps.LinkStep.DISARM && busy) { // DISARM wins over a step that runs
+                RoverSetupPages.append(out, "DISARM now.");
+                RoverSetupSteps.Link l = state.steps.link;
+                Thread t = new Thread(l::abort, "roverSetupDisarm");
+                t.setDaemon(true);
+                t.start();
+                return;
+            }
             if (s.moves && !RoverSetupPages.wheelsOff(out, s.words)) {
                 RoverSetupPages.append(out, s.words + ": not started.");
                 return;

@@ -56,7 +56,15 @@ public final class RoverDriving {
         this.clock = clock;
         this.cam = new de.droiddrone.pc.rover.cam.RoverCamControl(port, drive.sets(), clock);
         this.driveSettings = new DriveSettings(drive);
+        this.zones = new de.droiddrone.pc.rover.park.RoverZones(drive::freshState, (i, v) -> drive.sets().request(i, v, clock.getAsLong()), clock);
     }
+
+    /** Round 9 (R3): this connection's choosing of a sweep's zones (A takes a zone while the rover asks one). */
+    public de.droiddrone.pc.rover.park.RoverZones zones() {
+        return zones;
+    }
+
+    private final de.droiddrone.pc.rover.park.RoverZones zones;
 
     /** This connection's driving settings (the speed limits, DRIVE BACK with its confirm). */
     public DriveSettings driveSettings() {
@@ -139,6 +147,7 @@ public final class RoverDriving {
         pad.layouts(this::savedLayout, knownDisarmed(now));
         PadReading r = pad.poll(selected, now);
         sayLayout(now);
+        zones.tick(pad.present()); // round 9 (R3): the pad gone gives a zones' choosing up; its end said, the last zone starts the watch
         boolean selectedIsPad = selected != null && pad.isPad(selected);
         boolean radioPresent = radioState != null && selected != null && !selectedIsPad;
         lastRadio = radioPresent ? radioState : null;
@@ -249,7 +258,10 @@ public final class RoverDriving {
             cam.lookBack();
         }
         Runnable t = track, f = focus;
-        if (r.pressed(PadButtons.Act.TRACK) && t != null) t.run();
+        boolean zone = zones.takesA(); // round 9 (R3): a sweep's zone asked - A takes it (never TRACK then), View's tap gives up
+        if (zone && r.pressed(PadButtons.Act.TRACK)) zones.take();
+        if (zone && r.viewPressed()) zones.giveUp("VIEW");
+        if (!zone && r.pressed(PadButtons.Act.TRACK) && t != null) t.run();
         if (r.pressed(PadButtons.Act.AUTOFOCUS) && f != null) f.run();
     }
 

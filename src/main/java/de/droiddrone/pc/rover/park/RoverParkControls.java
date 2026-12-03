@@ -91,6 +91,28 @@ public final class RoverParkControls {
         return true;
     }
 
+    /** Round 9 (R3): a watch runs on the rover now (PARKED's STOP THE WATCH). */
+    public boolean watching() {
+        RoverParkWire.Park p = park();
+        return p != null && p.power() == RoverParkWire.Park.OVERWATCH;
+    }
+
+    /**
+     * Round 9 (R3): the watch set on the rover, in its own words, for ROVER > PARKED - "STATIC", "SWEEP 3 zones x 20 s",
+     * " - watching" behind it while it runs, "choosing zone 2 of 4" while zones are chosen; "" while not enabled.
+     */
+    public String watchText() {
+        RoverParkWire.Park p = park();
+        if (p == null) return "";
+        if (p.choosingZones()) return "choosing zone " + p.choosing() + " of " + p.zonesAsked();
+        boolean running = p.power() == RoverParkWire.Park.OVERWATCH;
+        int mode = running && p.overwatch() != RoverParkWire.OVERWATCH_OFF ? p.overwatch() : p.chosen();
+        String set = mode == RoverParkWire.OVERWATCH_SWEEP && p.views() > 0
+                ? "SWEEP " + p.views() + (p.views() == 1 ? " zone x " : " zones x ") + (p.sweepS() >= 60 && p.sweepS() % 60 == 0 ? p.sweepS() / 60 + " min" : p.sweepS() + " s")
+                : "STATIC";
+        return running ? set + " - watching" : set;
+    }
+
     /** The saved views forgotten (the rover goes back to HOLD itself). @return false: none saved, or not enabled */
     public boolean clearViews() {
         if (!clearPossible()) return false;

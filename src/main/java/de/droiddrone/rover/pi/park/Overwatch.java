@@ -96,11 +96,16 @@ public final class Overwatch implements AutoCloseable {
     private PiPart.Host host;
     private final Object lock = new Object();
 
-    // set by the pilot (under lock)
+    // set by the pilot (under lock); a view: {yaw, pitch} or, round 9, {yaw, pitch, zoom percent}
     private int mode = RoverParkWire.OVERWATCH_HOLD;
     private final List<double[]> views = new ArrayList<>();
     private int sweepS = RoverParkWire.DEFAULT_SWEEP_S;
     private int sensitivity = 2;
+
+    // round 9: the zones being chosen, one A each (under lock) - kept apart until the last one, so giving up changes nothing
+    private boolean choosing;
+    private int zonesAsked, zonesS, zoneRound, zonesEnded = RoverParkWire.ENDED_NONE;
+    private final List<double[]> draft = new ArrayList<>();
 
     // a run (under lock)
     private volatile boolean running;
@@ -188,10 +193,116 @@ public final class Overwatch implements AutoCloseable {
                     if (detector != null) detector.setSensitivity(value);
                     return RoverWire.RESULT_DONE;
                 }
+                case RoverParkWire.SET_ZONES -> {
+                    return zones(value, nowMs);
+                }
+                case RoverParkWire.SET_ZONE_TAKE -> {
+                    return takeZone(value);
+                }
                 default -> {
                     return PiPart.NOT_MINE;
                 }
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ round 9: the zones, chosen with A
+
+    /**
+     * Under lock. SET_ZONES: 0 gives the choosing up; n zones of s seconds begins it - only DISARMED, with a gimbal; a
+     * watch that runs stops (the camera is the pilot's to aim now, and a moving picture would only raise alerts).
+     */
+    private int zones(int value, long nowMs) {
+        if (value == 0) {
+            if (choosing) endChoosing(RoverParkWire.ENDED_PILOT, "the pilot");
+            return RoverWire.RESULT_DONE;
+        }
+        int n = value & 0x0F, s = value >>> 4;
+        if (n < 1 || n > RoverParkWire.MAX_VIEWS || s < RoverParkWire.MIN_ZONE_S || s > RoverParkWire.MAX_ZONE_S) return RoverWire.RESULT_BAD_VALUE;
+        if (!disarmedKnown()) return RoverWire.RESULT_REFUSED_ARMED;
+        if (aim.now() == null) return RoverWire.RESULT_NO_FC;
+        if (running) stop("zones are being chosen");
+        choosing = true;
+        zonesAsked = n;
+        zonesS = s;
+        zoneRound = (zoneRound + 1) & 0xFF;
+        zonesEnded = RoverParkWire.ENDED_NONE;
+        draft.clear();
+        log("OVERWATCH: choosing " + n + (n == 1 ? " zone, " : " zones, ") + s + " s each - zone 1: aim, press A");
+        return RoverWire.RESULT_DONE;
+    }
+
+    /**
+     * Under lock. SET_ZONE_TAKE k: where the camera looks now, with its zoom, is zone k + 1 - only the zone asked (a
+     * repeat of one taken already changes nothing). The last one: the zones replace the views there were, SWEEP with their
+     * time is what the next watch does, and the camera is handed over (the PC then starts the watch as for a drone).
+     */
+    private int takeZone(int k) {
+        if (!choosing) return RoverWire.RESULT_REFUSED_MODE;
+        if (k < draft.size()) return RoverWire.RESULT_DONE; // taken already (a repeat)
+        if (k > draft.size()) return RoverWire.RESULT_BAD_VALUE;
+        if (!disarmedKnown()) {
+            endChoosing(RoverParkWire.ENDED_ARMED, "the rover is not known DISARMED");
+            return RoverWire.RESULT_REFUSED_ARMED;
+        }
+        double[] at = aim.now();
+        if (at == null) return RoverWire.RESULT_NO_FC;
+        draft.add(new double[]{at[0], at[1], aim.zoomPct()});
+        log(String.format(Locale.ROOT, "OVERWATCH: zone %d of %d at %.1f / %.1f%s", draft.size(), zonesAsked, at[0], at[1],
+                Double.isNaN(aim.zoomPct()) ? "" : String.format(Locale.ROOT, ", zoom %.0f %%", aim.zoomPct())));
+        if (draft.size() < zonesAsked) return RoverWire.RESULT_DONE;
+        views.clear();
+        views.addAll(draft);
+        draft.clear();
+        sweepS = zonesS;
+        mode = RoverParkWire.OVERWATCH_SWEEP;
+        view = -1;
+        choosing = false;
+        zonesEnded = RoverParkWire.ENDED_DONE;
+        saveViews();
+        aim.handOver();
+        log("OVERWATCH: " + zonesAsked + (zonesAsked == 1 ? " zone" : " zones") + " chosen, " + zonesS + " s each: SWEEP");
+        return RoverWire.RESULT_DONE;
+    }
+
+    /** Under lock: the choosing given up - nothing starts, the zones there were stay. */
+    private void endChoosing(int why, String who) {
+        choosing = false;
+        draft.clear();
+        zonesEnded = why;
+        log("OVERWATCH: zones given up (" + who + "): nothing started");
+    }
+
+    private boolean disarmedKnown() {
+        PiPart.Host h = host;
+        return h != null && h.fc() != null && h.fc().disarmedKnown();
+    }
+
+    /** Zones are being chosen: the zone A takes now (1..n), 0: none. */
+    public int choosingZone() {
+        synchronized (lock) {
+            return choosing ? draft.size() + 1 : 0;
+        }
+    }
+
+    /** The zones asked while choosing (0: not choosing). */
+    public int zonesAsked() {
+        synchronized (lock) {
+            return choosing ? zonesAsked : 0;
+        }
+    }
+
+    /** Why the last choosing ended (RoverParkWire.ENDED_*). */
+    public int zonesEnded() {
+        synchronized (lock) {
+            return zonesEnded;
+        }
+    }
+
+    /** The choosings begun so far (0..255, round). */
+    public int zoneRound() {
+        synchronized (lock) {
+            return zoneRound;
         }
     }
 
@@ -303,13 +414,18 @@ public final class Overwatch implements AutoCloseable {
     public void tick(long now) {
         if (running && host != null && host.fc() != null && !host.fc().disarmedKnown()) stop("the rover is not known DISARMED");
         synchronized (lock) {
+            // round 9: the zones' choosing ends with the rover armed, or with the pilot's session gone (the link, DISCONNECT)
+            if (choosing && !disarmedKnown()) endChoosing(RoverParkWire.ENDED_ARMED, "the rover is not known DISARMED");
+            else if (choosing && env.pilotSilentMs() >= SESSION_QUIET_MS) endChoosing(RoverParkWire.ENDED_LINK, "the pilot's link is gone");
             if (running) {
-                // SWEEP: the next view when this one's time is over
-                if (mode == RoverParkWire.OVERWATCH_SWEEP && views.size() >= RoverParkWire.MIN_SWEEP_VIEWS
+                // SWEEP: the next view when this one's time is over (round 9: one zone, chosen with A, is aimed once and held)
+                boolean one = views.size() == 1 && view == 0;
+                if (mode == RoverParkWire.OVERWATCH_SWEEP && !views.isEmpty() && !one
                         && (view < 0 || now - viewSince >= sweepS * 1000L)) {
                     view = (view + 1) % views.size();
                     double[] v = views.get(view);
                     aim.aim(v[0], v[1]);
+                    if (v.length > 2 && !Double.isNaN(v[2])) aim.zoom(v[2]); // round 9: the zone's own zoom
                     viewSince = now;
                     settleUntil = now + SETTLE_MS;
                     if (detector != null) detector.reset();
@@ -678,6 +794,7 @@ public final class Overwatch implements AutoCloseable {
             for (String line : Files.readAllLines(f, StandardCharsets.UTF_8)) {
                 String[] p = line.trim().split("\\s+");
                 if (p.length == 2) l.add(new double[]{Double.parseDouble(p[0]), Double.parseDouble(p[1])});
+                else if (p.length == 3) l.add(new double[]{Double.parseDouble(p[0]), Double.parseDouble(p[1]), Double.parseDouble(p[2])}); // round 9: a zone's zoom
             }
             synchronized (lock) {
                 views.clear();
@@ -691,7 +808,11 @@ public final class Overwatch implements AutoCloseable {
     /** Under lock; the file off the caller's thread. */
     private void saveViews() {
         StringBuilder b = new StringBuilder();
-        for (double[] v : views) b.append(String.format(Locale.ROOT, "%.2f %.2f%n", v[0], v[1]));
+        for (double[] v : views) {
+            b.append(String.format(Locale.ROOT, "%.2f %.2f", v[0], v[1]));
+            if (v.length > 2 && !Double.isNaN(v[2])) b.append(String.format(Locale.ROOT, " %.1f", v[2])); // round 9: a zone's zoom
+            b.append(System.lineSeparator());
+        }
         String text = b.toString();
         PiPart.Host h = host;
         if (h == null || h.stateDir() == null) return;
