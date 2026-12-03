@@ -128,20 +128,53 @@ public final class RoverBenchCheck implements RoverSetupSteps.Link {
         int st0 = output(st), th0 = output(th);
         if (st0 == 0 || th0 == 0) return RoverSetupSteps.Outcome.no("The rover reports no outputs: nothing driven.");
         say.accept("Steer right, left ...");
-        // the outputs come back with the rover's state (5 a second) a few tenths late: each move is judged over its whole
-        // sequence, the settle after it included
-        int[] steer = span(hold(PadState.rest().with(PadState.LEFT_X, STEER), PHASE_MS, st),
-                hold(PadState.rest().with(PadState.LEFT_X, -STEER), PHASE_MS, st), hold(PadState.rest(), SETTLE_MS, st));
-        if (!bothWays(steer, st0)) return safe("STEERING: output " + st + " did not move both ways (" + range(steer) + "): disarmed.");
+        // the outputs come back with the rover's state, as often as the Pixhawk sends them (the Pi asks 5 a second; a
+        // Pixhawk that keeps its own once a second is read too): each move is held until it shows, at most MOVE_MAX_MS
+        int[] steer = {Integer.MAX_VALUE, 0};
+        int right = untilMoved(PadState.rest().with(PadState.LEFT_X, STEER), st, st0, 0, steer);
+        int left = right == 0 ? 0 : untilMoved(PadState.rest().with(PadState.LEFT_X, -STEER), st, st0, -right, steer);
+        bench.pad(PadState.rest());
+        if (left == 0) return safe("STEERING: output " + st + " did not move both ways (" + range(steer) + "): disarmed.");
+        if (!until(() -> Math.abs(output(st) - st0) <= BACK_US, MOVE_MAX_MS)) return safe("STEERING did not come back to the centre: disarmed.");
         say.accept("Forward, reverse, a little ...");
-        int[] drive = span(hold(trigger(1, TRIGGER), PHASE_MS, th), hold(PadState.rest(), SETTLE_MS, th),
-                hold(trigger(-1, TRIGGER), PHASE_MS, th), hold(PadState.rest(), SETTLE_MS, th));
-        if (!bothWays(drive, th0)) return safe("THROTTLE: output " + th + " did not move both ways (" + range(drive) + "): disarmed.");
-        if (!until(() -> Math.abs(output(th) - th0) <= BACK_US, NEUTRAL_WAIT_MS)) {
-            return safe("STOP: the throttle did not come back to neutral (output " + th + " " + output(th) + " us): disarmed.");
-        }
+        int[] drive = {Integer.MAX_VALUE, 0};
+        int fwd = untilMoved(trigger(1, TRIGGER), th, th0, 0, drive);
+        bench.pad(PadState.rest());
+        if (fwd == 0) return safe("THROTTLE: output " + th + " did not move forward (" + range(drive) + "): disarmed.");
+        if (!until(() -> Math.abs(output(th) - th0) <= BACK_US, NEUTRAL_WAIT_MS)) return safe(notNeutral(th));
+        int rev = untilMoved(trigger(-1, TRIGGER), th, th0, -fwd, drive);
+        bench.pad(PadState.rest());
+        if (rev == 0) return safe("THROTTLE: output " + th + " did not move in reverse (" + range(drive) + "): disarmed.");
+        if (!until(() -> Math.abs(output(th) - th0) <= BACK_US, NEUTRAL_WAIT_MS)) return safe(notNeutral(th));
         return RoverSetupSteps.Outcome.ok("Steered both ways (output " + st + " " + range(steer) + "), drove both ways (output " + th + " "
                 + range(drive) + "), back at neutral.");
+    }
+
+    /** A move is held this long at most for its output to show it. */
+    static final long MOVE_MAX_MS = 2500;
+
+    private String notNeutral(int th) {
+        return "STOP: the throttle did not come back to neutral (output " + th + " " + output(th) + " us): disarmed.";
+    }
+
+    /**
+     * Holds the pad until output n reads more than MOVED_US from at - on this side (1 above, -1 below; 0 either) - at
+     * most MOVE_MAX_MS; what it read goes into seen {lowest, highest}. @return the side it moved to, 0: it did not
+     */
+    private int untilMoved(PadState p, int n, int at, int side, int[] seen) throws InterruptedException {
+        bench.pad(p);
+        long end = System.nanoTime() + MOVE_MAX_MS * 1_000_000L;
+        while (System.nanoTime() < end) {
+            int us = output(n);
+            if (us > 0) {
+                seen[0] = Math.min(seen[0], us);
+                seen[1] = Math.max(seen[1], us);
+                int moved = us - at > MOVED_US ? 1 : at - us > MOVED_US ? -1 : 0;
+                if (moved != 0 && (side == 0 || moved == side)) return moved;
+            }
+            Thread.sleep(20);
+        }
+        return 0;
     }
 
     /** The lowest and highest of several readings ({0, 0}: none read). */

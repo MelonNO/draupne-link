@@ -26,6 +26,8 @@ class RoverBenchVirtualTest {
     private final List<String> modes = new CopyOnWriteArrayList<>();
     private volatile boolean watching = true;
     /** The made-up Pixhawk's steering (output 1) and throttle (output 2) outputs, lowest and highest seen. */
+    private volatile int lastSteer = -1;
+    private final List<String> steerLine = new CopyOnWriteArrayList<>();
     private volatile int steerMin = 9999, steerMax, throttleMin = 9999, throttleMax;
     private Thread watcher;
 
@@ -44,6 +46,10 @@ class RoverBenchVirtualTest {
                 String m = RoverRules.modeName(s.mode()) + (s.armed() ? " armed" : "");
                 if (modes.isEmpty() || !modes.get(modes.size() - 1).equals(m)) modes.add(m);
                 int[] sv = s.servo();
+                if (sv[0] != lastSteer) {
+                    lastSteer = sv[0];
+                    steerLine.add((System.nanoTime() / 1_000_000 % 100_000) + ":" + sv[0] + "/" + s.rcIn()[1]);
+                }
                 steerMin = Math.min(steerMin, sv[0]);
                 steerMax = Math.max(steerMax, sv[0]);
                 if (sv[1] > 0) {
@@ -104,7 +110,7 @@ class RoverBenchVirtualTest {
         steerMin = throttleMin = 9999;
         steerMax = throttleMax = 0;
         RoverSetupSteps.Outcome d = run(RoverSetupSteps.LinkStep.DRIVE);
-        assertTrue(d.done(), "driven: " + lines);
+        assertTrue(d.done(), "driven: " + lines + " steering " + steerLine);
         assertTrue(steerMax > 1540 && steerMin < 1460, "steered right and left: " + steerMin + ".." + steerMax);
         assertTrue(throttleMax > 1515 && throttleMin < 1485, "drove forward and back: " + throttleMin + ".." + throttleMax);
         assertTrue(throttleMax < 1700 && throttleMin > 1300, "small throttle only: " + throttleMin + ".." + throttleMax);
@@ -112,5 +118,30 @@ class RoverBenchVirtualTest {
         assertEquals(1500, s.servo()[1], 25, "the throttle back at neutral");
         assertTrue(s.armed() && s.mode() == RoverRules.MODE_MANUAL, "still armed in MANUAL for the next step");
         neverSelfDriving();
+    }
+
+    @Test
+    void theCutStopsTheWheelsByTheRoversOwnRuleThenDisarm() {
+        assertTrue(run(RoverSetupSteps.LinkStep.CONNECT).done(), lines.toString());
+        assertTrue(run(RoverSetupSteps.LinkStep.ARM).done(), lines.toString());
+        throttleMax = 0;
+        RoverSetupSteps.Outcome c = run(RoverSetupSteps.LinkStep.CUT);
+        assertTrue(c.done(), "the wheels stopped: " + lines);
+        assertTrue(throttleMax > 1515, "it drove before the cut: " + throttleMax);
+        assertTrue(modes.contains("HOLD armed"), "the rover's own link-loss HOLD: " + modes);
+        assertTrue(c.line().contains("HOLD"), c.line());
+        assertEquals(1500, rover.fc().snapshot().servo()[1], 25, "the throttle at neutral");
+        RoverSetupSteps.Outcome d = run(RoverSetupSteps.LinkStep.DISARM);
+        assertTrue(d.done(), "disarmed: " + lines);
+        assertFalse(rover.fc().snapshot().armed(), "the Pixhawk disarmed");
+        neverSelfDriving();
+    }
+
+    @Test
+    void closingThePageMidWayDisarms() throws Exception {
+        assertTrue(run(RoverSetupSteps.LinkStep.CONNECT).done(), lines.toString());
+        assertTrue(run(RoverSetupSteps.LinkStep.ARM).done(), lines.toString());
+        check.close();
+        assertFalse(rover.fc().snapshot().armed(), "closed: disarmed before the link is let go");
     }
 }
