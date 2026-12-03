@@ -189,10 +189,11 @@ public final class RoverPlan {
         put(w, "BATT_CAPACITY", c.capacityMah(), "pack size");
         put(w, "BATT_LOW_VOLT", low, "warn at " + fmt(LOW_CELL_V) + " V a cell");
         put(w, "BATT_CRT_VOLT", crit, "warn again at " + fmt(CRITICAL_CELL_V) + " V a cell");
-        put(w, "BATT_FS_LOW_ACT", 0, "low battery: a warning only");
+        // round 8: below BATT_LOW_VOLT ArduRover still refuses to arm ("Battery 1 low voltage failsafe"), action or not
+        put(w, "BATT_FS_LOW_ACT", 0, "low battery: a warning only (it refuses to arm then)");
         put(w, "BATT_FS_CRT_ACT", 0, "critical: a warning only, it never stops by itself");
-        put(w, "BATT_ARM_VOLT", 0, "battery never blocks arming");
-        put(w, "BATT_ARM_MAH", 0, "battery never blocks arming");
+        put(w, "BATT_ARM_VOLT", 0, "no arming voltage of its own (the low warning's applies)");
+        put(w, "BATT_ARM_MAH", 0, "no arming capacity of its own");
         // speeds
         put(w, "WP_SPEED", round2(c.autoLimitKmh() / 3.6), "self-driving at " + fmt(c.autoLimitKmh()) + " km/h");
         put(w, "RTL_SPEED", 0, "home at the same speed");
@@ -228,6 +229,18 @@ public final class RoverPlan {
                     : "output " + n + ": off (" + what(fn) + " is on " + mapped(o, fn) + ")");
         }
         List<ArduPlan.Change> out = changes(all, now);
+        // round 8 (the factory ArduRover in the simulator): it shows RC1_DZ 30 at its start - a start value it gives the
+        // steering channel, not stored - and after the sticks moved (RCMAP) and a restart it read 0, so SETTINGS asked
+        // again. When the plan moves the sticks, their dead zones are written (stored) even where they read the same.
+        if (out.stream().anyMatch(x -> x.name().startsWith("RCMAP_"))) {
+            for (int ch : new int[]{RC_STEERING, RC_THROTTLE}) {
+                String n = "RC" + ch + "_DZ";
+                Float have = now.get(n);
+                if (have == null || out.stream().anyMatch(x -> x.name().equals(n))) continue;
+                ArduPlan.Wanted w = all.get(n);
+                out.add(new ArduPlan.Change(n, have, w.value(), w.why() + " (stored: its start value moves with RCMAP)", null, null));
+            }
+        }
         // round 8: the Pi keeps WP_SPEED at its share of the same limit (RoverDrive.CRUISE_SHARE) - that is already so,
         // else SETTINGS would ask again on every rover whose Pi has run, and the Pi would undo it at its next start
         Float wp = now.get("WP_SPEED");
