@@ -28,7 +28,7 @@ Radio --USB--> Windows PC  == 5G / mobile / Tailscale ==>  Android phone on the 
 - **UPDATE DRONE APP** over the link (disarmed).
 
 **Video and sound**
-- AUTO picks SHARP (1080p) / NORMAL (720p) / ROBUST / SURVIVAL by link quality.
+- AUTO picks HIGH (1080p) / MEDIUM (720p) / LOW / SURVIVAL by link quality.
 - Record to MKV, plus a copy with the OSD burned in. Sound included.
 - Live sound from the drone's mic while disarmed. Arming mutes it. **M** mutes.
 - **Motion detection** (disarmed): boxes round people, cars and lights; ignores wind in trees.
@@ -174,7 +174,7 @@ Nothing in this chapter has flown yet. Try each part on the bench, props off, be
 | Drone not in the DEVICE list | Open DRAUPNE Flight, check Tailscale and mobile data. Name map > *Ask again* |
 | FC disconnected | USB-A data cable, OTG on, tap Allow. Tick *Always open* to stop the prompt |
 | RXLOSS / NO FLIGHT CONTROLLER | Run Drone setup (`serial_update_rate_hz`). Check the cable. The link log shows the cause |
-| Grey or green bands | Weak uplink. AUTO switches to ROBUST; or choose ROBUST |
+| Grey or green bands | Weak uplink. AUTO switches to LOW; or choose LOW |
 | ARMING BLOCKED: ANGLE | Level the drone, calibrate the accelerometer |
 | ARMING BLOCKED: NOPREARM | Flip PREARM (AUX3) before ARM |
 | ARMING BLOCKED: MSP | Power-cycle the FC |

@@ -1802,22 +1802,15 @@ public class MainWindow extends JFrame {
         String normal = config.getCameraWidth() + "x" + config.getCameraHeight() + ", up to " + config.getBitrateLimitMbps() + " Mbit/s";
         // a short line (the long one made the menu half the screen wide, the pilot); what each one is, in the tooltip
         MenuRows.ChoiceRow videoRow = new MenuRows.ChoiceRow("Video", "AUTO picks by the link",
-                new String[]{"AUTO", "SHARP", "NORMAL", "ROBUST", "SURVIVAL"}, videoMode.ordinal(), i -> {
+                de.droiddrone.pc.VideoNames.choices(), videoMode.ordinal(), i -> { // round 11: HIGH, MEDIUM, LOW, SURVIVAL (saved as before)
                     ControlLink.VideoMode m = ControlLink.VideoMode.values()[i];
                     save(Map.of(ControlLink.VIDEO_MODE_KEY, m.name().toLowerCase(Locale.ROOT)));
                     Connection c = connection;
                     if (c != null) c.getLink().setVideoMode(m);
                     String when = c == null ? " Next connection." : "";
-                    logLine(switch (m) {
-                        case AUTO -> "Video: AUTO - SHARP after 20 s calm at top bitrate; ROBUST, then SURVIVAL, when the link is weak.";
-                        case SHARP -> "Video: always SHARP - " + sharp + ".";
-                        case NORMAL -> "Video: always NORMAL - " + normal + ".";
-                        case ROBUST -> "Video: always ROBUST - 640x360, up to 1 Mbit/s, key frames twice.";
-                        case SURVIVAL -> "Video: always SURVIVAL - 480x270, 15 fps, up to 250 kbit/s.";
-                    } + when);
+                    logLine(de.droiddrone.pc.VideoNames.chosen(m, sharp, normal) + when);
                 });
-        videoRow.setToolTipText("<html>AUTO picks by the link.<br>SHARP " + sharp + "<br>NORMAL " + normal
-                + "<br>ROBUST 640x360, up to 1 Mbit/s, key frames twice<br>SURVIVAL 480x270, 15 fps, up to 250 kbit/s<br>Takes effect at once.</html>");
+        videoRow.setToolTipText(de.droiddrone.pc.VideoNames.tip(sharp, normal));
         menu.add(videoRow);
         menu.add(new MenuRows.SwitchRow("Camera upside down", "Turns the picture 180&deg;",
                 videoView.isUpsideDown(), this::setUpsideDown));
