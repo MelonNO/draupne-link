@@ -322,6 +322,7 @@ public final class RoverPi implements AutoCloseable, PiPart.Host {
         parkPart = de.droiddrone.rover.pi.park.ParkJoin.join(this, video, gimbal, tiles,
                 o.systemCommands ? de.droiddrone.rover.pi.health.CommandRunner.SYSTEM : de.droiddrone.rover.pi.health.CommandRunner.NONE, o.router);
         if (parkPart != null) link.park(parkPart.wired()::onPacket); // overwatch COMMAND and SLEEP_ANSWER, from outside the session
+        add(o.systemCommands ? new de.droiddrone.rover.pi.health.LanCheck(o.camera) : de.droiddrone.rover.pi.health.LanCheck.virtual()); // round 8 (P3): the setup's router check, on ROVER_SET 160
     }
 
     /** Builder N's park part (standby, overwatch, deep sleep), null: no camera. */
