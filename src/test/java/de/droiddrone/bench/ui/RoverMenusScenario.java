@@ -36,7 +36,7 @@ import static de.droiddrone.bench.ui.BaselineToolsKit.*;
 @Tag("ui")
 class RoverMenusScenario {
     static final String ROVER = "RoverAlpha";
-    static final List<String> SECTIONS = List.of("DRIVING", "CAMERA", "HOME", "PARKED", "WARNINGS");
+    static final List<String> SECTIONS = List.of("DRIVING", "CAMERA", "HOME", "PARKED", "WARNINGS", "BOOT");
     /** The menus' grey (Theme.PANEL_2): what a menu left on the screen would mostly be. */
     static final int MENU_GREY = 0x161616;
 
@@ -153,7 +153,7 @@ class RoverMenusScenario {
                 if (i >= 0 && i < at) inOrder = false;
                 at = Math.max(at, i);
             }
-            rig.check(inOrder, "in the pilot's order: DRIVING, CAMERA, HOME, PARKED, WARNINGS, CALIBRATION: " + rows);
+            rig.check(inOrder, "in the pilot's order: DRIVING, CAMERA, HOME, PARKED, WARNINGS, BOOT, CALIBRATION: " + rows);
             rig.check(rows.stream().anyMatch(r -> r.startsWith("WARNINGS") && r.contains(ROVER)), "WARNINGS are the chosen rover's own (round 6: per rover): " + rows);
             Rectangle roverStood = onScreen(rover);
             ui.key(KeyEvent.VK_ESCAPE);

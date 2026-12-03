@@ -186,7 +186,7 @@ class RoverTabTest {
         Map<String, List<Component>> pages = new java.util.LinkedHashMap<>();
         pages.put("ROVER", List.of(m.getComponents()));
         for (String p : new String[]{RoverMenu.DRIVING, RoverMenu.KEYS_PAGE, RoverMenu.CAMERA, RoverMenu.HOME, RoverMenu.PARKED,
-                RoverMenu.WARNINGS}) {
+                RoverMenu.WARNINGS, RoverMenu.BOOT}) {
             menu.open(p);
             pages.put(p, List.of(m.getComponents()));
         }
@@ -237,7 +237,7 @@ class RoverTabTest {
                 }
             }
             assertTrue(switches, "on / off rows are TOOLS's switch rows");
-            // a few values: TOOLS's choice rows (since R3's PARKED: BOOT's heading N / E / S / W, Job B)
+            assertTrue(choices, "a few values: TOOLS's choice rows (BOOT's N / E / S / W, its LEVEL and CALIBRATE)");
         });
     }
 
@@ -368,6 +368,116 @@ class RoverTabTest {
             for (int i = 0; i < 10; i++) step(m, "BATTERY CELLS", 1);
             assertEquals("14S", ((MenuRows.StepRow) row(m, "BATTERY CELLS")).value(), "14S the most");
         });
+    }
+
+    // ------------------------------------------------------------------ BOOT (section B)
+
+    /** A disarmed rover's state with the Pi's boot part in it. */
+    static RoverWire.State withBoot(boolean armed, de.droiddrone.rover.RoverBootWire.Boot b) {
+        RoverWire.State s = RoverMenuTest.state(armed);
+        s.extras.put(de.droiddrone.rover.RoverBootWire.EXTRA_ID, b.encode());
+        return s;
+    }
+
+    static final de.droiddrone.rover.RoverBootWire.Boot NEVER = new de.droiddrone.rover.RoverBootWire.Boot(0, 0, 0, 0, 0, 0, "");
+
+    @Test
+    void bootWithNoRover_greyed_theHeadingIsThisPcs() throws Exception {
+        menu(null);
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.menu();
+            assertTrue(titles(m).contains("BOOT"));
+            click(m, "BOOT");
+            assertEquals(List.of("BOOT", "LEVEL", "NOSE POINTS TO", "QUICK", "COMPASS"), titles(m));
+            assertFalse(row(m, "LEVEL").isEnabled());
+            assertEquals("No rover connected", detail(row(m, "LEVEL")));
+            assertFalse(row(m, "COMPASS").isEnabled());
+            MenuRows.StepRow nose = (MenuRows.StepRow) row(m, "NOSE POINTS TO");
+            assertEquals("0\u00b0", nose.value());
+            assertEquals(0, ((MenuRows.ChoiceRow) row(m, "QUICK")).selected(), "N lit");
+            step(m, "NOSE POINTS TO", -10);
+            assertEquals("350\u00b0", nose.value(), "round the circle");
+            assertEquals(-1, ((MenuRows.ChoiceRow) row(m, "QUICK")).selected());
+            choose(m, "QUICK", 1);
+            assertEquals("90\u00b0", nose.value(), "E");
+            step(m, "NOSE POINTS TO", 1);
+            assertEquals("91\u00b0", nose.value());
+        });
+        assertTrue(sent.isEmpty());
+    }
+
+    @Test
+    void bootAsksThePi_levelAndCompassAtTheHeading() throws Exception {
+        d = rover();
+        d.drive().onRoverState(withBoot(false, NEVER));
+        menu(null);
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.menu();
+            menu.open(RoverMenu.BOOT);
+            assertTrue(row(m, "LEVEL").isEnabled());
+            assertEquals("Never levelled: flat ground, standing still", detail(row(m, "LEVEL")));
+            assertEquals("COMPASS OFF (never calibrated) - point the nose, CALIBRATE", detail(row(m, "COMPASS")));
+            choose(m, "LEVEL", 0);
+            assertEquals(RoverMenu.BOOT, menu.page(), "the menu stays open: the answer comes on this row");
+            choose(m, "QUICK", 2);
+            step(m, "NOSE POINTS TO", 10);
+            step(m, "NOSE POINTS TO", -1);
+        });
+        poll(2);
+        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverBootWire.SET_LEVEL), "LEVEL: ROVER_SET 176 " + sent);
+        sent.clear();
+        d.drive().onRoverState(withBoot(false, new de.droiddrone.rover.RoverBootWire.Boot(1, 0, de.droiddrone.rover.RoverBootWire.RESULT_DONE, 0,
+                de.droiddrone.rover.RoverBootWire.ACCEL_CALIBRATED | de.droiddrone.rover.RoverBootWire.CHECKED | de.droiddrone.rover.RoverBootWire.ACCEL_OK, 0, "")));
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.menu();
+            menu.open(RoverMenu.BOOT);
+            assertEquals("DONE - accelerometers OK", detail(row(m, "LEVEL")), "the result in plain words, and the Pixhawk's accelerometer check");
+            assertEquals("189\u00b0", ((MenuRows.StepRow) row(m, "NOSE POINTS TO")).value(), "the heading kept while the window runs");
+            choose(m, "COMPASS", 0);
+        });
+        poll(2);
+        assertTrue(sent.stream().anyMatch(x -> x.item == de.droiddrone.rover.RoverBootWire.SET_COMPASS && x.value == 1890), "COMPASS at 189.0 deg: ROVER_SET 177, 1890 " + sent);
+        RoverWire.State done = withBoot(false, new de.droiddrone.rover.RoverBootWire.Boot(2, 0, de.droiddrone.rover.RoverBootWire.RESULT_DONE,
+                de.droiddrone.rover.RoverBootWire.RESULT_DONE, de.droiddrone.rover.RoverBootWire.COMPASS_ON | de.droiddrone.rover.RoverBootWire.COMPASS_CALIBRATED
+                | de.droiddrone.rover.RoverBootWire.CHECKED | de.droiddrone.rover.RoverBootWire.COMPASS_OK, 1890, ""));
+        done.lastSetSeq = sent.get(sent.size() - 1).seq; // the Pi answered the request (WORKING), its end in the boot state
+        done.lastSetResult = RoverWire.RESULT_WORKING;
+        d.drive().onRoverState(done);
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.menu();
+            menu.open(RoverMenu.BOOT);
+            assertEquals("CALIBRATED at 189\u00b0", detail(row(m, "COMPASS")));
+        });
+    }
+
+    @Test
+    void bootWhileArmed_greyed_nothingSent() throws Exception {
+        d = rover();
+        d.drive().onRoverState(withBoot(true, NEVER));
+        menu(null);
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu m = menu.menu();
+            menu.open(RoverMenu.BOOT);
+            assertFalse(row(m, "LEVEL").isEnabled());
+            assertEquals("Only while disarmed", detail(row(m, "LEVEL")));
+            assertFalse(row(m, "COMPASS").isEnabled());
+            assertEquals("COMPASS OFF (never calibrated) - Only while disarmed", detail(row(m, "COMPASS")));
+            choose(m, "LEVEL", 0);
+            choose(m, "COMPASS", 0);
+        });
+        poll(2);
+        assertTrue(sent.stream().noneMatch(x -> x.item >= 176 && x.item <= 191), "nothing asked while armed " + sent);
+    }
+
+    @Test
+    void bootWords() {
+        de.droiddrone.rover.RoverBootWire.Boot noFix = new de.droiddrone.rover.RoverBootWire.Boot(1, 0, 0, de.droiddrone.rover.RoverBootWire.RESULT_NO_POSITION, 0, 900, "No GPS fix");
+        assertEquals("COMPASS OFF (never calibrated) - no GPS fix: outdoors, wait for one", RoverMenu.compassWords(noFix, RoverMenu.compassState(noFix)));
+        de.droiddrone.rover.RoverBootWire.Boot failed = new de.droiddrone.rover.RoverBootWire.Boot(1, 0, de.droiddrone.rover.RoverBootWire.RESULT_FAILED, 0,
+                de.droiddrone.rover.RoverBootWire.ACCEL_CALIBRATED, 0, "Calibration failed");
+        assertEquals("FAILED: Calibration failed", RoverMenu.levelWords(failed));
+        de.droiddrone.rover.RoverBootWire.Boot onNoOffsets = new de.droiddrone.rover.RoverBootWire.Boot(1, 0, 0, 0, de.droiddrone.rover.RoverBootWire.COMPASS_ON, 0, "");
+        assertEquals("NOT CALIBRATED", RoverMenu.compassState(onNoOffsets));
     }
 
     @Test

@@ -416,7 +416,7 @@ class RoverWalkScenario {
     // ------------------------------------------------------------------ the ROVER menu
 
     /** Its sections, as the menu names them (round 9: rows that turn the menu to the section's page). */
-    static final List<String> SECTIONS = List.of("DRIVING", "CAMERA", "HOME", "PARKED", "WARNINGS");
+    static final List<String> SECTIONS = List.of("DRIVING", "CAMERA", "HOME", "PARKED", "WARNINGS", "BOOT");
 
     /** The rows of the open ROVER menu's page (the one with a row beginning so), as the pilot reads them. */
     private static List<String> roverRows(Ui ui, String start) {

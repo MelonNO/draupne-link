@@ -9,6 +9,7 @@ import de.droiddrone.pc.rover.RoverSettings;
 import de.droiddrone.pc.rover.cam.RoverCamControl;
 import de.droiddrone.pc.rover.cam.RoverCamView;
 import de.droiddrone.pc.rover.park.RoverParkControls;
+import de.droiddrone.rover.RoverBootWire;
 import de.droiddrone.rover.RoverCamWire;
 import de.droiddrone.rover.RoverDriveWire;
 import de.droiddrone.rover.RoverWire;
@@ -267,6 +268,7 @@ final class RoverMenu {
                 case HOME -> homePage(m);
                 case PARKED -> parkedPage(m);
                 case WARNINGS -> warningsPage(m);
+                case BOOT -> bootPage(m);
                 default -> { }
             }
         }
@@ -289,6 +291,7 @@ final class RoverMenu {
         MenuRows.PageRow warnings = new MenuRows.PageRow(WARNINGS, "Tilt, yaw, battery cells: " + rover, false, () -> turn(WARNINGS));
         if (rover == null) MenuRows.grey(warnings, WARNINGS, "Choose a rover");
         m.add(warnings);
+        m.add(new MenuRows.PageRow(BOOT, "Level, compass", false, () -> turn(BOOT)));
         m.addSeparator();
         m.add(new MenuRows.WindowRow("Calibration", "The controller, rover form", calibrate));
     }
@@ -344,6 +347,121 @@ final class RoverMenu {
         RoverDriving d = rover();
         return d == null ? null : new RoverParkControls(d.drive()::freshState,
                 (item, value) -> d.drive().sets().request(item, value, MonoClock.ms()));
+    }
+
+    // ------------------------------------------------------------------ BOOT (round 9): level, compass - run by the rover's Pi
+
+    /** The heading the nose points to for COMPASS, degrees true (this PC's, kept while the window runs). */
+    private int heading;
+    /** The boot part's count when BOOT last asked: until it moves the rover has not taken the request ("Asking"). */
+    private int bootAskedAt = -1;
+
+    /** Why BOOT's requests cannot go now; null: they can. */
+    private String bootWhyNot(RoverDriving d, RoverWire.State s, RoverBootWire.Boot b) {
+        if (d == null) return "No rover connected";
+        if (auto != null && !auto.ground()) return "Only from the PC in control";
+        if (s == null || !s.has(RoverWire.FLAG_FC_LINK)) return "No Pixhawk";
+        if (s.has(RoverWire.FLAG_ARMED)) return "Only while disarmed";
+        if (b == null) return "Not on this rover's Pi";
+        return null;
+    }
+
+    private RoverBootWire.Boot boot(RoverWire.State s) {
+        return s == null ? null : RoverBootWire.Boot.decode(s.extra(RoverBootWire.EXTRA_ID));
+    }
+
+    /** One of BOOT's requests to the rover (RoverSets, as every ROVER_SET), when it may go. */
+    private void bootAsk(int item, int value) {
+        RoverDriving d = rover();
+        RoverWire.State s = d == null ? null : d.drive().freshState();
+        RoverBootWire.Boot b = boot(s);
+        if (bootWhyNot(d, s, b) == null && b.running() == RoverBootWire.JOB_NONE) {
+            bootAskedAt = b.count();
+            d.drive().sets().request(item, value, MonoClock.ms());
+        }
+        followNow();
+    }
+
+    private void bootPage(JPopupMenu m) {
+        MenuRows.ChoiceRow level = new MenuRows.ChoiceRow("Level", "Flat ground, standing still", new String[]{"LEVEL"}, -1,
+                i -> bootAsk(RoverBootWire.SET_LEVEL, 0));
+        MenuRows.StepRow nose = new MenuRows.StepRow("Nose points to", "Degrees true, from the map", heading + "\u00b0", "359\u00b0",
+                new int[]{-10, -1, 1, 10}, dir -> {
+                    heading = Math.floorMod(heading + dir, 360);
+                    followNow();
+                });
+        MenuRows.ChoiceRow quick = new MenuRows.ChoiceRow("Quick", "North, east, south, west", new String[]{"N", "E", "S", "W"},
+                heading % 90 == 0 ? heading / 90 : -1, i -> {
+                    heading = i * 90;
+                    followNow();
+                });
+        MenuRows.ChoiceRow compass = new MenuRows.ChoiceRow("Compass", "-", new String[]{"CALIBRATE"}, -1,
+                i -> bootAsk(RoverBootWire.SET_COMPASS, heading * 10));
+        follow.add(() -> {
+            nose.value(heading + "\u00b0");
+            quick.follow(heading % 90 == 0 ? heading / 90 : -1);
+            RoverDriving d = rover();
+            RoverWire.State s = d == null ? null : d.drive().freshState();
+            RoverBootWire.Boot b = boot(s);
+            String why = bootWhyNot(d, s, b);
+            boolean asking = d != null && b != null && b.count() == bootAskedAt
+                    && (d.drive().sets().pending(RoverBootWire.SET_LEVEL) || d.drive().sets().pending(RoverBootWire.SET_COMPASS));
+            level.follow(b != null && b.running() == RoverBootWire.JOB_LEVEL ? 0 : -1);
+            compass.follow(b != null && b.running() == RoverBootWire.JOB_COMPASS ? 0 : -1);
+            String compassState = b == null ? "" : compassState(b);
+            if (why != null) {
+                MenuRows.grey(level, "Level", why);
+                MenuRows.grey(compass, "Compass", (compassState.isEmpty() ? "" : compassState + " - ") + why);
+                return;
+            }
+            boolean busy = b.running() != RoverBootWire.JOB_NONE;
+            String l = b.running() == RoverBootWire.JOB_LEVEL ? "Levelling - keep it still ..." : asking ? ASKING : levelWords(b);
+            String c = b.running() == RoverBootWire.JOB_COMPASS ? "Calibrating at " + b.headingX10() / 10 + "\u00b0 ..." : asking ? ASKING
+                    : compassWords(b, compassState);
+            if (busy && b.running() != RoverBootWire.JOB_LEVEL) MenuRows.grey(level, "Level", "Wait: the compass first");
+            else MenuRows.ready(level, "Level", l);
+            if (busy && b.running() != RoverBootWire.JOB_COMPASS) MenuRows.grey(compass, "Compass", "Wait: levelling first");
+            else MenuRows.ready(compass, "Compass", c);
+        });
+        m.add(level);
+        m.addSeparator();
+        m.add(nose);
+        m.add(quick);
+        m.add(compass);
+    }
+
+    /** COMPASS OFF / NOT CALIBRATED / CALIBRATED, as the rover's Pixhawk says it now. */
+    static String compassState(RoverBootWire.Boot b) {
+        boolean on = b.has(RoverBootWire.COMPASS_ON), cal = b.has(RoverBootWire.COMPASS_CALIBRATED);
+        return on && cal ? "CALIBRATED" : on ? "NOT CALIBRATED" : cal ? "COMPASS OFF" : "COMPASS OFF (never calibrated)";
+    }
+
+    /** LEVEL's line: how the last one went, or what to do. */
+    static String levelWords(RoverBootWire.Boot b) {
+        return switch (b.levelResult()) {
+            case RoverBootWire.RESULT_DONE -> "DONE" + (!b.has(RoverBootWire.CHECKED) ? "" : b.has(RoverBootWire.ACCEL_OK) ? " - accelerometers OK"
+                    : " - " + b.said());
+            case RoverBootWire.RESULT_REFUSED_ARMED -> "Refused: armed";
+            case RoverBootWire.RESULT_NO_FC -> "Refused: no Pixhawk";
+            case RoverBootWire.RESULT_TIMEOUT -> "No answer from the Pixhawk";
+            case RoverBootWire.RESULT_FAILED -> "FAILED: " + b.said();
+            default -> b.has(RoverBootWire.ACCEL_CALIBRATED) ? "Flat ground, standing still" : "Never levelled: flat ground, standing still";
+        };
+    }
+
+    /** COMPASS's line: how the last one went, else its state and what to do. */
+    static String compassWords(RoverBootWire.Boot b, String state) {
+        return switch (b.compassResult()) {
+            case RoverBootWire.RESULT_DONE -> state + " at " + b.headingX10() / 10 + "\u00b0" + (!b.has(RoverBootWire.CHECKED)
+                    || b.has(RoverBootWire.COMPASS_OK) ? "" : " - " + b.said());
+            case RoverBootWire.RESULT_NO_POSITION -> state + " - no GPS fix: outdoors, wait for one";
+            case RoverBootWire.RESULT_REFUSED_ARMED -> state + " - refused: armed";
+            case RoverBootWire.RESULT_NO_FC -> state + " - refused: no Pixhawk";
+            case RoverBootWire.RESULT_TIMEOUT -> state + " - no answer from the Pixhawk";
+            case RoverBootWire.RESULT_NOT_TAKEN -> state + " - not taken: the offsets stayed 0";
+            case RoverBootWire.RESULT_FAILED -> state + " - FAILED: " + b.said();
+            default -> state + (b.has(RoverBootWire.COMPASS_CALIBRATED) && b.has(RoverBootWire.COMPASS_ON) ? "" : " - point the nose, CALIBRATE");
+        };
     }
 
     // ------------------------------------------------------------------ WARNINGS, per rover

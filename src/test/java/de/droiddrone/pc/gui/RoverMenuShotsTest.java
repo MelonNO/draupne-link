@@ -3,6 +3,8 @@ package de.droiddrone.pc.gui;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
+import de.droiddrone.rover.RoverWire;
+
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.JComponent;
@@ -88,7 +90,9 @@ class RoverMenuShotsTest extends RoverMenuTest {
     void theRoverTabBesideTools() throws Exception {
         SwingUtilities.invokeAndWait(Theme::install); // the app's look before anything is made
         d = rover();
-        d.drive().onRoverState(parked(false, 2));
+        RoverWire.State s = parked(false, 2);
+        s.extras.put(de.droiddrone.rover.RoverBootWire.EXTRA_ID, RoverTabTest.NEVER.encode()); // BOOT: never levelled, the compass off
+        d.drive().onRoverState(s);
         chosen = "RoverAlpha";
         menu(null);
         Path out = Path.of(System.getenv("LOCALAPPDATA"), "DraupneRover", "round9");

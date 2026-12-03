@@ -149,10 +149,10 @@ class RoverMenuTest {
         menu(null);
         SwingUtilities.invokeAndWait(() -> {
             JPopupMenu m = menu.menu();
-            assertEquals(List.of("DRIVING", "CAMERA", "HOME", "PARKED", "WARNINGS", "CALIBRATION"), titles(m));
+            assertEquals(List.of("DRIVING", "CAMERA", "HOME", "PARKED", "WARNINGS", "BOOT", "CALIBRATION"), titles(m), "round 9: BOOT before CALIBRATION");
             List<String> all = new ArrayList<>();
             for (String p : new String[]{RoverMenu.DRIVING, RoverMenu.KEYS_PAGE, RoverMenu.CAMERA, RoverMenu.HOME, RoverMenu.PARKED,
-                    RoverMenu.WARNINGS}) {
+                    RoverMenu.WARNINGS, RoverMenu.BOOT}) {
                 menu.open(p);
                 all.addAll(titles(m));
             }
