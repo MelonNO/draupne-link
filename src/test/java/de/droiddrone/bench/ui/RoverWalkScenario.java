@@ -493,11 +493,14 @@ class RoverWalkScenario {
         probe.setDaemon(true);
         probe.start();
         Window cal;
+        long clicked, padAfter;
         try {
+            clicked = System.nanoTime();
             ui.click("CALIBRATION...");
             ui.until("the rover calibration's window", 6000, () -> ui.window("Rover calibration") != null);
             cal = ui.window("Rover calibration");
             ui.until("the calibration's 3D pad drawn", 10_000, () -> Ui.edt(() -> RoverCalibrationWalkAccess.padPictureShown(cal)));
+            padAfter = (System.nanoTime() - clicked) / 1_000_000; // the pad's first picture, rendered off the window's thread
             for (int i = 0; i <= 40; i++) { // the left stick swept, each reading a new picture of the pad
                 pad.axis(PadState.LEFT_X, (float) Math.sin(i * Math.PI / 20));
                 Ui.pause(40);
@@ -517,8 +520,8 @@ class RoverWalkScenario {
         rig.check(slowest[0] < Watch.FREEZE_MS, "the window answered within " + Watch.FREEZE_MS + " ms while the rover calibration opened and its pad moved: " + slowest[0] + " ms");
         String left = leftOver(ui, main);
         rig.check(left == null, "ROVER > CALIBRATION... closed, nothing of the menu left: " + left);
-        step(rig, "ROVER > CALIBRATION...: \"Rover calibration\" opened, its 3D pad drawn, the left stick swept 1.6 s, closed; the window's slowest answer meanwhile "
-                + slowest[0] + " ms");
+        step(rig, "ROVER > CALIBRATION...: \"Rover calibration\" opened, its 3D pad drawn " + padAfter + " ms after the click, the left stick swept 1.6 s, closed; "
+                + "the window's slowest answer meanwhile " + slowest[0] + " ms");
     }
 
     /** MENU (if its row is folded) and ROVER pressed: the ROVER menu open. */
