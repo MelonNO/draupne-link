@@ -25,6 +25,8 @@ class RoverBenchVirtualTest {
     /** Every mode the made-up Pixhawk was in (a self-driving one while disarmed breaks ArduRover 4.7.3). */
     private final List<String> modes = new CopyOnWriteArrayList<>();
     private volatile boolean watching = true;
+    /** The made-up Pixhawk's steering (output 1) and throttle (output 2) outputs, lowest and highest seen. */
+    private volatile int steerMin = 9999, steerMax, throttleMin = 9999, throttleMax;
     private Thread watcher;
 
     @BeforeEach
@@ -41,6 +43,13 @@ class RoverBenchVirtualTest {
                 VirtualArduRover.Snapshot s = rover.fc().snapshot();
                 String m = RoverRules.modeName(s.mode()) + (s.armed() ? " armed" : "");
                 if (modes.isEmpty() || !modes.get(modes.size() - 1).equals(m)) modes.add(m);
+                int[] sv = s.servo();
+                steerMin = Math.min(steerMin, sv[0]);
+                steerMax = Math.max(steerMax, sv[0]);
+                if (sv[1] > 0) {
+                    throttleMin = Math.min(throttleMin, sv[1]);
+                    throttleMax = Math.max(throttleMax, sv[1]);
+                }
                 try {
                     Thread.sleep(20);
                 } catch (InterruptedException e) {
@@ -85,6 +94,23 @@ class RoverBenchVirtualTest {
         VirtualArduRover.Snapshot s = rover.fc().snapshot();
         assertTrue(s.armed(), "the Pixhawk armed");
         assertEquals(RoverRules.MODE_MANUAL, s.mode(), "in MANUAL, the driver's");
+        neverSelfDriving();
+    }
+
+    @Test
+    void driveSteersBothWaysAndDrivesBothWaysThenStandsInNeutral() {
+        assertTrue(run(RoverSetupSteps.LinkStep.CONNECT).done(), lines.toString());
+        assertTrue(run(RoverSetupSteps.LinkStep.ARM).done(), lines.toString());
+        steerMin = throttleMin = 9999;
+        steerMax = throttleMax = 0;
+        RoverSetupSteps.Outcome d = run(RoverSetupSteps.LinkStep.DRIVE);
+        assertTrue(d.done(), "driven: " + lines);
+        assertTrue(steerMax > 1540 && steerMin < 1460, "steered right and left: " + steerMin + ".." + steerMax);
+        assertTrue(throttleMax > 1515 && throttleMin < 1485, "drove forward and back: " + throttleMin + ".." + throttleMax);
+        assertTrue(throttleMax < 1700 && throttleMin > 1300, "small throttle only: " + throttleMin + ".." + throttleMax);
+        VirtualArduRover.Snapshot s = rover.fc().snapshot();
+        assertEquals(1500, s.servo()[1], 25, "the throttle back at neutral");
+        assertTrue(s.armed() && s.mode() == RoverRules.MODE_MANUAL, "still armed in MANUAL for the next step");
         neverSelfDriving();
     }
 }
