@@ -35,4 +35,12 @@ public interface RoverBench {
 
     /** The link let go (after the check's own neutral and disarm). */
     void close();
+
+    /** What arrived of the rover's picture over this link in a while: whole frames, the stream's size (0: no config yet). */
+    record Picture(int frames, int width, int height, long ms) {}
+
+    /** Counts the rover's picture as it arrives over this link for ms; null: no link, or no video on it. */
+    default Picture picture(long ms) throws InterruptedException {
+        return null;
+    }
 }
