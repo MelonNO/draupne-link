@@ -291,7 +291,7 @@ final class RoverMenu {
         MenuRows.PageRow warnings = new MenuRows.PageRow(WARNINGS, "Tilt, yaw, battery cells: " + rover, false, () -> turn(WARNINGS));
         if (rover == null) MenuRows.grey(warnings, WARNINGS, "Choose a rover");
         m.add(warnings);
-        m.add(new MenuRows.PageRow(BOOT, "Level, compass", false, () -> turn(BOOT)));
+        m.add(new MenuRows.PageRow(BOOT, "Level, compass, steering", false, () -> turn(BOOT)));
         m.addSeparator();
         m.add(new MenuRows.WindowRow("Calibration", "The controller, rover form", calibrate));
     }
@@ -355,6 +355,8 @@ final class RoverMenu {
     private int heading;
     /** The boot part's count when BOOT last asked: until it moves the rover has not taken the request ("Asking"). */
     private int bootAskedAt = -1;
+    /** Round 11: the steering's value BOOT asked last (0 normal, 1 reversed): the switch shows it while asking. */
+    private int steeringAsked;
 
     /** Why BOOT's requests cannot go now; null: they can. */
     private String bootWhyNot(RoverDriving d, RoverWire.State s, RoverBootWire.Boot b) {
@@ -375,11 +377,24 @@ final class RoverMenu {
         RoverDriving d = rover();
         RoverWire.State s = d == null ? null : d.drive().freshState();
         RoverBootWire.Boot b = boot(s);
-        if (bootWhyNot(d, s, b) == null && b.running() == RoverBootWire.JOB_NONE) {
+        if (bootWhyNot(d, s, b) == null && b.running() == RoverBootWire.JOB_NONE && !bootAsking(d, b)) {
             bootAskedAt = b.count();
+            if (item == RoverBootWire.SET_STEERING_REVERSED) steeringAsked = value;
             d.drive().sets().request(item, value, MonoClock.ms());
         }
         followNow();
+    }
+
+    /** A BOOT request asked from here that the rover has not taken yet (its count has not moved): one at a time. */
+    private boolean bootAsking(RoverDriving d, RoverBootWire.Boot b) {
+        return d != null && b != null && b.count() == bootAskedAt && (d.drive().sets().pending(RoverBootWire.SET_LEVEL)
+                || d.drive().sets().pending(RoverBootWire.SET_COMPASS) || d.drive().sets().pending(RoverBootWire.SET_STEERING_REVERSED));
+    }
+
+    /** The other request that runs, in the words of the row that has to wait. */
+    private static String waitFor(int running) {
+        return running == RoverBootWire.JOB_LEVEL ? "Wait: levelling first" : running == RoverBootWire.JOB_COMPASS
+                ? "Wait: the compass first" : "Wait: the steering first";
     }
 
     private void bootPage(JPopupMenu m) {
@@ -404,8 +419,7 @@ final class RoverMenu {
             RoverWire.State s = d == null ? null : d.drive().freshState();
             RoverBootWire.Boot b = boot(s);
             String why = bootWhyNot(d, s, b);
-            boolean asking = d != null && b != null && b.count() == bootAskedAt
-                    && (d.drive().sets().pending(RoverBootWire.SET_LEVEL) || d.drive().sets().pending(RoverBootWire.SET_COMPASS));
+            boolean asking = bootAsking(d, b);
             level.follow(b != null && b.running() == RoverBootWire.JOB_LEVEL ? 0 : -1);
             compass.follow(b != null && b.running() == RoverBootWire.JOB_COMPASS ? 0 : -1);
             String compassState = b == null ? "" : compassState(b);
@@ -418,9 +432,9 @@ final class RoverMenu {
             String l = b.running() == RoverBootWire.JOB_LEVEL ? "Levelling - keep it still ..." : asking ? ASKING : levelWords(b);
             String c = b.running() == RoverBootWire.JOB_COMPASS ? "Calibrating at " + b.headingX10() / 10 + "\u00b0 ..." : asking ? ASKING
                     : compassWords(b, compassState);
-            if (busy && b.running() != RoverBootWire.JOB_LEVEL) MenuRows.grey(level, "Level", "Wait: the compass first");
+            if (busy && b.running() != RoverBootWire.JOB_LEVEL) MenuRows.grey(level, "Level", waitFor(b.running()));
             else MenuRows.ready(level, "Level", l);
-            if (busy && b.running() != RoverBootWire.JOB_COMPASS) MenuRows.grey(compass, "Compass", "Wait: levelling first");
+            if (busy && b.running() != RoverBootWire.JOB_COMPASS) MenuRows.grey(compass, "Compass", waitFor(b.running()));
             else MenuRows.ready(compass, "Compass", c);
         });
         m.add(level);
@@ -428,6 +442,55 @@ final class RoverMenu {
         m.add(nose);
         m.add(quick);
         m.add(compass);
+        m.addSeparator();
+        m.add(steeringRow());
+    }
+
+    static final String STEERING = "Steering reversed", STEERING_HINT = "Stick right steers left? Switch this.";
+
+    /**
+     * Round 11 (the pilot: "add a setting in under the rover menu that reveres the steering direction"): the steering
+     * output's direction on the rover's Pixhawk (SERVOn_REVERSED of its steering output, written by its Pi) - so hand
+     * driving and self-driving both steer the other way. The switch shows what the Pixhawk says, never a guess.
+     */
+    private MenuRows.SwitchRow steeringRow() {
+        MenuRows.SwitchRow row = new MenuRows.SwitchRow(STEERING, STEERING_HINT, false,
+                on -> bootAsk(RoverBootWire.SET_STEERING_REVERSED, on ? 1 : 0));
+        follow.add(() -> {
+            RoverDriving d = rover();
+            RoverWire.State s = d == null ? null : d.drive().freshState();
+            RoverBootWire.Boot b = boot(s);
+            boolean known = b != null && (b.steering() == RoverBootWire.STEERING_NORMAL || b.steering() == RoverBootWire.STEERING_REVERSED);
+            boolean asking = bootAsking(d, b); // this request or LEVEL's / COMPASS's: one at a time
+            row.follow(asking && steeringAskedLast(d) ? steeringAsked == 1 : known && b.steering() == RoverBootWire.STEERING_REVERSED);
+            String why = bootWhyNot(d, s, b);
+            if (why == null) why = b.steering() == RoverBootWire.STEERING_NOT_HERE ? "Not on this rover's Pi"
+                    : b.steering() == RoverBootWire.STEERING_NONE ? "No steering output on the Pixhawk"
+                    : asking || b.running() == RoverBootWire.JOB_STEERING || !known ? ASKING
+                    : b.running() != RoverBootWire.JOB_NONE ? waitFor(b.running()) : null;
+            if (why != null) MenuRows.grey(row, STEERING, why);
+            else MenuRows.ready(row, STEERING, steeringWords(b));
+        });
+        return row;
+    }
+
+    /** The BOOT request waiting for the rover is the steering's. */
+    private static boolean steeringAskedLast(RoverDriving d) {
+        return d.drive().sets().pending(RoverBootWire.SET_STEERING_REVERSED);
+    }
+
+    /** STEERING REVERSED's line: how the last request went, else what to do. */
+    static String steeringWords(RoverBootWire.Boot b) {
+        return switch (b.steeringResult()) {
+            case RoverBootWire.RESULT_DONE -> b.steering() == RoverBootWire.STEERING_REVERSED ? "STEERING REVERSED" : "STEERING NORMAL";
+            case RoverBootWire.RESULT_REFUSED_ARMED -> "Refused: armed";
+            case RoverBootWire.RESULT_NO_FC -> "Refused: no Pixhawk";
+            case RoverBootWire.RESULT_TIMEOUT -> "No answer from the Pixhawk";
+            case RoverBootWire.RESULT_NOT_TAKEN -> "Not taken: " + b.said();
+            case RoverBootWire.RESULT_NO_STEERING -> "No steering output on the Pixhawk";
+            case RoverBootWire.RESULT_FAILED -> "FAILED: " + b.said();
+            default -> STEERING_HINT;
+        };
     }
 
     /** COMPASS OFF / NOT CALIBRATED / CALIBRATED, as the rover's Pixhawk says it now. */

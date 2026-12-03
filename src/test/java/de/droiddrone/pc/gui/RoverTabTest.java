@@ -388,7 +388,7 @@ class RoverTabTest {
             JPopupMenu m = menu.menu();
             assertTrue(titles(m).contains("BOOT"));
             click(m, "BOOT");
-            assertEquals(List.of("BOOT", "LEVEL", "NOSE POINTS TO", "QUICK", "COMPASS"), titles(m));
+            assertEquals(List.of("BOOT", "LEVEL", "NOSE POINTS TO", "QUICK", "COMPASS", "STEERING REVERSED"), titles(m));
             assertFalse(row(m, "LEVEL").isEnabled());
             assertEquals("No rover connected", detail(row(m, "LEVEL")));
             assertFalse(row(m, "COMPASS").isEnabled());
