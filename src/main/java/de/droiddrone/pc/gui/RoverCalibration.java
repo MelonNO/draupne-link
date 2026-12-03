@@ -6,81 +6,48 @@ import de.droiddrone.pc.rover.PadState;
 import de.droiddrone.pc.rover.RoverDriving;
 import de.droiddrone.pc.rover.RoverSettings;
 
-import javax.swing.JOptionPane;
-import java.awt.Component;
 import java.awt.Window;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
- * Round 3 (the pilot, 2 Dec: "when calibrate is pressed, the user must get a option for rovers or drones"): CALIBRATE
- * asks DRONE or ROVER first - the connected vehicle's kind chosen beforehand, with no link an Xbox-style pad's ROVER.
- * DRONE is the controller calibration as it was ({@code MainWindow.calibrate}, untouched; refused while connected, as
- * before). ROVER is the rover's own ({@link RoverControlsDialog}, which the rover panel's CONTROLS opened before):
+ * The rover's controller calibration window and its lifetime. Round 3 (the pilot, 2 Dec) made CALIBRATE ask DRONE or
+ * ROVER first; round 10 (the pilot: "create an item called 'set up the controller' ... the option to calibrate for
+ * rovers or drones") replaced that question by the two buttons of SETUP > Set up the controller - CALIBRATE FOR A DRONE
+ * is {@code MainWindow.calibrate} as before, CALIBRATE FOR A ROVER is {@link #openRover}: the rover's own window
+ * ({@link RoverControlsDialog}):
  * <ul>
  *   <li>connected to a rover: on that connection's driving, with every rule of the review (LEARN only on the rover
  *       known disarmed, no controller's frames while it learns, every control seen safe before it counts, a switch
  *       learnt the way it is held); the window ends with its connection, and the same connection gets the same window;</li>
  *   <li>no link: this PC's radio read directly - nothing receives sticks; LEARN refused as soon as a link is up, and
  *       the window closes then;</li>
- *   <li>connected to a drone: refused (its radio flies the drone).</li>
+ *   <li>connected to a drone: refused (its radio flies the drone; the screen says why).</li>
  * </ul>
  * Window thread only.
  */
 final class RoverCalibration {
-    enum Kind { DRONE, ROVER }
-
-    static final Object[] CHOICES = {"DRONE", "ROVER"};
-    static final String DRONE_LINKED = "Connected: end the link first. No sticks may reach the drone while calibrating.";
     static final String DRONE_NOT_ROVER = "Connected to a drone: end the link first. Its radio flies it while you calibrate.";
 
     private RoverControlsDialog open;
 
-    /** What CALIBRATE offers first: the connected vehicle's kind; with no link, ROVER for a pad, DRONE for a radio. */
-    static Kind preselect(boolean connected, boolean connectedIsRover, String controllerName) {
-        if (connected) return connectedIsRover ? Kind.ROVER : Kind.DRONE;
-        return PadView.looksLikePad(controllerName) ? Kind.ROVER : Kind.DRONE;
-    }
-
-    /** DRONE or ROVER, the preselected one first (null: closed). */
-    static Kind ask(Component near, Kind preselected) {
-        Kind p = preselected == null ? Kind.DRONE : preselected;
-        int a = Dialogs.option(near, "Calibrate the controller for a drone or for a rover?", "Calibrate", JOptionPane.DEFAULT_OPTION,
-                JOptionPane.QUESTION_MESSAGE, null, CHOICES, CHOICES[p.ordinal()]);
-        return a == 0 ? Kind.DRONE : a == 1 ? Kind.ROVER : null;
-    }
-
     /**
-     * CALIBRATE: asks, then the drone's calibration or the rover's window.
+     * CALIBRATE FOR A ROVER: the rover's window, shown.
      * @param rover     the connected rover's driving (null: none)
      * @param connected a link is up now (asked again while the window is open)
      */
-    void choose(Window owner, BooleanSupplier connected, RoverDriving rover, JoystickService service, RoverSettings settings,
-                Runnable droneCalibration) {
-        RoverControlsDialog d = prepare(owner, connected, rover, service, settings, droneCalibration);
-        if (d == null) return;
-        d.setVisible(true);
-        d.toFront();
+    RoverControlsDialog openRover(Window owner, BooleanSupplier connected, RoverDriving rover, JoystickService service, RoverSettings settings) {
+        RoverControlsDialog d = roverWindow(owner, connected, rover, service, settings);
+        if (d != null) {
+            d.setVisible(true);
+            d.toFront();
+        }
+        return d;
     }
 
-    /** {@link #choose} up to the window it would show (null: none - the drone's ran, refused or closed); tests stop here. */
-    RoverControlsDialog prepare(Window owner, BooleanSupplier connected, RoverDriving rover, JoystickService service, RoverSettings settings,
-                                Runnable droneCalibration) {
-        JoystickService.Snapshot snap = service == null ? null : service.getSnapshot();
-        String controller = snap == null || snap.selected() == null ? null : snap.selected().name();
-        boolean linked = connected.getAsBoolean();
-        warmAhead(); // while DRONE or ROVER is asked (the TX16S is in both windows)
-        Kind k = ask(owner, preselect(linked, rover != null, controller));
-        if (k == null) return null;
-        if (k == Kind.DRONE) {
-            if (linked) Dialogs.message(owner, DRONE_LINKED, "Calibrate", JOptionPane.WARNING_MESSAGE);
-            else droneCalibration.run();
-            return null;
-        }
-        if (linked && rover == null) {
-            Dialogs.message(owner, DRONE_NOT_ROVER, "Calibrate", JOptionPane.WARNING_MESSAGE);
-            return null;
-        }
+    /** {@link #openRover} up to the window it would show (null: refused - a drone's link); tests stop here. */
+    RoverControlsDialog roverWindow(Window owner, BooleanSupplier connected, RoverDriving rover, JoystickService service, RoverSettings settings) {
+        if (connected.getAsBoolean() && rover == null) return null;
         return dialogFor(owner, rover, () -> standalone(settings, service == null ? () -> null : service::getSnapshot, connected));
     }
 

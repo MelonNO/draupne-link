@@ -2764,12 +2764,6 @@ public class MainWindow extends JFrame {
     /** Round 3 (M): the rover's calibration window and its lifetime (RoverCalibration). */
     final RoverCalibration roverCalibration = new RoverCalibration();
 
-    /** Round 3 (M): CALIBRATE asks DRONE or ROVER first - DRONE is calibrate() as before, ROVER the rover's own. */
-    void calibrateAsk() {
-        roverCalibration.choose(this, () -> connection != null, roverDriving, service,
-                new de.droiddrone.pc.rover.RoverSettings(config::getString, this::save), () -> calibrate());
-    }
-
     /** Round 10: SETUP > Set up the controller (and ROVER > CALIBRATION...): the controller chosen, seen and calibrated. */
     void openControllerSetup() {
         RoverCalibration.warmAhead(); // its calibrations' 3D models, off the window's thread meanwhile
@@ -2839,14 +2833,8 @@ public class MainWindow extends JFrame {
             }
 
             public void calibrateRover(Window over) {
-                if (connection != null && !roverConnected()) return; // a drone's link: locked on the screen
-                RoverControlsDialog d = roverCalibration.dialogFor(over, roverConnected() ? roverDriving : null,
-                        () -> RoverCalibration.standalone(new de.droiddrone.pc.rover.RoverSettings(config::getString, MainWindow.this::save),
-                                service::getSnapshot, () -> connection != null));
-                if (d != null) {
-                    d.setVisible(true);
-                    d.toFront();
-                }
+                roverCalibration.openRover(over, () -> connection != null, roverConnected() ? roverDriving : null, service,
+                        new de.droiddrone.pc.rover.RoverSettings(config::getString, MainWindow.this::save)); // a drone's link: refused (locked on the screen)
             }
         };
     }

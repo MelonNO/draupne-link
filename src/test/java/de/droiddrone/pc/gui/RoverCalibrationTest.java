@@ -16,8 +16,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Round 3 (the pilot, 2 Dec): CALIBRATE asks DRONE or ROVER - the connected vehicle's kind first; DRONE runs the drone's
- * calibration as before (refused while connected); ROVER opens the rover's window, on the connected rover's driving
+ * Round 3 (the pilot, 2 Dec), round 10 (the question replaced by SETUP > Set up the controller's buttons): CALIBRATE FOR
+ * A ROVER opens the rover's window, on the connected rover's driving
  * with every rule of the review, or with no link reading this PC's radio directly (LEARN refused once a link is up); a
  * drone's link refuses ROVER. The window never outlives its connection (R4-6, moved here from the rover panel). Never
  * shown: every question answered by the test, no window made visible.
@@ -59,38 +59,15 @@ class RoverCalibrationTest {
 
     static final Joystick.Info PAD = new Joystick.Info(1, "Xbox Controller", "pad");
 
-    @Test
-    void theConnectedKindFirstElseThePadsRover() {
-        assertEquals(RoverCalibration.Kind.ROVER, RoverCalibration.preselect(true, true, null), "a rover connected");
-        assertEquals(RoverCalibration.Kind.DRONE, RoverCalibration.preselect(true, false, "Xbox Controller"), "a drone connected, even with a pad");
-        assertEquals(RoverCalibration.Kind.ROVER, RoverCalibration.preselect(false, false, "Xbox Controller"), "no link, a pad");
-        assertEquals(RoverCalibration.Kind.DRONE, RoverCalibration.preselect(false, false, RoverControlsDialogTest.TX16S.name()), "no link, a radio");
-        assertEquals(RoverCalibration.Kind.DRONE, RoverCalibration.preselect(false, false, null), "no link, nothing plugged in");
-    }
-
-    @Test
-    void droneRunsTheDronesCalibrationAndIsRefusedWhileConnected() throws Exception {
-        AtomicBoolean ran = new AtomicBoolean();
-        RoverCalibration c = new RoverCalibration();
-        answer = "DRONE";
-        SwingUtilities.invokeAndWait(() -> assertNull(c.prepare(null, () -> false, null, new Sticks(null, null), RoverSettings.inMemory(),
-                () -> ran.set(true)), "the drone's calibration, not the rover's window"));
-        assertTrue(ran.get(), "DRONE: the drone's calibration as before");
-        ran.set(false);
-        SwingUtilities.invokeAndWait(() -> c.prepare(null, () -> true, null, new Sticks(null, null), RoverSettings.inMemory(), () -> ran.set(true)));
-        assertFalse(ran.get(), "connected: not run");
-        assertTrue(asked.stream().filter("Calibrate"::equals).count() >= 3, "asked, then told why: " + asked);
-        answer = null; // closed
-        SwingUtilities.invokeAndWait(() -> assertNull(c.prepare(null, () -> false, null, new Sticks(null, null), RoverSettings.inMemory(),
-                () -> ran.set(true))));
-        assertFalse(ran.get(), "closed: nothing");
-    }
+    // round 10: CALIBRATE's DRONE / ROVER question is gone (SETUP > Set up the controller has a button for each) - its
+    // tests went with it: the preselected kind (theConnectedKindFirstElseThePadsRover) and DRONE run / refused while
+    // connected (droneRunsTheDronesCalibrationAndIsRefusedWhileConnected: ControllerSetupWordsTest's droneLock now)
 
     @Test
     void roverIsRefusedOnADronesLink() throws Exception {
         RoverCalibration c = new RoverCalibration();
-        SwingUtilities.invokeAndWait(() -> assertNull(c.prepare(null, () -> true, null, new Sticks(RoverControlsDialogTest.TX16S, null),
-                RoverSettings.inMemory(), () -> fail("not the drone's")), "a drone connected: no rover window"));
+        SwingUtilities.invokeAndWait(() -> assertNull(c.roverWindow(null, () -> true, null, new Sticks(RoverControlsDialogTest.TX16S, null),
+                RoverSettings.inMemory()), "a drone connected: no rover window"));
         assertNull(c.open());
     }
 
@@ -103,7 +80,7 @@ class RoverCalibrationTest {
         RoverSettings settings = RoverSettings.inMemory();
         RoverCalibration c = new RoverCalibration();
         SwingUtilities.invokeAndWait(() -> {
-            RoverControlsDialog d = c.prepare(null, linked::get, null, sticks, settings, () -> fail("not the drone's"));
+            RoverControlsDialog d = c.roverWindow(null, linked::get, null, sticks, settings);
             assertNotNull(d, "the rover's window");
             assertNull(d.driving(), "no link");
             assertEquals("Rover calibration", d.getTitle());
