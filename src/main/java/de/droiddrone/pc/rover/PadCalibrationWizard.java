@@ -188,12 +188,6 @@ public final class PadCalibrationWizard {
         return STEPS.size();
     }
 
-    /** Round 7: no control is ever the wrong one - always null (kept until the round-4 test that named one is changed). */
-    @Deprecated
-    public String wrong() {
-        return null;
-    }
-
     /** The step shown is a control the pilot is moving now (not only the hint). */
     public boolean following() {
         return following;
