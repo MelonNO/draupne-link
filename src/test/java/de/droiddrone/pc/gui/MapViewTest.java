@@ -967,14 +967,16 @@ class MapViewTest {
      * names it, beside the cursor; off it: gone. An earlier flight from PREVIOUS FLIGHTS the same way, with its date.
      */
     @Test
-    void aFlightLineIsNamedOnlyWhileTheCursorIsOnIt(@TempDir Path dir) {
+    void aFlightLineIsNamedOnlyWhileTheCursorIsOnIt(@TempDir Path dir) throws InterruptedException {
         assertEquals("Drone Alpha", MapView.traceName("MobileAlpha 22:41"));
         assertEquals("Drone Alpha", MapView.traceName("MobileAlpha"));
         assertEquals("Flight 3", MapView.traceName("Flight 3"), "no drone known: as it was");
         assertEquals("PCBravo", MapView.traceName("PCBravo 09:05"), "a name without Mobile: as it is, no time");
         assertNull(MapView.traceName(null));
 
-        MapView map = new MapView(new TileCache(dir, "test", false));
+        // 2026-12-04: settled - the cache's first try also adds SAVED TILES ONLY to the line at the bottom, under the
+        // pictures' compared part (182 px when it came between "bare" and the next on a busy machine)
+        MapView map = settledMap(dir);
         map.setSize(400, 300);
         map.centreOn(59.9149, 10.7542, 16);
         long now = System.currentTimeMillis();
