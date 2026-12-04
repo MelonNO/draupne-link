@@ -4,6 +4,7 @@ import de.droiddrone.pc.FcTelemetry;
 import de.droiddrone.pc.map.FlightTrack;
 import de.droiddrone.pc.map.TileCache;
 import de.droiddrone.pc.map.TileSource;
+import de.droiddrone.testing.Waits;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -65,6 +66,24 @@ class MapViewTest {
         assertEquals("MobileBravo", MainWindow.trackDrone(null, live, "MobileAlpha", "MobileBravo"));
     }
 
+    /**
+     * 2026-12-04 (GitHub's run of the 1.0.74 beta: "no grey arrow over it: 40 px of grey, 116 with the arrow", "no yellow
+     * arrow: 323"): a map whose whole pictures are counted against each other. Its cache is disk only and empty, so the
+     * chip at the map's top says LOADING MAP - a red dot turning on a grey ring, white words - until the cache's own
+     * loader threads (lowest priority) have tried a tile, then NO MAP SERVER - RETRYING - the whole grey ring, yellow
+     * words - for good. On a busy machine that change came between two pictures of one test, and the grey and yellow
+     * counted changed with it (made again here by keeping every core busy for a moment). Painted once and that try
+     * waited for, every picture has the same chip. Its cache is never held back by this PC's PossiblyFlying flag (one
+     * for the whole JVM, which a test class run before may leave set): MAP SLOWED would stand there instead.
+     */
+    private static MapView settledMap(Path dir) throws InterruptedException {
+        TileCache cache = TileCache.heldWhile(dir, () -> false);
+        MapView map = new MapView(cache);
+        map.snapshot(400, 300); // asks for the tiles where it looks
+        Waits.waitFor(cache::isOffline, 30_000, "the map's cache to try its first tile (NO MAP SERVER from then on)");
+        return map;
+    }
+
     private static int count(BufferedImage img, int rgb) {
         int n = 0;
         for (int y = 0; y < img.getHeight(); y++) {
@@ -101,8 +120,8 @@ class MapViewTest {
     }
 
     @Test
-    void theFirstFixCentresTheMapAndTheTrackAndDroneAreDrawn(@TempDir Path dir) {
-        MapView map = new MapView(new TileCache(dir, "test", false));
+    void theFirstFixCentresTheMapAndTheTrackAndDroneAreDrawn(@TempDir Path dir) throws InterruptedException {
+        MapView map = settledMap(dir);
         FlightTrack track = new FlightTrack(null);
         long now = System.currentTimeMillis();
         track.sample(fix(59.9139, 10.7522, now - 2000), true);
@@ -124,8 +143,8 @@ class MapViewTest {
      * live track, the kept flights and PREVIOUS FLIGHTS' ON MAP line go; the drone flown here stays, as big as before.
      */
     @Test
-    void flightTracksOffHidesEveryFlightLineButNotTheDrone(@TempDir Path dir) {
-        MapView map = new MapView(new TileCache(dir, "test", false));
+    void flightTracksOffHidesEveryFlightLineButNotTheDrone(@TempDir Path dir) throws InterruptedException {
+        MapView map = settledMap(dir);
         assertTrue(map.tracksShown(), "on at first, as before");
         FlightTrack track = new FlightTrack(null);
         long now = System.currentTimeMillis();
@@ -172,8 +191,8 @@ class MapViewTest {
      * arrow even though there is a live tracker available". Its own live sign stands in: no grey arrow, no LAST KNOWN.
      */
     @Test
-    void aDroneShownLiveByItsOwnSignLeavesNoLastKnownBehind(@TempDir Path dir) {
-        MapView map = new MapView(new TileCache(dir, "test", false));
+    void aDroneShownLiveByItsOwnSignLeavesNoLastKnownBehind(@TempDir Path dir) throws InterruptedException {
+        MapView map = settledMap(dir);
         FlightTrack track = new FlightTrack(null);
         long now = System.currentTimeMillis();
         track.sample(fix(59.9139, 10.7522, now - 2000), true);
@@ -206,8 +225,8 @@ class MapViewTest {
      * the grey arrow as it was.
      */
     @Test
-    void aDroneLostWhileFlownHereShowsItsLostSignNotTheGreyArrowOverIt(@TempDir Path dir) {
-        MapView map = new MapView(new TileCache(dir, "test", false));
+    void aDroneLostWhileFlownHereShowsItsLostSignNotTheGreyArrowOverIt(@TempDir Path dir) throws InterruptedException {
+        MapView map = settledMap(dir);
         FlightTrack track = new FlightTrack(null);
         long now = System.currentTimeMillis();
         track.sample(fix(59.9139, 10.7522, now - 32_000), true);
@@ -589,8 +608,8 @@ class MapViewTest {
 
     /** 1.0.41: an earlier flight stays on the map in its own colour, and the other drones on the network are drawn. */
     @Test
-    void earlierFlightsAndTheOtherDronesAreDrawn(@TempDir Path dir) {
-        MapView map = new MapView(new TileCache(dir, "test", false));
+    void earlierFlightsAndTheOtherDronesAreDrawn(@TempDir Path dir) throws InterruptedException {
+        MapView map = settledMap(dir);
         long now = System.currentTimeMillis();
         FlightTrack live = new FlightTrack(null);
         live.sample(fix(59.9139, 10.7522, now - 2000), true);
