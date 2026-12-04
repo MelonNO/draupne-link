@@ -4,14 +4,20 @@ Everything needed to pick up work on DRAUPNE Link from a new session or another 
 [README](../README.md) (what it does, troubleshooting), [CHANGELOG](CHANGELOG.md) (what changed when),
 [PROTOCOL](PROTOCOL.md) and [ROADMAP](ROADMAP.md).
 
-## Where things stand (2026-12-01: 1.0.74 + phone pc.66-beta on `beta`, a pre-release; main is 1.0.73; not flown)
+## Where things stand (2026-12-04: 1.0.74 + phone pc.67-beta on `beta`, a pre-release with rovers; main is 1.0.73; not flown)
 
-- **1.0.74 + phone app 2.3.0-pc.66-beta** (2026-12-01, on `beta`, released as a **pre-release, not Latest**: UPDATE
+- **Rovers (2026-12-01 - 12-03, in 1.0.74):** ArduRover vehicles with a Raspberry Pi 5 in the phone's place
+  (`de.droiddrone.rover`, `pc/rover`, [rover/](rover/PI-INSTALL.md), [CHANGELOG](CHANGELOG.md)). One real rover
+  driven by pad (arming, driving, camera, TRACK); all self-driving, BOOT, overwatch and most of the setup tried only
+  on ArduRover SITL and the virtual rover. The Pi's program is not in the installer (`gradlew roverBundle`). The
+  rover work removed DISPATCH, the ArduPilot log download and the Mission Planner bridge. Owed: the whole window
+  bench and the full simulator set on the release tree.
+- **1.0.74 + phone app 2.3.0-pc.67-beta** (published 2026-12-04, on `beta`, released as a **pre-release, not Latest**: UPDATE
   and the phones look only at Latest; `release.yml` makes a tag on a commit main doesn't have a pre-release): the
-  fleet work (ArduPilot, routes, DISPATCH, the WEDGE, reserves, the SITL lab; [CHANGELOG](CHANGELOG.md)) joined with
+  fleet work (ArduPilot, routes, the WEDGE, reserves, the SITL lab; [CHANGELOG](CHANGELOG.md)) joined with
   1.0.73, and the test nights of 2026-11-25 - 12-01 (findings F-077 - F-248, kept on the nights' own page). On the
-  release tree: all fast tests 3,949 green, the finding scenes, the SITL lab's arming scenes (F-247), the night
-  separation 29 of 30 seeds. `ApkShare` on `beta` pins pc.66-beta; `main` still pins pc.64. **Not flown.**
+  tree of 1 Dec, before the rovers: all fast tests 3,949 green, the finding scenes, the SITL lab's arming scenes (F-247), the night
+  separation 29 of 30 seeds. `ApkShare` on `beta` pins pc.67-beta; `main` still pins pc.64. **Not flown.**
 - **Open, the maintainer's calls:** Q-108 (F-247 is in 1.0.73: a 1.0.73 hotfix?), Q-109 (the OSD copy's encoder out
   of the app, F-248), Q-110 (CLEAR THE WAY for an old lead: `GroupController.CLEAR_OLD_LEADS`, off), Q-111 (an
   ArduPilot avoidance margin, AVD_F_DIST).

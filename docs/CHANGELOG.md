@@ -2,11 +2,74 @@
 
 Every DRAUPNE Link release (DroidDrone PC up to 1.0.15), newest first. The release pages on GitHub show only that version's changes.
 
-## 1.0.74 + phone pc.67-beta (2026-12-01, a beta pre-release: not Latest)
+## 1.0.74 + phone pc.67-beta (2026-12-04, a beta pre-release: not Latest)
 
-Beta: the fleet work joined with 1.0.73, and the test nights of 2026-11-25 - 12-01, with the phone app **DRAUPNE
-Flight 2.3.0-pc.67-beta** (versionCode 2030067). Published as a pre-release: UPDATE and the phones look only at
-Latest, so it reaches only those who install it by hand. **Not flown.**
+Beta: the fleet work joined with 1.0.73, the test nights of 2026-11-25 - 12-01, and **rovers** (2026-12-01 - 12-03),
+with the phone app **DRAUPNE Flight 2.3.0-pc.67-beta** (versionCode 2030067; unchanged by the rover work).
+Published as a pre-release: UPDATE and the phones look only at Latest, so it reaches only those who install it by
+hand. **Not flown.**
+
+### Rovers (new)
+
+ArduRover ground vehicles beside the drones. On a rover a **Raspberry Pi 5 takes the phone's place**: it talks to
+the PC over the same link (Tailscale, the same packets as a phone plus its own `ROVER_*` packets, `RoverWire`), to
+the Pixhawk over USB, and passes the camera's stream on (tried with a SIYI ZR10 through the Pixhawk's mount driver).
+The Pi's program is this project's own Java (`de.droiddrone.rover`, started as `rover-pi`); the phone app is not
+changed. Developer notes: [rover/PI-INSTALL.md](rover/PI-INSTALL.md), [CAMERA.md](rover/CAMERA.md),
+[TRACKING.md](rover/TRACKING.md), [ROADS.md](rover/ROADS.md), [SITL-FINDINGS.md](rover/SITL-FINDINGS.md).
+
+- **In the app:** a rover is a device with a ground sign in the DEVICE list, on the map and in FLEET; **CONTROL
+  ROVER** instead of PILOT UAV; "control" and "driver" where a drone has "pilot". Its own OSD in the Betaflight
+  text style, every element movable: speed, heading strip, battery (cells per rover, volts per cell, a % meter),
+  one stacked warnings box, diff-lock lights, yaw / pitch / roll dials with the gimbal's direction, zoom.
+- **Driving (Xbox pad):** Menu held 1 s arms and disarms (only with the sticks at rest); triggers forward and
+  reverse, left stick steers; right stick aims the camera, LB / RB zoom, right-stick click focuses; A tracks what
+  is at the crosshair (BoofCV's circulant tracker on the PC, the gimbal follows); X / B front and rear diff lock;
+  Y lights; D-pad left / right the throttle limit, up / down camera forward / back; left-stick click MANUAL /
+  SPEED. Keyboard control and the TX16S are built too.
+- **Safety on the Pi:** the PC silent for 1 s: HOLD, and back to the driver's stick mode only with the sticks at
+  rest; the Pi dead: the Pixhawk stops by itself; throttle blocked while a diff lock is between its ends; arming
+  and stick commands never pass the MAVLink tunnel; protected parameters are refused there; a brake or
+  accelerator press ends a self-driving action.
+- **Self-driving:** GO HERE (arms by itself), routes, Home options > Home routes (speed, diffs open or locked),
+  drive back after a lost link (off by default), paths along roads and trails (OpenStreetMap; Norway's road and
+  trail data). A route starts only when this Pi read it back.
+- **ROVER menu:** DRIVING, CAMERA, HOME, PARKED (overwatch STATIC or SWEEP), WARNINGS per rover, BOOT (level,
+  compass, steering reversed).
+- **Setup:** SETUP > Set up a new vehicle > ROVER: the Pi's program installed over SSH (key or password), the
+  Pixhawk's settings as a plan with CONFIRM and read-back, checks of the router, the camera and the link. SETUP >
+  Set up the controller: pick the controller, check it, calibrate (a rover's calibration learns which control you
+  move). First-time setup and the tour start with ROVER or DRONE.
+- **DEMO and the tour** have virtual rovers (the real Pi program against a made-up Pixhawk).
+- **Tried on a real rover** (one rover, pad, over the mobile network): arming, steering, throttle and its limit,
+  camera aim and zoom, TRACK, DISCONNECT while armed; the Pi install on a fresh Pi. **Built, tested only on the
+  simulator (ArduRover SITL) and the virtual rover:** all self-driving, GO HERE's arming, BOOT's level / compass /
+  steering reversed, overwatch, the setup's router / camera / Pixhawk pages, the controller remap, keyboard and
+  TX16S driving, the re-encode on a weak link.
+- **Not there:** rover orders (follow me, send to), STANAG from a rover, a power-cut-proof Pi system and the Pi's
+  self-update, router setup from the app (it only checks), flashing ArduRover from the app, lights beyond on /
+  off. The Pi's program is not in the Windows installer: `gradlew roverBundle` in a source build.
+- **Known:** reverse starts slowly on the first rover (the Pixhawk's output ramp and the ESC, not the app); TRACK
+  lets go on a light touch of the camera stick (10 %); in MANUAL the throttle limit is a few percent off; a rover
+  that GO HERE armed stays armed in MANUAL on arrival; SWEEP with 30 s or more per zone can alert once a round
+  for the same thing.
+- **Tests:** the whole suite last ran complete before the last four rover rounds (5,177 green on 3 Dec); on this
+  tree: 1,406 rover / Pi / tour / menu / OSD tests and 8 simulator tests green, and the release build's own run of
+  the whole suite. The window bench has not run complete since the rover work began.
+
+### Changed for drones by the rover work
+
+- **Removed:** DISPATCH (with TAKE CONTROL), the ArduPilot flight-log download (FC LOG), the Mission Planner
+  bridge. Their lines further down this entry describe what was built before 3 Dec.
+- The controller card under the video is gone: SETUP > Set up the controller; the LINK card says when a controller
+  is missing. Both calibrations open on "Check and save" with a button to calibrate.
+- Video modes are named HIGH / MEDIUM / LOW / SURVIVAL. PICTURE AGE and STICKS AGE are off by default. The heading's
+  number sits under the strip.
+- "Phone" is "drone" in the texts ("device" where it may be a drone's phone or a rover's Pi).
+- DEMO and the developer tools are in a DEVELOPER menu (Advanced + TOOLS > Developer menu); Name map and Latency
+  test are under Advanced.
+- A drone's fleet switches and its question at DISCONNECT while armed were broken for some hours on 3 Dec by the
+  rover work ("a pad driving exists" was read as "a rover") and are fixed with tests; no release had the fault.
 
 ### Safety
 
@@ -70,7 +133,7 @@ Where it stands, phase by phase: [fleet/README.md](fleet/README.md).
   sticks or arming); FLEET shows ARDU / BTFL.
 - **Terrain routes (phase 2):** MAP TOOLS > ROUTE, the offline terrain store, the planner (never under the set height,
   climb limits, smoothing), the profile, the whole route uploaded on the phone over USB and read back, GO.
-- **Dispatch (phase 3):** each marked drone a slot, a layer and a route of its own, staggered launches, YOUR TURN at
+- **Dispatch (phase 3; removed again on 3 Dec, see above):** each marked drone a slot, a layer and a route of its own, staggered launches, YOUR TURN at
   the slot, TAKE CONTROL.
 - **Follow the leader (phase 4):** FOLLOW GROUP from the right-click menus; the hollow cube, battery order, transit
   areas, keep-out zone, exit plans, link and GNSS loss on the phones and the PC; DISCARD LEAD on the radio; the group
