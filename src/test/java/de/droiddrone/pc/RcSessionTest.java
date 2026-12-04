@@ -521,6 +521,40 @@ class RcSessionTest {
     private static final Joystick.State FLYING = new Joystick.State(new float[]{0, 0, 0, 0.4f, 1f}, new boolean[0]);
 
     /** A session on a recording link: the arm switch on AUX1 (or none), the sticks' wait for the FC's state as given. */
+    /**
+     * 4 Dec 2026 (the 1.0.74 beta's review): the loss watch's stop is the drone's stop - it must hold even when whoever
+     * takes the session's lines throws on that very line: the sticks read off and stay off, no frame goes out after it.
+     */
+    @Test
+    void theLossWatchStopsTheSticksEvenWhenItsLineCannotBeSaid() throws java.io.IOException {
+        RcRecorder rec = new RcRecorder();
+        boolean[] broken = {false};
+        RcMapper five = new RcMapper(new String[]{"axis0", "axis1", "axis2", "axis3", "axis4"});
+        RcSession s = new RcSession(rec, five, line -> {
+            if (broken[0] && line.contains("FC disarmed")) throw new IllegalStateException("the log is gone");
+            events.add(line);
+        }, new RcSession.Inputs(() -> now[0], () -> linkUp[0], () -> fcArmed[0], () -> fcDisarmed[0], ARM_AUX1, () -> unheard[0], 0));
+        takeOff(s, rec);
+        unheard[0] = true;
+        assertEquals(100, ticks(s, rec, FLYING, 1000), "still armed: on");
+        fcArmed[0] = false;
+        fcDisarmed[0] = true;
+        broken[0] = true;
+        boolean threw = false;
+        for (long end = now[0] + 5000; now[0] < end && !threw; ) {
+            now[0] += 10;
+            try {
+                s.onInput(FLYING);
+            } catch (IllegalStateException e) {
+                threw = true;
+            }
+        }
+        assertTrue(threw, "the stop was reached (its line thrown at)");
+        assertFalse(s.isRcEnabled(), "stopped all the same");
+        broken[0] = false;
+        assertEquals(0, ticks(s, rec, FLYING, 2000), "and no frame after it");
+    }
+
     private RcSession lossSession(RcRecorder rec, ArmSwitch arm, long fcReadWaitMs) {
         RcMapper five = new RcMapper(new String[]{"axis0", "axis1", "axis2", "axis3", "axis4"});
         return new RcSession(rec, five, events::add, new RcSession.Inputs(() -> now[0], () -> linkUp[0],
