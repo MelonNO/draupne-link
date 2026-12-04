@@ -107,7 +107,9 @@ class RoverSetupRouterPageTest {
         assertFalse(confirm.isEnabled(), "CONFIRM greyed");
         assertFalse(all(page.view(), JPasswordField.class).get(0).isEnabled(), "the password greyed");
         for (JTextField f : all(page.view(), JTextField.class)) assertFalse(f.isEnabled(), "the APN greyed");
-        assertTrue(text().contains("this PC only checks it"), "the reason on the page: " + text());
+        // the page's lines are put on it by the window's thread a moment after the page is built (GitHub's run of 4 Dec
+        // read it in between): wait for the line itself
+        waitForOnSwing(() -> text().contains("this PC only checks it"), 5000, "the reason on the page");
         assertEquals(0, checks, "nothing asked when the page opens");
         SwingUtilities.invokeAndWait(check::doClick);
         // the outcome line reaches the page a moment after the step is done (seen under load): wait for the line itself
