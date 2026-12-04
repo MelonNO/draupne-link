@@ -1217,12 +1217,15 @@ public class RcSession {
             // purpose, which Betaflight judges itself. Statuses queued on the phone's way up from before it may come
             // in late for seconds and say DISARMED of a drone just armed: they stop nothing for LOSS_SETTLE_MS
             if (!unheard && armedOnHeardLinkAt != 0 && now - armedOnHeardLinkAt < LOSS_SETTLE_MS) return;
-            // the watch stays open: still unheard, the arm switch off and on again is stopped again at once
+            // the watch stays open: still unheard, the arm switch off and on again is stopped again at once.
+            // 2026-12-04 (GitHub's run of the 1.0.74 beta): said first, then stopped - as every other stop here. Another
+            // thread (the window, a test) that saw the sticks off found no reason yet. Nothing goes out either way: this
+            // thread sends only after this, by rcEnabled
+            events.accept((unheard ? "Link lost" : "Link back") + " - FC disarmed - "
+                    + (armSwitch != null ? "ARM off" : "throttle down") + " to fly again.");
             rcEnabled = false;
             lostAt = 0;
             lossStopped = true;
-            events.accept((unheard ? "Link lost" : "Link back") + " - FC disarmed - "
-                    + (armSwitch != null ? "ARM off" : "throttle down") + " to fly again.");
         } else if (!unheard && lostAt == 0 && (fcDisarmed || fcArmed && now - heardAgainAt >= LOSS_SETTLE_MS)) {
             lossWatch = false;
         }
