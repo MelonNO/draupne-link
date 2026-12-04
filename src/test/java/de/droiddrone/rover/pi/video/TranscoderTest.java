@@ -181,7 +181,10 @@ class TranscoderTest {
     @Test
     void theSurvivalTierKeepsEverySecondPicture(@TempDir Path dir) throws Exception {
         assumeTrue(ffmpeg != null, "no bundled ffmpeg");
-        List<AnnexB.AccessUnit> aus = pictures(camera(dir, false, 4));
+        Path cam = camera(dir, false, 4);
+        // GitHub's runner has neither hevc_nvenc nor hevc_mf: the H.265 stand-in cannot be made there (4 Dec: a null path)
+        assumeTrue(cam != null, "no H.265 encoder on this PC for the stand-in");
+        List<AnnexB.AccessUnit> aus = pictures(cam);
         List<AnnexB.AccessUnit> small = Collections.synchronizedList(new ArrayList<>());
         try (Transcoder t = new Transcoder(options("libopenh264"), new VideoAsk.Small(480, 270, 15, 250), AnnexB.Codec.H264, small::add)) {
             feedAtPace(t, aus, 90);
