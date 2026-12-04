@@ -335,7 +335,8 @@ class PilotSticksEndToEndTest {
         wire.rule((toPhone, d, len) -> toPhone ? Wire.Rule.LOST : 0);
         waitFor(() -> !drone.fc.isArmed(), 4000, "the failsafe disarms", log);
         waitFor(() -> !session.isRcEnabled(), 6000, "the PC stops the sticks on the FC's DISARMED", log);
-        assertTrue(said("FC disarmed - ARM off to fly again."), String.join("\n", log));
+        // the stop comes first, its line a moment later (GitHub's run of 4 Dec read the log in between): wait for the line
+        waitFor(() -> said("FC disarmed - ARM off to fly again."), 2000, "the PC says why it stopped", log);
         wire.clear();
         waitFor(() -> link.getState() == ControlLink.State.READY, 8000, "the link back", log);
         Thread.sleep(2000);
